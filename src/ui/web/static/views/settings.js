@@ -302,22 +302,21 @@ window.CCViews["settings"] = function (ctx) {
     // Updates card — one current client request; aborting it does not stop server work.
     var updStatus = document.getElementById("set-update-status");
     var checkBtn = document.getElementById("set-check-now");
-    function updateRequest(url, method, signal) {
-      var options = { method: method, signal: signal, credentials: "same-origin", cache: "no-store",
-        redirect: "error", headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" } };
-      if (method === "POST") { options.headers["Content-Type"] = "application/json"; options.body = "{}"; }
-      return fetch(url, options).then(function (response) {
+    function updateRequest(url, signal) {
+      return fetch(url, { method: "GET", signal: signal, credentials: "same-origin", cache: "no-store",
+        redirect: "error" }).then(function (response) {
         if (!response.ok) throw new Error("Update request failed");
         return response.json();
       });
     }
     if (updStatus && checkBtn) {
+      updStatus.setAttribute("role", "status");
       var updatesTransport = window.CCUpdatesTransport.create({
         fetch: window.fetch.bind(window),
         csrfToken: function () { return window.CSRF_TOKEN || ""; }
       });
       var updatesCard = window.CCUpdatesCard.create({
-        getVersion: function (signal) { return updateRequest("/api/version", "GET", signal); },
+        getVersion: function (signal) { return updateRequest("/api/version", signal); },
         check: function (signal) { return updatesTransport.check(signal); },
         onState: function (state) {
           checkBtn.disabled = state.busy;
@@ -332,12 +331,66 @@ window.CCViews["settings"] = function (ctx) {
             link.rel = "noopener";
             updStatus.appendChild(link);
           }
+          if (state.installation) {
+            var notice = document.createElement("div");
+            notice.textContent = state.installation;
+            updStatus.appendChild(notice);
+          }
         }
       });
-      checkBtn.addEventListener("click", function () { updatesCard.check(); });
-      window.addEventListener("pagehide", function () { updatesCard.suspend(); });
-      window.addEventListener("pageshow", function () { updatesCard.resume(); });
+      var settingsView = document.getElementById("view-settings");
+      var installStatus, visibleRead, refreshTimer, installTimer;
+      function stopReading() {
+        clearTimeout(refreshTimer);
+        clearTimeout(installTimer);
+        if (visibleRead) visibleRead.abort();
+        visibleRead = null;
+      }
+      function readUpdates() {
+        if (document.hidden || !settingsView.classList.contains("on")) {
+          stopReading();
+          return;
+        }
+        if (visibleRead) return;
+        var controller = new AbortController();
+        visibleRead = controller;
+        if (!installStatus) {
+          installStatus = document.createElement("div");
+          installStatus.setAttribute("role", "status");
+          installStatus.className = "kv";
+          updStatus.insertAdjacentElement("afterend", installStatus);
+        }
+        installTimer = setTimeout(function () {
+          controller.abort();
+          installStatus.textContent = window.CCUpdatesCard.updateNotice(null);
+        }, 30000);
+        updateRequest("/api/updates/install", controller.signal).catch(function () {
+          return null;
+        }).then(function (reply) {
+          if (controller.signal.aborted) return;
+          clearTimeout(installTimer);
+          installStatus.textContent = window.CCUpdatesCard.updateNotice(reply);
+        });
+        var until = performance.now() + 30000;
+        function refresh() {
+          updatesCard.refresh().then(function (waiting) {
+            if (waiting && !controller.signal.aborted && performance.now() < until) {
+              refreshTimer = setTimeout(refresh, 2000);
+            }
+          });
+        }
+        refresh();
+      }
+      checkBtn.addEventListener("click", function () {
+        clearTimeout(refreshTimer);
+        updatesCard.check();
+      });
+      new MutationObserver(readUpdates).observe(settingsView, { attributes: true, attributeFilter: ["class"] });
+      document.addEventListener("visibilitychange", readUpdates);
+      window.addEventListener("pagehide", function () { stopReading(); updatesCard.suspend(); });
+      window.addEventListener("pageshow", function () { updatesCard.resume(); readUpdates(); });
       updatesCard.start();
+      readUpdates();
     }
   }
   ctx.settingsWriteFeedback = settingsWriteFeedback;

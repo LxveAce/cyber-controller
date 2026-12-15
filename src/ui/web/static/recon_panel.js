@@ -697,8 +697,7 @@
         el("summary", { text: "Nmap is installed but was not found" }),
         el("div", { class: "recon-row" },
           el("label", { class: "dim", for: "recon-nmap-path", text: "Nmap location" }), nmapPath,
-          el("button", { class: "btn sm", type: "button", text: "Check", onclick: setNmapPath })),
-        nmapStatus));
+          el("button", { class: "btn sm", type: "button", text: "Check", onclick: setNmapPath }))));
     const nmapFields = el("div", { class: "recon-fields" },
       field("Profile", profile),
       field("Command", command, el("div", { class: "footnote", id: "recon-adds",
@@ -759,7 +758,7 @@
         el("div", { class: "recon-row recon-actions" }, scanButton,
           el("span", { class: "footnote", id: "recon-authorized",
             text: "Scan only networks you own or are authorized to test." })),
-        nmapMissing),
+        nmapMissing, nmapStatus),
       el("div", { class: "recon-layout" },
         el("div", { class: "card recon-scans" },
           el("h3", {}, el("span", { class: "t", text: "Scans" })),
@@ -921,12 +920,22 @@
 
     // Finding Nmap doesn't prove its path was saved beyond this run.
     function setNmapPath() {
+      const path = nmapPath.value.trim();
       nmapStatus.textContent = "Checking…";
-      call("POST", "/api/recon/engines/nmap", { path: nmapPath.value.trim() }).then(reply => {
+      call("POST", "/api/recon/engines/nmap", { path }).then(reply => {
         const got = read(reply, parseEngines);
         if (got.error) { nmapStatus.textContent = got.error; return; }
-        nmapStatus.textContent = got.value.nmap.available
-          ? "Found Nmap " + got.value.nmap.version + "." : "Nmap was not found there.";
+        const result = got.value.nmap.available
+          ? "Found Nmap " + got.value.nmap.version + "." : "Nmap was not found.";
+        const runOnly = reply.data.run_only;
+        if (runOnly === true) {
+          nmapStatus.textContent = result + (path ? " Nmap location changed" : " Nmap location cleared") +
+            " for this run only. This change will be lost when the app closes.";
+        } else if (runOnly === undefined || runOnly === false) {
+          nmapStatus.textContent = result + (path ? " Nmap location saved." : " Saved Nmap location cleared.");
+        } else {
+          nmapStatus.textContent = result + " Could not confirm whether the location change was saved.";
+        }
         applyEngines(got.value);
       });
     }

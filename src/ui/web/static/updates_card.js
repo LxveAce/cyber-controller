@@ -1,4 +1,4 @@
-/* Request ownership and response validation for the manual Updates card. */
+/* Request ownership and response validation for the Updates card. */
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -44,6 +44,39 @@
       ? value : RELEASES;
   }
 
+  function installationNotice(installation) {
+    if (!record(installation)) return "";
+    const prior = installation.recorded;
+    const from = version(prior) && /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?$/.test(prior)
+      ? "v" + prior : "";
+    switch (installation.outcome) {
+      case "fresh": return "New installation.";
+      case "same": return "The installed version matches this build.";
+      case "legacy": return "This installation predates version tracking.";
+      case "upgrade": return "Upgraded from " + (from || "an earlier version") + ".";
+      case "downgrade":
+        return "Downgrade warning. This build is using settings from " + (from || "a newer version") +
+          ". The newer version record was kept.";
+      case "unknown": return "The installed version record was unreadable. It was kept and no migration ran.";
+      default: return "";
+    }
+  }
+
+  function updateNotice(value) {
+    if (!record(value)) return "Update installation status unavailable.";
+    const notices = [];
+    if (typeof value.last_update_not_applied === "string" && value.last_update_not_applied.trim()) {
+      notices.push("The previous update failed to apply.");
+    }
+    switch (value.phase) {
+      case "downloading": notices.push("Downloading and checking the update."); break;
+      case "staged": notices.push("The update was downloaded and checked. It is not installed yet."); break;
+      case "handed_over": notices.push("Check the running version after restart to confirm installation."); break;
+      case "failed": notices.push("Installation failed. The running program was unchanged."); break;
+    }
+    return notices.join(" ");
+  }
+
   function parseReply(value, cachedVersion) {
     if (!record(value) || typeof value.ok !== "boolean") throw new Error("Invalid update reply");
     const current = has(value, "current") ? value.current : null;
@@ -72,11 +105,11 @@
     if (typeof getVersion !== "function" || typeof request !== "function" || typeof observer !== "function" ||
         !Number.isInteger(timeout) || timeout < 100 || timeout > 120000) throw new Error("Invalid Updates card options");
     let cached = null, epoch = 0, manualID = 0, suspended = false, manualStarted = false, initialStarted = false;
-    let initial = null, active = null, initialPromise = null;
+    let initial = null, active = null, initialPromise = null, installation = "";
     let state = Object.freeze({ kind: "version_loading", current: null, busy: false });
 
     function publish(next) {
-      state = Object.freeze(next);
+      state = Object.freeze({ ...next, installation });
       if (!suspended) {
         try { observer(state); } catch (_) { /* A renderer cannot retain a request slot. */ }
       }
@@ -116,9 +149,14 @@
       if (currentGeneration(op)) {
         if (ok && found && (op.manual || cached === null)) cached = found;
         if (op.manual) publish(ok ? { ...next, busy: false } : { kind: "error", current: cached, busy: false });
-        else if (!manualStarted) {
-          publish(ok && next ? { ...next, busy: false } :
-            { kind: ok ? "version" : "version_unavailable", current: cached, busy: false });
+        else {
+          const notice = ok ? installationNotice(data.installation) : "";
+          const changed = notice && notice !== installation;
+          if (changed) installation = notice;
+          if (!manualStarted && next && ok) publish({ ...next, busy: false });
+          else if (!manualStarted && (state.kind === "version_loading" || state.kind === "version_unavailable")) {
+            publish({ kind: ok ? "version" : "version_unavailable", current: cached, busy: false });
+          } else if (changed) publish(state);
         }
       }
       op.resolve(ok && currentGeneration(op));
@@ -148,6 +186,11 @@
         initialPromise = launch(false);
         return initialPromise;
       },
+      refresh: async function () {
+        if (suspended || manualStarted) return false;
+        await (initial ? initial.promise : launch(false));
+        return !suspended && !manualStarted && (state.kind === "version" || state.kind === "version_unavailable");
+      },
       check: function () {
         if (suspended) return Promise.resolve(false);
         return active ? active.promise : launch(true);
@@ -170,5 +213,5 @@
       },
     };
   }
-  return { create, describe, parseReply, releaseURL, RELEASES };
+  return { create, describe, parseReply, releaseURL, updateNotice, RELEASES };
 });
