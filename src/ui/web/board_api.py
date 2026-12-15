@@ -21,6 +21,7 @@ named stays open to a signed-in session: the file says what it is, and every che
 """
 from __future__ import annotations
 
+import os
 import secrets
 from typing import Any, Callable
 
@@ -29,7 +30,7 @@ from flask import jsonify, session
 from src.core import backup as flash_backups
 from src.core import firmware_files, flash_backends, flash_engine, safety
 from src.core.cyd_detect import VARIANT_LABELS
-from src.ui.web.gate_api import asked_here, refusals
+from src.ui.web.gate_api import asked_here, refusals, sent
 
 #: Destructive requests need explicit confirmation.
 CONFIRM = "confirm"
@@ -219,6 +220,30 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         """The backups in the store, the newest first."""
         asked_here(local_only, behind_proxy, "Board backups are listed")
         return jsonify({"backups": flash_backups.known()})
+
+    @app.route("/api/backups/check", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @refusals
+    def api_backup_check():
+        """Compare a saved backup with its recorded SHA-256 without touching a board."""
+        asked_here(local_only, behind_proxy, "A board backup is checked")
+        if limited():
+            return jsonify({"error": "rate limited"}), 429
+        name = sent("name").get("name")
+        if not name or any(char in name for char in ("/", "\\", ":", "\0")):
+            return jsonify({"error": "Choose a saved backup by name."}), 400
+        try:
+            path = flash_backups.path_of(name)
+            if path is None:
+                status = "missing"
+            elif os.path.islink(path + ".meta"):
+                status = "unreadable"
+            else:
+                status = flash_backups.verify_backup_integrity(path)["status"]
+        except (OSError, UnicodeError):
+            status = "unreadable"
+        return jsonify({"status": status}), 404 if status == "missing" else 200
 
     @app.route("/api/backups/<name>", methods=["DELETE"])
     @requires_auth

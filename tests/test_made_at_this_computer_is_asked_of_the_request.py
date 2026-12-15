@@ -751,6 +751,7 @@ ENDPOINTS = [
     ("api_backup", "POST", "/api/backup", {"json": {"port": PORT}},
      (DeviceManager, "list_devices")),
     ("api_backups", "GET", "/api/backups", {}, (backup, "known")),
+    ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}}, (backup, "path_of")),
     ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
     ("api_restore", "POST", "/api/restore",
      {"json": {"port": PORT, "name": "kept.bin", "confirm": True}},

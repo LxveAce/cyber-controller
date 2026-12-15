@@ -64,7 +64,15 @@
         field(details, "div", "SHA-256: " + (row.sha256 || "unavailable"));
         if (row.size_detected === false) field(details, "div", "Flash capacity was estimated. This copy may be incomplete.");
         else if (row.size_detected !== true) field(details, "div", "Flash capacity detection is unknown.");
+        const result = field(details, "div", "");
+        result.setAttribute("role", "status");
         item.appendChild(details);
+        const check = field(item, "button", "Check SHA-256");
+        check.type = "button";
+        check.className = "btn sm";
+        check.disabled = busy;
+        check.setAttribute("aria-label", "Check SHA-256 of backup " + row.name);
+        check.addEventListener("click", () => checkOne(row.name, result));
         const restore = field(item, "button", "Restore to selected board");
         restore.type = "button";
         restore.className = "btn sm";
@@ -81,6 +89,39 @@
       status.textContent = (message || "") + (rows.length ? rows.length + " completed backup" + (rows.length === 1 ? "" : "s") + "." : "No completed backups.");
     } catch (error) {
       status.textContent = "Could not list backups. " + error.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const checkResults = new Map([
+    ["ok", "The file matches its saved SHA-256."],
+    ["mismatch", "SHA-256 mismatch. Do not restore this backup."],
+    ["no_meta", "Cannot check this backup. Its metadata is missing or unreadable."],
+    ["no_sha", "Cannot check this backup. No SHA-256 was saved."],
+    ["unreadable", "Could not read the backup or its metadata."],
+    ["missing", "Backup not found. Refresh the list."]
+  ]);
+
+  async function checkOne(name, result) {
+    if (busy || !name) return;
+    setBusy(true);
+    result.textContent = "Checking SHA-256…";
+    try {
+      await local();
+      const response = await fetch("/api/backups/check", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+        body: JSON.stringify({ name })
+      });
+      if (response.status === 404) {
+        result.textContent = checkResults.get("missing");
+        return;
+      }
+      const data = await json(response);
+      result.textContent = checkResults.get(data.status) || "Could not confirm the SHA-256 check.";
+    } catch {
+      result.textContent = "Could not check this backup. Try again on this computer with remote access off.";
     } finally {
       setBusy(false);
     }

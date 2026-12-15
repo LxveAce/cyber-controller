@@ -430,6 +430,37 @@ def test_a_backup_is_read_at_the_speed_the_person_set(rig, monkeypatch):
     assert r.engine.asked == [("backup", PORT, "", 115200), ("restore", PORT, "kept.bin", 115200)]
 
 
+def test_checking_a_saved_backup_returns_only_the_digest_verdict(rig):
+    name = kept()
+    r = rig()
+
+    answer = r.post("/api/backups/check", name=name)
+    assert answer.status_code == 200 and answer.get_json() == {"status": "ok"}
+
+    Path(backup.folder(), name).write_bytes(b"changed")
+    answer = r.post("/api/backups/check", name=name)
+    assert answer.status_code == 200 and answer.get_json() == {"status": "mismatch"}
+    assert r.engine.asked == [] and r.released == [] and r.events == []
+
+
+@pytest.mark.parametrize("local_only, origin", [(True, ELSEWHERE), (False, ELSEWHERE), (False, {})])
+def test_network_session_cannot_check_a_backup(rig, monkeypatch, local_only, origin):
+    r = rig(how={"host_shell_loopback": local_only})
+
+    def no_store_access(*_args, **_kwargs):
+        pytest.fail("A network request reached the backup store.")
+
+    monkeypatch.setattr(backup, "path_of", no_store_access)
+    monkeypatch.setattr(backup, "verify_backup_integrity", no_store_access)
+    answer = r.client.post("/api/backups/check", json={"name": "kept.bin"}, headers=TOKEN,
+                           environ_overrides=origin)
+
+    assert answer.status_code == 403
+    assert answer.get_json()["error"] == "not_here"
+    assert "only at this computer" in answer.get_json()["message"]
+    assert r.engine.asked == [] and r.released == [] and r.records.made == []
+
+
 def test_the_backups_are_listed_and_one_can_be_deleted(rig):
     kept("a.bin")
     kept("b.bin", chip="esp32s3")
