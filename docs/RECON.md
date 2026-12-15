@@ -161,6 +161,16 @@ printed, line for line.
 Every scan is kept until you delete it, as files under `.cyber-controller/recon` in your home
 folder. Two scans can run at a time.
 
+The page shows **Start pending** while it waits for the app to reply. If the reply is lost or
+unreadable, the page shows **Start unconfirmed**. The job may already be running. Reopen
+**Recon** and check **Scans** before you try again.
+
+**Board start unconfirmed** means the app accepted the job, but the page has no progress, hosts,
+or sightings yet. A quiet board can stay in this state.
+
+If the local activity log has a `recon_start` entry for the board job, its `scan` field matches
+the **Job ID** in Recon. The log does not identify which job sent each line to the board.
+
 - **Hosts**: one row for each host, with a filter and sortable columns. Hosts that are down are
   hidden until you tick **Show hosts that are down**. A board reports none, so its scans do not
   offer that.
@@ -177,6 +187,9 @@ Controller was closed or the board was unplugged while it ran, when Nmap's outpu
 another scan was started on the board from outside this one, or when this app did not send the
 `stopscan` that ends a scan of the joined network: it held it back because the start line came
 after other lines, or the app could not send it. An interrupted scan keeps what it had found.
+
+If the app cannot read Nmap's exit status, it marks the scan **Failed** and keeps the results
+it could read.
 
 - **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML. The XML
   export is Nmap's own file, or the file you imported, and holds the command as it was typed,

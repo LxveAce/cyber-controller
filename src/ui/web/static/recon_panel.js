@@ -534,12 +534,12 @@
 
   // Selection and output offsets belong to the same scan.
   function initial() {
-    return { scans: [], selected: null, scan: null, progress: null, output: "", offset: 0,
+    return { scans: [], selected: null, scan: null, scanError: "", progress: null, output: "", offset: 0,
       outputDone: false, hostKey: null, diff: null, compareWith: null };
   }
 
   function cleared(state, selected) {
-    return { ...state, selected, scan: null, progress: null, output: "", offset: 0,
+    return { ...state, selected, scan: null, scanError: "", progress: null, output: "", offset: 0,
       outputDone: false, hostKey: null, diff: null, compareWith: null };
   }
 
@@ -554,13 +554,15 @@
           scans: [action.scan, ...state.scans.filter(scan => scan.id !== action.scan.id)] };
       case "select":
         return action.id === state.selected ? state : cleared(state, action.id);
+      case "scanError":
+        return { ...state, scanError: action.message };
       case "scan": {
         if (action.scan.id !== state.selected) return state;      // an answer for another scan
         const summary = { ...action.scan };
         delete summary.hosts;
         delete summary.sightings;
         const hostKey = action.scan.hosts.some(host => host.key === state.hostKey) ? state.hostKey : null;
-        return { ...state, scan: action.scan, progress: action.progress, hostKey,
+        return { ...state, scan: action.scan, scanError: "", progress: action.progress, hostKey,
           scans: state.scans.map(scan => scan.id === summary.id ? summary : scan) };
       }
       case "output":
@@ -594,6 +596,8 @@
   const ADDRESS_HELP = "An address the board found in a ping sweep or an ARP sweep.";
   const STOP_FIRST = "A scan of the joined network first sends stopscan, which ends a survey the " +
     "board is running.";
+  const BOARD_PENDING = "Board start unconfirmed. The app accepted the job. " +
+    "This page has no progress or results yet.";
   const LISTENS = ["wifi", "bluetooth"];       // the jobs of a board that are surveys
   const BOARD_NOTE = "A board says what answered and nothing else. An address or a port that " +
     "is not listed was not found, which is not the same as down or closed.";
@@ -686,6 +690,7 @@
     const identify = el("input", { id: "recon-identify", type: "checkbox", checked: true });
     const scanButton = el("button", { class: "btn acc", id: "recon-scan", type: "button",
       text: "Scan", onclick: () => start(false) });
+    const startStatus = el("div", { class: "footnote", id: "recon-start-status", role: "status" });
     const error = el("div", { class: "recon-error", id: "recon-error", role: "alert" });
     const checkLines = el("div", { class: "footnote", id: "recon-check" });
     const nmapPath = el("input", { class: "field mono", id: "recon-nmap-path", type: "text",
@@ -758,7 +763,7 @@
         el("div", { class: "recon-row recon-actions" }, scanButton,
           el("span", { class: "footnote", id: "recon-authorized",
             text: "Scan only networks you own or are authorized to test." })),
-        nmapMissing, nmapStatus),
+        startStatus, nmapMissing, nmapStatus),
       el("div", { class: "recon-layout" },
         el("div", { class: "card recon-scans" },
           el("h3", {}, el("span", { class: "t", text: "Scans" })),
@@ -862,16 +867,23 @@
     }
 
     function start(confirmed) {
+      if (scanButton.disabled) return;
       const wrong = unsendable();
       if (wrong) { fieldError(wrong[0], wrong[1]); wrong[1].focus(); return; }
       scanButton.disabled = true;
+      startStatus.textContent = "Start pending. Waiting for the app to reply.";
       const body = confirmed ? { ...request(), confirm: true } : request();
       call("POST", "/api/recon/scans", body).then(reply => {
         scanButton.disabled = false;
+        startStatus.textContent = "";
         const got = read(reply, parseStarted);
         if (got.error) {
           const refusal = got.refusal;
           if (refusal.error === "confirm_required") { askToRun(refusal); return; }
+          if (!refusal.error || !refusal.message) {
+            startStatus.textContent = "Start unconfirmed. The job may already be running. " +
+              "Reopen Recon and check Scans before trying again.";
+          }
           fieldError(got.error, inputFor(refusal));
           if (refusal.error === "board") loadEngines();      // it may be gone from the list
           return;
@@ -881,10 +893,22 @@
         // A scan's hosts take a while, so its output is shown first. A survey hears at once.
         ui.tab = isSurvey(got.value) ? "sightings" : "output";
         ui.inventory = null;
-        announce(isSurvey(got.value) ? "Listening started." : "Scan started.");
+        announceStart(got.value);
         render();
         poll();
       });
+    }
+
+    function boardStartUnconfirmed(scan) {
+      if (!scan || scan.engine !== "radio" || scan.state !== "running") return false;
+      if (scan.id !== state.selected || !state.scan) return true;
+      return !describeProgress(state.progress) && !state.scan.hosts.length && !state.scan.sightings.length;
+    }
+
+    function announceStart(scan) {
+      if (scan.state !== "running") announce(describeState(scan));
+      else if (boardStartUnconfirmed(scan)) announce(BOARD_PENDING);
+      else announce(isSurvey(scan) ? "Listening started." : "Scan started.");
     }
 
     // Both labelled scans and deletion require confirmation.
@@ -976,6 +1000,11 @@
     }
 
     // Job acceptance alone cannot confirm that a board started.
+    function listedState(scan) {
+      if (!boardStartUnconfirmed(scan)) return describeState(scan);
+      return scan.id === state.selected ? "Board start unconfirmed." : "Job accepted.";
+    }
+
     function renderScans() {
       if (!ui.loaded) { scanList.replaceChildren(line("dim", "Loading…")); return; }
       if (!state.scans.length) {
@@ -988,7 +1017,7 @@
         onclick: () => select(scan.id) },
       el("span", { class: "recon-scan-title", text: [startedTime(scan), scan.label].filter(Boolean).join(" ") }),
       el("span", { class: "dim mono", text: subject(scan) }),
-      el("span", { class: "dim recon-scan-state", text: describeState(scan) }))));
+      el("span", { class: "dim recon-scan-state", text: listedState(scan) }))));
     }
 
     function select(id) {
@@ -1153,7 +1182,9 @@
           el("span", { class: "dim mono",
             text: scan.engine === "radio"
               ? [scan.scanner, scan.command].filter(Boolean).join(" · ") : scan.command })),
-        line("recon-state", describeState(scan))];
+        line("recon-state", boardStartUnconfirmed(scan) ? BOARD_PENDING : describeState(scan))];
+      if (scan.engine === "radio") parts.push(line("dim mono", "Job ID: " + scan.id));
+      if (state.scanError) parts.push(line("recon-error", state.scanError));
       if (running) {
         parts.push(el("div", { class: "recon-row" }, bar,
           el("span", { class: "dim", text: describeProgress(state.progress) }),
@@ -1439,15 +1470,25 @@
         busy.scan = false;
         if (mine !== serial) return;
         const got = read(reply, parseScan);
-        if (got.error) { header.replaceChildren(line("recon-error", got.error)); return; }
-        const was = state.scan ? state.scan.state : (current() || {}).state;
+        const before = state.scan || current();
+        if (got.error || got.value.scan.id !== id) {
+          const message = (before && before.state === "running" ? "Current status unknown. " : "") +
+            (got.error || UNREADABLE);
+          dispatch({ type: "scanError", message });
+          announce(message);
+          renderResult();
+          return;
+        }
+        const pending = boardStartUnconfirmed(before);
         dispatch({ type: "scan", scan: got.value.scan, progress: got.value.progress });
         const now = got.value.scan.state;
-        if (was === "running" && now !== "running") {
+        if (before && before.state === "running" && now !== "running") {
           const ended = got.value.scan;
           announce(now !== "done" ? describeState(ended)
             : isSurvey(ended) ? "Listening stopped: " + sightingCount(ended) + "."
               : "Scan finished: " + (hostCount(ended) || "no hosts") + ".");
+        } else if (pending && !boardStartUnconfirmed(got.value.scan)) {
+          announceStart(got.value.scan);
         }
         render();
         if (now === "running") timers.scan = deps.setTimeout(() => pollScan(mine), SCAN_POLL_MS);
