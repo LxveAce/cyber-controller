@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import defender
+from src.core import defender, self_update
 from src.core import tool_bundle as tb
 
 pyzipper = pytest.importorskip("pyzipper")
@@ -46,6 +46,41 @@ def test_shipped_aircrack_pack_is_listed_with_manifest():
     assert ac.manifest.get("archive_sha1") == "872ef4f731080626d7cee893ef42c8f630ce90cd"
     assert ac.manifest.get("file_count", 0) >= 30
     assert all(len(f.get("sha256", "")) == 64 for f in ac.manifest["files"])
+
+
+def test_the_tools_setup_is_said_to_add_are_the_packs_made_for_windows():
+    if _is_lean_sdist():
+        return
+    assert {p.tool for p in tb.list_packs() if p.platform == "windows"} == set(tb.SETUP_TOOLS)
+
+
+@pytest.mark.parametrize("platform, kind, said", [
+    ("win32", "onedir",
+     "The bundled aircrack-ng is not installed here. Run Setup again and tick Wi-Fi audit tools."),
+    ("win32", "onefile", "This copy has no bundled aircrack-ng."),
+    ("win32", "source", "This copy has no bundled aircrack-ng."),
+    ("linux", "onedir", ""),
+    ("darwin", "source", ""),
+])
+def test_a_shipped_tool_without_its_pack_says_so_and_how_to_add_it(tmp_path, monkeypatch,
+                                                                   platform, kind, said):
+    monkeypatch.setattr(tb, "packs_dir", lambda: str(tmp_path / "absent"))
+    monkeypatch.setattr(self_update, "installed_kind", lambda: kind)
+    with monkeypatch.context() as system:
+        system.setattr(sys, "platform", platform)
+        assert tb.left_out("aircrack-ng") == said
+        assert tb.left_out("hashcat") == "", "no pack of it is made, so none was left out"
+
+
+def test_a_tool_whose_pack_is_here_has_nothing_to_say(tmp_path, monkeypatch):
+    directory, _ = _make_synthetic_pack(tmp_path)
+    monkeypatch.setattr(tb, "packs_dir", lambda: str(directory))
+    monkeypatch.setattr(tb, "SETUP_TOOLS", ("dummy", "other"))
+    monkeypatch.setattr(self_update, "installed_kind", lambda: "onedir")
+    with monkeypatch.context() as system:
+        system.setattr(sys, "platform", "win32")
+        assert tb.left_out("dummy") == ""
+        assert tb.left_out("other").endswith("Run Setup again and tick Wi-Fi audit tools.")
 
 
 def test_pack_for_tool_matches_platform(tmp_path, monkeypatch):
@@ -185,7 +220,7 @@ def test_extract_pack_preserves_prior_install_on_rejected_pack(tmp_path, monkeyp
     dest = _seed_prior_install(tools_dir)
     with pytest.raises(RuntimeError):
         tb.extract_pack(pack, str(dest))
-    assert (dest / "aircrack-ng.exe").read_bytes() == b"OLD-GOOD-INSTALL"   # prior install intact
+    assert (dest / "aircrack-ng.exe").read_bytes() == b"OLD-GOOD-INSTALL"
     from src.core import tool_installer
     assert tool_installer.installed_tools(str(tools_dir)).get("aircrack-ng", "").endswith("aircrack-ng.exe")
 

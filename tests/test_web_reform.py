@@ -208,6 +208,18 @@ def test_crack_tools_is_detection_only():
     assert isinstance(data["tools"], list)
 
 
+def test_crack_tools_say_first_that_a_bundled_tool_was_left_out(monkeypatch):
+    from src.core import tool_bundle
+    from src.core.tool_installer import guidance_for
+
+    monkeypatch.setattr(tool_bundle, "left_out",
+                        lambda tool: "Left out." if tool == "aircrack-ng" else "")
+    rows = {row["tool"]: row["guidance"]
+            for row in _client(DeviceManager()).get("/api/crack-tools").get_json()["availability"]}
+    assert rows["aircrack-ng"] == "Left out. " + guidance_for("aircrack-ng")
+    assert rows["hashcat"] == guidance_for("hashcat")
+
+
 def test_crack_tools_requires_auth():
     c = _client(DeviceManager(), authed=False)
     assert c.get("/api/crack-tools").status_code == 401

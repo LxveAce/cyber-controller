@@ -32,12 +32,14 @@ def test_receipt_records_exact_compiler_identity_and_setup_hash(tmp_path, monkey
 
     monkeypatch.setattr(builder.subprocess, "run", compile_setup)
     monkeypatch.setattr(builder, "check_radio_layout", lambda bundle: None)
+    monkeypatch.setattr(builder, "tools_part", lambda bundle: "aircrack-ng 1.7")
     setup = builder.build(Path("ISCC.exe"), identity, script)
 
     assert "/DMyAppVersion=2.1.0-beta.1" in seen
     assert "/DMyAppId={{11111111-2222-3333-4444-555555555555}" in seen
     assert "/DMyAppName=Cyber Controller Test" in seen
     assert "/DMyAppDirName=CyberControllerTest" in seen
+    assert "/DMyToolPacks=aircrack-ng 1.7" in seen and seen[-1] == str(script)
     assert builder.write_receipt.__module__ == "installer_receipt"
     from installer_receipt import read_receipt
     assert read_receipt(setup)[0] == identity

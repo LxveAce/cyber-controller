@@ -7,7 +7,8 @@
 In order, and each step is in the report:
 
 1. A silent install for the current user into ``--dir``. The app, its ``_internal`` folder and
-   the uninstaller are there, and the entry in Installed apps carries the expected version.
+   the uninstaller are there, with every optional part: the radio libraries and the tool packs.
+   The entry in Installed apps carries the expected version.
 2. With ``--source``: every resource the app looks up is in the installed folder.
 3. The installed app is started where nothing shows and asked for its pages
    (``smoke_web.py``), then started as a person starts it, to see its window open
@@ -159,7 +160,8 @@ class Check:
                     for name in (EXE, "_internal", "unins000.exe")
                     if not (self.directory / name).exists()]
         problems.extend(f"silent install missing _internal/{name}"
-                        for name in build_installer.missing_radio_files(self.directory))
+                        for name in (*build_installer.missing_radio_files(self.directory),
+                                     *build_installer.tool_packs(self.directory)[1]))
         return problems
 
     def install(self, name: str) -> bool:

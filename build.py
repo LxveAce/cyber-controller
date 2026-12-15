@@ -379,6 +379,13 @@ def _assemble_command(onedir: bool, *, available=_module_available,
         if _ROOT.joinpath(*module.split(".")).with_suffix(".py").is_file():
             cmd.extend(["--hidden-import", module])
 
+    # The installer can omit optional radio libraries only if each has its own folder outside
+    # the executable.
+    if onedir and platform.system() == "Windows":
+        from scripts.build_installer import radio_options
+
+        cmd.extend(radio_options())
+
     cmd.append(str(_ENTRY))
     return cmd
 

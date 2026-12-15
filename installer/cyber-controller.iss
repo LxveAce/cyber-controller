@@ -29,6 +29,14 @@
 #ifndef MyAppDirName
   #define MyAppDirName "CyberController"
 #endif
+; The app unpacks a tool only when the user enables it.
+; scripts/build_installer.py supplies names and versions from the bundled manifests.
+; A direct compile has no manifest data, so it uses the generic component name.
+#ifdef MyToolPacks
+  #define MyToolsPart "Wi-Fi audit tools (" + MyToolPacks + ")"
+#else
+  #define MyToolsPart "Wi-Fi audit tools"
+#endif
 #define MyAppPublisher "LxveAce"
 #define MyAppURL "https://cybercontroller.org"
 #define MyAppExeName "CyberController.exe"
@@ -70,7 +78,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-SelectComponentsLabel2=We recommend the full set because these versions are tested together. The libraries work offline with nothing to download later.
+SelectComponentsLabel2=We recommend the full set: these versions are tested together and work offline, with nothing to download later. Clear a part to leave it out. Run Setup again to add it.
 
 [Types]
 Name: "full"; Description: "Full installation (recommended)"
@@ -80,6 +88,7 @@ Name: "custom"; Description: "Custom installation"; Flags: iscustom
 Name: "core"; Description: "{#MyAppName}"; Types: full custom; Flags: fixed
 Name: "bluetooth"; Description: "Bluetooth LE (Bleak and Windows Runtime)"; Types: full
 Name: "usb"; Description: "USB radio support (PyUSB)"; Types: full
+Name: "tools"; Description: "{#MyToolsPart}"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -89,10 +98,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "..\dist\CyberController\*"; DestDir: "{app}"; Excludes: "\_internal\bleak,\_internal\winrt,\_internal\usb"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\CyberController\*"; DestDir: "{app}"; Excludes: "\_internal\bleak,\_internal\winrt,\_internal\usb,\_internal\src\config\tools"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\dist\CyberController\_internal\bleak\*"; DestDir: "{app}\_internal\bleak"; Excludes: "__pycache__"; Components: bluetooth; Flags: ignoreversion recursesubdirs
 Source: "..\dist\CyberController\_internal\winrt\*"; DestDir: "{app}\_internal\winrt"; Excludes: "__pycache__"; Components: bluetooth; Flags: ignoreversion recursesubdirs
 Source: "..\dist\CyberController\_internal\usb\*"; DestDir: "{app}\_internal\usb"; Excludes: "__pycache__"; Components: usb; Flags: ignoreversion recursesubdirs
+Source: "..\dist\CyberController\_internal\src\config\tools\*"; DestDir: "{app}\_internal\src\config\tools"; Components: tools; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

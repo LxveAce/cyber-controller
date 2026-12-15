@@ -1,9 +1,11 @@
 """Receive public mesh traffic and publish sightings to the field hub."""
 
 import re
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from importlib.util import find_spec
 from threading import Event, RLock, Thread, current_thread
 
 from ..field.codec import Page, number
@@ -195,11 +197,31 @@ class _Feed:
         return packet, self.remember(_sighting(packet, fix, received_at))
 
 
+def _no_usb() -> str:
+    """Why no USB radio can be opened while PyUSB is absent, or nothing when it is there.
+
+    Setup is named only in the copy it installed: no other copy can get the package from it.
+    """
+    if find_spec("usb") is not None:
+        return ""
+    from ..self_update import installed_kind
+
+    if sys.platform == "win32" and installed_kind() == "onedir":
+        return ("USB radio support is not installed here. "
+                "Run Setup again and tick USB radio support.")
+    return "USB radios need the optional PyUSB package."
+
+
 def _open(radio_id, owner):
     for info in radios.list_radios():
         canonical = f'lora:{info["bus"]}-{info["address"]}'
         if radio_id in ("auto", canonical, info["port"], "lora-usb:" + info["port"]):
-            return radios.open_radio(info, owner), canonical
+            try:
+                return radios.open_radio(info, owner), canonical
+            except radios.RadioOpenError as exc:
+                if exc.reason == "missing":
+                    raise radios.RadioOpenError(_no_usb() or exc.reason) from exc
+                raise
     raise radios.RadioOpenError("absent")
 
 
@@ -424,8 +446,12 @@ class LoraService:
             labels = {"meshtastic": "Meshtastic", "meshcore": "MeshCore"}
             listened = [f'{labels[t["network"]]} {t["label"]} {t["freq_hz"] / 1e6:g} MHz'
                         for t in self._turns if t["network"] in labels]
+            reason = self._reason
+            # No radio can come while PyUSB is absent, so that is said in place of the wait.
+            if self._radio is None and reason in ("", "waiting for radio"):
+                reason = _no_usb() or reason
             return dict(
-                ok=running or not self._reason, reason=self._reason, running=running,
+                ok=running or not self._reason, reason=reason, running=running,
                 session_id=self._session_id, radio_id=self._radio_id, waiting_for_fix=self._waiting(),
                 turns=[dict(t) for t in self._turns], current=dict(self._turn) if self._turn else None,
                 listened=listened, nodes=len(feed.peers), dropped=feed.dropped,

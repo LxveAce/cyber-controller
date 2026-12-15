@@ -1284,7 +1284,8 @@ def create_app(
             ],
             "availability": [
                 {"tool": a.tool, "present": a.present, "source": a.source,
-                 "can_autofetch": a.can_autofetch, "guidance": a.guidance}
+                 "can_autofetch": a.can_autofetch,
+                 "guidance": " ".join(filter(None, (tool_bundle.left_out(a.tool), a.guidance)))}
                 for a in tool_availability()
             ],
             # Bundled packs work offline. On Windows, Defender may quarantine an extracted

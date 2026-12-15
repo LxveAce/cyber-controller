@@ -1,6 +1,7 @@
 import gzip
 import json
 import struct
+import sys
 from dataclasses import replace
 from queue import Empty, Queue
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.core import self_update
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.lora import files, session
@@ -201,3 +203,46 @@ def test_mesh_files_round_trip_and_skip_damage(monkeypatch):
     assert summary.name == peer.name and summary.closest.lat == 50
     with pytest.raises(ValueError):
         files.read_mesh_gz(gzip.compress(b"{}"))
+
+
+def test_a_missing_usb_library_is_said_where_the_radio_would_be(listener, monkeypatch):
+    service, _, radio, *_ = listener
+    plain = "USB radios need the optional PyUSB package."
+    request = {"radio_id": "lora:1-4", "country": "US", "networks": ["meshtastic"]}
+    monkeypatch.setitem(sys.modules, "usb", None)
+    kind = ["source"]
+    monkeypatch.setattr(self_update, "installed_kind", lambda: kind[0])
+
+    def said(platform):
+        with monkeypatch.context() as system:
+            system.setattr(sys, "platform", platform)
+            return service.status()
+
+    # Idle is not a fault, and Setup is named only in the copy Setup installed.
+    assert said("linux")["ok"] and said("linux")["reason"] == plain
+    assert said("win32")["reason"] == plain
+    kind[0] = "onedir"
+    assert said("linux")["reason"] == plain
+    assert said("win32")["reason"] == (
+        "USB radio support is not installed here. Run Setup again and tick USB radio support.")
+    kind[0] = "source"
+
+    def no_library(device, owner):
+        raise session.radios.RadioOpenError("missing")
+
+    monkeypatch.setattr(session.radios, "open_radio", no_library)
+    assert service.start(None, request) == {"ok": False, "reason": plain}
+
+    # A drive waits for a radio that cannot come: the reason is the library, not the wait.
+    with monkeypatch.context() as unplugged:
+        unplugged.setattr(session.radios, "list_radios", lambda: [])
+        assert service.start(7, {"country": "US", "networks": ["meshtastic"]})["reason"] == plain
+        unplugged.setattr(session, "find_spec", lambda name: object())
+        assert service.status()["reason"] == "waiting for radio"
+        service.stop()
+
+    monkeypatch.setattr(session.radios, "open_radio", lambda device, owner: radio)
+    assert service.start(None, request)["reason"] == ""
+    service.stop()
+    monkeypatch.setattr(session, "find_spec", lambda name: object())
+    assert service.status()["reason"] == ""

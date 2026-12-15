@@ -1,6 +1,7 @@
 """Host Bluetooth LE advertisements for the field hub."""
 
 import asyncio
+import sys
 from threading import Lock, Thread, current_thread
 from time import monotonic, time
 from uuid import UUID
@@ -119,6 +120,18 @@ def _observation(device, data) -> Observation:
     })
 
 
+def _no_bleak() -> str:
+    """What to say when bleak cannot be imported.
+
+    Setup is named only in the copy it installed: no other copy can get the package from it.
+    """
+    from src.core.self_update import installed_kind
+
+    if sys.platform == "win32" and installed_kind() == "onedir":
+        return "Bluetooth LE is not installed here. Run Setup again and tick Bluetooth LE."
+    return "Host Bluetooth LE needs the optional bleak package."
+
+
 class BleHostScanner:
     def __init__(self, hub):
         self._hub = hub
@@ -133,7 +146,7 @@ class BleHostScanner:
         try:
             from bleak import BleakScanner
         except ImportError:
-            return False, "Host Bluetooth LE needs the optional bleak package."
+            return False, _no_bleak()
         except (OSError, RuntimeError):
             return False, "Bluetooth LE support is unavailable on this system."
         if not callable(BleakScanner):

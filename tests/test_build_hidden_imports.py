@@ -14,9 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from scripts import build_installer
 from src.ui.web.field_wiring import SERVICE_MODULES
 
 ROOT = Path(__file__).resolve().parents[1]
+RADIO = ["--exclude-module", "bleak", "--add-data", "site-packages/bleak;bleak"]
 FIELD_SERVICES = tuple(name for name in SERVICE_MODULES.values()
                        if ROOT.joinpath(*name.split(".")).with_suffix(".py").is_file())
 QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
@@ -42,6 +44,13 @@ def machine_type_is_given(monkeypatch):
     # Checking the machine type may start a system process that would reach the fake
     # subprocess.run.
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
+
+
+@pytest.fixture(autouse=True)
+def radio_libraries(monkeypatch):
+    """The folder build asks where the radio libraries are installed. A stand-in answers, so
+    that no test here depends on what this Python has."""
+    monkeypatch.setattr(build_installer, "radio_options", lambda: list(RADIO))
 
 
 def values_after(cmd, flag):
@@ -121,6 +130,19 @@ def test_a_windows_folder_build_that_still_holds_qt_fails(build_script, monkeypa
     assert build_script._build() == code
     said = capsys.readouterr().out
     assert ("is to hold no PyQt5" in said) is (code == 1)
+
+
+@pytest.mark.parametrize("system, onedir, apart", [
+    ("Windows", True, True), ("Windows", False, False), ("Linux", True, False),
+    ("Darwin", True, False)])
+def test_only_the_windows_folder_build_keeps_the_radio_libraries_out_of_the_executable(
+        build_script, monkeypatch, system, onedir, apart):
+    # The installer can leave out a library that lies in a folder of its own, and nothing else.
+    cmd = assemble(build_script, monkeypatch, system, onedir=onedir)
+
+    assert (cmd[-1 - len(RADIO):-1] == RADIO) is apart
+    assert ("bleak" in values_after(cmd, "--exclude-module")) is apart
+    assert cmd[-1].endswith("app.py")
 
 
 def test_only_the_web_interface_is_collected_whole(build_script, monkeypatch):

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core import self_update
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.hostradio import ble_host
@@ -177,3 +178,20 @@ def test_missing_bleak_is_reported(host, monkeypatch):
     assert not available and "bleak" in reason.lower()
     assert not scanner.start()["ok"]
     assert not scanner.status()["running"]
+
+
+@pytest.mark.parametrize("platform, kind, said", [
+    ("win32", "onedir", "Bluetooth LE is not installed here. Run Setup again and tick Bluetooth LE."),
+    ("win32", "onefile", "Host Bluetooth LE needs the optional bleak package."),
+    ("win32", "source", "Host Bluetooth LE needs the optional bleak package."),
+    ("linux", "onedir", "Host Bluetooth LE needs the optional bleak package."),
+])
+def test_missing_bleak_points_to_setup_only_in_a_copy_setup_installed(host, monkeypatch, platform,
+                                                                      kind, said):
+    scanner, *_ = host
+    monkeypatch.setitem(sys.modules, "bleak", None)
+    monkeypatch.setattr(self_update, "installed_kind", lambda: kind)
+    with monkeypatch.context() as system:
+        system.setattr(sys, "platform", platform)
+        assert scanner.available() == (False, said)
+        assert scanner.status()["reason"] == said

@@ -30,9 +30,13 @@ def _load():
 checker = _load()
 
 
-def install_radios(inner):
+def install_parts(inner):
     for pattern in checker.build_installer.RADIO_FILES:
         atomic_write(inner / pattern.replace("*", "cp312-win_amd64"), b"stand-in")
+    tools = inner / checker.build_installer.TOOL_PACKS
+    atomic_write(tools / "a-tool-1.0-win.manifest.json", json.dumps(
+        {"name": "a-tool-1.0-win", "tool": "a-tool", "version": "1.0"}).encode())
+    atomic_write(tools / "a-tool-1.0-win.pack", b"stand-in")
 
 
 def receipt(setup, *, app_id=None, app_name="Cyber Controller", dir_name="CyberController",
@@ -144,7 +148,7 @@ def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monke
             directory.mkdir()
             for name in (checker.EXE, "unins000.exe"):
                 (directory / name).write_bytes(b"stand-in")
-            install_radios(directory / "_internal")
+            install_parts(directory / "_internal")
             entry = {"DisplayVersion": identity.version, "InstallLocation": str(directory),
                      "Inno Setup: Icon Group": None}
         else:
@@ -162,6 +166,23 @@ def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monke
     assert check.install("install") is True
     assert check.uninstall((False, 0)) is True
     assert asked == [test_id, test_id, test_id]
+
+
+def test_a_silent_install_is_to_hold_every_optional_part(tmp_path):
+    directory = tmp_path / "installed"
+    install_parts(directory / "_internal")
+    for name in (checker.EXE, "unins000.exe"):
+        (directory / name).write_bytes(b"stand-in")
+    check = checker.Check(tmp_path / "setup.exe", directory,
+                          checker.installer_receipt.production_identity("2.1.0-beta.1"),
+                          logs=tmp_path)
+
+    assert check._files_in_place() == []
+    (directory / "_internal" / "usb" / "core.py").unlink()
+    (directory / "_internal" / "src" / "config" / "tools" / "a-tool-1.0-win.pack").unlink()
+    assert check._files_in_place() == [
+        "silent install missing _internal/usb/core.py",
+        "silent install missing _internal/src/config/tools/a-tool-1.0-win.pack"]
 
 
 @pytest.mark.parametrize("found,outcome", [
@@ -208,7 +229,7 @@ def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
             if inner.exists():
                 import shutil
                 shutil.rmtree(inner)
-            install_radios(inner)
+            install_parts(inner)
             (directory / checker.EXE).write_bytes(b"program")
             (directory / "unins000.exe").write_bytes(b"uninstaller")
             entry = {"DisplayName": "Cyber Controller", "DisplayVersion": "2.1.0-beta.1",

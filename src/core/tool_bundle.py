@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import threading
 import uuid
 from contextlib import contextmanager
@@ -242,6 +243,27 @@ def list_packs() -> list[ToolPack]:
 def pack_for_tool(tool: str, platform_key: str) -> Optional[ToolPack]:
     """The bundled pack for *tool* on *platform_key* (e.g. ``"aircrack-ng"``, ``"windows"``), or None."""
     return next((p for p in list_packs() if p.tool == tool and p.platform == platform_key), None)
+
+
+#: The tools the Windows package ships as packs, and the part of its installer that holds them.
+#: An install made without that part has no manifest left to name them, so they are named here.
+SETUP_TOOLS = ("aircrack-ng",)
+SETUP_PART = "Wi-Fi audit tools"
+
+
+def left_out(tool: str) -> str:
+    """What to tell a person on Windows when *tool* ships as a pack and this copy has none.
+
+    Empty when the pack is here, and for a tool or a system no pack is made for. Setup is named
+    only in the copy it installed: no other copy can get the pack from it.
+    """
+    if sys.platform != "win32" or tool not in SETUP_TOOLS or pack_for_tool(tool, "windows"):
+        return ""
+    from .self_update import installed_kind
+
+    if installed_kind() == "onedir":
+        return f"The bundled {tool} is not installed here. Run Setup again and tick {SETUP_PART}."
+    return f"This copy has no bundled {tool}."
 
 
 def _extract_verified(pack: ToolPack, into_dir: str, log: Line,
