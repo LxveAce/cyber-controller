@@ -8,7 +8,7 @@ from .codec import (
 )
 
 _node_id = pattern(r"[a-f0-9]{12}")
-_country = pattern(r"[A-Z]{2}")
+_country = pattern(r"[A-Z]{2}|01")
 _ack = structure(result=text, detail=note, at=epoch)
 _led = structure(kind=text, gpio=optional(integer), active_low=boolean)
 
@@ -36,14 +36,14 @@ class NodeHealth(Record):
 class ScannerNode(Record):
     id: str = checked(_node_id)
     name: str = checked(lambda v: text(v, 16))
-    board: str = checked(choice("c3", "c5", "c5-8mb", "stamp-c5", "c6", "s3"))
+    board: str = checked(choice("c3", "c5", "c5-8mb", "stamp-c5", "c6", "s3", "", "unknown"))
     firmware: str = checked(text)
     protocol: str = checked(text)
     chip: str = checked(text)
     flash_mb: int | None = checked(optional(integer))
     psram_mb: int | None = checked(optional(integer))
     capabilities: tuple[str, ...] = checked(sequence(text))
-    country: str = checked(_country)
+    country: str = checked(lambda v: "" if v == "" else _country(v))
     saved: bool = checked(boolean)
     ble_enabled: bool = checked(boolean)
     led: dict | None = checked(optional(_led))
@@ -59,6 +59,15 @@ class ScannerNode(Record):
     last_heard_at: float | None = checked(optional(epoch))
     role: str = checked(choice("usb", "hub", "air"))
     health: NodeHealth = checked(NodeHealth.from_json)
+
+    @classmethod
+    def from_json(cls, d: dict) -> "ScannerNode":
+        node = super().from_json(d)
+        awaiting_identity = (node.saved and node.last_heard_at is None
+                             and node.link_state in ("unplugged", "lost"))
+        if not awaiting_identity and (not node.country or node.board in ("", "unknown")):
+            raise ValueError("expected a scanner board and country")
+        return node
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,7 @@
 import os
 import stat
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -9,6 +10,7 @@ import pytest
 from src.core import install, wardrive
 from src.core.field import files
 from src.core.field.codec import csv_field
+from src.core.field.node import NodeHealth, NodePlan, ScannerNode
 from src.ui.web.app import create_app
 from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext
 
@@ -74,6 +76,42 @@ def test_field_csv_cells_keep_the_capture_exports_quoting_and_formula_guards():
             assert csv_field(value) == wardrive._csv_field(value)
     assert csv_field(None) == ""
     assert csv_field(-52) == "'-52"
+
+
+@pytest.fixture
+def saved_node():
+    health = NodeHealth(0, 0, None, 0, 0, 0, 0, 0, 0, None, "none", None, "idle", "", {})
+    return ScannerNode(
+        id="00112233abcd", name="Front", board="", firmware="", protocol="", chip="",
+        flash_mb=None, psram_mb=None, capabilities=(), country="", saved=True,
+        ble_enabled=False, led=None, wireless=False, is_hub=False, link_state="unplugged",
+        port="", via="", hops=None, link_rssi=None, last_heard_at=None, role="usb", health=health,
+    )
+
+
+def test_worldwide_country_round_trips_for_scanner_and_plan(saved_node):
+    node = replace(saved_node, board="c3", country="01", link_state="ready", last_heard_at=100)
+    plan = NodePlan(1, "01", 2, 1, 10, 20, 50, False, (1,))
+    assert ScannerNode.from_json(node.to_json()) == node
+    assert NodePlan.from_json(plan.to_json()) == plan
+    for country in ("us", "USA", "02"):
+        with pytest.raises(ValueError):
+            ScannerNode.from_json(node.to_json() | {"country": country})
+        with pytest.raises(ValueError):
+            NodePlan.from_json(plan.to_json() | {"country": country})
+    with pytest.raises(ValueError):
+        NodePlan.from_json(plan.to_json() | {"country": ""})
+
+
+def test_only_saved_offline_scanners_awaiting_identity_can_omit_it(saved_node):
+    wireless = replace(saved_node, board="unknown", wireless=True, role="air", link_state="lost")
+    for node in (saved_node, wireless):
+        assert ScannerNode.from_json(node.to_json()) == node
+    for change in ({"saved": False}, {"last_heard_at": 100}, {"board": "other"},
+                   {"link_state": "ready", "board": "c3"},
+                   {"link_state": "ready", "country": "US", "board": "unknown"}):
+        with pytest.raises(ValueError):
+            ScannerNode.from_json(saved_node.to_json() | change)
 
 
 def test_store_overrides_open_separate_folders(tmp_path, monkeypatch):
