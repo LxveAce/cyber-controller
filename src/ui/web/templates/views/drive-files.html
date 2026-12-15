@@ -1,5 +1,20 @@
     <div class="sub" data-sub="files" id="subpanel-drive-files" role="tabpanel" aria-labelledby="subtab-drive-files">
-      <div id="drive-files-root"></div>
+      <div id="drive-files-root">
+        <fieldset class="field-card" id="survey-import">
+          <legend>Open a wardrive log</legend>
+          <p class="field-note">Preview a WiGLE CSV, ESP32-DIV CSV, Kismet NetXML or Kismet database on this computer. Nothing is saved or uploaded.</p>
+          <div class="field-actions">
+            <label for="survey-path">Full local file path</label>
+            <input id="survey-path" type="text" autocomplete="off" spellcheck="false" aria-describedby="survey-limits">
+            <button id="survey-browse" type="button" data-native-only hidden>Browse…</button>
+            <button id="survey-open" type="button">Open log</button>
+          </div>
+          <p class="field-note" id="survey-limits">The log must fit within 16 MiB for text or 256 MiB for a database. The reader refuses the whole log above 5,000 unique points.</p>
+          <p class="field-state">Row numbers start at 1 and skip headers and blank lines. Repeated sightings can share a point.</p>
+          <p class="field-state">Close Kismet before opening its database. The reader checks up to 100,000 Wi-Fi rows and skips device records over 64 KiB.</p>
+          <p id="survey-result" role="status"></p>
+        </fieldset>
+      </div>
       <div id="qm-import-root"></div>
       <div id="qm-link-root"></div>
     </div>

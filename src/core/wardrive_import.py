@@ -206,11 +206,24 @@ def _without_leading_marks_and_blanks(body: bytes) -> bytes:
     return body[at:]
 
 
-def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
+def _reject(stats: dict | None, number: int) -> None:
+    if stats is None:
+        return
+    stats["rejected"] = stats.get("rejected", 0) + 1
+    if stats["rejected"] <= 10:
+        stats.setdefault("rejected_rows", []).append(number)
+
+
+def _usable_fix(lat: float, lon: float) -> bool:
+    return (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
+            and (lat != 0.0 or lon != 0.0))
+
+
+def iter_wigle_rows(text: str, *, include_invalid: bool = False) -> Iterator[Dict[str, str]]:
     """Yield one dict per DATA row of a WiGLE CSV, keyed by canonical field name -> raw string value.
 
-    Always yields exactly the ``_YIELD`` keys; a field the active layout doesn't carry comes back "".
-    Callers keep their own ``int()``/``float()`` parsing and try/except, so tolerance is unchanged. The
+    Decoded rows have exactly the ``_YIELD`` keys. An absent field comes back "".
+    With include_invalid, an empty dict holds the position of an undecodable data row.
     A column header binds fields by name before a data row is checked, including when MAC is not first.
     Without a header, a known version binds its layout; otherwise a row must fit one known layout.
     Short rows never raise; an out-of-range field yields "".
@@ -248,18 +261,30 @@ def iter_wigle_rows(text: str) -> Iterator[Dict[str, str]]:
             yield {k: (row[row_idx[k]] if (row_idx.get(k) is not None and
                                       row_idx[k] < len(row)) else "")
                    for k in _YIELD}
+        elif include_invalid and not row[0].startswith("WigleWifi-") and (len(row) > 1 or row[0].strip()):
+            yield {}
 
 
-def netxml_to_points(text: str | bytes) -> "list[tuple[float, float, str, str]]":
+def _wigle_rejections(text: str, stats: dict) -> None:
+    # A repeated sighting with a usable fix is valid even if a stronger one won.
+    for number, row in enumerate(iter_wigle_rows(text, include_invalid=True), 1):
+        if row and row["type"].strip().upper() in ("", "WIFI"):
+            try:
+                if _usable_fix(float(row["lat"]), float(row["lon"])):
+                    continue
+            except ValueError:
+                pass
+        _reject(stats, number)
+
+
+def netxml_to_points(text: str | bytes, *, stats: dict | None = None
+                     ) -> "list[tuple[float, float, str, str]]":
     """Read Kismet .netxml into (lat, lon, ssid, bssid) map points as for WiGLE. Use one valid
     in-range fix per BSSID. Kismet aggregates sightings in gps-info. Prefer avg-, then peak-,
     then min-, and skip its 0/0 no-fix sentinel. Use defusedxml against external entities and
     expansion. A document type without entities needs no fetch. Malformed files return [].
     Awareness-only: reads captured metadata, transmits nothing.
     """
-    import math
-    import re
-
     from defusedxml import ElementTree as ET  # safe parse: forbids entities + external resolution
 
     # Bytes let the parser honor the file's encoding declaration. String callers already decoded it.
@@ -271,12 +296,11 @@ def netxml_to_points(text: str | bytes) -> "list[tuple[float, float, str, str]]"
         return []
 
     best: Dict[str, tuple] = {}
-    for net in root.iter("wireless-network"):
+    for number, net in enumerate(root.iter("wireless-network"), 1):
         bssid = (net.findtext("BSSID") or "").strip()
-        if not _MAC_RE.fullmatch(bssid):
-            continue
         gps = net.find("gps-info")
-        if gps is None:
+        if not _MAC_RE.fullmatch(bssid) or gps is None:
+            _reject(stats, number)
             continue
         lat: Optional[float] = None
         lon: Optional[float] = None
@@ -292,11 +316,8 @@ def netxml_to_points(text: str | bytes) -> "list[tuple[float, float, str, str]]"
                 continue  # No fix for this aggregate.
             lat, lon = fa, fo
             break
-        if lat is None or lon is None:
-            continue
-        if not (math.isfinite(lat) and math.isfinite(lon)):
-            continue
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        if lat is None or lon is None or not _usable_fix(lat, lon):
+            _reject(stats, number)
             continue
         b = bssid.upper()
         ssid = net.findtext("SSID/essid") or ""
@@ -350,24 +371,21 @@ def wardrive_points(text: str) -> "list[tuple[float, float, str, str]]":
     return wigle_csv_to_points(text)
 
 
-def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
-    """Parse an ESP32-DIV **native** wardrive SD log into ``[(lat, lon, ssid, bssid)]``.
-
-    DIV's persistent on-SD log is its OWN CSV (``epoch_ms,utc,date,lat,lon,...,ssid,bssid,...`` --
-    cifertech/ESP32-DIV ``gps.cpp:3447``; the firmware keys on ``strncmp(line,"epoch_ms",8)``), NOT
-    WiGLE. Its WiGLE file is a transient ``SD.remove``'d temp, so the file a user pulls off the card
-    is THIS one, which the WiGLE reader (field 0 is a numeric epoch, not a MAC) drops entirely.
-    Columns resolve BY HEADER NAME. Same guards as the sibling readers (in-range, non-Null-Island,
-    valid BSSID, deduped by BSSID); tolerant -- a malformed file yields ``[]``, never raises.
+def div_native_to_points(text: str, *, stats: dict | None = None
+                         ) -> "list[tuple[float, float, str, str]]":
+    """Read persistent ESP32-DIV SD logs by header name. The first column is epoch_ms rather
+    than a WiGLE MAC (cifertech/ESP32-DIV ``gps.cpp:3447``). The firmware removes its
+    temporary WiGLE file. Return (lat, lon, ssid, bssid) for valid BSSIDs and in-range,
+    nonzero-pair fixes, deduplicated by BSSID. Stop previews on CSV read errors so rejection
+    counts remain complete.
     """
-    import math
-
     best: Dict[str, tuple] = {}
+    number = 0
     try:
         reader = _csv_rows(text)
         cols: Optional[Dict[str, int]] = None
         for row in reader:
-            if not row:
+            if not row or (len(row) == 1 and not row[0].strip()):
                 continue
             header = _div_map_from_header(row)
             if header is not None:
@@ -375,24 +393,22 @@ def div_native_to_points(text: str) -> "list[tuple[float, float, str, str]]":
                 continue
             if cols is None:
                 continue
+            number += 1
             try:
                 lat = float(row[cols["lat"]])
                 lon = float(row[cols["lon"]])
                 bssid = row[cols["bssid"]].strip()
                 ssid = row[cols["ssid"]]
             except (KeyError, IndexError, ValueError):
+                _reject(stats, number)
                 continue
-            if not _MAC_RE.fullmatch(bssid):
+            if not _MAC_RE.fullmatch(bssid) or not _usable_fix(lat, lon):
+                _reject(stats, number)
                 continue
-            if not (math.isfinite(lat) and math.isfinite(lon)):
-                continue
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-                continue
-            if lat == 0.0 and lon == 0.0:
-                continue                          # DIV's no-fix sentinel (0/0)
             best[bssid.upper()] = (lat, lon, ssid, bssid.upper())
-    except Exception:  # noqa: BLE001 — a huge-field / hostile file imports as no points, never raises
-        pass
+    except csv.Error:
+        if stats is not None:
+            raise
     return list(best.values())
 
 
@@ -482,15 +498,19 @@ def kismet_db_to_points(path: str, *, max_points: Optional[int] = None,
             rowid, devmac, raw_lat, raw_lon, dtype, value_bytes = row
             if value_bytes is not None and value_bytes > DEVICE_VALUE_LIMIT:
                 skipped_oversize += 1
+                _reject(stats, rows_seen)
                 continue
             if (dtype or "") not in _KISMET_AP_TYPES:
+                _reject(stats, rows_seen)
                 continue
             mac = (devmac or "").strip()
             if not _MAC_RE.fullmatch(mac):
+                _reject(stats, rows_seen)
                 continue
             try:
                 lat, lon = float(raw_lat), float(raw_lon)
             except (TypeError, ValueError):
+                _reject(stats, rows_seen)
                 continue
             if db_version is not None and db_version < 5:
                 lat, lon = lat / 100000.0, lon / 100000.0
@@ -499,11 +519,8 @@ def kismet_db_to_points(path: str, *, max_points: Optional[int] = None,
                 slat, slon = lat / 100000.0, lon / 100000.0
                 if -90.0 <= slat <= 90.0 and -180.0 <= slon <= 180.0:
                     lat, lon = slat, slon
-            if not (math.isfinite(lat) and math.isfinite(lon)):
-                continue
-            if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-                continue
-            if lat == 0.0 and lon == 0.0:
+            if not _usable_fix(lat, lon):
+                _reject(stats, rows_seen)
                 continue
             b = mac.upper()
             if b in best:
@@ -632,15 +649,21 @@ def import_file(path: str) -> dict:
                 if fmt == "unknown":
                     return {"ok": False, "code": "unsupported",
                             "message": "Unsupported wardrive format."}
-                points = (netxml_to_points(body) if fmt == "netxml"
-                          else wardrive_points(text))
+                if fmt == "netxml":
+                    points = netxml_to_points(body, stats=stats)
+                elif fmt == "div_native":
+                    points = div_native_to_points(text, stats=stats)
+                else:
+                    points = wardrive_points(text)
                 if len(points) > POINT_LIMIT:
                     raise PointLimitExceeded
-                if fmt == "wigle" and not points and not _has_wigle_header(text):
-                    return {"ok": False, "code": "unsupported",
-                            "message": "This WiGLE list has no usable header; add one to place its points."}
+                if fmt == "wigle":
+                    _wigle_rejections(text, stats)
+                    if not points and not _has_wigle_header(text):
+                        return {"ok": False, "code": "unsupported", "format": fmt, **stats,
+                                "message": "This WiGLE list has no usable header; add one to place its points."}
     except PointLimitExceeded:
-        return {"ok": False, "code": "too_many_points",
+        return {"ok": False, "code": "too_many_points", "format": fmt,
                 "message": f"File exceeds the {POINT_LIMIT}-point limit."}
     except ImportFailure as failure:
         return {"ok": False, "code": failure.code, "message": failure.message}
@@ -648,10 +671,12 @@ def import_file(path: str) -> dict:
         return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
     except Exception:
         return {"ok": False, "code": "parse_error", "message": "The file could not be parsed."}
-    if not points:
-        return {"ok": False, "code": "no_points", "message": "No mappable points found."}
-    answer = {"ok": True, "format": fmt, "count": len(points),
-              "points": [list(point) for point in points]}
-    if stats.get("skipped_oversize"):
-        answer["skipped_oversize"] = stats["skipped_oversize"]
+    answer = {"ok": bool(points), "format": fmt}
+    for key in ("rejected", "rejected_rows", "skipped_oversize"):
+        if stats.get(key):
+            answer[key] = stats[key]
+    if points:
+        answer.update(count=len(points), points=[list(point) for point in points])
+    else:
+        answer.update(code="no_points", message="No mappable points found.")
     return answer
