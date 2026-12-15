@@ -17,7 +17,7 @@
             top === 0 ? 90 : latitude(top), Math.min(180, (left + w) * 360 - 180)];
   }
 
-  function fit(raster, bounds, routes, follow) {
+  function fit(raster, bounds, routes, follow, trail = []) {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity, latest;
     function include(lat, lon) {
       const [x, y] = raster.lonLatToWorld(lat, lon);
@@ -36,6 +36,8 @@
         if (!latest || p.time >= latest.time) latest = p;
       }
     }
+    for (const p of trail) include(p.lat, p.lon);
+    if (trail.length) latest = trail[trail.length - 1];
     const size = raster.WORLD_PX;
     if (follow && latest) {
       const [x, y] = raster.lonLatToWorld(latest.lat, latest.lon);
@@ -62,9 +64,10 @@
   function mount(root, options = {}) {
     const document = root.ownerDocument;
     const raster = window.CCMapRaster, outline = window.CCMapOutline;
-    const kinds = options.kinds || Object.keys(labels);
+    const kinds = (options.kinds || Object.keys(labels)).map(kind => kind === "alerts" ? "alert" : kind);
     const session = options.session || "";
-    let bounds, center, selected, current, baseKey, geography, timer, destroyed = false;
+    let bounds, view, selected, current, baseKey, geography, timer, destroyed = false;
+    let trail = [];
     let follow = options.follow;
 
     function el(tag, text) {
@@ -107,7 +110,8 @@
 
     const canvas = svg("svg", { viewBox: "0 0 720 480", role: "img", "aria-label": "Session positions and GPS tracks" });
     const base = svg("g", {}), tiles = svg("g", {}), overlay = svg("g", {}), scale = svg("g", {});
-    canvas.append(base, tiles, overlay, scale);
+    const trailLayer = svg("g", { class: "geo-trail", "pointer-events": "none" });
+    canvas.append(base, tiles, overlay, trailLayer, scale);
     const side = el("div"), table = el("table"), head = el("thead"), tr = el("tr"), body = el("tbody");
     side.className = "geo-rows";
     table.className = "field-table";
@@ -185,12 +189,38 @@
       viewer.show(plan);
     }
 
+    function drawTrail() {
+      trailLayer.replaceChildren();
+      if (!view || !trail.length) return;
+      const coords = trail.map(p => [p.lon, p.lat]);
+      trailLayer.appendChild(svg("path", { d: path(coords, view.xy) }));
+      for (const { lat, lon, level } of trail) {
+        const [cx, cy] = view.xy(lat, lon);
+        trailLayer.appendChild(svg("circle", { cx, cy, r: 3 + level }));
+      }
+    }
+
+    // On the map returned by CCGeoMap.mount, call map.setTrail([{lat, lon, level}]) with levels 0–6 or map.clearTrail().
+    function setTrail(points) {
+      if (destroyed) return;
+      trail = [];
+      for (const point of points) {
+        if (!point) continue;
+        const { lat, lon, level } = point;
+        if (Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180 &&
+            Number.isInteger(level) && level >= 0 && level <= 6) {
+          trail.push({ lat, lon, level });
+        }
+      }
+      drawTrail();
+    }
+
     function draw(data, routes) {
       const plan = raster.planView({ bbox: bounds, provider: provider.value, viewport: { width, height } });
       if (!plan.ok) throw new Error("Invalid map area");
-      const view = projection(raster, plan);
-      center = view.center;
+      view = projection(raster, plan);
       drawBase(plan, view);
+      drawTrail();
       overlay.replaceChildren();
       body.replaceChildren();
       selected = null;
@@ -238,7 +268,7 @@
 
     function zoom(factor) {
       if (!bounds) return;
-      const [x, y] = selected ? raster.lonLatToWorld(selected.point.lat, selected.point.lon) : center;
+      const [x, y] = selected ? raster.lonLatToWorld(selected.point.lat, selected.point.lon) : view.center;
       const span = (bounds[3] - bounds[1]) * factor / 360;
       bounds = span >= 1 ? world : around(x / raster.WORLD_PX, y / raster.WORLD_PX, span);
       follow = false;
@@ -298,7 +328,7 @@
         geography = land;
         let data = markers;
         if (!bounds || follow) {
-          const next = fit(raster, markers.bounds, tracks.tracks, follow);
+          const next = fit(raster, markers.bounds, tracks.tracks, follow, trail);
           if ((follow || markers.merged) && next.join() !== (bounds || world).join()) {
             data = await read(pointsURL + next.join(","), signal);
             if (signal.aborted) return;
@@ -333,7 +363,8 @@
     provider.addEventListener("change", refresh);
     syncVisibility();
     return {
-      refresh, syncVisibility,
+      refresh, syncVisibility, setTrail,
+      clearTrail() { setTrail([]); },
       destroy() {
         destroyed = true;
         pause();

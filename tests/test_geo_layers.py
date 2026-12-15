@@ -59,6 +59,18 @@ def test_aircraft_query_returns_only_recorded_samples(tmp_path):
     assert [p["lat"] for p in route["points"]] == [19, 20]
 
 
+def test_map_state_reports_cache_directory_without_creating_it(tmp_path, monkeypatch):
+    cache = tmp_path / "tiles"
+    monkeypatch.setenv("CC_MAP_TILE_DIR", str(cache))
+    app = Flask(__name__)
+    geo_api.register(app, SimpleNamespace(requires_auth=lambda f: f))
+    client = app.test_client()
+    state = client.get("/api/geo/state").json
+    assert state == {"kinds": list(layers.KINDS), "tile_cache_present": False}
+    cache.mkdir()
+    assert client.get("/api/geo/state").json["tile_cache_present"] is True
+
+
 def test_routes_use_shared_store_and_reject_bad_queries(tmp_path):
     app = Flask(__name__)
     store = SessionStore(tmp_path)

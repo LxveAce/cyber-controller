@@ -4,6 +4,7 @@ from functools import wraps
 
 from flask import request
 
+from src.core import map_tiles
 from src.core.field.codec import integer
 from src.core.geo import layers
 
@@ -24,6 +25,11 @@ def register(app, ctx):
             except OSError:
                 return {"error": "session storage not available"}, 503
         return query
+
+    @app.route("/api/geo/state")
+    @ctx.requires_auth
+    def geo_state():
+        return dict(kinds=layers.KINDS, tile_cache_present=map_tiles.default_cache_root().is_dir())
 
     @app.route("/api/geo/layers")
     @ctx.requires_auth

@@ -52,3 +52,44 @@ test("partial cache keeps the outline, track and selectable text rows", async t 
   await pending;
   assert.equal(root.children.length, 0);
 });
+
+test("finder trail follows the last fix and updates independently of session markers", async t => {
+  const doc = fakeDocument();
+  doc.createElementNS = (ns, tag) => doc.createElement(tag);
+  const root = doc.createElement("div");
+  const requests = [];
+  global.window = {
+    CCMapRaster: raster, CCMapOutline: outline,
+    CCMapRasterLoader: { createLoader: () => ({ viewerLoad: async () => null }) },
+    fetch: async url => {
+      requests.push(url);
+      if (url === "/api/maps/world-outline") return Response.json({ features: [] });
+      if (url.startsWith("/api/geo/tracks?")) return Response.json({ tracks: [] });
+      if (url.startsWith("/api/geo/layers?")) return Response.json({ sessions: [] });
+      if (url.includes("kinds=alert&")) {
+        return Response.json({ points: [{ kind: "alert", lat: 10, lon: 20, count: 1 }], merged: 0 });
+      }
+      throw new Error(url);
+    }
+  };
+  const map = geo.mount(root, { kinds: ["alerts"], follow: true });
+  t.after(() => { map.destroy(); delete global.window; });
+  const last = { lat: 10, lon: 20, level: 6 };
+  map.setTrail([{ lat: 10.001, lon: 20, level: 0 }, { lat: NaN, lon: 0, level: 2 }, last]);
+  await map.refresh();
+  const trail = tagged(root, "g").find(node => node.getAttribute("class") === "geo-trail");
+  const [weak, strong] = tagged(trail, "circle");
+  assert.equal(tagged(trail, "circle").length, 2);
+  assert.ok(Number(weak.getAttribute("r")) < Number(strong.getAttribute("r")));
+  assert.ok(Math.abs(Number(strong.getAttribute("cx")) - 360) < 0.01);
+  assert.ok(Math.abs(Number(strong.getAttribute("cy")) - 240) < 0.01);
+  assert.match(tagged(trail, "path")[0].getAttribute("d"), /^M.*L/);
+  const count = requests.length;
+  map.setTrail([last]);
+  assert.equal(tagged(trail, "circle").length, 1);
+  map.clearTrail();
+  assert.equal(trail.children.length, 0);
+  assert.equal(requests.length, count);
+  await map.refresh();
+  assert.equal(tagged(root, "circle").length, 1);
+});

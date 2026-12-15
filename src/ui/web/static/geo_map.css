@@ -42,6 +42,8 @@
 }
 
 .geo-layout .geo-track { stroke: #faca54; stroke-width: 3; }
+.geo-trail path { stroke: #ff9652; stroke-width: 3; }
+.geo-trail circle { fill: #ff9652; stroke: #101c29; stroke-width: 1.5; }
 .geo-fix { fill: #faca54; stroke: #101c29; }
 .geo-dot { cursor: pointer; fill: #51d7ff; stroke: #101c29; stroke-width: 1.5; }
 .geo-ble, .geo-bt { fill: #c6a2ff; }
