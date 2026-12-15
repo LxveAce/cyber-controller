@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
-from importlib import import_module
 from pathlib import Path
 
 from src.core import install, wardrive_upload
@@ -20,6 +19,7 @@ from src.core.field.source import FileKind
 from src.core.uploads.ledger import (
     AUTH, DETAIL_LIMIT, DONE, DUPLICATE, NOTHING, PENDING, REJECTED, RETRY, STATES, WAITING, Ledger,
 )
+from src.core.uploads.wardrift import WardriftProvider
 
 log = logging.getLogger(__name__)
 
@@ -444,13 +444,5 @@ def build(ctx) -> UploadQueue:
     providers: dict[str, object] = {
         name: ServiceProvider(name, ctx.load_settings) for name in ("wigle", "wdgwars")
     }
-    try:
-        wardrift = import_module("src.core.uploads.wardrift")
-    except ModuleNotFoundError as error:
-        if error.name != "src.core.uploads.wardrift":
-            raise
-    else:
-        provider = getattr(wardrift, "WardriftProvider", None)
-        if provider is not None:
-            providers["wardrift"] = provider(ctx.load_settings)
+    providers["wardrift"] = WardriftProvider(ctx.load_settings)
     return UploadQueue(Ledger(install.uploads_dir() / "ledger.json"), ctx.load_settings, ctx.audit, providers)
