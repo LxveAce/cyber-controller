@@ -300,6 +300,12 @@
         "this board. The app had no proof that the board ran that firmware, so the board may not have taken " +
         "that line and may still be transmitting." : "") +
       (d.secret_removed === true ? " A password was left out of this record." : ""),
+    stop_all_not_sent: d => "STOP ALL was asked for and sent nothing" +
+      (count(d.boards) === null ? "" : d.boards === 0 ? ": no board was connected" :
+        " to " + many(d.boards, "board") + named(d.ports, ": ")) + "." +
+      (count(d.already_stopping) ? " An earlier STOP ALL was still being sent to " +
+        many(d.already_stopping, "board") + "." : "") +
+      (count(d.boards) ? " A board may still be transmitting." : ""),
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
     work_cancel: d => "Asked to stop the work" + on(d) + ".",

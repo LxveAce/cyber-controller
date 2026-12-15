@@ -106,6 +106,8 @@ class BroadcastPlan:
     action: BroadcastAction
     concrete: list[ConcreteCommand] = field(default_factory=list)
     skipped: list[tuple[str, str, str]] = field(default_factory=list)  # (port, firmware, reason)
+    #: The kind of each board's reason in ``skipped``, by its port (a ``KIND_`` name).
+    kinds: dict[str, str] = field(default_factory=dict)
 
     @property
     def worst_danger(self) -> str:
@@ -174,12 +176,31 @@ class BroadcastResult:
     #: A STOP ALL whose every line went, the lines of a firmware that no person chose and that
     #: the board's connection did not prove.
     unproven: bool = False
+    #: The kind of reason no line went (a ``KIND_`` name), where a page keeps it apart: a board
+    #: that was skipped, or one whose port stayed held for all of STOP ALL's wait. Else empty.
+    kind: str = ""
+    #: Whether a person chose the firmware whose STOP ALL lines were picked for the board.
+    chosen: bool = False
+    #: Whether the board's connection had not proved that firmware when the lines were picked,
+    #: whoever named it and whatever became of the lines. ``unproven`` is the narrower case.
+    unidentified: bool = False
 
 
 #: Why a board waiting at its Dead Man's Switch prompt is left out of a plan.
 AT_GATE = "waiting at its Dead Man's Switch prompt"
 #: Why a firmware with no line for an intent is left out of its plan.
 UNSUPPORTED = "unsupported by this firmware"
+#: The kinds of reason a board gets no line of an intent, for a page that keeps them apart: its
+#: firmware has no line for the intent; it is an LxveNode, and the board behind it is not sent
+#: through it; it waits at its Dead Man's Switch prompt; the app has no firmware name for it; a
+#: flash holds its port; it has no live connection; another action held its port.
+KIND_UNSUPPORTED = "unsupported"
+KIND_BEHIND_NODE = "behind_node"
+KIND_AT_GATE = "at_gate"
+KIND_FIRMWARE_UNKNOWN = "firmware_unknown"
+KIND_FLASHING = "flashing"
+KIND_NOT_CONNECTED = "not_connected"
+KIND_BUSY = "busy"
 CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot tell whether "
                "the board stopped transmitting.")
 CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
@@ -281,6 +302,7 @@ class BroadcastEngine:
                 dev = self._dm.get_device(port)
                 fw = (getattr(dev, "firmware", "") or "").strip() or "(unknown)"
                 plan.skipped.append((port, fw, "not connected"))
+                plan.kinds[port] = KIND_NOT_CONNECTED
         return plan
 
     def plan_for_port(self, port: str, verb: BroadcastVerb) -> BroadcastPlan:
@@ -303,6 +325,7 @@ class BroadcastEngine:
         fw = ((getattr(dev, "firmware", "") or "").strip()) if dev is not None else ""
         if not fw:
             plan.skipped.append((port, "(unknown)", "firmware unknown"))
+            plan.kinds[port] = KIND_FIRMWARE_UNKNOWN
             return plan
         plan.concrete.append(_concrete(action, port, fw, tuple(pre_commands), command,
                                        *self._bound(port)))
@@ -317,7 +340,7 @@ class BroadcastEngine:
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
 
-        def skipped(reason: str) -> None:
+        def skipped(reason: str, kind: str) -> None:
             if verb is BroadcastVerb.STOP_ALL:
                 if getattr(device, "firmware_forced", False):
                     note = (CHOSEN_STOP_IDENTIFIED
@@ -325,43 +348,47 @@ class BroadcastEngine:
                     reason += f" {note}"
                 reason = reason.rstrip(".") + ". " + STOP_ALL_NOT_SENT
             plan.skipped.append((port, fw or "(unknown)", reason))
+            plan.kinds[port] = kind
 
         binding, number = self._bound(port)
         gate = self._dm.gate(port)
         if gate is not None and gate.relay and verb is BroadcastVerb.STOP_ALL:
             from src.core.device_manager import RELAY_STOP_HELD
             plan.skipped.append((port, fw or "(unknown)", RELAY_STOP_HELD.format(port=port)))
+            plan.kinds[port] = KIND_BEHIND_NODE
             return
         doubt = () if gate is None else gate.doubt
-        why = self._untouchable(port, binding, gate is not None and not (
+        why, kind = self._untouchable(port, binding, gate is not None and not (
             verb is BroadcastVerb.STOP_ALL and doubt))
         if why:
-            skipped(why)
+            skipped(why, kind)
             return
         if not fw:
-            skipped("firmware unknown")
+            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN)
             return
         mod, row = broadcast_capability(fw, verb)
         if not mod:
-            skipped("firmware unknown")
+            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN)
             return
         if row is None:
-            skipped(_unsupported(device, verb))
+            skipped(*_unsupported(device, verb))
             return
         pre, cmd = row
         plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
                                        doubt))
 
-    def _untouchable(self, port: str, binding: ConnectionBinding | None, at_gate: bool) -> str:
+    def _untouchable(self, port: str, binding: ConnectionBinding | None,
+                     at_gate: bool) -> tuple[str, str]:
         """Why the board on *port*, whose live connection is *binding*, must not be written to
-        now, *at_gate* when it is left out at its Dead Man's Switch prompt, or ``""``."""
+        now, *at_gate* when it is left out at its Dead Man's Switch prompt, and the kind of that
+        reason, or ``("", "")``."""
         if self._busy is not None and self._busy(port):
-            return "busy with a flash"
+            return "busy with a flash", KIND_FLASHING
         if at_gate:
-            return AT_GATE
+            return AT_GATE, KIND_AT_GATE
         if binding is None:
-            return "no live connection"
-        return ""
+            return "no live connection", KIND_NOT_CONNECTED
+        return "", ""
 
     def _bound(self, port: str) -> tuple[ConnectionBinding | None, int]:
         """The live connection on *port* and its number, or ``(None, 0)`` when there is none.
@@ -416,7 +443,10 @@ class BroadcastEngine:
         that does (``STOP_ALL_SENT`` of its protocol module), if it has any. When no person chose
         the firmware whose stop went, and the board's connection is not identified, its account
         then says that the app has no proof the board runs it (:data:`UNPROVEN_STOP`), and the
-        result is marked ``unproven``. The results are in the order of the plan."""
+        result is marked ``unproven``. For a page, a result also names the kind of reason no
+        line went, and says of the firmware whose stop was picked whether a person chose it and
+        whether the connection had proved it (``kind``, ``chosen``, ``unidentified``). The
+        results are in the order of the plan."""
         from src.core.action_resolver import send_held
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
@@ -444,6 +474,8 @@ class BroadcastEngine:
             forced = False
             identified = False
             unproven = False
+            picked = False
+            kind = ""
             try:
                 if cc.binding is None:
                     status, written, detail = "failed", 0, "no live connection"
@@ -478,13 +510,15 @@ class BroadcastEngine:
                             from src.core.action_resolver import send_chosen_stop
 
                             def lines_for(fw: str) -> tuple[tuple[str, ...], str]:
-                                nonlocal module, listen
+                                nonlocal module, listen, kind
                                 if not fw:
+                                    kind = KIND_FIRMWARE_UNKNOWN
                                     return (), (f"STOP ALL was skipped for {cc.port}: "
                                                 "its firmware is unknown.")
                                 module = get_protocol_module(fw)
                                 _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
                                 if row is None:
+                                    kind = KIND_UNSUPPORTED
                                     return (), (f"STOP ALL was skipped for {cc.port}: {fw} has no "
                                                 "STOP ALL line.")
                                 pre, command = row
@@ -507,6 +541,7 @@ class BroadcastEngine:
                                 fw = stop_run.selection.firmware
                                 forced = stop_run.selection.forced
                                 identified = stop_run.selection.identified
+                                picked = bool(stop_run.lines)
                                 actual = replace(cc, firmware=fw,
                                                  pre_commands=selected_lines[:-1],
                                                  command=(selected_lines[-1]
@@ -524,6 +559,7 @@ class BroadcastEngine:
                     status = _STATUS[outcome]
                     if stop and not selected_lines:
                         status = "skipped"
+                        kind = kind or KIND_NOT_CONNECTED
                     if stopping.held and not written:
                         status, detail = "held", stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
@@ -543,10 +579,12 @@ class BroadcastEngine:
                             detail = getattr(module, "STOP_ALL_LINE_LOW" if detail else
                                              "STOP_ALL_SENT", "").format(port=cc.port)
                     elif outcome == "busy" and stop:
+                        kind = KIND_BUSY
                         status, detail = "failed", (
                             f"STOP ALL did not go to {cc.port}: another action held it for the "
                             f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
+                        kind = KIND_BUSY
                         detail = "running another action"
                     if stop and forced:
                         detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
@@ -560,6 +598,7 @@ class BroadcastEngine:
                         detail = (detail.rstrip() + " " if detail else "") + STOP_ALL_NOT_SENT
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
+                kind = ""
                 if sending:
                     status, written, detail = "unknown", 0, (
                         f"The app failed while sending to {cc.port}: {reason}. It cannot tell "
@@ -568,7 +607,8 @@ class BroadcastEngine:
                     status, written, detail = "failed", 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
-                                  written, len(selected_lines), said, selected_lines, unproven)
+                                  written, len(selected_lines), said, selected_lines, unproven,
+                                  kind, forced and picked, picked and not identified)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
@@ -617,21 +657,21 @@ class BroadcastEngine:
                 log.debug("broadcast bus publish failed", exc_info=True)
 
 
-def _unsupported(device: Any, verb: BroadcastVerb) -> str:
-    """Why *device*, whose firmware has no line for *verb*, is left out. STOP ALL says of an
-    LxveNode that it did not reach the board behind it, and the lines that stop that board's
-    firmware, when a person named one that has them."""
+def _unsupported(device: Any, verb: BroadcastVerb) -> tuple[str, str]:
+    """Why *device*, whose firmware has no line for *verb*, is left out, and the kind of that
+    reason. STOP ALL says of an LxveNode that it did not reach the board behind it, and the
+    lines that stop that board's firmware, when a person named one that has them."""
     from src.protocols import get_protocol_module, resolve_protocol_name
     if (verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode"
             or device.firmware_forced):
-        return UNSUPPORTED
+        return UNSUPPORTED, KIND_UNSUPPORTED
     words = NODE_NOT_STOPPED.format(port=device.port)
     row = getattr(get_protocol_module(device.relays), "BROADCAST_CAPABILITIES", {}).get(verb)
     if row is None:
-        return words
+        return words, KIND_BEHIND_NODE
     pre, command = row
     lines = ", then ".join(map(as_shown, (*pre, command)))
-    return words + TYPE_THE_STOP.format(lines=lines, port=device.port)
+    return words + TYPE_THE_STOP.format(lines=lines, port=device.port), KIND_BEHIND_NODE
 
 
 def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],

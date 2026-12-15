@@ -797,6 +797,17 @@ test('a STOP ALL whose firmware was not proven says so once, before a password l
   }
 });
 
+test('a STOP ALL that sent nothing says how many boards it was for, and that one may still be transmitting', () => {
+  assert.equal(says('stop_all_not_sent', { command: '', user: 'admin', boards: 2, ports: 'COM7, COM8' }),
+    'STOP ALL was asked for and sent nothing to 2 boards: COM7, COM8. A board may still be transmitting.');
+  assert.equal(says('stop_all_not_sent', { boards: 1, ports: 'COM7', already_stopping: 1 }),
+    'STOP ALL was asked for and sent nothing to 1 board: COM7. An earlier STOP ALL was still being sent to ' +
+    '1 board. A board may still be transmitting.');
+  assert.equal(says('stop_all_not_sent', { boards: 0, ports: '' }),
+    'STOP ALL was asked for and sent nothing: no board was connected.');
+  assert.equal(says('stop_all_not_sent', {}), 'STOP ALL was asked for and sent nothing.');
+});
+
 test('a diagnostics report that was downloaded has its words, with its size and nothing of it', () => {
   assert.equal(says('diagnostics_given', { size: 2048, sha256: 'ab'.repeat(32) }),
     'A diagnostics report was downloaded (2 KB).');

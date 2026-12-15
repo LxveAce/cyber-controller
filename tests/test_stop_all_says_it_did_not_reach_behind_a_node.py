@@ -85,5 +85,5 @@ def test_the_workspace_s_stop_all_gives_the_words_for_a_node(ws):  # noqa: F811
     assert (answer.status_code, answer.get_json()) == (409, {
         "error": NONE_READY,
         "skipped": [{"port": "COM9", "firmware": "lxvenode",
-                     "reason": NOT_SENT + TYPE_IT + SKIPPED}]})
+                     "reason": NOT_SENT + TYPE_IT + SKIPPED, "kind": "behind_node"}]})
     assert conn.wire == []

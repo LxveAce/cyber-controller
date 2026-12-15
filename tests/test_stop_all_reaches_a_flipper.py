@@ -178,7 +178,8 @@ def test_a_flipper_sent_its_stop_is_said_to_have_been_sent_it_and_no_more(ws):  
         {"port": "COM7", "firmware": "marauder", "lines": ["stopscan"], "status": "sent",
          "written": 1, "of": 1, "detail": ""},
         {"port": "COM8", "firmware": "flipper", "lines": [SHOWN], "status": "sent",
-         "written": 1, "of": 1, "detail": chosen_words(sent_words("COM8"))}]
+         "written": 1, "of": 1, "detail": chosen_words(sent_words("COM8")),
+         "firmware_chosen": True}]
     assert not any(says_it_stopped(result) for result in answer.get_json()["results"])
 
 
@@ -412,7 +413,9 @@ def test_stop_all_refused_to_a_flipper_is_said_not_to_have_gone(ws, refuse):  # 
     [result] = [result for result in said["results"] if result["port"] == "COM8"]
     assert result == {"port": "COM8", "firmware": "flipper", "lines": [SHOWN],
                       "status": "failed", "written": 0, "of": 1,
-                      "detail": chosen_words(refusal, unverified=refuse is gated_after_the_plan)}
+                      "detail": chosen_words(refusal, unverified=refuse is gated_after_the_plan),
+                      "firmware_chosen": True,
+                      **({"firmware_unproven": True} if refuse is gated_after_the_plan else {})}
     assert "Ctrl+C went" not in json.dumps(said)
     assert [record["port"] for record in records(ws)] == ["COM7"]
     assert (marauder.wire, flipper_board.wire) == (["stopscan\n"], [])

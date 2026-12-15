@@ -195,7 +195,8 @@ def test_stop_all_writes_nothing_into_a_gate_in_doubt_or_a_sure_one(ws, silent):
     assert sent["skipped_boards"] == [{"port": "COM8", "firmware": "marauder",
                                        "reason": "waiting at its Dead Man's Switch prompt. "
                                        "STOP ALL sent this board nothing. "
-                                       "The board may still be transmitting."}]
+                                       "The board may still be transmitting.",
+                                       "kind": "at_gate"}]
 
 
 def test_only_stop_all_plans_a_gate_in_doubt_and_no_plan_a_sure_gate(ws):  # noqa: F811

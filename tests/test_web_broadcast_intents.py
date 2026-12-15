@@ -314,7 +314,8 @@ def test_an_intent_goes_to_each_board_that_can_do_it_in_its_own_lines(ws):
         "results": [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
                      "status": "sent", "written": 1, "of": 1, "detail": ""}],
         "skipped_boards": [{"port": "COM8", "firmware": "flipper",
-                            "reason": "unsupported by this firmware"}]}
+                            "reason": "unsupported by this firmware",
+                            "kind": "unsupported"}]}
     assert (marauder.wire, flipper.wire) == (["scanall\n"], [])
 
 
@@ -755,7 +756,7 @@ def test_stop_all_leaves_a_board_at_its_prompt_out_and_stops_the_others(ws):
     assert answer.get_json()["skipped_boards"] == [{
         "port": "COM8", "firmware": "marauder",
         "reason": "waiting at its Dead Man's Switch prompt. STOP ALL sent this board nothing. "
-                  "The board may still be transmitting."}]
+                  "The board may still be transmitting.", "kind": "at_gate"}]
     assert (com7.wire, com8.wire) == (["stopscan\n"], [])
 
 
@@ -768,7 +769,8 @@ def test_a_board_busy_with_a_flash_is_left_out_by_name_and_the_others_are_sent(w
 
     assert answer.status_code == 200
     assert answer.get_json()["skipped_boards"] == [
-        {"port": "COM8", "firmware": "marauder", "reason": "busy with a flash"}]
+        {"port": "COM8", "firmware": "marauder", "reason": "busy with a flash",
+         "kind": "flashing"}]
     assert (com7.wire, com8.wire) == (["scanall\n"], [])
 
 
@@ -784,7 +786,7 @@ def test_a_board_running_another_action_is_skipped_and_counted(ws):
     assert (answer.status_code, body["sent"], body["skipped"]) == (200, 0, 1)
     assert body["results"] == [{"port": "COM7", "firmware": "marauder", "lines": ["scanall"],
                                 "status": "skipped", "written": 0, "of": 1,
-                                "detail": "running another action"}]
+                                "detail": "running another action", "kind": "busy"}]
     assert conn.wire == []
 
 
@@ -800,7 +802,7 @@ def test_with_no_board_that_can_do_an_intent_nothing_is_sent(ws):
     assert (answer.status_code, answer.get_json()) == (409, {
         "error": NONE_READY,
         "skipped": [{"port": "COM8", "firmware": "flipper",
-                     "reason": "unsupported by this firmware"}]})
+                     "reason": "unsupported by this firmware", "kind": "unsupported"}]})
     assert flipper.wire == []
 
 
