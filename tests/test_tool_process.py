@@ -1212,7 +1212,8 @@ def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypa
 
     lines: list = []
 
-    assert adb_backend.install_orbic_network(PASSWORD, lines.append, runner=runner) == -1
+    assert adb_backend.install_orbic_network(PASSWORD, lines.append,
+                                             runner=runner).code == -1
     assert lines[1:] == [
         "[ended] installer printed nothing for 10 minutes, so the app ended it.",
         f"[error] {flash_core.tool_ended(tool_process.SILENT, 'installer').message}"]
@@ -1226,7 +1227,7 @@ def test_an_installer_that_ended_with_minus_one_by_itself_was_not_ended_by_the_a
     lines: list = []
 
     assert adb_backend.install_orbic_network(PASSWORD, lines.append,
-                                             runner=lambda argv, on_line: -1) == -1
+                                             runner=lambda argv, on_line: -1).code == -1
     assert lines == [f"[error] {flash_core.tool_ended(-1, 'installer').message}"]
 
 

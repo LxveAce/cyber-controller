@@ -73,7 +73,7 @@ def test_orbic_installer_uses_tree_outcome(monkeypatch, code, gone):
     monkeypatch.setattr(tool_process, "run", run)
     lines = []
     answer = adb_backend.install_orbic_network(
-        "stand-in-password", lines.append, allow_provision=False)
+        "stand-in-password", lines.append, allow_provision=False).code
     expected = flash_core.tool_ended(code, program, seen_gone=gone)
     assert answer == (code if code != 0 else (0 if gone else 1))
     if expected.ok:

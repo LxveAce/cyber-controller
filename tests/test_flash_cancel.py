@@ -1398,7 +1398,7 @@ def test_a_port_whose_tool_was_seen_to_end_is_free_when_its_work_is(monkeypatch,
                        "board is not known.", wrote=None, stopped="cancelled")),
     (-2, FlashOutcome(
         False, message="The dfu-util.exe tool ended with an error. What is on the board now "
-                       "is not known.", wrote=True))],
+                       "is not known.", wrote=None))],
     ids=["the app ended it", "it ended with -2 by itself"])
 def test_another_tool_that_was_cancelled_wrote_what_nobody_knows(monkeypatch, tmp_path, code,
                                                                  record):

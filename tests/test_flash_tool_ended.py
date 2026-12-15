@@ -29,7 +29,7 @@ PORT = "PORT-OF-A-TEST"
 def test_a_started_tool_error_leaves_the_board_contents_unknown():
     words = []
     outcome = FlashEngine._tool_ended(1, "dfu-util", lambda _percent, line: words.append(line))
-    assert outcome.wrote is True
+    assert outcome.wrote is None
     assert "Flash failed" not in words
     assert "error" in words[-1].lower()
     assert "not known" in words[-1].lower()

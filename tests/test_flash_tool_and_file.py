@@ -627,7 +627,7 @@ def test_a_copy_that_stopped_does_not_say_whether_anything_was_written(rig, monk
 @pytest.mark.parametrize("backend", ["dfu", "cc2538_bsl", "hackrf_spiflash", "nrf_dfu",
                                      "qflipper"])
 @pytest.mark.parametrize("code", [0, 1, 74])
-def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
+def test_a_started_tool_has_written_only_where_it_ended_well_and_verifies_nothing(
         rig, monkeypatch, backend, code):
     all_tools(rig)
     rig.build(named_as(TAKEN[backend]), file_of(TAKEN[backend], rig.tmp))
@@ -638,7 +638,8 @@ def test_once_a_tool_was_started_something_was_written_and_nothing_is_verified(
     outcome = rig.flash(backend)
 
     message = "" if code == 0 else tool_error(os.path.basename(rig.started[0][0]), code)
-    assert outcome == FlashOutcome(code == 0, message=message, wrote=True, verified=False)
+    assert outcome == FlashOutcome(code == 0, message=message,
+                                   wrote=True if code == 0 else None, verified=False)
     assert len(rig.started) == 1
     assert rig.said[-1] == ("Flash complete" if code == 0 else message)
 
@@ -699,13 +700,13 @@ class RealtekRig:
 
 
 @pytest.mark.parametrize("code", [0, 1])
-def test_the_realtek_tool_that_was_started_wrote_and_verified_nothing(rig, monkeypatch, code):
+def test_the_realtek_tool_that_was_started_verified_nothing(rig, monkeypatch, code):
     realtek = RealtekRig(rig, monkeypatch)
     realtek.code = code
 
     message = "" if code == 0 else tool_error("upload_image_tool", code)
-    assert rig.flash("rtl8720") == FlashOutcome(code == 0, message=message, wrote=True,
-                                                 verified=False)
+    assert rig.flash("rtl8720") == FlashOutcome(
+        code == 0, message=message, wrote=True if code == 0 else None, verified=False)
     assert realtek.flashed == [PORT]
 
 
@@ -919,7 +920,8 @@ def test_the_end_of_a_tool_that_was_started_is_said_to_the_progress_by_its_code(
                                       lambda pct, msg: heard.append((pct, msg)))
 
     message = "" if code == 0 else tool_error("tool", code)
-    assert outcome == FlashOutcome(code == 0, message=message, wrote=True)
+    assert outcome == FlashOutcome(code == 0, message=message,
+                                   wrote=True if code == 0 else None)
     assert heard == [(100, "Flash complete") if code == 0 else (0, message)]
     assert FlashEngine._tool_ended(code, "/usr/bin/tool", None) == outcome
 
@@ -928,7 +930,7 @@ def test_the_realtek_runners_own_limit_is_no_silence():
     """``rtl8720_backend`` ends its tool at a limit on the whole run, also while it prints, and
     answers -1 then."""
     assert FlashEngine._tool_ended(-1, "/usr/bin/upload_image_tool_linux", None) == FlashOutcome(
-        False, message=tool_error("upload_image_tool_linux", -1), wrote=True)
+        False, message=tool_error("upload_image_tool_linux", -1), wrote=None)
 
 
 @pytest.mark.parametrize("code", [0, 1])

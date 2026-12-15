@@ -614,7 +614,12 @@ def tool_not_started(program: str) -> str:
 def tool_ended(code: int, program: str, *, seen_gone: bool = True,
                whole: float | None = None, on_port: bool = True,
                writes_board: bool = True) -> ToolEnd:
-    """Decide a flash tool's outcome from its runner answer and observed tree state."""
+    """Decide a flash tool's outcome from its runner answer and observed tree state.
+
+    ``wrote`` is True only for a tool that writes the board, ended with 0 and was seen gone:
+    one that ended with an error shows nothing of what it had written by then, and its words
+    say that what is on the board is not known. It is False for a tool that could not be
+    started and for one that writes no board."""
     if code is tool_process.NOT_STARTED:
         return ToolEnd(False, tool_not_started(program), False, "")
     name = os.path.basename(program)
@@ -655,7 +660,8 @@ def tool_ended(code: int, program: str, *, seen_gone: bool = True,
                board_unknown)
     if not seen_gone:
         message += " " + not_seen
-    return ToolEnd(code == 0 and seen_gone, message, writes_board,
+    return ToolEnd(code == 0 and seen_gone, message,
+                   (True if code == 0 else None) if writes_board else False,
                    TOOL_STOPPED_NOT_GONE if not seen_gone else "")
 
 

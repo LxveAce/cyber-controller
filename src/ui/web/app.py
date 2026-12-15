@@ -1327,29 +1327,24 @@ def create_app(
             said.append(line)
             log_lines.append(str(line))
 
-        # A backup only reads the Flipper. Every other op writes it, so the close names it and
-        # waits for it, and a second write is refused: what qFlipper-cli does with two is not
-        # known.
+        # Wait for both reads and writes on close. Interrupting a write can leave the
+        # Flipper unbootable, and a partial backup can look complete. Serialize both
+        # because qFlipper-cli's behavior with concurrent runs is unknown.
         writes = op != "backup"
-        release = None
-        if writes:
+        with contextlib.ExitStack() as held:
             with _start_lock:
                 if _closing.is_set():
                     return _closing_answer()
-                running = [entry.label for entry in work.snapshot()
-                           if entry.target == _FLIPPER_OVER_USB]
-                if running:
-                    return jsonify({"error": f"A {running[0]} is running on the Flipper. Wait "
-                                             "for it to end, then try again."}), 409
-                release = work.reserve(f"qFlipper {op}", must_finish=True,
-                                       kind="erase" if op == "erase" else f"qFlipper {op}",
-                                       target=_FLIPPER_OVER_USB)
-        try:
+                try:
+                    held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
+                except qflipper_tool.FlipperBusy as busy:
+                    return jsonify({"error": str(busy)}), 409
+                held.callback(work.reserve(
+                    f"qFlipper {op}", must_finish=True,
+                    kind="erase" if op == "erase" else f"qFlipper {op}",
+                    target=_FLIPPER_OVER_USB))
             run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True),
                                            said)
-        finally:
-            if release is not None:
-                release()
         outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
                                         writes_board=writes)
         if not outcome.ok:
@@ -1409,12 +1404,13 @@ def create_app(
             release = work.reserve("Rayhunter install", must_finish=True,
                                    kind="Rayhunter install", target=f"the Orbic at {admin_ip}")
         try:
-            rc = adb_backend.install_orbic_network(
+            installed = adb_backend.install_orbic_network(
                 pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip,
                 admin_username=admin_user)
         finally:
             release()
-        return jsonify({"ok": rc == 0, "rc": rc, "conflict": conflict, "log": log_lines})
+        return jsonify({"ok": installed.code == 0, "rc": installed.code,
+                        "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
 
     @app.route("/api/rayhunter/snapshot")
     @requires_auth

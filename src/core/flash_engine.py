@@ -82,9 +82,9 @@ class FlashOutcome:
     #: The last word for the person: why nothing was written, or why it failed. Empty when the
     #: progress messages said all there is to say.
     message: str = ""
-    #: Whether a tool was asked to write to the board. True when one was. False when the flash
-    #: ended before that. None when it is not known: a backend that answers only yes or no
-    #: does not say, and neither does one that raised.
+    #: True means esptool was asked to write or another write tool succeeded. False means
+    #: the operation ended before the write. A bare backend result, an exception or a failed
+    #: non-esptool run can leave the write uncertain (None).
     wrote: bool | None = None
     #: esptool said, of every region it wrote, that the hash in flash matched the image's.
     verified: bool = False
@@ -1778,12 +1778,11 @@ class FlashEngine:
     def _tool_ended(cls, code: int, program: str,
                     progress: ProgressCallback | None, *, seen_gone: bool = True,
                     whole: float | None = None) -> FlashOutcome:
-        """End a flash whose tool *program* was to be started on the board. Once it was,
-        ``wrote`` means a tool that can write was started. The flash went well by its exit code.
-        No tool's own word that the board holds what it was handed is read, so nothing is
-        verified. A
-        program that could not be started wrote nothing. What one that the app ended, for its
-        silence or because its flash was cancelled, wrote is not known.
+        """End a flash whose tool *program* was to be started on the board. ``wrote`` is
+        ``flash_core.tool_ended``'s: True for a tool that ended well, None for one that ended
+        with an error or was ended, and False for one that could not be started. The flash went
+        well by its exit code. No tool's own word that the board holds what it was handed is
+        read, so nothing is verified.
 
         Both runners preserve the runner's typed answer, distinct from a process exit code.
         A Realtek run also says whether the tree was seen gone and what whole limit it used."""
@@ -2238,8 +2237,15 @@ class FlashEngine:
             return self._refused(progress, _no_firmware_in(ready.name, exc))
         qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
         on_line(f"[qflipper] using {ready.tool}")
-        return self._tool_writes(ready.tool, qflipper_tool.build_firmware_argv(ready.tool, dfu),
-                                 on_line, progress)
+        # The firmware taken out of the package is in this flash's own folder, which goes
+        # when the flash ends, refused or not.
+        try:
+            with qflipper_tool.the_flipper("firmware flash"):
+                return self._tool_writes(ready.tool,
+                                         qflipper_tool.build_firmware_argv(ready.tool, dfu),
+                                         on_line, progress)
+        except qflipper_tool.FlipperBusy as busy:
+            return self._refused(progress, f"Nothing was written. {busy}")
 
     @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_dfu(

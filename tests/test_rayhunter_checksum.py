@@ -395,7 +395,7 @@ def test_the_orbic_card_hears_why_a_sha256_file_is_refused(monkeypatch, tmp_path
     said: list[str] = []
 
     rc = adb_backend.install_orbic_network("a password", said.append,
-                                           runner=fails("the installer"))
+                                           runner=fails("the installer")).code
 
     assert rc == 1 and said[-1] == f"[error] could not get the rayhunter installer: {NO_DIGEST}"
 

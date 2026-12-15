@@ -30,7 +30,10 @@ WRITES = "WRITES"
 #: waits for it.
 NO_BOARD_WORK = "NO_BOARD_WORK"
 #: It runs inside a request that reserves it as work that must finish, so the close lists it
-#: and waits for it. No board work holds it, so no mark exists for it and nothing stops it.
+#: and waits for it. No board work holds it, so no mark exists for it and nothing stops it. Its
+#: entry names the place that reserves it, as a write's names its mark, and that place has to
+#: reserve it before it calls the way to the start. Each has its witness, which runs it, in
+#: ``tests/test_a_flipper_or_orbic_write_holds_the_close.py``.
 RESERVED = "RESERVED"
 #: It writes a board, and nothing of the app reaches it today: no other file names it. The
 #: qFlipper write of a core profile is reached by no name but by a firmware's profile, and
@@ -41,6 +44,8 @@ KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, RESERVED, NOT_C
 #: The engine's marks: the look at a stop and the mark in one step, and the end of a flash that
 #: was asked to stop, which makes that mark.
 MARKS = ("_writing", "_cancelled_at_the_write")
+#: The reservation of work that must finish, in the web app's requests.
+RESERVES = ("work.reserve",)
 
 #: What a start that nobody has listed is asked.
 QUESTION = ("Does this tool write or erase a board? If it does, the board work that runs it "
@@ -58,9 +63,7 @@ NAMES_OF = dict(RUNNERS.values())
 
 
 class Mark(NamedTuple):
-    """Where board work marks itself as writing before a start: the function *place* of *file*
-    calls the engine's *mark* before it makes the call *reaches*, as the source writes it, which
-    leads to the start."""
+    """Identify the mark or reservation and the call it must precede."""
 
     file: str
     place: str
@@ -79,6 +82,7 @@ class Start(NamedTuple):
 
 
 ENGINE = "src/core/flash_engine.py"
+WEB = "src/ui/web/app.py"
 #: The mark of every esptool write but a restore's and an erase's: each such write is the *run*
 #: handed to ``_flash_with_size_warning``.
 BEFORE_AN_ESPTOOL_WRITE = Mark(ENGINE, "FlashEngine._flash_with_size_warning",
@@ -91,7 +95,9 @@ STARTS = {
         "_default_installer_runner": Start(
             RESERVED, {"tool_process.run": 1},
             "The Orbic installer, run inside the Rayhunter install request, which reserves it "
-            "as work that must finish."),
+            "as work that must finish.",
+            (Mark(WEB, "create_app.api_rayhunter_install", "work.reserve",
+                  "adb_backend.install_orbic_network"),)),
     },
     "src/core/backends/rtl8720_backend.py": {
         "_run_stream": Start(RUNNER, {"tool_process.run": 1},
@@ -201,8 +207,9 @@ STARTS = {
         "create_app.api_qflipper_control": Start(
             RESERVED, {"flash_core._run_stream": 1},
             "The web qFlipper control runs an update, restore, erase, wipe or backup on the "
-            "request's thread, and the request reserves each but a backup as work that must "
-            "finish."),
+            "request's thread, and the request reserves each as work that must finish.",
+            (Mark(WEB, "create_app.api_qflipper_control", "work.reserve",
+                  "flash_core._run_stream"),)),
     },
 }
 
@@ -296,14 +303,11 @@ def imported_by_their_own_names(file: str, source: str) -> list[str]:
     return wrong
 
 
-def mark_comes_first(source: str, place: str, mark: str, reaches: str) -> str:
-    """Empty when the function *place* of *source* calls the engine's *mark* before the call
-    *reaches*, and otherwise what is wrong. The calls of a function defined inside it are not
-    its own: they run when that one is called.
-
-    It reads where the two calls stand in the text, and nothing of what runs: a mark that is
-    skipped, or whose refusal is not heard, passes it. That the mark runs as the tool starts is
-    held by ``tests/test_a_write_is_marked_when_its_tool_starts.py``."""
+def mark_comes_first(source: str, place: str, mark: str, reaches: str,
+                     does: str = "marks") -> str:
+    """Check source order within one function. Nested functions execute separately, and a
+    conditional mark can appear first without running.
+    """
     node = _places(_parsed(source)).get(place)
     if node is None:
         return f"there is no function {place}"
@@ -318,14 +322,15 @@ def mark_comes_first(source: str, place: str, mark: str, reaches: str) -> str:
             walk(child)
 
     walk(node)
-    marked = [at for at, name in calls if name == f"self.{mark}"]
+    marked = [at for at, name in calls
+              if name == (mark if mark in RESERVES else f"self.{mark}")]
     reached = [at for at, name in calls if name == reaches]
     if not reached:
         return f"{place} no longer calls {reaches}"
     if not marked:
-        return f"{place} no longer marks the work with {mark} before it calls {reaches}"
+        return f"{place} no longer {does} the work with {mark} before it calls {reaches}"
     if min(marked) > min(reached):
-        return f"{place} calls {reaches} before it marks the work with {mark}"
+        return f"{place} calls {reaches} before it {does} the work with {mark}"
     return ""
 
 
@@ -374,15 +379,23 @@ def what_is_wrong(sources: dict[str, str], listed: dict) -> list[str]:
         for place, entry in sorted(places.items()):
             if entry.kind == WRITES and not entry.marks:
                 wrong.append(f"{file}, in {place}: a write that names no mark.")
-            if entry.kind != WRITES and entry.marks:
-                wrong.append(f"{file}, in {place}: only a write has marks.")
+            if entry.kind == RESERVED and not entry.marks:
+                wrong.append(f"{file}, in {place}: a reserved start that names no place that "
+                             "reserves it.")
+            if entry.kind not in (WRITES, RESERVED) and entry.marks:
+                wrong.append(f"{file}, in {place}: only a write or a reserved start has marks.")
+            marks, does = (RESERVES, "reserves") if entry.kind == RESERVED else (MARKS, "marks")
             for mark in entry.marks:
-                if mark.mark not in MARKS:
-                    wrong.append(f"{file}, in {place}: {mark.mark} is none of the marks {MARKS}.")
+                if mark.mark not in marks:
+                    wrong.append(f"{file}, in {place}: {mark.mark} is none of the marks {marks}.")
                 elif why := mark_comes_first(sources.get(mark.file, ""), mark.place, mark.mark,
-                                             mark.reaches):
-                    wrong.append(f"{file}, in {place}, writes a board, and {mark.file}: {why}. "
-                                 "Unmarked, a close or a cancel cuts the write in its middle.")
+                                             mark.reaches, does):
+                    wrong.append(
+                        f"{file}, in {place}, writes a board, and {mark.file}: {why}. "
+                        "Unmarked, a close or a cancel cuts the write in its middle."
+                        if entry.kind == WRITES else
+                        f"{file}, in {place}, is reserved, and {mark.file}: {why}. Unreserved, "
+                        "the close says nothing runs while it does.")
             if entry.kind == NOT_CALLED:
                 name = place.rsplit(".", 1)[-1]
                 wrong += [f"{file}, in {place}: a write that nothing called, and {other} names "
@@ -684,6 +697,53 @@ def test_a_write_whose_way_to_its_start_is_gone_fails():
         "src/core/backends/rtl8720_backend.py, in flash_ambd, writes a board, and "
         "src/core/flash_engine.py: FlashEngine._flash_rtl8720 no longer calls rtl.flash_ambd. "
         "Unmarked, a close or a cancel cuts the write in its middle."]
+
+
+def _with_entry(file: str, place: str, **changed) -> dict:
+    listed = {name: dict(places) for name, places in STARTS.items()}
+    listed[file][place] = listed[file][place]._replace(**changed)
+    return listed
+
+
+def test_a_start_put_before_its_reservation_fails_though_its_count_is_raised():
+    """Even with both launches listed, an early launch leaves the first process invisible to
+    close handling.
+    """
+    sources = sources_under(ROOT)
+    before = '        writes = op != "backup"\n'
+    assert sources[WEB].count(before) == 1
+    sources[WEB] = sources[WEB].replace(before, (
+        "        flash_core._run_stream(['a-tool'], capture, result=True)\n" + before))
+    listed = _with_entry(WEB, "create_app.api_qflipper_control",
+                         calls={"flash_core._run_stream": 2})
+
+    assert what_is_wrong(sources, listed) == [
+        "src/ui/web/app.py, in create_app.api_qflipper_control, is reserved, and "
+        "src/ui/web/app.py: create_app.api_qflipper_control calls flash_core._run_stream before "
+        "it reserves the work with work.reserve. Unreserved, the close says nothing runs while "
+        "it does."]
+
+
+def test_a_reserved_start_that_names_no_reservation_fails():
+    listed = _with_entry("src/core/backends/adb_backend.py", "_default_installer_runner",
+                         marks=())
+
+    assert what_is_wrong(sources_under(ROOT), listed) == [
+        "src/core/backends/adb_backend.py, in _default_installer_runner: a reserved start that "
+        "names no place that reserves it."]
+
+
+def test_a_reservation_taken_out_of_its_request_fails():
+    wrong = _wrong_in_a_copy(WEB, lambda source: source.replace(
+        '            release = work.reserve("Rayhunter install", must_finish=True,\n',
+        '            release = (lambda *a, **k: lambda: None)("Rayhunter install", '
+        'must_finish=True,\n'))
+
+    assert wrong == [
+        "src/core/backends/adb_backend.py, in _default_installer_runner, is reserved, and "
+        "src/ui/web/app.py: create_app.api_rayhunter_install no longer reserves the work with "
+        "work.reserve before it calls adb_backend.install_orbic_network. Unreserved, the close "
+        "says nothing runs while it does."]
 
 
 def test_a_write_nothing_called_that_another_file_now_names_fails():
