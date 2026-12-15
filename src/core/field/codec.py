@@ -6,7 +6,9 @@ from dataclasses import dataclass, field, fields
 from enum import StrEnum
 from typing import Self
 
-from ..wardrive import _csv_field as csv_field
+from ..wardrive import _csv_field
+
+csv_field = _csv_field
 
 
 def text(value, limit: int = 64) -> str:
