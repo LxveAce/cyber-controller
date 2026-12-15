@@ -61,7 +61,8 @@ def test_delayed_placement_requires_a_current_fix(monkeypatch):
     service.close()
 
 
-def test_forced_source_never_borrows_another_ports_fix():
+def test_forced_source_never_borrows_another_ports_fix(monkeypatch):
+    monkeypatch.setattr(gpsd.socket, "create_connection", Mock(side_effect=ConnectionRefusedError))
     tracker = GpsTracker(lambda port: None if port == "B" else ())
     service = position.PositionService(tracker, lambda: {"gps": {"max_hdop": 2}}, FieldHub())
     tracker.update(sentence(GGA), "A")
@@ -76,6 +77,64 @@ def test_forced_source_never_borrows_another_ports_fix():
     assert service.status()["reason"] == "finding_satellites"
     service.set_source("off")
     assert service.current() is None and service.status()["state"] == "off"
+    service.close()
+
+
+def test_state_does_no_work_and_close_does_not_wait_for_connect(monkeypatch):
+    entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+    stream = Mock()
+    stream.close.side_effect = closed.set
+
+    def connect(address, timeout):
+        entered.set()
+        release.wait(3)
+        return stream
+
+    monkeypatch.setattr(gpsd.socket, "create_connection", connect)
+    settings = Mock(return_value={})
+    service = position.build(SimpleNamespace(gps_tracker=None, hub=FieldHub(), load_settings=settings))
+    try:
+        assert not service.status()["usable"]
+        settings.assert_not_called()
+        assert not entered.is_set()
+        assert service.current() is None
+        assert entered.wait(1)
+        service.status()
+        settings.assert_called_once_with()
+        before = time.monotonic()
+        service.close()
+        assert time.monotonic() - before < 1
+    finally:
+        release.set()
+        service.close()
+    assert closed.wait(1)
+    stream.sendall.assert_not_called()
+    assert service.current() is None
+    settings.assert_called_once_with()
+
+
+def test_first_observation_starts_gps_and_close_interrupts_receive(monkeypatch):
+    reading, closed = threading.Event(), threading.Event()
+    stream = Mock()
+
+    def receive(size):
+        reading.set()
+        closed.wait(3)
+        return b""
+
+    stream.recv.side_effect = receive
+    stream.close.side_effect = closed.set
+    monkeypatch.setattr(gpsd.socket, "create_connection", Mock(return_value=stream))
+    service = position.PositionService(None, lambda: {}, FieldHub())
+    try:
+        assert service.nearest(time.time()) is None
+        assert reading.wait(1)
+        service.close()
+        assert closed.is_set()
+        stream.close.assert_called_once()
+    finally:
+        closed.set()
+        service.close()
 
 
 def test_auto_uses_gpsd_until_the_receiver_disappears(monkeypatch):
@@ -103,6 +162,7 @@ def test_auto_uses_gpsd_until_the_receiver_disappears(monkeypatch):
     service = position.build(SimpleNamespace(gps_tracker=tracker, hub=hub,
                                              load_settings=lambda: settings))
     try:
+        service.start()
         assert ready.wait(2)
         connect.assert_called_once_with(("receiver.test", 4321), timeout=1.0)
         stream.sendall.assert_called_once_with(b'?WATCH={"enable":true,"json":true};\n')
@@ -129,6 +189,6 @@ def test_gpsd_rejects_invalid_reports_and_ends_an_overlong_watch(monkeypatch):
                                b'{"class":"TPV","mode":2,"lat":91,"lon":2}\n',
                                *([b"x" * 8192] * 8), b"x"]
     reports = []
-    gpsd.watch(("localhost", 2947), threading.Event(), lambda fix, info: reports.append(fix))
+    gpsd.Watch().run(("localhost", 2947), lambda fix, info: reports.append(fix))
     assert reports == [None, None]
     stream.close.assert_called_once()

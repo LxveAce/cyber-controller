@@ -5,7 +5,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -104,19 +104,44 @@ class _Receiver:
         return True
 
 
-def watch(address: tuple[str, int], stop: threading.Event,
-          report: Callable[[Fix | None, dict], None]) -> None:
-    if stop.is_set():
-        return
-    with closing(socket.create_connection(address, timeout=1.0)) as stream:
-        stream.settimeout(0.5)
-        if stop.is_set():
+class Watch:
+    def __init__(self):
+        self.stop = threading.Event()
+        self._lock = threading.Lock()
+        self._stream = None
+
+    def cancel(self):
+        self.stop.set()
+        self._disconnect()
+
+    def _disconnect(self):
+        with self._lock:
+            stream, self._stream = self._stream, None
+        if stream is not None:
+            with suppress(OSError):
+                stream.shutdown(socket.SHUT_RDWR)
+            with suppress(OSError):
+                stream.close()
+
+    def run(self, address: tuple[str, int], report: Callable[[Fix | None, dict], None]) -> None:
+        if self.stop.is_set():
             return
+        stream = socket.create_connection(address, timeout=1.0)
+        with self._lock:
+            self._stream = stream
+        try:
+            if not self.stop.is_set():
+                self._receive(stream, report)
+        finally:
+            self._disconnect()
+
+    def _receive(self, stream, report):
+        stream.settimeout(0.5)
         stream.sendall(b'?WATCH={"enable":true,"json":true};\n')
         lines = LineBuffer(65536)
         receiver = _Receiver()
         deadline = time.monotonic() + 3.0
-        while not stop.is_set() and time.monotonic() < deadline:
+        while not self.stop.is_set() and time.monotonic() < deadline:
             try:
                 data = stream.recv(8192)
             except TimeoutError:
@@ -127,7 +152,7 @@ def watch(address: tuple[str, int], stop: threading.Event,
             if lines.dropped:
                 return
             for line in batch:
-                if stop.is_set():
+                if self.stop.is_set():
                     return
                 try:
                     row = json.loads(line)

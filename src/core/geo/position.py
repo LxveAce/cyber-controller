@@ -74,10 +74,10 @@ class PositionService:
         self._hub = hub
         self._lock = threading.Lock()
         self._unsubscribe = None
-        self._worker = None
-        self._stop = threading.Event()
+        self._watch = None
+        self._closed = False
+        self._pref = None
         self._last_status = None
-        self._configure(load_settings())
 
     def _configure(self, settings, pref=None) -> bool:
         gps = settings.get("gps", {})
@@ -85,7 +85,8 @@ class PositionService:
         address = gps.get("gpsd_host", "127.0.0.1"), gps.get("gpsd_port", 2947)
         limit = gps.get("max_hdop", gps.get("gps_max_hdop", settings.get("gps_max_hdop")))
         max_hdop = limit if limit in (2, 5, 10) else 0
-        if pref is not None and (source, address, max_hdop) == (self._pref, self._address, self._max_hdop):
+        if self._unsubscribe is not None and (
+                source, address, max_hdop) == (self._pref, self._address, self._max_hdop):
             return False
         self._pref, self._address, self._max_hdop = source, address, max_hdop
         self._gpsd = None, {}
@@ -94,9 +95,11 @@ class PositionService:
         return True
 
     def _select(self, *, snapshot=False):
-        pref = "off" if self._stop.is_set() else self._pref
-        if pref == "off":
-            return None, {"source": "off", "preference": self._pref, "state": "off", "reason": "off",
+        pref = "off" if self._closed else self._pref
+        if self._unsubscribe is None or pref == "off":
+            off = pref == "off"
+            return None, {"source": "off" if off else None, "preference": self._pref,
+                          "state": "off" if off else "missing", "reason": "off" if off else "idle",
                           "usable": False, "valid": False, "sources": {}, "status": "no_fix"}
 
         readings = {"gpsd": self._gpsd}
@@ -132,10 +135,12 @@ class PositionService:
         return fix if usable else None, status
 
     def current(self) -> Fix | None:
+        self.start()
         with self._lock:
             return self._select()[0]
 
     def nearest(self, time_utc: float) -> Fix | None:
+        self.start()
         with self._lock:
             if self._select()[0] is None or time_utc < self._first:
                 return None
@@ -154,44 +159,47 @@ class PositionService:
             self._last_status = change
         self._hub.publish("status", dict(change, service="position"))
 
-    def _watch(self, address, stop):
+    def _listen(self, address, watch):
         def report(fix, details):
             with self._lock:
-                if stop.is_set():
+                if watch.stop.is_set():
                     return
                 self._gpsd = fix, details
             self._changed()
 
-        while not stop.is_set():
+        while not watch.stop.is_set():
             try:
-                gpsd.watch(address, stop, report)
+                watch.run(address, report)
             except OSError:
                 pass
             report(None, {})
-            if stop.wait(2):
+            if watch.stop.wait(2):
                 return
 
     def _connect(self):
-        self._stop = threading.Event()
+        if self._watch is not None:
+            self._watch.cancel()
+            self._watch = None
         if self._pref in ("auto", "gpsd"):
-            self._worker = threading.Thread(target=self._watch, args=(self._address, self._stop),
-                                            name="gpsd", daemon=True)
-            self._worker.start()
+            self._watch = gpsd.Watch()
+            threading.Thread(target=self._listen, args=(self._address, self._watch),
+                             name="gpsd", daemon=True).start()
 
     def set_source(self, pref: str):
-        settings = self._load_settings()
         with self._lock:
-            if not self._configure(settings, pref):
+            if self._unsubscribe is None:
+                self._pref = _preference(pref)
                 return
-            if self._unsubscribe is not None:
-                self._stop.set()
-                self._connect()
+            if not self._configure(self._load_settings(), pref):
+                return
+            self._connect()
         self._changed()
 
     def start(self):
         with self._lock:
-            if self._unsubscribe is not None:
+            if self._closed or self._unsubscribe is not None:
                 return
+            self._configure(self._load_settings(), self._pref)
             self._unsubscribe = (self._tracker.subscribe(self._changed)
                                  if self._tracker is not None else lambda: None)
             self._connect()
@@ -199,20 +207,19 @@ class PositionService:
 
     def cancel_all(self):
         with self._lock:
-            self._stop.set()
+            if self._watch is not None:
+                self._watch.cancel()
+                self._watch = None
             if self._unsubscribe is not None:
                 self._unsubscribe()
                 self._unsubscribe = None
             self._gpsd = None, {}
 
     def close(self):
+        with self._lock:
+            self._closed = True
         self.cancel_all()
-        worker = self._worker
-        if worker is not None and worker is not threading.current_thread():
-            worker.join(timeout=1.5)
 
 
 def build(ctx):
-    service = PositionService(ctx.gps_tracker, ctx.load_settings, ctx.hub)
-    service.start()
-    return service
+    return PositionService(ctx.gps_tracker, ctx.load_settings, ctx.hub)
