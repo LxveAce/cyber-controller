@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -321,6 +322,16 @@ def test_with_no_hub_no_board_is_offered_and_no_port_is_watched():
     assert boards.list() == []
     with pytest.raises(radio.RadioRefused, match="not reading any board"):
         boards.watch("SIM7", lambda *parsed: None)
+
+
+def test_a_radio_job_is_told_when_the_port_last_read_bytes_and_none_before_any_came():
+    # The serial reader stamps every read that held a byte, a line end or not, and sets the
+    # stamp only once bytes came.
+    connections = {"SIM7": SimpleNamespace(heard_at=7.5), "SIM8": SimpleNamespace()}
+    devices = SimpleNamespace(get_connection=connections.get)
+    boards = AppBoards(devices, lambda port, command: (200, {}), lambda: None)
+
+    assert [boards.heard_at(port) for port in ("SIM7", "SIM8", "SIM9")] == [7.5, None, None]
 
 
 def test_a_board_whose_port_is_closed_is_not_offered(bench):

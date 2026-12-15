@@ -14,11 +14,13 @@ waits is decided in libraries that are not in that source.
 
 The board prints the names of what it hears byte for byte, and a name with line ends can write
 the echo of a command and a start line whole. So a scan begins with stopscan, and its command
-goes only once the board has said that it stopped (``CommandLine.cpp:374-392``) and then printed
-nothing for ``QUIET_S``: the rows of whatever the board was running are read before the command
-is written, also those behind a stop line that a name in one of them wrote. A start that came
-after other lines is still read, and the app then leaves the stop to the person: a stopscan of
-its own would end whatever else the board runs.
+goes only once the board has said that it stopped (``CommandLine.cpp:374-392``) and then its
+port read no byte for ``QUIET_S``: the rows of whatever the board was running are read before
+the command is written, also those behind a stop line that a name in one of them wrote. That
+silence does not prove who wrote the stop line: a name that holds it, heard by a board that then
+prints nothing, gets the command sent while the board runs what it ran. Only the firmware could
+mark its own lines. A start that came after other lines is still read, and the app then leaves
+the stop to the person: a stopscan of its own would end whatever else the board runs.
 
 Nothing here ran on a board.
 """
@@ -29,6 +31,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Callable
 
+from src.protocols.marauder import _RE_IP_LIST_ROW as _LIST_ROW
 from src.protocols.marauder import NET_SERVICES
 
 from .model import Address, Host, Port, Scan, Service
@@ -47,33 +50,51 @@ from .radio import (
 KINDS = ("ping", "arp", "service", "ports")
 #: The services the firmware knows by name, and the TCP port each stands for.
 SERVICES = NET_SERVICES
-#: How long the board is given to print the row of an address after ``list -i``.
+#: How long the board's list is read at most after ``list -i``.
 LIST_WITHIN_S = 2.0
+#: The board prints its list in one loop with no wait (``CommandLine.cpp:1715-1718``), so the list
+#: is over once the port has read no byte for this long after its first byte: five of the job's
+#: looks at the port. A row a device in range makes the board print within it is read with the
+#: list.
+LIST_QUIET_S = 0.5
 #: The board prints a line at every thousandth port. After the line for port 65,000 it has 535
 #: ports left and prints nothing more. This is how long it is given for them at least. A board
 #: that has been slow gets twice what those ports take at the pace it has had.
 LAST_PORTS_S = 60.0
 #: An ARP sweep with no length is stopped after twice the firmware's own waits, and this.
 ARP_MARGIN_S = 5.0
-#: How long the board has to print nothing after it said that it stopped before a scan's command
-#: goes. Rows that were on their way come behind the stop line, and a name in one of them can
-#: write that line. The firmware-shaped model the tests use prints a survey's row every 0.4 s, so
-#: this is more than twice the gap between two rows. Each line in it starts it again.
+#: How long the board's port has to read no byte after the board said that it stopped before a
+#: scan's command goes. Rows that were on their way come behind the stop line, and a name in one
+#: of them can write that line. The firmware-shaped model the tests use prints a survey's row
+#: every 0.4 s, so this is more than twice the gap between two rows. Each byte in it starts it
+#: again.
 QUIET_S = 1.0
+#: How long that quiet is watched for, from the stop line. Twice the quiet, so that a row that was
+#: on its way and comes up to a whole quiet after the stop line still leaves a whole quiet. A
+#: board that prints a line every half second never has one, and is sent no scan.
+QUIET_WITHIN_S = 2 * QUIET_S
 _LAST_LINE_AT = 65000
 _PORTS = 65535
 
-NOT_QUIET = ("The board did not go quiet after stopscan: it did not say that it stopped, or it "
-             "went on printing. This app sends a scan of the joined network only once the board "
-             f"has said that it stopped and then printed nothing for {QUIET_S:g} s, so the scan "
-             "was not sent. If the board is busy, send stopscan from the Console and try again.")
-STOP_WAS_SENT = ("This app sent stopscan before the scan's command, and the board answered that it "
-                 "stopped and then printed nothing more.")
+NOT_STOPPED = ("This app sent stopscan and read no line from the board that says it stopped "
+               f"within {STOP_WITHIN_S:g} s, so the scan was not sent. If the board is busy, send "
+               "stopscan from the Console and try again.")
+NOT_QUIET = ("This app sent stopscan and read a line from the board that says it stopped, and "
+             f"then bytes kept coming from it: within {QUIET_WITHIN_S:g} s of that line it was "
+             f"never {QUIET_S:g} s without one. This app sends a scan of the joined network only "
+             "after such a quiet, so the scan was not sent. If the board is busy, send stopscan "
+             "from the Console and try again.")
+STOP_WAS_SENT = ("This app sent stopscan before the scan's command, read a line from the board "
+                 f"that says it stopped, and then read no byte from it for {QUIET_S:g} s.")
 NOT_JOINED = ("The board did not start the scan. It scans only a network it has joined. Join one "
               "from the Console first: join -a <number> -p <password>.")
 NOT_LISTED = ("The board does not have {address} in its list of addresses. It tries every port "
               "only of an address in that list, which a ping sweep or an ARP sweep fills. Run a "
               "sweep first.")
+LIST_IN_DOUBT = ("The board's list of addresses named {address} or its number twice. A board lists "
+                 "each address once, under a number of its own, and a device in range can make "
+                 "the board print a line that reads as a row of the list. So the scan was not "
+                 "sent. Send list -i from the Console to see the list.")
 ON_ANOTHER_ADDRESS = ("The board started on {found}, not on {address}: its list changed in "
                       "between.")
 OTHER_ADDRESS = ON_ANOTHER_ADDRESS + " The scan was stopped."
@@ -251,10 +272,10 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
     """Have *board* scan the network it has joined.
 
     The scan begins with stopscan, which ends whatever else the board was doing, and its own
-    command goes only once the board has said that it stopped and then printed nothing for
-    ``QUIET_S``. A board that has not done so within ``STOP_WITHIN_S`` and ``QUIET_S`` together
-    is sent nothing more, and the scan fails. Any other failure after that stop says that the
-    stop was sent.
+    command goes only once the board has said that it stopped, within ``STOP_WITHIN_S``, and its
+    port then read no byte for ``QUIET_S``, within ``QUIET_WITHIN_S`` of that line. A board that
+    has not done so is sent nothing more, and the scan fails with words that say which of the two
+    did not happen. Any other failure after that stop says that the stop was sent.
 
     *on_host* is given a host each time the board says something new of it: when its address
     answers, and again for each of its ports that is open. *seconds* is how long a sweep is
@@ -289,8 +310,9 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
             link.send("stopscan")
         except RadioRefused as refused:
             return _ended(result, "failed", str(refused))
-        if not _quiet(link):
-            return _ended(result, "failed", NOT_QUIET)
+        not_quiet = _quiet(link)
+        if not_quiet:
+            return _ended(result, "failed", not_quiet)
         scanned = _scan(link, plan, seconds, result, on_host, on_progress, should_cancel)
         if scanned.state == "failed":
             # The board was told to stop for a scan that then did not run.
@@ -300,21 +322,63 @@ def run_net_scan(boards: Boards, board: BoardInfo, plan: NetScan, seconds: float
         link.close()
 
 
-def _quiet(link: Link) -> bool:
-    """Read the board's lines until it has said that it stopped and then printed nothing for
-    ``QUIET_S``. Each line goes to the output and is nothing more: one after the stop line starts
-    the quiet again. False when that has not happened within ``STOP_WITHIN_S`` and ``QUIET_S``."""
-    deadline = link.clock() + STOP_WITHIN_S + QUIET_S
-    heard_at = None                  # when the last line since the stop line came
+def _quiet(link: Link) -> str:
+    """Read the board's lines until it has said that it stopped, within ``STOP_WITHIN_S``, and
+    then its port read no byte for ``QUIET_S``, within ``QUIET_WITHIN_S`` of the stop line. Each
+    line goes to the output and is nothing more. Returns "" when that happened, and otherwise the
+    words that say which of the two did not."""
+    if link.wait_for(STOPPED, STOP_WITHIN_S) is None:
+        return NOT_STOPPED
+    link.heard()                     # the bytes up to the stop line are behind it
+    return "" if _until_quiet(link, QUIET_S, QUIET_WITHIN_S, since=link.clock()) else NOT_QUIET
+
+
+def _until_quiet(link: Link, span: float, within_s: float, *, since: float | None = None,
+                 take: Callable[[tuple[str, dict]], object] = lambda event: None) -> bool:
+    """Read the port until it has read no byte for *span*, counted from *since*, or from its
+    first byte with None. Each line goes to the output and to *take*. False when *within_s* is
+    up first."""
+    deadline = link.clock() + within_s
     while True:
         now = link.clock()
-        if heard_at is not None and now - heard_at >= QUIET_S:
+        if since is not None and now - since >= span:
             return True
         if now >= deadline:
             return False
         event = link.one(min(link.poll_s, deadline - now))
-        if event is not None and (heard_at is not None or event[0] == "scan_stopped"):
-            heard_at = link.clock()
+        if event is not None:
+            take(event)
+        # Any byte starts the span again, also a line end on its own and a piece of a line,
+        # which make no line.
+        if link.heard() or event is not None:
+            since = link.clock()
+
+
+def _list_row(event: tuple[str, dict]) -> tuple[object, object] | None:
+    """The number and the address of a line of the board's list, or None for another line.
+
+    The parser reads rows only behind the echo of the ``list -i`` the app wrote, and a name that
+    writes that echo first takes it: the board's own rows behind it are then plain lines. A line
+    that has the form of a row is a row all the same."""
+    kind, data = event
+    if kind == "net_list_row":
+        return data.get("index"), data.get("ip")
+    if kind in ("info", "status"):
+        row = _LIST_ROW.fullmatch(str(data.get("message", "")))
+        return (int(row.group(1)), row.group(2)) if row else None
+    return None
+
+
+def _number(rows: list[tuple[object, object]], address: str) -> int | str:
+    """The number of *address* in the board's list, or the words of why none is used. A board
+    lists each address once, each under a number of its own (CommandLine.cpp:1715-1718), so a
+    list that names the address or its number twice is not one the board printed alone."""
+    its = [number for number, ip in rows if ip == address]
+    if not its or type(its[0]) is not int:
+        return NOT_LISTED.format(address=address)
+    if len(its) > 1 or [number for number, _ip in rows].count(its[0]) > 1:
+        return LIST_IN_DOUBT.format(address=address)
+    return its[0]
 
 
 @dataclass
@@ -355,12 +419,15 @@ def _scan(link: Link, plan: NetScan, seconds: float | None, result: Scan,
     clock = link.clock
     try:
         if plan.kind == "ports":
-            # The number is read and used at once. A sweep started in between would change it.
+            # The number is used as soon as the list is read. A sweep started in between would
+            # change it.
             link.send("list -i")
-            row = link.wait_for(("net_list_row", "ip", plan.address), LIST_WITHIN_S)
-            if row is None or type(row.get("index")) is not int:
-                return _ended(result, "failed", NOT_LISTED.format(address=plan.address))
-            result.command = f"portscan -a -t {row['index']}"
+            lines: list[tuple[str, dict]] = []
+            _until_quiet(link, LIST_QUIET_S, LIST_WITHIN_S, take=lines.append)
+            number = _number([row for row in map(_list_row, lines) if row], plan.address)
+            if isinstance(number, str):
+                return _ended(result, "failed", number)
+            result.command = f"portscan -a -t {number}"
         link.send(result.command)
     except RadioRefused as refused:
         return _ended(result, "failed", str(refused))

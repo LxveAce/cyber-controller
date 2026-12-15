@@ -86,3 +86,7 @@ class AppBoards:
     def connected(self, port: str) -> bool:
         connection = self._devices.get_connection(port)
         return bool(connection is not None and connection.is_connected)
+
+    def heard_at(self, port: str) -> object:
+        # The serial reader sets its stamp at the first read that held a byte.
+        return getattr(self._devices.get_connection(port), "heard_at", None)

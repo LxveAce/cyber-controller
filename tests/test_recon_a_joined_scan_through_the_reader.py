@@ -343,11 +343,11 @@ def test_what_a_name_that_writes_a_line_of_a_running_scan_does(
 @pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
 @pytest.mark.parametrize("screen", [True, False], ids=["a screen", "no screen"])
 @pytest.mark.parametrize("form", WRITTEN)
-def test_a_list_row_a_name_writes_before_the_board_s_own_list_is_read_as_the_board_s(
+def test_a_list_row_a_name_writes_before_the_board_s_own_list_sends_no_scan(
         monkeypatch, form, screen, end):
     # The board has another address under the number 1. A name writes the echo of list -i and a
-    # row before the board's own list. The scan sends that number, and the board starts on the
-    # other address, which the scan stops as it does whenever the list changed.
+    # row before the board's own list. The list then names the number 1 twice, which no board
+    # prints, and the scan is not sent.
     board = Board(monkeypatch)
     name = written(form, (b"#list -i", b"[1] 192.168.1.20"), end)
     board.answers["list -i"] = row(name, screen=screen) + (
@@ -355,16 +355,17 @@ def test_a_list_row_a_name_writes_before_the_board_s_own_list_is_read_as_the_boa
     board.answers["portscan -a -t 1"] = quiet(
         b"portscan -a -t 1", b"StartingSelected: 192.168.1.33. Stop with stopscan")
 
-    ran = Job(board, ADDRESS, looks=6)
+    # Each line of the list costs two looks at the clock, and the list is read for 2 s at most.
+    ran = Job(board, ADDRESS, looks=6, clock=Clock(step=0.05))
 
     if form == "in the name's text":
         assert board.sent == ["stopscan", "list -i"]
         assert ran.ended[:2] == ("failed", radio_net.NOT_LISTED.format(
             address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
     else:
-        assert board.sent == ["stopscan", "list -i", "portscan -a -t 1", "stopscan"]
-        assert ran.ended[:2] == ("failed", radio_net.OTHER_ADDRESS.format(
-            found="192.168.1.33", address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
+        assert board.sent == ["stopscan", "list -i"]
+        assert ran.ended[:2] == ("failed", radio_net.LIST_IN_DOUBT.format(
+            address="192.168.1.20") + f" {radio_net.STOP_WAS_SENT}")
 
 
 @pytest.mark.parametrize("form", ["whole", "inside its row"])

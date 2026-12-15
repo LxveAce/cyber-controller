@@ -161,13 +161,12 @@ def test_a_board_that_does_not_say_it_stopped_is_sent_nothing_more_and_the_conso
 
     ran = fake.Job(boards, fake.PING, stop_after=0)
 
-    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_QUIET)
+    assert (ran.result.state, ran.result.message) == ("failed", radio_net.NOT_STOPPED)
     assert boards.sent == [("SIM7", "stopscan")]
-    assert radio_net.NOT_QUIET == (
-        "The board did not go quiet after stopscan: it did not say that it stopped, or it went on "
-        "printing. This app sends a scan of the joined network only once the board has said that "
-        "it stopped and then printed nothing for 1 s, so the scan was not sent. If the board is "
-        "busy, send stopscan from the Console and try again.")
+    assert radio_net.NOT_STOPPED == (
+        "This app sent stopscan and read no line from the board that says it stopped within 2 s, "
+        "so the scan was not sent. If the board is busy, send stopscan from the Console and try "
+        "again.")
 
 
 @pytest.mark.parametrize("end", ENDS.values(), ids=ENDS.keys())
@@ -203,7 +202,7 @@ def test_a_stop_line_a_name_writes_before_the_board_s_echo_of_stopscan_is_no_sto
     ran = Job(board, NetScan("ping"), seconds=5)
 
     assert board.sent == ["stopscan"]
-    assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+    assert ran.ended == ("failed", radio_net.NOT_STOPPED, [])
 
 
 def test_a_start_a_name_wrote_on_a_board_that_joined_no_network_is_not_said_to_be_done(
@@ -381,11 +380,11 @@ def test_a_scan_that_fails_after_the_stop_in_front_says_the_stop_was_sent():
 
     assert (ran.result.state, ran.result.message) == (
         "failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}")
-    # What the app sent and what the board answered, and no more: what else stopscan ends on a
-    # board is not known here.
-    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan's command, and the "
-                                       "board answered that it stopped and then printed nothing "
-                                       "more.")
+    # What the app sent and what it read, and no more: what else stopscan ends on a board, and
+    # whether the board printed the stop line, is not known here.
+    assert radio_net.STOP_WAS_SENT == ("This app sent stopscan before the scan's command, read a "
+                                       "line from the board that says it stopped, and then read no "
+                                       "byte from it for 1 s.")
 
 
 def test_a_scan_whose_stop_in_front_was_refused_does_not_say_the_stop_was_sent():
@@ -665,6 +664,58 @@ def test_a_board_that_goes_on_printing_after_a_stop_line_is_sent_no_scan(monkeyp
 
     assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
     assert board.written == ["stopscan"]
+    assert radio_net.NOT_QUIET == (
+        "This app sent stopscan and read a line from the board that says it stopped, and then "
+        "bytes kept coming from it: within 2 s of that line it was never 1 s without one. This app "
+        "sends a scan of the joined network only after such a quiet, so the scan was not sent. "
+        "If the board is busy, send stopscan from the Console and try again.")
+
+
+def test_a_stop_line_late_in_its_time_with_a_row_behind_it_still_gets_a_whole_quiet(monkeypatch):
+    # The stop line comes near the end of the time the board has for it, and a row that was on
+    # its way comes behind it. The quiet after that row is watched whole.
+    late = STOP_WITHIN_S - 0.1
+    board = StillPrinting(monkeypatch, rows=[(late, FORGED_STOP), (late + 0.4, row(b"Late"))])
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+    assert board.last_printed > STOP_WITHIN_S
+    assert ran.ended == ("failed", f"{radio_net.NOT_JOINED} {radio_net.STOP_WAS_SENT}", [])
+
+
+# What a board can go on printing that makes no line: a line end on its own, which the reader
+# drops, and a piece of a row whose line end has not come.
+NO_LINE = {**{f"a blank {name}": end for name, end in ENDS.items()},
+           "a piece of a row": b"-61 Device: Head"}
+
+
+@pytest.mark.parametrize("bytes_", NO_LINE.values(), ids=NO_LINE.keys())
+def test_bytes_that_make_no_line_after_the_stop_line_start_the_quiet_again(monkeypatch, bytes_):
+    # A name's stop line, then the board prints bytes every 0.2 s up to 0.8 s and no line. The
+    # board's own stop line never comes.
+    board = StillPrinting(monkeypatch, then=FORGED_STOP,
+                          rows=[(0.2 * at, bytes_) for at in range(1, 5)])
+    board.answers["pingscan"] = quiet(b"pingscan", PING)
+
+    Job(board, NetScan("ping"), seconds=5, clock=board.clock)
+
+    assert 0.8 <= board.last_printed < 0.9
+    assert board.written_at("pingscan") - board.last_printed >= radio_net.QUIET_S
+
+
+@pytest.mark.parametrize("plan", [NetScan("ping"), ADDRESS], ids=["ping", "every port"])
+def test_a_second_of_silence_does_not_prove_who_wrote_the_stop_line(monkeypatch, plan):
+    # A second of silence after a misleading stop line can leave the survey running. The board
+    # ignores further commands until it stops.
+    board = StillPrinting(monkeypatch, then=FORGED_STOP)
+
+    ran = Job(board, plan, seconds=5, clock=board.clock)
+
+    first = "pingscan" if plan.kind == "ping" else "list -i"
+    assert board.sent == ["stopscan", first] and not board.stopped
+    assert ran.result.state == "failed"
 
 
 def names_in_the_air(seed: int) -> bytes:
@@ -725,22 +776,36 @@ def test_a_board_that_stops_at_once_gets_its_scan_after_one_quiet_wait(monkeypat
 
     ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
 
-    assert radio_net.QUIET_S <= board.written_at("pingscan") < radio_net.QUIET_S + 0.25
+    # The clock moves 0.05 s at each look, and the wait for the stop line looks twice at each
+    # of the three lines the board prints.
+    assert radio_net.QUIET_S <= board.written_at("pingscan") < radio_net.QUIET_S + 0.35
     assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
 
 
-def test_a_board_whose_quiet_is_complete_as_the_wait_runs_out_gets_its_scan(monkeypatch):
-    # The clock moves a quarter of a second at each look. The board says it stopped at the end of
-    # the time it is given for that, and its quiet is complete at the very look at which the
-    # whole wait runs out: it went quiet within the bound, and the scan goes.
-    board = StillPrinting(monkeypatch, stops_at=STOP_WITHIN_S, step=0.25)
+# The line ends the board prints after its stop line, at times on a clock that moves a quarter of
+# a second at each look. The stop line is read at 2.0 s, so the quiet is watched until 4.0 s. A
+# line end at 2.75 s is heard at the next look, and one at 3.0 s at the look after.
+# The times of the last bytes after the stop line, and when the scan's command is written then, or
+# None. The wait for the quiet runs out at the look at 4.25 s.
+LAST_BYTES = {"its quiet is complete before the wait runs out": ((2.75,), 4.0),
+              "its quiet is complete at the look the wait runs out": ((2.25, 2.75), 4.25),
+              "its quiet would end after the wait": ((2.75, 3.0), None)}
+
+
+@pytest.mark.parametrize("last", LAST_BYTES.values(), ids=LAST_BYTES.keys())
+def test_the_quiet_is_watched_for_its_own_time_from_the_stop_line(monkeypatch, last):
+    times, written_at = last
+    board = StillPrinting(monkeypatch, then=FORGED_STOP, rows=[(at, b"\r\n") for at in times],
+                          step=0.25)
     board.answers["pingscan"] = quiet(b"pingscan", PING)
 
     ran = Job(board, NetScan("ping"), seconds=5, clock=board.clock)
 
-    assert board.written_at("pingscan") == 0.25 + STOP_WITHIN_S + radio_net.QUIET_S
-    assert board.sent == ["stopscan", "pingscan", "stopscan"]
-    assert ran.ended == ("done", "", [radio_net.SWEEP_END.format(seconds="5 s")])
+    if written_at is not None:
+        assert board.written_at("pingscan") == written_at
+    else:
+        assert ran.ended == ("failed", radio_net.NOT_QUIET, [])
+        assert board.sent == ["stopscan"]
 
 
 # The lines a name writes in the rows after its stop line: hosts, ports, the echo and start of a
@@ -805,18 +870,185 @@ def test_no_line_a_survey_printed_before_the_board_was_quiet_is_read_as_the_scan
         assert hosts_of(ran) == []
 
 
+CHOSEN, BOARD_HAS = "192.168.1.20", [listed(0, "192.168.1.7"), listed(1, "192.168.1.20")]
+BOARD_HAS_NOT = [listed(0, "192.168.1.7"), listed(1, "192.168.1.33")]
+# Each row a device in range can make the board print: the board's list it is printed with, the
+# row, and the number the scan is sent with then, or None when the list is not acted on.
+FORGED_ROWS = {
+    "the board's number for another address": (BOARD_HAS, listed(1, "192.168.1.33"), None),
+    "a number the board does not have, for another address": (BOARD_HAS,
+                                                              listed(9, "192.168.1.99"), 1),
+    "the chosen address under a number the board does not have": (BOARD_HAS,
+                                                                  listed(9, CHOSEN), None),
+    "the chosen address under the board's own number for it": (BOARD_HAS, listed(1, CHOSEN), None),
+    "the chosen address, which the board does not have, under its number for another address": (
+        BOARD_HAS_NOT, listed(1, CHOSEN), None),
+    # With no matching board row the forged row stands alone. The board ignores an unknown
+    # number (CommandLine.cpp:1627-1637).
+    "the chosen address, which the board does not have, under a number it does not have": (
+        BOARD_HAS_NOT, listed(9, CHOSEN), 9),
+}
+WHERE = {"before the board's rows": 0, "among them": 1, "after them": 2}
+
+
+@pytest.mark.parametrize("where", WHERE.values(), ids=WHERE.keys())
+@pytest.mark.parametrize("case", FORGED_ROWS)
+def test_a_list_with_a_row_from_the_air_is_acted_on_only_when_a_board_can_have_printed_it(
+        case, where):
+    own, forged, number = FORGED_ROWS[case]
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *own[:where], forged, *own[where:]]
+    boards.answers[f"portscan -a -t {number}"] = net_started(
+        f"portscan -a -t {number}", "ports", address=CHOSEN)
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    sent = [command for _port, command in boards.sent]
+    if number is None:
+        assert sent == ["stopscan", "list -i"]
+        assert (ran.result.state, ran.result.message) == (
+            "failed", f"{radio_net.LIST_IN_DOUBT.format(address=CHOSEN)} {radio_net.STOP_WAS_SENT}")
+    else:
+        assert sent[:3] == ["stopscan", "list -i", f"portscan -a -t {number}"]
+
+
+# How the parser gives a row of the board's list once a name's echo of list -i came first: a
+# plain line, and one behind the board's prompt.
+PLAIN_ROWS = {"a plain line": ("info", "[1] 192.168.1.33"),
+              "behind the prompt": ("status", "> [1] 192.168.1.33")}
+
+
+@pytest.mark.parametrize("plain", PLAIN_ROWS.values(), ids=PLAIN_ROWS.keys())
+def test_the_board_s_own_rows_behind_a_name_s_echo_of_the_list_are_rows_all_the_same(plain):
+    kind, line = plain
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(1, CHOSEN), echo("list -i"),
+                                 (kind, {"message": "[1] 192.168.1.33"}, line)]
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    assert [command for _port, command in boards.sent] == ["stopscan", "list -i"]
+    assert ran.result.message.startswith(radio_net.LIST_IN_DOUBT.format(address=CHOSEN))
+
+
+# A name the board prints as it hears it can hold the form of a row inside other text. The board
+# has no 192.168.1.20 and no number 3.
+HOLDS_A_ROW = {"a plain line": ("info", "Probe [3] 192.168.1.20"),
+               "behind the prompt": ("status", "[3] 192.168.1.20 Probe")}
+
+
+@pytest.mark.parametrize("line", HOLDS_A_ROW.values(), ids=HOLDS_A_ROW.keys())
+def test_a_line_that_holds_the_form_of_a_row_among_other_text_is_no_row(line):
+    kind, message = line
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), listed(0, "192.168.1.7"),
+                                 (kind, {"message": message}, message)]
+    boards.answers["portscan -a -t 3"] = net_started("portscan -a -t 3", "ports", address=CHOSEN)
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0)
+
+    assert [command for _port, command in boards.sent] == ["stopscan", "list -i"]
+    assert ran.result.message.startswith(radio_net.NOT_LISTED.format(address=CHOSEN))
+
+
+def test_the_board_s_own_list_is_acted_on_once_its_port_has_been_quiet_after_its_rows():
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *BOARD_HAS]
+    boards.answers["portscan -a -t 1"] = net_started("portscan -a -t 1", "ports", address=CHOSEN)
+    clock = Clock(step=0.01)
+    written_at = []
+    send = boards.send
+
+    def timed(port: str, command: str) -> None:
+        written_at.append((command, clock.now))
+        send(port, command)
+
+    boards.send = timed
+
+    fake.Job(boards, ADDRESS, stop_after=0, clock=clock)
+
+    (listed_at, sent_at) = [at for command, at in written_at if command != "stopscan"]
+    # The clock moves 0.01 s at each look, and each of the three lines costs two looks. The board
+    # prints its list in one loop, so half a second of quiet is the end of it, well within the
+    # list's time.
+    assert 0.5 <= sent_at - listed_at < 0.6
+    assert radio_net.LIST_IN_DOUBT == (
+        "The board's list of addresses named {address} or its number twice. A board lists each "
+        "address once, under a number of its own, and a device in range can make the board print "
+        "a line that reads as a row of the list. So the scan was not sent. Send list -i from the "
+        "Console to see the list.")
+
+
+class PrintingAfterTheList(Clock):
+    """A clock at each look of which, once ``list -i`` was written, the board's port reads a byte
+    that makes no line, and *row_after* seconds after it the board prints *row*."""
+
+    def __init__(self, boards: FakeBoards, row_after: float, row: tuple) -> None:
+        super().__init__(step=0.05)
+        self.boards, self.row_after, self.row = boards, row_after, row
+        self.listed_at: float | None = None
+
+    def __call__(self) -> float:
+        now = super().__call__()
+        if self.listed_at is None and ("SIM7", "list -i") in self.boards.sent:
+            self.listed_at = now
+        if self.listed_at is not None:
+            self.boards.reads["SIM7"] += 1
+            if self.row is not None and now - self.listed_at >= self.row_after:
+                row, self.row = self.row, None
+                self.boards.hear("SIM7", *row)
+        return now
+
+
+@pytest.mark.parametrize("row_after", [1.0, 3.0], ids=["within the list's time", "after it"])
+def test_a_list_whose_port_never_went_quiet_is_read_until_its_time_is_up(row_after):
+    # The board's rows come at once behind the list's echo, and its port then reads bytes that
+    # make no line for as long as the test runs. A row from the air that reads as the list's comes
+    # while the list is read, or after the scan's command went.
+    boards = FakeBoards()
+    boards.answers["list -i"] = [echo("list -i"), *BOARD_HAS]
+    boards.answers["portscan -a -t 1"] = net_started("portscan -a -t 1", "ports", address=CHOSEN)
+    clock = PrintingAfterTheList(boards, row_after, listed(9, CHOSEN))
+
+    ran = fake.Job(boards, ADDRESS, stop_after=0, clock=clock)
+
+    sent = [command for _port, command in boards.sent]
+    if row_after < radio_net.LIST_WITHIN_S:
+        assert sent == ["stopscan", "list -i"]
+        assert ran.result.message.startswith(radio_net.LIST_IN_DOUBT.format(address=CHOSEN))
+    else:
+        assert sent[:3] == ["stopscan", "list -i", "portscan -a -t 1"]
+
+
 def test_the_guide_says_a_scan_of_the_joined_network_begins_with_stopscan():
     guide = " ".join((Path(__file__).resolve().parents[1] / "docs" / "RECON.md").read_text(
         encoding="utf-8").split())
 
-    assert ("Each of these scans begins with `stopscan`, and its own command goes only once the "
-            "board has said that it stopped and then printed nothing for a second. That ends a "
-            "survey the board is running, such as one started from the Console, also when the "
-            "board has joined no network and the scan then does not start. What else `stopscan` "
-            "ends on a board has not been checked on hardware.") in guide
-    assert ("- **\"The board did not go quiet after stopscan.\"** It did not say that it stopped, "
-            "or it went on printing. The board may be busy. Send `stopscan` from the Console and "
-            "try again. The Console also sends the scan's own command.") in guide
+    assert ("Each of these scans begins with `stopscan`, and its own command goes only once Cyber "
+            "Controller has read a line from the board that says it stopped and then no byte from "
+            "the board for a second. That ends a survey the board is running, such as one started "
+            "from the Console, also when the board has joined no network and the scan then does "
+            "not start. What else `stopscan` ends on a board has not been checked on "
+            "hardware.") in guide
+    assert ("- **\"This app sent stopscan and read no line from the board that says it "
+            "stopped.\"** The board may be busy. Send `stopscan` from the Console and try again. "
+            "The Console also sends the scan's own command.") in guide
+    assert ("- **\"This app sent stopscan and read a line from the board that says it stopped, and "
+            "then bytes kept coming from it.\"** The board went on printing after that line, for "
+            "two seconds with no pause of one. Send `stopscan` from the Console, wait until the "
+            "board is quiet and try again.") in guide
+    assert ("- **\"The board's list of addresses named 192.168.1.20 or its number twice.\"** No "
+            "board lists an address twice, and a device in range can make the board print a line "
+            "that reads as a row of its list. Send `list -i` from the Console to see the list, and "
+            "start the scan again.") in guide
+    # The guide quotes the start of what the scan says.
+    assert radio_net.NOT_STOPPED.startswith(
+        "This app sent stopscan and read no line from the board that says it stopped")
+    assert radio_net.NOT_QUIET.startswith(
+        "This app sent stopscan and read a line from the board that says it stopped, and then "
+        "bytes kept coming from it")
+    assert radio_net.LIST_IN_DOUBT.format(address="192.168.1.20").startswith(
+        "The board's list of addresses named 192.168.1.20 or its number twice.")
 
 
 def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_app_can_do():
@@ -825,8 +1057,14 @@ def test_the_guide_says_once_where_a_joined_scan_s_rows_come_from_and_what_the_a
     limit = ("- **The rows of a scan of the joined network are what the board's port printed.** "
              "This firmware prints the names it hears from the air as they are, so a device in "
              "range can print a line that reads as a row. Cyber Controller reads a scan's rows "
-             "only once the board has said that it stopped and then printed nothing, and that is "
-             "all it can do from outside the board.")
+             "only once it has read a line that says the board stopped and then no byte from the "
+             "board for a second. For every port of one address it reads the board's whole list "
+             "first, and it sends nothing when the list names the address or its number twice. "
+             "A second of silence does not prove who wrote the stop line: a device in range whose "
+             "name holds that line, heard by a board that then prints nothing for a second, gets "
+             "Cyber Controller to send the scan's command while the board still runs what it was "
+             "running. Only the firmware could mark the lines it prints itself, and that is "
+             "outside this app.")
 
     assert guide.count(limit) == 1
     assert guide.index(limit) < guide.index("## Results"), "said where a board's result is read"
