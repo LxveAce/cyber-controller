@@ -647,6 +647,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - If the first action write under that doubt has an unknown outcome, the route and audit say that the number may have been sent while the app could not be sure what it stands for.
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - A diagnostics report now hides an unquoted secret across a lone carriage return, through the next LF, CRLF or end of text. A board's separate CR-only line after a secret can be hidden too, because the report cannot tell it from the secret's continuation. A CRLF keeps the next line visible.
+- A diagnostics report takes out matching text from a device's handshake banner, telemetry, latest alert, airspace snapshot and relay link, including text that a nearby device made the board print. Device-held values are looked for after capture secrets and target names. The report counts names that do not fit its limit; it does not claim that a forged line was the board's own.
 
 ## [2.0.1] — 2026-09-04
 
