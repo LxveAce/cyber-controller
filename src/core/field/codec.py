@@ -6,9 +6,15 @@ from dataclasses import MISSING, dataclass, field, fields
 from enum import StrEnum
 from typing import Self
 
-from ..wardrive import _csv_field
 
-csv_field = _csv_field
+def csv_field(s: object) -> str:
+    """Escape a text cell for field exports, including spreadsheet formula prefixes."""
+    value = "" if s is None else str(s)
+    if value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        value = "'" + value
+    if any(c in value for c in ',"\r\n'):
+        return '"' + value.replace('"', '""') + '"'
+    return value
 
 
 def text(value, limit: int = 64) -> str:

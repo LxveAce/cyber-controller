@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from src.core import install
+from src.core import install, wardrive
 from src.core.field import files
+from src.core.field.codec import csv_field
 from src.ui.web.app import create_app
 from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext
 
@@ -64,6 +65,15 @@ def test_services_build_once_and_close_after_their_users(monkeypatch):
     ctx.stop_all()
     ctx.close_all()
     assert calls == ["stop", "drive", "store"]
+
+
+def test_field_csv_cells_keep_the_capture_exports_quoting_and_formula_guards():
+    for prefix in ("", "=", "+", "-", "@", "\t", "\r"):
+        for suffix in ("plain", 'a,"b"', "two\nlines"):
+            value = prefix + suffix
+            assert csv_field(value) == wardrive._csv_field(value)
+    assert csv_field(None) == ""
+    assert csv_field(-52) == "'-52"
 
 
 def test_store_overrides_open_separate_folders(tmp_path, monkeypatch):
