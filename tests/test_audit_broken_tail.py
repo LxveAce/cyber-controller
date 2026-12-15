@@ -285,7 +285,7 @@ def test_a_network_name_through_the_reader_cannot_link_the_audit_tail(path, monk
 
 @pytest.mark.parametrize("bad_line", [b"not json\n", b"\xff\xfe\n"],
                          ids=["not JSON", "not UTF-8"])
-def test_limit_non_json_line_after_start_still_begins_in_the_same_file(path, bad_line):
+def test_a_non_json_line_after_start_begins_a_named_segment(path, bad_line):
     trail = AuditTrail(path, max_bytes=4096)
     trail.record("first")
     damaged = path.read_bytes() + bad_line
@@ -293,9 +293,8 @@ def test_limit_non_json_line_after_start_still_begins_in_the_same_file(path, bad
 
     trail.record("next")
 
-    assert path.read_bytes().startswith(damaged)
-    assert not path.with_name("audit-trail.1.jsonl").exists()
-    assert json.loads(path.read_bytes().splitlines()[-1])["prev_hash"] == "0" * 64
+    assert kept(path.with_name("audit-trail.1.jsonl")) == damaged
+    assert [row["action"] for row in lines(path)] == ["log_chain_restarted", "next"]
     assert trail.verify_integrity() == (False, 1)
 
 
