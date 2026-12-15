@@ -1,0 +1,18 @@
+      <section class="field-card" id="diagnostics-card" aria-labelledby="diagnostics-title" style="grid-column:1/-1;background:var(--card);color-scheme:dark;accent-color:var(--acc)">
+        <h3 id="diagnostics-title" style="margin:0;color:var(--acc-lt)">Diagnostics report</h3>
+        <p class="field-note">Review app details, system information and device counts on this computer. The report leaves out logs and notes because redaction can miss private information.</p>
+        <div class="field-row">
+          <button type="button" id="diagnostics-preview" style="padding:6px 11px;font:inherit">Preview report</button>
+          <span class="field-state" id="diagnostics-status" role="status"></span>
+        </div>
+        <div id="diagnostics-review" hidden>
+          <pre id="diagnostics-text" tabindex="0" role="region" aria-label="Full diagnostics report" style="max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg);font-family:var(--mono)"></pre>
+          <p class="field-warn">GitHub issues are public. The form opens blank. Paste or attach the report only if you want to share it.</p>
+          <label><input id="diagnostics-reviewed" type="checkbox" autocomplete="off"> I’ve checked this report for private information.</label>
+          <div id="diagnostics-actions" class="field-actions" hidden>
+            <button type="button" id="diagnostics-save" style="padding:6px 11px;font:inherit">Save report</button>
+            <button type="button" id="diagnostics-copy" style="padding:6px 11px;font:inherit">Copy report</button>
+            <a href="https://github.com/LxveAce/cyber-controller/issues/new" target="_blank" rel="noopener noreferrer" style="color:var(--acc-lt)">Open GitHub issue form</a>
+          </div>
+        </div>
+      </section>
