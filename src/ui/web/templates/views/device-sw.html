@@ -42,6 +42,14 @@
             <tr><th scope="row">Target</th><td id="os-destination"></td></tr>
           </tbody>
         </table>
+        <div id="os-confirmation" hidden>
+          <p class="field-warn" id="os-erase-question"></p>
+          <label><input type="checkbox" id="os-ack-target"> I reviewed the image and target drive above. I understand that writing erases the target.</label>
+          <p id="os-unverified-warning" class="field-warn" hidden>No signature or checksum was verified for this image. Its source and contents are unconfirmed.</p>
+          <label id="os-unverified-label" hidden><input type="checkbox" id="os-ack-unverified"> I understand that this image has no verified check.</label>
+          <p class="field-note">The preview can be discarded before writing starts. Once writing starts it cannot be cancelled here. Keep this computer and drive connected through read-back.</p>
+          <button type="button" class="btn" id="os-write" disabled>Write image to reviewed drive</button>
+        </div>
       </div>
       <details>
         <summary>Get flash command for source installs</summary>

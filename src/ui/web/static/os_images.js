@@ -5,9 +5,12 @@ window.CCViews["device-sw"] = function (ctx) {
   const catalog = el("os-select"), source = el("os-source"), path = el("os-path");
   const target = el("os-target"), rescan = el("os-rescan"), prepare = el("os-prepare");
   const retry = el("os-retry"), cancel = el("os-cancel"), browse = el("os-browse");
+  const write = el("os-write"), acknowledge = el("os-ack-target");
+  const acknowledgeUnverified = el("os-ack-unverified");
   const status = el("os-status");
   let images = [], details = [], drives = [];
   let phase = "idle", workId = "", timer;
+  let confirmation = "", eraseQuestion = "", verification = "";
 
   function option(select, value, label, disabled = false) {
     const item = document.createElement("option");
@@ -68,6 +71,9 @@ window.CCViews["device-sw"] = function (ctx) {
     retry.hidden = phase !== "paused";
     cancel.hidden = phase !== "ready";
     el("os-preview").hidden = phase !== "ready";
+    el("os-confirmation").hidden = phase !== "ready";
+    write.disabled = phase !== "ready" || !acknowledge.checked ||
+      (verification === "unverified" && !acknowledgeUnverified.checked);
     el("os-disk").textContent = disk?.selection ? diskDetails(disk) : "";
     el("os-unfinished").hidden = !disk?.previous_write_unfinished;
   }
@@ -126,6 +132,12 @@ window.CCViews["device-sw"] = function (ctx) {
     el("os-digest").textContent = image.digest;
     el("os-destination").textContent = diskDetails(image.disk);
     const result = el("os-result");
+    verification = image.verification;
+    confirmation = image.confirmation;
+    eraseQuestion = image.erase_question;
+    el("os-erase-question").textContent = eraseQuestion;
+    el("os-unverified-warning").hidden = verification !== "unverified";
+    el("os-unverified-label").hidden = verification !== "unverified";
     result.classList.toggle("field-warn", image.verification !== "signature");
     result.textContent = image.verification === "signature" ?
       "OpenPGP signature verified with the expected key." :
@@ -136,7 +148,12 @@ window.CCViews["device-sw"] = function (ctx) {
   }
 
   function finish(message) {
+    clearTimeout(timer);
     workId = "";
+    confirmation = eraseQuestion = "";
+    verification = "";
+    acknowledge.checked = false;
+    acknowledgeUnverified.checked = false;
     drives = [];
     target.textContent = "";
     option(target, "", "Rescan to choose a drive");
@@ -144,6 +161,7 @@ window.CCViews["device-sw"] = function (ctx) {
   }
 
   async function checkStatus() {
+    clearTimeout(timer);
     if (phase !== "checking") show("checking", "Checking preparation status…");
     let job;
     try {
@@ -154,8 +172,9 @@ window.CCViews["device-sw"] = function (ctx) {
       return;
     }
     if (job.terminal) {
-      finish(job.reason ? job.reason + " Rescan to try again." :
-        "Preparation failed or expired. Check the image and drive, then rescan.");
+      finish((job.message || job.reason || "OS image work ended.") +
+        (job.may_be_incomplete ? " The drive may be incomplete and must be written again." : "") +
+        " Rescan before another write.");
     } else if (job.phase === "ready") {
       preview(job.preview);
       timer = setTimeout(checkStatus, 15 * 60 * 1000);
@@ -164,6 +183,9 @@ window.CCViews["device-sw"] = function (ctx) {
         resolve: source.value === "resolved" ? "Looking up release…" : "Reading pinned release…",
         fetch: source.value === "local" ? "Copying local image…" : "Downloading image…",
         check: "Checking image…",
+        checking: "Checking image and target again before writing…",
+        writing: "Writing image to the reviewed drive. This cannot be cancelled here…",
+        "read-back": "Reading back the written image. Keep the drive connected…",
       };
       const message = stages[job.phase] || "Preparing image…";
       if (status.textContent !== message) status.textContent = message;
@@ -197,6 +219,26 @@ window.CCViews["device-sw"] = function (ctx) {
     } catch {
       show("paused", "Discard could not be confirmed. Check status again.");
     }
+  });
+  acknowledge.addEventListener("change", controls);
+  acknowledgeUnverified.addEventListener("change", controls);
+  write.addEventListener("click", async () => {
+    if (write.disabled) return;
+    clearTimeout(timer);
+    show("confirming", "Checking image and target again before writing…");
+    try {
+      const body = {
+        work_id: workId, confirmation, erase_question: eraseQuestion,
+      };
+      if (verification === "unverified" && acknowledgeUnverified.checked) {
+        body.ack_unverified = true;
+      }
+      await postJSON("/api/os/work/confirm", body);
+    } catch {
+      show("paused", "Write was not confirmed. Check status before trying again.");
+      return;
+    }
+    checkStatus();
   });
   retry.addEventListener("click", () => {
     if (phase === "paused") checkStatus();
