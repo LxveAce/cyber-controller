@@ -1,36 +1,29 @@
-/* Read-only Meshtastic status workspace (DEVICE ▸ Mesh, first card).
- *
- * Reads GET /api/mesh/status (same-origin, CSRF) and renders the OWNED node's honest status: identity,
- * battery/external-power, link SNR, and how long ago the node was last heard — with distinct loading / ready /
- * unavailable / failed states. The API exposes telemetry only for an admitted, config-ready node on a healthy
- * transport; every other case is an explicit unavailable observation (never proof of physical disconnection).
- * This view sends nothing, owns no transport, and shows only what the API allowlists.
- *
- * A generation counter guards overlapping refreshes AND view changes: only the newest request paints. Leaving
- * the Mesh view (main-nav OR subtab) invalidates any in-flight read so a late response can't paint while hidden;
- * returning with Mesh shown requests a fresh snapshot.
- */
 (function () {
   "use strict";
 
   var generation = 0;
   var wasVisible = false;
+  var selectedPort = "";
 
   function el(id) { return document.getElementById(id); }
 
   function meshVisible() {
-    // The Mesh workspace is visible only when the on-view's on-sub is the mesh sub.
     return !!(document.querySelector && document.querySelector('.view.on .sub.on[data-sub="mesh"]'));
   }
 
-  function fetchStatus() {
-    return fetch("/api/mesh/status", {
+  function readMesh(path, port) {
+    return fetch(path + (port ? "?port=" + encodeURIComponent(port) : ""), {
       headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" }, credentials: "same-origin",
     }).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); });
   }
 
   // An unavailable provider tells us nothing about physical connectivity.
   var REASONS = {
+    "no-mesh-node": "No Meshtastic node has been identified.",
+    "port-required": "Choose a Meshtastic node to read.",
+    "not-a-mesh-port": "The selected port no longer has an identified Meshtastic node.",
+    "resync-required": "The app missed part of the report. Reconnect the node to read it again.",
+    "settings-not-read": "The app could not read the node settings. Reconnect the node to try again.",
     "provider-absent": "No mesh observation reader is available.",
     "provider-error": "The mesh observation reader is unavailable right now.",
     "owner-not-admitted": "No owned mesh node is admitted for reading yet.",
@@ -41,37 +34,59 @@
 
   function batteryLabel(b) {
     if (!b || b.state === "unknown") return "Battery: unknown";
-    if (b.state === "external") return "Power: external" + (b.voltage != null ? " (" + b.voltage + " V)" : "");
-    return "Battery: " + b.percent + "%" + (b.voltage != null ? " (" + b.voltage + " V)" : "");
+    var voltage = Number.isFinite(b.voltage) ? " (" + b.voltage + " V)" : " (voltage unknown)";
+    if (b.state === "external") return "Power: external" + voltage;
+    if (b.state !== "percent" || !Number.isFinite(b.percent)) return "Battery: unknown";
+    return "Battery: " + b.percent + "%" + voltage;
   }
 
   function linkLabel(l) {
-    if (!l || l.state !== "known" || l.snr_db == null) return "Link SNR: unknown";
+    if (!l) return "Link SNR: not measured for the node itself";
+    if (l.state !== "known" || !Number.isFinite(l.snr_db)) return "Link SNR: unknown";
     return "Link SNR: " + l.snr_db + " dB";
+  }
+
+  function timestamp(epoch) {
+    if (!Number.isFinite(epoch) || epoch < 0) return "unknown";
+    var date = new Date(epoch * 1000);
+    if (!Number.isFinite(date.getTime())) return "unknown";
+    return date.toISOString().replace("T", " ").replace(".000Z", " UTC");
   }
 
   function freshnessLabel(f) {
     if (!f) return "Last heard: unknown";
-    if (f.clock === "ambiguous") return "Last heard: time uncertain (node clock)";
-    if (f.last_heard_age_s === "unknown" || f.last_heard_epoch == null) return "Last heard: unknown";
-    return "Last heard: " + f.last_heard_age_s + " s ago";
+    var age = f.age_s;
+    if (age === undefined && f.last_word_epoch === undefined) {
+      if (f.clock === "ambiguous") return "Last heard: time uncertain (node clock)";
+      if (f.last_heard_epoch != null) age = f.last_heard_age_s;
+    }
+    return Number.isFinite(age) && age >= 0 ? "Last heard: " + age + " s ago" : "Last heard: unknown";
   }
 
-  /* Leak-free display model. Unavailable when the API withholds telemetry; otherwise the owned node's status.
-   * Battery/link measurement age is not implied — only last-heard age, and only when the node clock is sound. */
   function viewModel(s) {
-    if (!s || s.available === false) {
+    if (!s || s.available !== true || !s.identity || !Number.isInteger(s.identity.num)) {
       var reason = (s && s.reason) || "unknown";
       return { state: "unavailable", reason: reason,
+               ports: reason === "port-required" && Array.isArray(s.ports) ? s.ports : [],
                message: REASONS[reason] || "Mesh status is unavailable." };
     }
+    var radio = s.radio || {};
+    var mesh = s.mesh || {};
     return {
       state: "ready",
       num: s.identity.num,
-      name: s.identity.name,
+      name: s.identity.name || "unknown",
+      nodeId: s.identity.node_id || "unknown",
+      hardware: s.identity.hardware || "unknown",
+      port: s.port || "unknown",
       battery: batteryLabel(s.battery),
       link: linkLabel(s.link),
       freshness: freshnessLabel(s.freshness),
+      lastWord: timestamp(s.freshness && s.freshness.last_word_epoch),
+      region: radio.region || "unknown",
+      preset: radio.custom === true ? "custom" : radio.preset || "unknown",
+      known: mesh.nodes_known ?? "unknown",
+      direct: mesh.heard_directly ?? "unknown",
       transport: (s.readiness && s.readiness.transport) || "unknown",
     };
   }
@@ -90,39 +105,79 @@
     if (!body) return;
     while (body.firstChild) body.removeChild(body.firstChild);
     if (vm.state === "loading") { body.appendChild(line("Reading mesh status…")); return; }
-    if (vm.state === "unavailable") { body.appendChild(line(vm.message)); return; }
+    if (vm.state === "unavailable") {
+      body.appendChild(line(vm.message));
+      vm.ports.forEach(function (port) {
+        if (typeof port !== "string" || !port) return;
+        var button = document.createElement("button");
+        button.type = "button";
+        button.textContent = port;
+        button.addEventListener("click", function () { selectedPort = port; refresh(); });
+        body.appendChild(button);
+      });
+      return;
+    }
     if (vm.state === "failed") { body.appendChild(line("Could not read mesh status — try Refresh.")); return; }
     body.appendChild(line(vm.name + "  (node " + vm.num + ")"));
+    body.appendChild(line("ID: " + vm.nodeId + " · Hardware: " + vm.hardware + " · Port: " + vm.port + " (" + vm.transport + ")"));
     body.appendChild(line(vm.battery));
+    body.appendChild(line(vm.freshness + " · App clock: " + vm.lastWord));
+    body.appendChild(line("Battery measurement age: unknown"));
+    body.appendChild(line("Region: " + vm.region + " · Modem preset: " + vm.preset));
+    body.appendChild(line("Peers known: " + vm.known + " · Heard directly: " + vm.direct));
     body.appendChild(line(vm.link));
-    body.appendChild(line(vm.freshness));
-    body.appendChild(line("Battery/link measurement age: unknown (no per-metric timestamp)."));
   }
 
-  function refresh() {
+  async function refresh() {
     var mine = ++generation;
-    if (el("mesh-status-body")) paint({ state: "loading" });
-    return fetchStatus().then(
-      function (s) { if (mine === generation) paint(viewModel(s)); },
-      function () { if (mine === generation) paint({ state: "failed" }); }
-    );
+    var list = window.CCMeshList;
+    var auto = el("mesh-status-auto");
+    if (auto) auto.hidden = !selectedPort;
+    paint({ state: "loading" });
+    if (list) list.paint("loading");
+    var status;
+    try {
+      status = await readMesh("/api/mesh/status", selectedPort);
+    } catch {
+      if (mine !== generation) return;
+      paint({ state: "failed" });
+      if (list) list.paint("unavailable");
+      return;
+    }
+    if (mine !== generation) return;
+    var vm = viewModel(status);
+    paint(vm);
+    if (!list) return;
+    if (vm.state !== "ready") return list.paint("unavailable");
+    try {
+      var data = await readMesh("/api/mesh/nodes", status.port);
+      if (mine !== generation) return;
+      if (!data || data.available !== true || data.port !== status.port || data.my_node_num !== vm.num) {
+        list.paint("unavailable");
+      } else {
+        list.paint("ready", data);
+      }
+    } catch {
+      if (mine === generation) list.paint("failed");
+    }
   }
 
-  /* Called by reform.js after any navigation (main-view OR subtab). Refreshes on becoming visible; on becoming
-   * hidden it bumps the generation so an in-flight response is dropped and cannot paint the hidden view. */
   function syncVisibility() {
     var vis = meshVisible();
     if (vis && !wasVisible) { wasVisible = true; refresh(); }
     else if (!vis && wasVisible) { wasVisible = false; generation++; }
   }
 
-  window.CCMeshStatus = { refresh: refresh, syncVisibility: syncVisibility, viewModel: viewModel };
+  window.CCMeshStatus = { refresh: refresh, syncVisibility: syncVisibility, viewModel: viewModel,
+                          batteryLabel: batteryLabel, timestamp: timestamp };
 
   if (typeof document !== "undefined" && document.addEventListener) {
     document.addEventListener("DOMContentLoaded", function () {
       var btn = el("mesh-status-refresh");
       if (btn) btn.addEventListener("click", refresh);
-      syncVisibility();   // read now if the Mesh view is the one shown on load
+      var auto = el("mesh-status-auto");
+      if (auto) auto.addEventListener("click", function () { selectedPort = ""; refresh(); });
+      syncVisibility();
     });
   }
 })();

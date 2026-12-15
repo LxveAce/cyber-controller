@@ -1,11 +1,13 @@
-    <!-- Mesh — design preview -->
     <div class="sub" data-sub="mesh" id="subpanel-device-mesh" role="tabpanel" aria-labelledby="subtab-device-mesh">
       <div class="split two">
         <div class="card">
           <h3><span class="t">&#9673; Meshtastic &#8212; owned node</span><span class="r" id="mesh-status-state">loading</span></h3>
-          <div class="footnote" style="margin:-4px 0 10px">Read-only status of the node you already own &#8212; identity, battery/power, link SNR, and how fresh the reading is. CC opens no transport here and shows no location, neighbors, or channel config.</div>
+          <div class="field-note">Read-only snapshot. Last heard is when the app received data from this node, measured at refresh.</div>
           <div id="mesh-status-body" role="status" aria-live="polite" aria-label="Meshtastic owned-node status"><div class="card2">Reading mesh status&#8230;</div></div>
-          <div style="margin-top:8px"><button id="mesh-status-refresh" type="button">Refresh</button></div>
+          <div class="field-actions">
+            <button id="mesh-status-refresh" type="button">Refresh</button>
+            <button id="mesh-status-auto" type="button" hidden>Choose another node</button>
+          </div>
         </div>
         <div class="card">
           <h3><span class="t">Provisioned Nodes</span><span class="r" id="mesh-nodes-state">access gate</span></h3>
@@ -14,6 +16,11 @@
           <div class="footnote">Node keys are never shown. Rotate / Deprovision / Attach / Detach each confirm.</div>
         </div>
       </div>
+      <section class="field-card" aria-labelledby="mesh-list-title">
+        <h3 id="mesh-list-title">Active channels and mesh peers</h3>
+        <div class="field-note">Peers are the other nodes in the last report. Their contact times use the reporting node&#8217;s clock. Signal-to-noise ratio (SNR) describes the last hop of the last packet.</div>
+        <div id="mesh-list-body" aria-live="polite"></div>
+      </section>
 {% include 'views/device-mesh-inbox.html' %}
 {% include 'views/device-mesh-topology.html' %}
     </div>
