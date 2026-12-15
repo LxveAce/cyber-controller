@@ -648,6 +648,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - A Marauder scan row with an incomplete name stays visible under its network address, signal and channel. Its name is shown as incomplete instead of using the cut text.
 - A diagnostics report now hides an unquoted secret across a lone carriage return, through the next LF, CRLF or end of text. A board's separate CR-only line after a secret can be hidden too, because the report cannot tell it from the secret's continuation. A CRLF keeps the next line visible.
 - A diagnostics report takes out matching text from a device's handshake banner, telemetry, latest alert, airspace snapshot and relay link, including text that a nearby device made the board print. Device-held values are looked for after capture secrets and target names. The report counts names that do not fit its limit; it does not claim that a forged line was the board's own.
+- A routed command with a known password now shows `[removed]` from the first password onward in the activity echo, including the Qt terminal. The full command still goes to the board, and a command without a known password keeps its echo.
+- With debug logging on, routed actions, AutoRouter rules, recorded macros, and refused missions now show `[removed]` from the first known password onward in command details. The full command still goes to the board or into a recorded macro step where it did before.
 
 ## [2.0.1] — 2026-09-04
 
