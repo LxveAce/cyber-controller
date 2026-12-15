@@ -26,23 +26,156 @@ window.CCViews["device-fw"] = function (ctx) {
     return { text: "⚠ Write may have happened. Check the board before retrying", cls: "er",
              note: "Write may have happened. Check the board before retrying" };
   }
-  // Put the builds the server sent back into a firmware's picker, in the place of what it held, and
-  // put the keyboard there. They are the builds for the chip the board said it is.
-  function offerBuilds(select, builds) {
-    select.innerHTML = "";
-    var first = document.createElement("option");
-    first.value = "";
-    first.textContent = "Choose a build…";
-    select.appendChild(first);
-    builds.forEach(function (b) {
-      var o = document.createElement("option");
-      o.value = b.name;
-      o.textContent = b.label ? b.name + " — " + b.label : b.name;
-      select.appendChild(o);
-    });
-    select.value = "";
-    select.dataset.loaded = "1";
+
+  const buildPickers = new WeakMap();
+  function offerBuilds(select, builds, chip) {
+    buildPickers.get(select)({ variants: builds, chip: chip, restricted: true });
     select.focus();
+  }
+
+  function buildFacts(build, chip) {
+    const label = build.label ? build.name + " — " + build.label : build.name;
+    const language = build.language || (/(?:^|[. _-])pt[-_]br(?:$|[. _-])/i.test(label) ? "Brazilian Portuguese" :
+      /portugu[eê]s/i.test(label) ? "Portuguese" : "");
+    const mode = build.mode || (/(?:^|[. _-])node[-_ ](?:mode|relay)\b/i.test(label) ? "Node relay" :
+      /-rid\.bin$/i.test(build.name) ? "Detector" : "");
+    return [label, build.chip || chip, language, mode, build.kept];
+  }
+
+  function initBuildPicker(select) {
+    const row = select.parentElement;
+    const details = row?.querySelector(".fw-builds");
+    const filter = row?.querySelector(".fw-filter");
+    const count = row?.querySelector(".fw-count");
+    const table = row?.querySelector(".fw-table");
+    const body = row?.querySelector(".fw-options");
+    const status = row?.querySelector(".fw-lookup");
+    const retry = row?.querySelector(".fw-retry");
+    let choices = [];
+    let retryTimer;
+    let listing;
+
+    function filterChoices() {
+      const terms = filter.value.trim().toLowerCase().split(/\s+/);
+      let matches = 0;
+      let pinned = false;
+      choices.forEach(function (choice) {
+        const selected = choice.option.value === select.value;
+        const match = terms.every(term => choice.search.includes(term));
+        if (match) matches++;
+        else if (selected) pinned = true;
+        choice.tr.hidden = choice.option.hidden = !selected && !match;
+        choice.button.textContent = selected ? "Selected" : "Choose";
+        choice.button.disabled = selected;
+      });
+      table.hidden = !matches && !pinned;
+      const result = matches ? matches + " of " + choices.length + " builds" : "No matching builds.";
+      count.textContent = choices.length ? result + (pinned ? " Selected build also shown." : "") : "";
+    }
+
+    function addBuild(facts, option) {
+      const tr = document.createElement("tr");
+      facts.forEach(function (fact, index) {
+        const cell = document.createElement(index ? "td" : "th");
+        if (!index) cell.scope = "row";
+        cell.textContent = fact || "—";
+        tr.appendChild(cell);
+      });
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn sm";
+      button.addEventListener("click", function () {
+        select.value = option.value;
+        filterChoices();
+        select.focus();
+      });
+      tr.appendChild(document.createElement("td")).appendChild(button);
+      body.appendChild(tr);
+      choices.push({ tr, button, option, search: facts.join(" ").toLowerCase() });
+    }
+
+    function showBuilds(data) {
+      const selected = data.restricted ? "" : select.value;
+      const previous = listing;
+      if (data.fetched === false && previous?.variants.length) {
+        data = { ...data, variants: previous.variants, asked: previous.asked };
+      }
+      const builds = data.variants;
+      listing = data;
+      const empty = data.fetched === false ? "Build list unavailable." : "No builds to choose from.";
+      select.dataset.loaded = "1";
+      select.innerHTML = "";
+      const first = document.createElement("option");
+      first.value = "";
+      first.textContent = data.restricted ? "Choose a build…" :
+        builds.length ? "No build chosen" : data.problem || empty;
+      select.appendChild(first);
+      choices = [];
+      if (body) body.textContent = "";
+      builds.forEach(function (build) {
+        const known = data.restricted && previous?.variants.find(item => item.name === build.name);
+        const facts = buildFacts(build, data.chip || known?.chip);
+        const option = document.createElement("option");
+        option.value = build.name;
+        option.textContent = !data.chip && facts[1] ? facts[0] + " (" + facts[1] + ")" : facts[0];
+        select.appendChild(option);
+        if (body) addBuild(facts, option);
+      });
+      select.value = builds.some(build => build.name === selected) ? selected : "";
+      if (!details) return;
+      if (data.restricted) filter.value = "";
+      lookupStatus(data, empty, selected && !select.value);
+      filterChoices();
+    }
+
+    function lookupStatus(data, empty, selectionLost) {
+      const notes = [];
+      if (data.restricted) {
+        notes.push(data.chip ? "Builds for " + data.chip + "." : "Builds for this firmware.");
+      } else if (!data.variants.length) notes.push(empty);
+      else if (data.fetched === false) notes.push("Lookup failed. Showing the previous builds.");
+      if (selectionLost) notes.push("Your previous build is no longer listed.");
+      if (data.asked) {
+        const cached = data.not_asked || data.fetched === false;
+        notes.push((cached ? "Cached list from " : "List from ") + data.asked + ".");
+      }
+      if (data.not_asked) notes.push("Release lookup unavailable (" + data.not_asked + ").");
+      if (data.problem) notes.push(data.problem);
+      if (data.wait_until) notes.push("Retry after " + data.wait_until + ".");
+      status.textContent = notes.join(" ");
+      if (retryTimer) clearTimeout(retryTimer);
+      retry.hidden = !data.not_asked && data.fetched !== false;
+      const delay = Date.parse(data.wait_until) - Date.now();
+      retry.disabled = delay > 0;
+      if (retry.disabled) retryTimer = setTimeout(function () { retry.disabled = false; }, delay);
+    }
+
+    function lookupBuilds() {
+      if (select.dataset.loaded === "loading" || listing?.restricted || Date.parse(listing?.wait_until) > Date.now()) return;
+      select.dataset.loaded = "loading";
+      if (status) status.textContent = "Looking up builds…";
+      if (retry) retry.hidden = true;
+      const url = "/api/variants?profile=" + encodeURIComponent(select.dataset.profile);
+      getJSON(url).catch(() => null).then(function (data) {
+        // A flash can narrow the choices while the release request is still in flight.
+        if (select.dataset.loaded !== "loading") return;
+        showBuilds(Array.isArray(data?.variants) ? data : { variants: [], fetched: false });
+      });
+    }
+
+    buildPickers.set(select, showBuilds);
+    select.addEventListener("focus", function () { if (!select.dataset.loaded) lookupBuilds(); });
+    if (!details) return;
+    details.addEventListener("toggle", function () {
+      if (details.open && !select.dataset.loaded) lookupBuilds();
+      if (!details.open) {
+        filter.value = "";
+        filterChoices();
+      }
+    });
+    filter.addEventListener("input", filterChoices);
+    select.addEventListener("change", filterChoices);
+    retry.addEventListener("click", lookupBuilds);
   }
 
   // A flash may require a variant choice after the initial request.
@@ -119,25 +252,7 @@ window.CCViews["device-fw"] = function (ctx) {
       if (portMsg) portMsg.textContent = "target: " + fwPort;
     });
 
-    // lazy-load each profile's variants on first interaction. A picker that was filled with the
-    // builds for the board's chip, after a flash had to ask, is left as it is.
-    /** @type {NodeListOf<HTMLSelectElement>} */ (document.querySelectorAll(".fw-variant")).forEach(function (sel) {
-      sel.addEventListener("focus", function () {
-        if (sel.dataset.loaded) return;
-        sel.dataset.loaded = "1";
-        getJSON("/api/variants?profile=" + encodeURIComponent(sel.dataset.profile)).then(function (data) {
-          if (!(data.variants || []).length && data.problem && sel.children[0]) {
-            sel.children[0].textContent = data.problem;
-          }
-          (data.variants || []).forEach(function (v) {
-            var o = document.createElement("option");
-            o.value = v.name;
-            o.textContent = v.label ? v.name + " — " + v.label : v.name;
-            sel.appendChild(o);
-          });
-        }).catch(function () {});
-      });
-    });
+    document.querySelectorAll(".fw-variant").forEach(initBuildPicker);
 
     var statusEl = document.getElementById("fw-status");
     var pctEl = document.getElementById("fw-pct");
@@ -312,7 +427,7 @@ window.CCViews["device-fw"] = function (ctx) {
         if (bar) bar.style.width = ending.cls === "ok" ? "100%" : "0";
         if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
-        if (ending.choose && job.picker) offerBuilds(job.picker, d.choose_from);
+        if (ending.choose && job.picker) offerBuilds(job.picker, d.choose_from, d.chip);
         if (!d.success && bootCallout && isDownloadModeFail(d.message)) bootCallout.style.display = "";
       }
       var target = d.port || "device";

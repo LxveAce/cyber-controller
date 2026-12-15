@@ -42,6 +42,31 @@
                   {{ fw_what(row) }}
                   <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
                   <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
+                  <div style="grid-column:1/-1;min-width:0;width:100%;overflow-wrap:anywhere">
+                    <span class="fw-lookup field-state" role="status"></span>
+                    <button class="btn sm fw-retry" type="button" aria-label="Retry build lookup for {{ row.name }}" hidden>Retry lookup</button>
+                    <details class="fw-builds">
+                      <summary style="cursor:pointer;font-size:12px" aria-label="Find and compare builds for {{ row.name }}">Find and compare builds</summary>
+                      <div class="field-row" style="margin-top:8px">
+                        <input class="field fw-filter" type="search" aria-label="Filter builds for {{ row.name }}"
+                               placeholder="Search by board, build, chip, language or mode" style="flex:1 1 16rem">
+                        <span class="fw-count field-state" role="status"></span>
+                      </div>
+                      <div role="region" aria-label="Build comparison for {{ row.name }}" style="overflow:auto;max-height:32vh">
+                        <table class="field-table fw-table" style="min-width:36rem" hidden>
+                          <thead><tr>
+                            <th scope="col" style="width:32%">Build</th>
+                            <th scope="col">Chip</th>
+                            <th scope="col">Language</th>
+                            <th scope="col">Mode</th>
+                            <th scope="col">Local release</th>
+                            <th scope="col">Choice</th>
+                          </tr></thead>
+                          <tbody class="fw-options"></tbody>
+                        </table>
+                      </div>
+                    </details>
+                  </div>
                 </div>
                 {% endfor %}
               </div>
