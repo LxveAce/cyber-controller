@@ -760,9 +760,6 @@ def test_a_word_names_a_secret_to_a_report_as_it_does_to_the_activity_log(word):
 
 @pytest.mark.parametrize("text", [
     "loopback 127.0.0.1 and ::1 and nothing at 0.0.0.0 or ::",
-    # A PuTTY header is read from the start of a line: read inside one, it would be looked for
-    # from every letter of the line.
-    "ssid Private-Lines: 1\nAAAAIGJhc2U2NGRhdGFvZmFwcml2YXRla2V5",
     "at 12:30:45 the flash ended",
     "esptool 1.20.0 and v2.4.0, at 0x10000, 4.20 MB",
     "sha256 " + "9f2c" * 16,

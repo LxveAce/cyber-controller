@@ -818,7 +818,8 @@ FOLDERS_OFF_THIS_COMPUTER = {
                          ids=FOLDERS_OFF_THIS_COMPUTER.keys())
 def test_a_flipper_folder_off_this_computer_is_never_handed_to_the_tool(
         client, flipper_tool, op, path, words):
-    answer = post(client, "/api/qflipper/control", {"op": op, "path": path})
+    answer = post(client, "/api/qflipper/control",
+                  {"op": op, "path": path, "confirm": op == "restore"})
     assert flipper_tool.started == [], "qFlipper-cli was handed a folder off this computer"
     assert flipper_tool.built == [], "a command line was built with a folder off this computer"
     assert (answer.status_code, answer.get_json()) == (400, {"error": words})
@@ -839,7 +840,8 @@ def test_a_flipper_folder_is_checked_after_the_tool_is_found(client, monkeypatch
 def test_a_flipper_folder_on_this_computer_is_handed_to_the_tool_as_before(client, flipper_tool,
                                                                            op):
     folder = r"C:\Users\someone\flipper backup"
-    answer = post(client, "/api/qflipper/control", {"op": op, "path": folder})
+    answer = post(client, "/api/qflipper/control",
+                  {"op": op, "path": folder, "confirm": op == "restore"})
     assert answer.status_code == 200, answer.get_json()
     assert (answer.get_json()["ok"], answer.get_json()["op"]) == (True, op)
     assert flipper_tool.started == [[QFLIPPER_CLI, "-d", "1", op, folder]]
@@ -848,6 +850,7 @@ def test_a_flipper_folder_on_this_computer_is_handed_to_the_tool_as_before(clien
 #: Routes that pass a user path to the file system or a tool must validate it first. Exclude
 #: names resolved in the app's own tables, such as backup names and catalog IDs.
 ROUTES_THAT_TAKE_A_PATH = {
+    "/api/crack/file": (lambda path: {"consent": True, "path": path}, False),
     "/api/crack/run": (lambda path: {"consent": True, "capture_key": "cap1", "wordlist": path},
                        False),
     "/api/wordlists/byo": (lambda path: {"path": path}, False),

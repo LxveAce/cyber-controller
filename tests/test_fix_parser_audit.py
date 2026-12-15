@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 
 
-
 def test_dm_to_dd_rejects_out_of_range():
     from src.core.wardrive import _dm_to_dd
     assert _dm_to_dd("9999.99", "N", 90.0) is None
@@ -33,8 +32,8 @@ def _wigle_row(mac: str, auth: str, ch: int, rssi: int, lat: str) -> str:
 
 
 def test_summarize_wigle_csv_dedupes_by_mac():
-    from src.core.wardrive import summarize_wigle_csv
-    text = "WigleWifi-1.4\n" + ",".join(["MAC"] + ["h"] * 13) + "\n" + "\n".join([
+    from src.core.wardrive import WIGLE_HEADER, summarize_wigle_csv
+    text = "WigleWifi-1.6\n" + WIGLE_HEADER + "\n" + "\n".join([
         _wigle_row("AA:BB:CC:DD:EE:01", "[WPA2-PSK]", 6, -80, "37.0"),   # same BSSID, weak
         _wigle_row("AA:BB:CC:DD:EE:01", "[WPA2-PSK]", 6, -70, "37.0"),   # ...stronger re-sighting
         _wigle_row("AA:BB:CC:DD:EE:01", "[WPA2-PSK]", 6, -50, "37.0"),   # ...strongest

@@ -423,7 +423,7 @@ def test_ten_ordinary_points_in_each_format_are_exact(tmp_path, kind, format_nam
                                          "count": 10, "points": expected}
 
 
-@pytest.mark.xfail(reason="E9j third part owns the Windows drive-qualified path rule", strict=True)
-def test_root_relative_windows_path_waits_for_e9j(monkeypatch):
+def test_root_relative_windows_path_is_refused_before_disk_access(monkeypatch):
+    monkeypatch.setattr(wi.local_paths, "ON_WINDOWS", True)
     monkeypatch.setattr(Path, "lstat", lambda _self: pytest.fail("path reached disk"))
     assert wi.import_file("/capture/map.csv")["code"] == "invalid_path"
