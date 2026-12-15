@@ -180,4 +180,121 @@
       }
     });
   });
+
+  const files = document.getElementById("fw-files");
+  const ports = document.getElementById("fw-ports");
+  const fileMessage = document.getElementById("fw-file-message");
+  if (!files || !ports || !fileMessage) return;
+
+  let fileJob = null;
+  files.addEventListener("click", function (event) {
+    const flash = event.target.closest("button[data-firmware-name]");
+    if (!flash || !files.contains(flash) || fileJob) return;
+    const selected = ports.querySelector("tr.dev-row.sel[data-port]");
+    const port = selected && selected.dataset.port;
+    if (!port) {
+      fileMessage.textContent = "Select a target port in Firmware first.";
+      return;
+    }
+    const name = flash.dataset.firmwareName;
+    const place = flash.parentNode.querySelector("input").value.trim();
+    if (!place && flash.dataset.automatic !== "true") {
+      fileMessage.textContent = "This file type needs a flash address on this computer.";
+      return;
+    }
+    const address = Number(place);
+    if (place && (!/^0x[0-9a-f]+$/i.test(place) || !Number.isSafeInteger(address) || address % 4096 !== 0)) {
+      fileMessage.textContent = "Use a hexadecimal flash address on a 0x1000 boundary, such as 0x1000.";
+      return;
+    }
+    const question = "Flash " + name + " to " + port +
+      (place ? " at " + place + " as it is" : " with automatic placement") +
+      "? This overwrites firmware and cannot be undone mid-write.";
+    if (!window.confirm(question)) return;
+    if (!window.io) {
+      fileMessage.textContent = "Live progress is unavailable. Reload the page before flashing.";
+      return;
+    }
+
+    const job = { port, name, place, work: null, early: [], sent: false };
+    fileJob = job;
+    flash.disabled = true;
+    fileMessage.textContent = "Connecting to flash progress…";
+    const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
+
+    function finish(words) {
+      if (fileJob !== job) return;
+      fileMessage.textContent = words;
+      fileJob = null;
+      flash.disabled = false;
+      socket.disconnect();
+    }
+
+    function progress(update) {
+      if (fileJob !== job || !update || update.port !== port) return;
+      if (!job.work) {
+        job.early.push(update);
+        return;
+      }
+      if (update.work !== job.work) return;
+      if (update.done) {
+        if (update.success === true && update.wrote === true && update.verified === true) {
+          finish("Flashed and verified " + name + " on " + port + ".");
+        } else if (update.wrote === true && update.verified === false) {
+          finish("Wrote " + name + " on " + port + ", but verification was not confirmed. Check the board before using it.");
+        } else if (update.wrote === false) {
+          finish("Nothing was written to " + port + ". Check the file and board before trying again.");
+        } else {
+          finish("The result of writing to " + port + " is unknown. Check the board before trying again.");
+        }
+      } else {
+        const percent = Number.isFinite(update.percent) && update.percent >= 0 && update.percent <= 100 ?
+          update.percent + "%" : "in progress";
+        fileMessage.textContent = "Flashing " + name + " to " + port + ": " + percent;
+      }
+    }
+
+    socket.on("flash_file_progress", progress);
+    socket.on("connect_error", function () {
+      finish(job.sent ? "Lost flash progress. The outcome is unknown. Check the board before trying again." :
+        "Could not connect to flash progress. No flash request was sent.");
+    });
+    socket.on("disconnect", function () {
+      finish(job.sent ? "Lost flash progress. The outcome is unknown. Check the board before trying again." :
+        "Lost the progress connection. No flash request was sent.");
+    });
+    socket.once("connect", async function () {
+      if (fileJob !== job) return;
+      try {
+        job.sent = true;
+        const response = await fetch("/api/flash-file", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+          body: JSON.stringify({ port, name, place, confirm: true }),
+        });
+        if (fileJob !== job) return;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            finish("Flash did not start. Sign in again or use this computer for a named address.");
+          }
+          else if (response.status === 409) finish("Flash did not start. The port is busy or confirmation was refused.");
+          else if (response.status === 429) finish("Flash did not start. Too many requests. Try again later.");
+          else finish("Flash did not start. Check the file, address and selected port.");
+          return;
+        }
+        const accepted = await response.json();
+        if (!accepted || accepted.port !== port || accepted.status !== "flash-file" ||
+            typeof accepted.work !== "string" || !accepted.work) {
+          finish("The flash request returned no matching work ID. The outcome is unknown. Check the board.");
+          return;
+        }
+        job.work = accepted.work;
+        fileMessage.textContent = "Flash started. Waiting for progress…";
+        job.early.forEach(progress);
+        job.early = [];
+      } catch {
+        finish("The flash request did not return a result. The outcome is unknown. Check the board.");
+      }
+    });
+  });
 })();

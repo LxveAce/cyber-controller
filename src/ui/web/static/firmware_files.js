@@ -46,6 +46,35 @@
       facts.className = "footnote";
       facts.textContent = detail(row);
       info.append(name, facts);
+      if (row.kind !== "intel hex") {
+        var automatic = ["whole image", "app", "esp8266 image"].includes(row.kind);
+        var choices = document.createElement("div");
+        choices.className = "row";
+        var place = document.createElement("input");
+        place.className = "field";
+        place.type = "text";
+        place.placeholder = automatic ? "Automatic placement" : "Address required, for example 0x1000";
+        place.setAttribute("aria-label", "Flash address for " + row.name +
+          (automatic ? " (optional, local only)" : " (required, local only)"));
+        var flash = document.createElement("button");
+        flash.className = "btn sm";
+        flash.type = "button";
+        flash.textContent = "Flash to selected port";
+        flash.dataset.firmwareName = row.name;
+        flash.dataset.automatic = String(automatic);
+        choices.append(place, flash);
+        var note = document.createElement("span");
+        note.className = "footnote";
+        note.textContent = automatic ?
+          "An address writes this file as it is and is available only on this computer. Leave it blank for automatic placement." :
+          "This type has no automatic placement. A named address writes its bytes as they are, only on this computer.";
+        info.append(choices, note);
+      } else {
+        var ineligible = document.createElement("span");
+        ineligible.className = "footnote";
+        ineligible.textContent = "This file carries its own addresses and cannot be flashed from this page.";
+        info.appendChild(ineligible);
+      }
       var remove = document.createElement("button");
       remove.className = "btn sm";
       remove.type = "button";
