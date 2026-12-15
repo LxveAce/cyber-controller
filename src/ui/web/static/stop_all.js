@@ -43,6 +43,7 @@
   // Entry order determines the order of the totals. Each entry gives
   // the row label, its name in the totals and the evidence behind it.
   const OUTCOMES = {
+    owed: ["Owed, not sent", "owed", "Another action holds this port. STOP ALL will be sent when it lets go unless withdrawn or disconnected."],
     sent: ["Sent", "sent",
       "Every stop line was written to this board. The app cannot tell from that whether the board stopped."],
     partly: ["Partly written", "partly written", ""],
@@ -86,7 +87,7 @@
       return count(result.written) > 0 ? "partly" : result.kind === "busy" ? "waited" : "failed";
     }
     return { sent: "sent", unknown: "unknown", held: "held", already_stopping: "already",
-      skipped: "skipped" }[result.status] || "unknown";
+      skipped: "skipped", owed: "owed" }[result.status] || "unknown";
   }
 
   function mark(result) {
@@ -132,6 +133,7 @@
     const by = tally(shown);
     const sent = by.sent || 0;
     if (!sent && !by.partly) {
+      if (by.owed) return "STOP ALL is owed for " + many(by.owed) + ". Nothing was sent to those boards yet. " + MAY;
       return by.unknown ? "The app cannot tell whether STOP ALL reached any board. " + MAY : NOTHING;
     }
     if (sent === shown.length) {
@@ -148,11 +150,13 @@
     const said = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     if (status === 200 && Array.isArray(said.results)) {
       const shown = rows(said);
-      return { headline: headline(shown), counts: counts(shown), note: "", rows: shown };
+      return { headline: headline(shown), counts: counts(shown), note: "", rows: shown,
+        owed: list(said.owed_stops) };
     }
     if (status === 409) {
       const shown = rows(said);
-      return { headline: NOTHING, counts: counts(shown), note: text(said.error), rows: shown };
+      return { headline: NOTHING, counts: counts(shown), note: text(said.error), rows: shown,
+        owed: list(said.owed_stops) };
     }
     if ([400, 401, 403, 503].includes(status)) {
       return { headline: NOTHING, counts: "", rows: [],
@@ -175,6 +179,43 @@
       return node;
     }
 
+    const owedArea = make("div", "stop-owed");
+    panel.append(owedArea);
+
+    function showOwed(stops) {
+      const listNode = make("ul", "stop-rows");
+      for (const stop of stops) {
+        const port = text(stop.port);
+        const state = text(stop.state);
+        const words = state === "owed" ? "Owed, not sent. Another action holds this port." :
+          state === "sent" ? "Sent. " + text(stop.detail) :
+          state === "withdrawn" ? "Withdrawn. Nothing was sent." :
+          state === "sending" ? "Sending. The result is not known yet." :
+          state === "unknown" ? "Not known whether STOP ALL went. " + text(stop.detail) :
+          count(stop.written) ? "Partly written. " + text(stop.detail) : "Not sent. " + text(stop.detail);
+        const item = make("li", "stop-row", port + ": " + words +
+          (text(stop.said) ? " Board answered: " + text(stop.said) : ""));
+        if (state === "owed") {
+          const withdraw = make("button", "btn", "Withdraw");
+          withdraw.type = "button";
+          withdraw.addEventListener("click", () => {
+            withdraw.disabled = true;
+            Promise.resolve(deps.fetch("/api/broadcast/owed/withdraw", {
+              method: "POST", credentials: "same-origin",
+              headers: { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf() },
+              body: JSON.stringify({ port }),
+            })).then(response => response.json()).then(body => {
+              if (Array.isArray(body.owed_stops)) showOwed(body.owed_stops);
+              else withdraw.disabled = false;
+            }).catch(() => { withdraw.disabled = false; });
+          });
+          item.append(withdraw);
+        }
+        listNode.append(item);
+      }
+      owedArea.replaceChildren(...(stops.length ? [make("h3", "", "Owed STOP ALL"), listNode] : []));
+    }
+
     function line(one) {
       const item = make("li", "stop-row is-" + one.outcome);
       const head = make("div");
@@ -188,6 +229,7 @@
 
     function show(entry, result) {
       entry.answered = true;
+      showOwed(result.owed || []);
       const body = [make("h3", "", entry.title), make("p", "stop-headline", result.headline)];
       if (result.note) body.push(make("p", "", result.note));
       if (result.counts) body.push(make("p", "stop-counts", result.counts));

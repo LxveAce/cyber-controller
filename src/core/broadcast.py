@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Collection
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from threading import Event, Lock
@@ -108,6 +109,7 @@ class BroadcastPlan:
     skipped: list[tuple[str, str, str]] = field(default_factory=list)  # (port, firmware, reason)
     #: The kind of each board's reason in ``skipped``, by its port (a ``KIND_`` name).
     kinds: dict[str, str] = field(default_factory=dict)
+    audit: dict[str, str] = field(default_factory=dict)
 
     @property
     def worst_danger(self) -> str:
@@ -201,6 +203,9 @@ KIND_FIRMWARE_UNKNOWN = "firmware_unknown"
 KIND_FLASHING = "flashing"
 KIND_NOT_CONNECTED = "not_connected"
 KIND_BUSY = "busy"
+KIND_OWED = "owed"
+OWED_STOP = ("STOP ALL has not gone to {port}: another action holds it. It will be sent "
+             "the moment that action lets go, unless you withdraw it or the board disconnects.")
 CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot tell whether "
                "the board stopped transmitting.")
 CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
@@ -282,6 +287,73 @@ class BroadcastEngine:
         #: The last connection each port was planned on, and its number (see :meth:`_bound`).
         self._numbered: dict[str, tuple[ConnectionBinding, int]] = {}
         self._numbers = itertools.count(1)
+        self._dm.set_owed_stop_sender(self._send_owed_stop)
+
+    def _send_owed_stop(self, owed: dict) -> dict:
+        from src.core.action_resolver import send_chosen_stop
+        from src.protocols import get_protocol_module
+        port, binding = owed["port"], owed["binding"]
+        if self._dm.bind(port) != binding:
+            return {"state": "not_sent", "detail": "The connection changed. Nothing was sent."}
+        module = get_protocol_module(owed["firmware"])
+        answer: list[tuple[str, str]] = []
+        heard = Event()
+        conn = binding.conn
+
+        def on_line(line: str) -> None:
+            meaning = module.stop_answer(line)
+            if meaning is not None and not answer:
+                answer.append((module.without_colour(line), meaning))
+                heard.set()
+
+        listen = (callable(getattr(module, "stop_answer", None))
+                  and binding.wire is not None and binding.wire.conn is conn
+                  and callable(getattr(conn, "on_line", None))
+                  and callable(getattr(conn, "remove_line_callback", None)))
+        if listen:
+            conn.on_line(on_line)
+
+        def lines_for(firmware: str) -> tuple[tuple[str, ...], str]:
+            if firmware != owed["firmware"]:
+                return (), "The firmware changed before STOP ALL was sent. Nothing was sent."
+            return owed["lines"], ""
+
+        try:
+            sent = send_chosen_stop(self._dm, port, binding, lines_for, Origin.BROADCAST,
+                                    wait=0.0, stopping=Stop())
+            if listen and sent.outcome == "sent" and not sent.detail:
+                heard.wait(self._answer_seconds)
+        finally:
+            if listen:
+                conn.remove_line_callback(on_line)
+        state = {"sent": "sent", "refused": "not_sent", "partly": "not_sent",
+                 "unknown": "unknown", "busy": "not_sent"}[sent.outcome]
+        detail = sent.detail
+        if state == "sent" and listen and not detail:
+            if answer:
+                said, meaning = answer[0]
+                detail = module.STOP_ALL_PRINTED.format(
+                    port=port, meaning=meaning, air=module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
+                if self._dm.bind(port) == binding:
+                    from src.core import arm_gate
+                    device = self._dm.get_device(port)
+                    if device is not None:
+                        arm_gate.note_stop_answered(device)
+            else:
+                detail = module.STOP_ALL_PRINTED_NOTHING.format(
+                    port=port, n=self._answer_seconds)
+        elif state == "sent" and not detail:
+            detail = getattr(module, "STOP_ALL_SENT", "").format(port=port)
+        if sent.outcome == "refused" and not detail:
+            detail = "STOP ALL was refused. Nothing was sent."
+        result = {"state": state, "detail": detail, "written": sent.written,
+                  "of": len(owed["lines"])}
+        if answer:
+            result["said"] = answer[0][0]
+        self._publish("action.executed", {"port": port, "firmware": owed["firmware"],
+                                        "command": as_shown(owed["lines"][-1]),
+                                        "status": state, "detail": detail, "source": "broadcast"})
+        return result
 
     def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
         """Plan *verb* once per port, or for every connected board if *ports* is None.
@@ -531,8 +603,13 @@ class BroadcastEngine:
                                     conn.on_line(on_line)
                                 return (*pre, command), ""
 
-                            stop_run = send_chosen_stop(self._dm, cc.port, cc.binding, lines_for,
-                                                        origin, wait=wait, stopping=stopping)
+                            with (self._dm.preparing_owed_stop(
+                                    cc.port, cc.binding, cc.firmware, cc.lines,
+                                    plan.audit) if stop else nullcontext()):
+                                stop_run = send_chosen_stop(
+                                    self._dm, cc.port, cc.binding, lines_for,
+                                    origin, wait=wait, stopping=stopping)
+                                owed_created = self._dm.owed_stop_created() if stop else False
                             outcome, written, detail = (stop_run.outcome, stop_run.written,
                                                         stop_run.detail)
                             if outcome != "busy":
@@ -584,10 +661,25 @@ class BroadcastEngine:
                             detail = getattr(module, "STOP_ALL_LINE_LOW" if detail else
                                              "STOP_ALL_SENT", "").format(port=cc.port)
                     elif outcome == "busy" and stop:
-                        kind = KIND_BUSY
-                        status, detail = "failed", (
-                            f"STOP ALL did not go to {cc.port}: another action held it for the "
-                            f"whole {wait:g} seconds. Send it again.")
+                        if any(row["port"] == cc.port and row["state"] == "owed"
+                               for row in self._dm.owed_stops()):
+                            kind = KIND_OWED
+                            status, detail = "owed", (OWED_STOP.format(port=cc.port)
+                                                       if owed_created else
+                                                       f"STOP ALL is already owed for {cc.port}. "
+                                                       "Nothing was sent for this press.")
+                        elif any(row["port"] == cc.port and row["state"] == "sending"
+                                 for row in self._dm.owed_stops()):
+                            kind = KIND_OWED
+                            status, detail = "owed", f"STOP ALL is already owed for {cc.port}."
+                        elif (gate := self._dm.gate(cc.port)) is not None:
+                            kind = KIND_AT_GATE
+                            status, detail = "held", stop_held(cc.port, gate.doubt)
+                        else:
+                            kind = KIND_BUSY
+                            status, detail = "failed", (
+                                f"STOP ALL did not go to {cc.port}: another action held it for the "
+                                f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
                         kind = KIND_BUSY
                         detail = "running another action"
@@ -649,7 +741,9 @@ class BroadcastEngine:
         self._publish("broadcast.completed", {
             "verb": plan.action.verb.value, "label": plan.action.label,
             "sent": counts["sent"], "held": counts["held"], "failed": counts["failed"],
-            "unknown": counts["unknown"], "skipped": len(plan.skipped) + counts["skipped"],
+            **({"owed": counts["owed"]} if counts["owed"] else {}),
+            "unknown": counts["unknown"],
+            "skipped": len(plan.skipped) + counts["skipped"],
         })
         return done
 

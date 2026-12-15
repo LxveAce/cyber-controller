@@ -314,6 +314,14 @@
       (count(d.already_stopping) ? " An earlier STOP ALL was still being sent to " +
         many(d.already_stopping, "board") + "." : "") +
       (count(d.boards) ? " A board may still be transmitting." : ""),
+    stop_all_owed: d => "STOP ALL is owed for " + said(d.port) +
+      ". Another action holds the port. Nothing was sent yet.",
+    stop_all_owed_sent: d => "The owed STOP ALL was written to " + said(d.port) +
+      "." + (said(d.detail) ? " " + said(d.detail) : ""),
+    stop_all_owed_withdrawn: d => "The owed STOP ALL for " + said(d.port) +
+      " was withdrawn before it was sent.",
+    stop_all_owed_not_sent: d => "The owed STOP ALL for " + said(d.port) +
+      " ended without a confirmed full send." + (said(d.detail) ? " " + said(d.detail) : ""),
     diagnostics_given: d => "A diagnostics report was downloaded" + bracketed(size(d.size)) + ".",
     kept_download_delete: d => "Deleted the kept download" + named(d.name) + ".",
     work_cancel: d => "Asked to stop the work" + on(d) + ".",

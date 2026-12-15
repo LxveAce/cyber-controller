@@ -570,6 +570,12 @@ class DeviceManager:
         # Ports a run of several lines holds (see hold()), and the word that a run let one go.
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
+        self._hold_owner: dict[str, int] = {}
+        self._owed_stops: dict[str, dict] = {}
+        self._owed_sender: Callable[[dict], dict] | None = None
+        self._owed_changed: Callable[[dict], None] | None = None
+        self._stop_request = threading.local()
+        self._owed_owner = threading.local()
         # port -> the place of its last unlock whose end decided what is kept, and how that one
         # broke after its line may have reached the gate, or None once the board answered it,
         # showed where it stands or a person put it aside (see unlocks_not_known). Kept while
@@ -753,6 +759,7 @@ class DeviceManager:
         battery, so what the app saw it run when its connection ended, and whether it said armed
         then, are kept for the port until it is there again (:meth:`list_gone`). A person
         removing a board takes that with it."""
+        self._end_owed_stop(port, "The board left before STOP ALL was sent. Nothing was sent.")
         with self.firmware_choice(port):
             with self._lock:
                 if gone:
@@ -1181,6 +1188,12 @@ class DeviceManager:
                         if wire is not None:
                             wire.watch.forget_relay_gate_on_close()
                     return  # other owners still using it -> keep it alive
+            ended = self._owed_stops.get(port)
+            if ended is not None and ended["state"] == "owed":
+                ended["state"] = "not_sent"
+                ended["detail"] = "The connection ended before STOP ALL was sent. Nothing was sent."
+            else:
+                ended = None
             conn = self._connections.pop(port, None)
             wire = self._wires.pop(port, None)
             self._probe_tokens.pop(port, None)
@@ -1192,6 +1205,9 @@ class DeviceManager:
                 memory = wire.watch.remember_relay_gate()
                 if memory is not None:
                     self._held_relay_gates[port] = dev, memory
+        if ended is not None:
+            ended["_announced"].wait()
+            self._owed_event(ended)
         if conn:
             self._retire(wire)
             conn.disconnect()
@@ -1350,19 +1366,135 @@ class DeviceManager:
         Raises:
             PortRunning: Another run held *port* for the whole of *wait*. Nothing was written.
         """
+        owner = threading.get_ident()
+        owed_event = None
         with self._released:
-            if not self._released.wait_for(lambda: port not in self._held, wait):
-                raise PortRunning(port)
-            self._held.add(port)
+            busy = not self._released.wait_for(
+                lambda: port not in self._held or (
+                    self._hold_owner.get(port) == owner
+                    and getattr(self._owed_owner, "port", None) == port), wait)
+            if busy:
+                candidate = getattr(self._stop_request, "candidate", None)
+                if (candidate is not None and candidate[0] == port and candidate[1] == bound
+                        and self._connections.get(port) is bound.conn
+                        and getattr(bound.conn, "is_connected", False)
+                        and self._devices.get(port) is not None
+                        and self._devices[port].firmware == candidate[2]
+                        and not (bound.wire is not None and bound.wire.watch.gated)
+                        and (port not in self._owed_stops or self._owed_stops[port]["state"]
+                             not in ("owed", "sending"))):
+                    stop = {"port": port, "binding": bound, "firmware": candidate[2],
+                            "lines": candidate[3], "audit": candidate[4],
+                            "_announced": threading.Event(),
+                            "since": time.time(), "state": "owed", "detail": ""}
+                    self._owed_stops[port] = stop
+                    owed_event = stop.copy()
+                    self._stop_request.created = True
+            nested = (not busy and self._hold_owner.get(port) == owner
+                      and getattr(self._owed_owner, "port", None) == port)
+            if not busy and not nested:
+                self._held.add(port)
+                self._hold_owner[port] = owner
+        if busy:
+            if owed_event is not None:
+                try:
+                    self._owed_event(owed_event)
+                finally:
+                    owed_event["_announced"].set()
+            raise PortRunning(port)
         try:
             # The lock every write to that connection is made under. It is re-entrant, so the
             # run's own writes, on this thread, go through.
             with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
-                yield
+                try:
+                    yield
+                finally:
+                    if not nested:
+                        self._send_owed_stop(port)
         finally:
-            with self._released:
-                self._held.discard(port)
-                self._released.notify_all()
+            if not nested:
+                with self._released:
+                    self._held.discard(port)
+                    self._hold_owner.pop(port, None)
+                    self._released.notify_all()
+
+    def set_owed_stop_sender(self, sender: Callable[[dict], dict]) -> None:
+        self._owed_sender = sender
+
+    @contextmanager
+    def preparing_owed_stop(self, port: str, binding: ConnectionBinding,
+                            firmware: str, lines: tuple[str, ...],
+                            audit: dict[str, str]) -> Iterator[None]:
+        self._stop_request.candidate = (port, binding, firmware, lines, audit)
+        self._stop_request.created = False
+        try:
+            yield
+        finally:
+            self._stop_request.candidate = None
+
+    def owed_stop_created(self) -> bool:
+        return getattr(self._stop_request, "created", False)
+
+    def set_owed_stop_changed(self, changed: Callable[[dict], None]) -> None:
+        self._owed_changed = changed
+
+    def owed_stops(self) -> list[dict]:
+        with self._lock:
+            return [{key: value for key, value in stop.items()
+                     if key not in ("binding", "audit", "_announced")}
+                    for stop in self._owed_stops.values()]
+
+    def withdraw_owed_stop(self, port: str) -> dict | None:
+        with self._lock:
+            stop = self._owed_stops.get(port)
+            if stop is None or stop["state"] != "owed":
+                return None
+            stop["state"] = "withdrawn"
+            stop["detail"] = "Withdrawn before STOP ALL was sent."
+            answer = {key: value for key, value in stop.items()
+                      if key not in ("binding", "audit", "_announced")}
+        stop["_announced"].wait()
+        self._owed_event(stop)
+        return answer
+
+    def _end_owed_stop(self, port: str, why: str) -> None:
+        with self._lock:
+            stop = self._owed_stops.get(port)
+            if stop is None or stop["state"] != "owed":
+                return
+            stop["state"] = "not_sent"
+            stop["detail"] = why
+        stop["_announced"].wait()
+        self._owed_event(stop)
+
+    def _owed_event(self, stop: dict) -> None:
+        if self._owed_changed is not None:
+            try:
+                self._owed_changed({key: value for key, value in stop.items()
+                                    if key not in ("binding", "_announced")})
+            except Exception:
+                log.exception("owed STOP ALL activity callback failed")
+
+    def _send_owed_stop(self, port: str) -> None:
+        with self._lock:
+            stop = self._owed_stops.get(port)
+            if stop is None or stop["state"] != "owed":
+                return
+            stop["state"] = "sending"
+        stop["_announced"].wait()
+        self._owed_owner.port = port
+        try:
+            result = (self._owed_sender(stop) if self._owed_sender is not None else
+                      {"state": "not_sent", "detail": "The stop sender was unavailable. Nothing was sent."})
+        except Exception as failure:
+            result = {"state": "unknown", "detail": (
+                f"The app failed while sending to {port}: {type(failure).__name__}. "
+                "It cannot tell whether STOP ALL reached the board.")}
+        finally:
+            self._owed_owner.port = None
+        with self._lock:
+            stop.update(result)
+        self._owed_event(stop)
 
     def _wire_for(self, port: str) -> _Wire | None:
         """The entry for the serial port a write to *port* lands on: its own, or for a node link
@@ -2087,6 +2219,9 @@ class DeviceManager:
         self.stop_hotplug()
         with self._lock:
             ports = list(self._connections.keys())
+            owed = list(self._owed_stops)
+        for port in owed:
+            self._end_owed_stop(port, "The app closed before STOP ALL was sent. Nothing was sent.")
         for port in ports:
             self.close_connection(port)
         log.info("DeviceManager shut down")

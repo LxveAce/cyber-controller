@@ -77,9 +77,48 @@ def test_a_stop_that_picked_no_line_marks_no_firmware(ws, monkeypatch):  # noqa:
         monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
         [result] = send(ws, "stop_all").get_json()["results"]
 
-    assert (result["status"], result["kind"]) == ("failed", "busy")
-    assert result["detail"].endswith("Send it again.")
+    assert (result["status"], result["kind"]) == ("owed", "owed")
+    assert result["detail"] == broadcast.OWED_STOP.format(port="COM7")
     assert not {"firmware_chosen", "firmware_unproven"} & set(result)
+    assert conn.wire == ["stopscan\n"]
+
+
+def test_withdrawal_ends_an_owed_stop_before_the_port_is_released(ws, monkeypatch):  # noqa: F811
+    conn = ws.open("COM7", "marauder")
+    ws.start()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        answer = send(ws, "stop_all").get_json()
+        assert answer["owed"] == 1
+        assert answer["owed_stops"][0]["state"] == "owed"
+        withdrawn = page(ws).post("/api/broadcast/owed/withdraw", headers=HDR,
+                                  json={"port": "COM7"})
+        assert withdrawn.status_code == 200
+        assert withdrawn.get_json()["stop"]["state"] == "withdrawn"
+        again = page(ws).post("/api/broadcast/owed/withdraw", headers=HDR,
+                              json={"port": "COM7"})
+        assert again.status_code == 409
+
+    assert conn.wire == []
+    assert [action for action, _ in ws.audit.records if action.startswith("stop_all_owed")] == [
+        "stop_all_owed", "stop_all_owed_withdrawn"]
+
+
+def test_a_later_press_shows_that_disconnecting_ended_the_owed_stop(ws, monkeypatch):  # noqa: F811
+    conn = ws.open("COM7", "marauder")
+    ws.start()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        assert send(ws, "stop_all").get_json()["owed"] == 1
+        ws.dm.close_connection("COM7")
+
+    answer = send(ws, "stop_all")
+    assert answer.status_code == 409
+    [ended] = answer.get_json()["owed_stops"]
+    assert ended["state"] == "not_sent"
+    assert "connection ended" in ended["detail"]
     assert conn.wire == []
 
 
@@ -164,10 +203,13 @@ def test_a_stop_whose_port_stayed_held_is_recorded_as_sending_nothing(
         monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
         body = send(ws, "stop_all").get_json()
 
-    assert (body["failed"], body["results"][0]["kind"]) == (1, "busy")
+    assert (body["owed"], body["results"][0]["kind"]) == (1, "owed")
     assert not_sent_records(ws) == [
         {"command": "", "user": "admin", "boards": 1, "ports": "COM7"}]
-    assert (records(ws), conn.wire) == ([], [])
+    assert conn.wire == ["stopscan\n"]
+    assert [action for action, _ in ws.audit.records if action.startswith("stop_all_owed")] == [
+        "stop_all_owed", "stop_all_owed_sent"]
+    assert len(records(ws)) == 1
 
 
 def test_a_second_stop_that_found_its_board_being_stopped_is_recorded_as_sending_nothing(

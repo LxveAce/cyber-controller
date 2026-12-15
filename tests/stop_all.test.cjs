@@ -198,3 +198,25 @@ test('what the app and a board said is shown as text, and Hide closes the panel'
   page.press();
   assert.equal(page.parts.panel.hidden, false);
 });
+
+test('an owed stop can be withdrawn and its ending is shown as text', async () => {
+  const page = shell();
+  page.press();
+  page.waiting[0].resolve(answered(200, {
+    results: [result('COM7', 'owed', { kind: 'owed', detail: 'STOP ALL has not gone to COM7.' })],
+    owed_stops: [{ port: 'COM7', state: 'owed' }], skipped_boards: [],
+  }));
+  await settle();
+  assert.match(page.accounts()[0], /Owed, not sent/);
+  const withdraw = all(page.parts.panel, node => node.own === 'Withdraw')[0];
+  assert.ok(withdraw);
+  withdraw.click();
+  assert.equal(page.sent[1].path, '/api/broadcast/owed/withdraw');
+  assert.deepEqual(JSON.parse(page.sent[1].options.body), { port: 'COM7' });
+  page.waiting[1].resolve(answered(200, {
+    owed_stops: [{ port: 'COM7', state: 'withdrawn', detail: 'Withdrawn before STOP ALL was sent.' }],
+  }));
+  await settle();
+  assert.ok(all(page.parts.panel, node => node.own.includes('Withdrawn. Nothing was sent.')).length);
+  assert.equal(all(page.parts.panel, node => node.own === 'Withdraw').length, 0);
+});

@@ -662,10 +662,8 @@ def test_stop_all_goes_to_a_board_again_after_a_run_that_was_interrupted(ws, mon
     assert conn.wire == ["stopscan\n"]
 
 
-def test_stop_all_to_a_board_another_action_holds_is_said_not_to_have_gone(ws, monkeypatch):
-    """The port stays held for all the time STOP ALL waits for it. That wait is noted and not
-    made, so the broadcast's own wait for the board's thread is its long limit, which only ends
-    a hang: with no time at all, a thread the machine started late was not known."""
+def test_stop_all_owed_to_a_held_board_is_sent_when_the_holder_releases_it(ws, monkeypatch):
+    """A busy STOP ALL is owed and sent when the holder releases its port."""
     conn = ws.board()
     ws.start()
     hold, asked_to_wait = ws.dm.hold, []
@@ -678,13 +676,13 @@ def test_stop_all_to_a_board_another_action_holds_is_said_not_to_have_gone(ws, m
         monkeypatch.setattr(ws.dm, "hold", the_wait_runs_out)
         answer = send(ws, "stop_all")
 
-    assert asked_to_wait == [broadcast.WAIT_SECONDS]
+    assert asked_to_wait == [broadcast.WAIT_SECONDS, 0.0]
     body = answer.get_json()
-    assert (answer.status_code, body["failed"], body["skipped"]) == (200, 1, 0)
+    assert (answer.status_code, body["owed"], body["skipped"]) == (200, 1, 0)
     [result] = body["results"]
-    assert result["status"] == "failed"
-    assert result["detail"].startswith("STOP ALL did not go to COM7")
-    assert conn.wire == []
+    assert result["status"] == "owed"
+    assert result["detail"] == broadcast.OWED_STOP.format(port="COM7")
+    assert conn.wire == ["stopscan\n"]
 
 
 GATED = ("COM8 is waiting at its Dead Man's Switch prompt. Nothing was sent to any board. "

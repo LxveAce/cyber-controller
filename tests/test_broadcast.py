@@ -763,13 +763,73 @@ def test_a_stop_all_that_another_run_holds_the_port_from_for_the_whole_wait_did_
                  origin=PERSON)
 
     assert [(r.port, r.status, r.detail, r.written, r.of) for r in stops[0]] == [
-        ("COM1", "failed", "STOP ALL did not go to COM1: another action held it for the whole "
-                           "0 seconds. Send it again.", 0, 1),
+        ("COM1", "owed", broadcast.OWED_STOP.format(port="COM1"), 0, 1),
         ("COM2", "sent", "", 1, 1)]
     assert completed(bus)[0] == {"verb": "stop_all", "label": "STOP ALL",
-                                 "sent": 1, "held": 0, "failed": 1, "unknown": 0, "skipped": 0}
-    assert boards["COM1"].wire == ["select -a all", "attack -t deauth"]
+                                 "sent": 1, "held": 0, "failed": 0, "owed": 1,
+                                 "unknown": 0, "skipped": 0}
+    assert boards["COM1"].wire == ["select -a all", "attack -t deauth", "stopscan"]
     assert boards["COM2"].wire == ["stop"]
+
+
+@pytest.mark.parametrize("ending", ["sent", "gate", "firmware", "withdrawn", "disconnected", "closed"])
+def test_owed_stop_ends_once_when_the_holder_releases(bench, monkeypatch, joined_to_the_end,
+                                                       ending):
+    board = bench.plug("COM1", "marauder")
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    binding = bench.dm.bind("COM1")
+
+    with bench.dm.hold("COM1", binding):
+        [answer] = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        assert (answer.status, answer.kind, answer.written) == ("owed", "owed", 0)
+        assert board.wire == []
+        assert len(bench.dm.owed_stops()) == 1
+        [second] = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        assert second.status == "owed"
+        assert second.detail == "STOP ALL is already owed for COM1. Nothing was sent for this press."
+        assert len(bench.dm.owed_stops()) == 1
+        board.prints("unrelated line")
+        assert bench.dm.owed_stops()[0]["state"] == "owed"
+        if ending == "gate":
+            board.prints(PROMPT)
+        elif ending == "firmware":
+            bench.dm.get_device("COM1").firmware = "ghost-esp"
+        elif ending == "withdrawn":
+            assert bench.dm.withdraw_owed_stop("COM1")["state"] == "withdrawn"
+        elif ending == "disconnected":
+            bench.dm.close_connection("COM1")
+        elif ending == "closed":
+            bench.dm.shutdown()
+
+    [stop] = bench.dm.owed_stops()
+    if ending == "sent":
+        assert (stop["state"], stop["written"], board.wire) == ("sent", 1, ["stopscan"])
+    else:
+        assert stop["state"] in ("withdrawn", "not_sent")
+        assert board.wire == []
+        if ending == "firmware":
+            assert "firmware changed" in stop["detail"].lower()
+        if ending == "gate":
+            assert "gate" in stop["detail"].lower() or "prompt" in stop["detail"].lower()
+        if ending == "closed":
+            assert "app closed" in stop["detail"].lower()
+
+
+def test_a_gate_that_appears_while_a_port_is_held_creates_no_owed_stop(
+        bench, monkeypatch, joined_to_the_end):
+    board = bench.plug("COM1", "marauder")
+    engine = BroadcastEngine(bench.dm, _Bus())
+    plan = engine.plan(BroadcastVerb.STOP_ALL)
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with bench.dm.hold("COM1", bench.dm.bind("COM1")):
+        board.prints(PROMPT)
+        [answer] = engine.dispatch(plan, origin=PERSON)
+        assert (answer.status, answer.kind) == ("held", broadcast.KIND_AT_GATE)
+        assert bench.dm.owed_stops() == []
+
+    assert board.wire == []
 
 
 def test_a_board_the_app_has_not_identified_gets_each_line_after_the_settle_time(bench, waits):

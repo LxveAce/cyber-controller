@@ -147,7 +147,7 @@ def left_out(plan: BroadcastPlan) -> list[dict]:
             for port, firmware, reason in plan.skipped]
 
 
-def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
+def _sent(plan: BroadcastPlan, results: list[BroadcastResult], owed_stops: list[dict] | None = None) -> dict:
     """What became of *plan*, with each board's account in *results*. *sent* counts the boards
     every line went to; *held* those whose STOP ALL a gate in doubt held back, with nothing
     written; *failed* those a line was refused or not written for any other reason.
@@ -160,6 +160,8 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult]) -> dict:
     return {
         "verb": plan.action.verb.value, "label": plan.action.label,
         "sent": counts["sent"], "held": counts["held"], "failed": counts["failed"],
+        **({"owed": counts["owed"]} if counts["owed"] else {}),
+        **({"owed_stops": owed_stops} if owed_stops else {}),
         "unknown": counts["unknown"],
         "already_stopping": counts["already_stopping"],
         "skipped": len(plan.skipped) + counts["skipped"],
@@ -205,6 +207,43 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     refusal at a gate gives it."""
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
+    hooked: set[int] = set()
+
+    def owed_rows(found) -> list[dict]:
+        return [{key: value for key, value in row.items() if key != "lines"}
+                for row in found.dm.owed_stops()]
+
+    def hook_owed(found) -> None:
+        if id(found.dm) in hooked:
+            return
+        hooked.add(id(found.dm))
+
+        def changed(stop: dict) -> None:
+            audit = stop.get("audit", {})
+            headers = {"X-Forwarded-For": audit.get("forwarded", "")}
+            with app.test_request_context(
+                    "/api/broadcast/intent", headers=headers,
+                    environ_base={"REMOTE_ADDR": audit.get("remote", "127.0.0.1")}):
+                details = {"user": audit.get("user"), "port": stop["port"],
+                           "firmware": stop["firmware"], "status": stop["state"],
+                           "detail": stop["detail"], "written": stop.get("written", 0),
+                           "of": stop.get("of", len(stop["lines"]))}
+                if stop["state"] == "owed":
+                    audit_command("stop_all_owed", (), **details)
+                elif stop["state"] == "sent":
+                    audit_command("stop_all_owed_sent", (), **details)
+                elif stop["state"] == "withdrawn":
+                    audit_command("stop_all_owed_withdrawn", (), **details)
+                elif stop["state"] in ("not_sent", "unknown"):
+                    audit_command("stop_all_owed_not_sent", (), **details)
+                if stop["state"] in ("sent", "unknown") or stop.get("written", 0):
+                    audit_command("broadcast_intent", stop["lines"][:stop.get("written", 0)],
+                                  user=audit.get("user"), port=stop["port"],
+                                  verb=BroadcastVerb.STOP_ALL.value, label="STOP ALL",
+                                  status=stop["state"], written=stop.get("written", 0),
+                                  of=len(stop["lines"]), boards=1)
+
+        found.dm.set_owed_stop_changed(changed)
 
     @contextmanager
     def first_stops(plan: BroadcastPlan) -> Iterator[list[ConcreteCommand]]:
@@ -258,8 +297,13 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         found = hub()
         if found is None:
             return jsonify({"error": NO_HUB}), 503
+        hook_owed(found)
         # Rebuild the plan for this request. It binds each send to a specific connection.
         plan = found.broadcast.plan(INTENTS[data["verb"]], data.get("ports"))
+        if stop:
+            plan.audit = {"user": session.get("user", ""),
+                          "remote": request.remote_addr or "127.0.0.1",
+                          "forwarded": request.headers.get("X-Forwarded-For", "")}
         gated = [port for port, _firmware, why in plan.skipped if why == AT_GATE]
         if gated and not stop:
             gates = list(map(gate_body, gated))
@@ -276,7 +320,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                         "port": port, "firmware": firmware, "command": "", "status": "skipped",
                         "detail": reason, "source": "broadcast"})
                 not_stopped(plan, [])
-            return jsonify({"error": NONE_READY, "skipped": left_out(plan)}), 409
+            response = {"error": NONE_READY, "skipped": left_out(plan)}
+            if stop and (owed := owed_rows(found)):
+                response["owed_stops"] = owed
+            return jsonify(response), 409
         danger = plan.worst_danger
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
             return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
@@ -294,4 +341,22 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                           **({"firmware_unproven": True} if result.unproven else {}))
         if stop and not written_to:
             not_stopped(plan, results)
-        return jsonify(_sent(plan, results))
+        return jsonify(_sent(plan, results, owed_rows(found) if stop else []))
+
+    @app.route("/api/broadcast/owed/withdraw", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_broadcast_owed_withdraw():
+        data = body()
+        wrong = ports_wrong([data.get("port")], known_ports)
+        if wrong:
+            return jsonify({"error": wrong}), 400
+        found = hub()
+        if found is None:
+            return jsonify({"error": NO_HUB}), 503
+        hook_owed(found)
+        ended = found.dm.withdraw_owed_stop(data["port"])
+        if ended is None:
+            return jsonify({"error": "No unwritten STOP ALL is owed for this port."}), 409
+        return jsonify({"stop": {key: value for key, value in ended.items() if key != "lines"},
+                        "owed_stops": owed_rows(found)})
