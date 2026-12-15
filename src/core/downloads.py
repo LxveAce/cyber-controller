@@ -23,10 +23,12 @@ import datetime
 import errno
 import functools
 import hashlib
+import http.client
 import io
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 from typing import Callable, Deque, List, NamedTuple, Optional, Tuple
@@ -609,6 +611,66 @@ def _declared_length(headers) -> Optional[int]:
     return int(declared) if declared.isascii() and declared.isdigit() else None
 
 
+class Cancelled(BaseException):
+    """Leave the flash without entering a release or download retry on Exception."""
+
+
+_STOP: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
+    "download_stop", default=None)
+_READ_WAIT_SECONDS = 0.25
+
+
+@contextlib.contextmanager
+def for_work(stop: threading.Event):
+    token = _STOP.set(stop)
+    try:
+        yield
+    finally:
+        _STOP.reset(token)
+
+
+def _check_stop() -> None:
+    stop = _STOP.get()
+    if stop is not None and stop.is_set():
+        raise Cancelled
+
+
+@contextlib.contextmanager
+def _answer(source: Callable):
+    _check_stop()
+    with source() as answer:
+        raw = None
+        if _STOP.get() is not None and isinstance(answer, http.client.HTTPResponse):
+            raw = getattr(answer.fp, "raw", None)
+        if not isinstance(raw, socket.SocketIO):
+            yield answer
+            return
+        # A timeout through SocketIO poisons its buffered reader. Keep short waits below
+        # that buffer so even a partial HTTP chunk header survives a wait.
+        sock = raw._sock
+        timeout = sock.gettimeout()
+
+        def receive(buffer):
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while True:
+                _check_stop()
+                try:
+                    return sock.recv_into(buffer)
+                except TimeoutError:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        raise
+
+        if timeout is None or timeout > _READ_WAIT_SECONDS:
+            sock.settimeout(_READ_WAIT_SECONDS)
+        raw.readinto = receive
+        try:
+            yield answer
+        finally:
+            del raw.readinto
+            if not raw.closed:
+                sock.settimeout(timeout)
+
+
 class _Pace:
     """The bytes that came in the last ``_SLOWEST_WINDOW_SECONDS``, counted by whole second so
     that what is kept stays small however many pieces come."""
@@ -651,8 +713,17 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
     allowed = min(most, room) if expected is None else expected
     digest, come, told = hashlib.sha256(), 0, time.monotonic()
     pace = _Pace(told)
+    read = answer.read
+    if _STOP.get() is not None and isinstance(answer, http.client.HTTPResponse):
+        read = answer.read1
     while True:
-        piece = answer.read(min(_PIECE_BYTES, allowed - come + 1))
+        _check_stop()
+        try:
+            piece = read(min(_PIECE_BYTES, allowed - come + 1))
+        except Exception:
+            _check_stop()
+            raise
+        _check_stop()
         if not piece:
             break
         come += len(piece)
@@ -679,8 +750,9 @@ def whole(source: Callable, name: str, most: int) -> bytes:
     """A small answer, whole: what *source* opens, when it has *most* bytes at most. A larger
     one is refused, and no more than one byte over *most* is read of it."""
     out = io.BytesIO()
-    with source() as answer:
+    with _answer(source) as answer:
         _arrive(answer, out, name, None, most, most, lambda _line: None)
+    _check_stop()
     return out.getvalue()
 
 
@@ -720,7 +792,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
         _held_to_the_limits(name, said.size, most, room)
     arriving = _arriving_in(folder_)
     try:
-        with source() as answer:
+        with _answer(source) as answer:
             out = _on_disk(name, open, arriving, "wb")
             try:
                 kept_files.secure_file(arriving)
@@ -743,6 +815,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
                         said.firmware, said.release, said.build)
         if recorded:
             _on_disk(name, _write_record, arriving, record)
+        _check_stop()
         _on_disk(name, _put_in_place, arriving, path, recorded)
     except BaseException:
         for left in (arriving, arriving + _RECORD):

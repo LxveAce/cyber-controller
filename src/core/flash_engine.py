@@ -35,6 +35,7 @@ from typing import Callable, NamedTuple, Optional
 
 from src.core import backup as flash_backups
 from src.core import (
+    downloads,
     firmware_file,
     firmware_files,
     flash_backends,
@@ -152,6 +153,7 @@ class _OfItsRelease:
     writes, for an end that wrote."""
 
     def __init__(self) -> None:
+        self.chip = ""
         self.not_asked: dict = {}
         self.writes: dict = {}
 
@@ -1462,8 +1464,13 @@ class FlashEngine:
                         try:
                             # A flash with no port hands its tool none: what the app ended of that
                             # tool and did not see gone holds nothing (``off_the_port``).
-                            with nullcontext() if port else tool_process.off_the_port():
+                            tools = nullcontext() if port else tool_process.off_the_port()
+                            with tools, downloads.for_work(self._here.work.stop):
                                 outcome = noted.onto(_as_outcome(handler(port, profile, progress)))
+                        except downloads.Cancelled:
+                            outcome = noted.onto(self._refused(
+                                progress, _cancelled("flash"), chip=noted.chip,
+                                stopped=STOPPED_CANCELLED))
                         finally:
                             _OF_ITS_RELEASE.reset(token)
                 except Exception as exc:  # never let a backend exception leak unlabelled
@@ -1522,6 +1529,7 @@ class FlashEngine:
         if not board.chip:
             return self._refused(progress, _board_not_read(port, board), **_unread(board))
         chip, flash_mb = board.chip, board.flash_mb
+        _noted().chip = chip
         on_line(f"[chip] using {chip}" + (f", with {flash_mb}MB of flash" if flash_mb else ""))
         if profile.chip not in ("", "auto", chip):
             on_line(f"[chip] the profile names {profile.chip}, and the board says it is {chip}")
