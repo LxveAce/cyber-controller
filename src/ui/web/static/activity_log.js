@@ -226,7 +226,10 @@
     qm_node_link_close: d => "Closed the link to the scanner node" + on(d) + ".",
     qm_node_control: d => "Asked a scanner node" + named(d.node) + " to " +
       ({ identify: "blink its light", light: "set its light", stop: "stop its sweep",
-         restart: "restart" }[d.control] || "do something") + "." +
+         restart: "restart", hub_make: "become a hub", hub_pair: "open pairing",
+         hub_pair_close: "close pairing", hub_admit: "admit a board",
+         hub_forget: "remove a board", hub_unpair: "forget its hub",
+         hub_relay: "take a command through its hub" }[d.control] || "do something") + "." +
       ({ ok: " It acknowledged.", err: " It refused.", unsent: " Nothing was sent.",
          unanswered: " It did not answer.", waiting: " It had not answered yet." }[d.result] || ""),
     lora_send: d => "Queued a LoRa message" +
