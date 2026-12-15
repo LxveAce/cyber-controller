@@ -37,27 +37,113 @@
     return lines.join(" ");
   }
 
-  async function openLog() {
+  function add(parent, tag, text = "", cls = "") {
+    const element = document.createElement(tag);
+    element.textContent = text;
+    if (cls) element.className = cls;
+    return parent.appendChild(element);
+  }
+
+  function button(parent, label, run) {
+    const control = add(parent, "button", label);
+    control.type = "button";
+    control.addEventListener("click", run);
+  }
+
+  add(card, "h3", "WiGLE CSV summary and coverage");
+  const controls = add(card, "div", "", "field-actions");
+  const nodes = add(add(controls, "label", "Nodes to plan for "), "input");
+  nodes.type = "number";
+  nodes.min = "1";
+  nodes.max = "5000";
+  nodes.value = "3";
+  button(controls, "Analyze WiGLE CSV", analyzeLog);
+  const feedback = add(card, "p");
+  feedback.setAttribute("role", "status");
+  const report = add(card, "div");
+
+  function clearResults() {
+    status.textContent = feedback.textContent = report.textContent = "";
+  }
+
+  async function requestLog(url, fields, output, pending) {
     if (card.disabled) return;
-    if (!path.value.trim()) {
-      status.textContent = "Enter the full path of a log on this computer.";
+    const file = path.value;
+    if (!file.trim()) {
+      output.textContent = "Enter the full path of a log on this computer.";
       path.focus();
       return;
     }
     card.disabled = true;
-    status.textContent = "Reading log…";
+    output.textContent = pending;
     try {
-      const response = await fetch("/api/maps/import-file", {
+      const response = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN },
-        body: JSON.stringify({ path: path.value })
+        body: JSON.stringify({ path: file, ...fields })
       });
-      status.textContent = describe(await response.json());
+      const result = await response.json();
+      if (file === path.value) return result;
     } catch {
-      status.textContent = "Could not read the import result. Refresh the workspace and try again.";
+      output.textContent = "Could not read the result. Refresh the workspace and try again.";
     } finally {
       card.disabled = false;
+    }
+  }
+
+  async function openLog() {
+    clearResults();
+    const result = await requestLog("/api/maps/import-file", {}, status, "Reading log…");
+    if (result) status.textContent = describe(result);
+  }
+
+  async function analyzeLog() {
+    clearResults();
+    const count = Number(nodes.value);
+    if (!Number.isInteger(count) || count < 1 || count > 5000) {
+      feedback.textContent = "Enter a whole number of nodes from 1 to 5,000.";
+      nodes.focus();
+      return;
+    }
+    const result = await requestLog("/api/maps/convert-file", { nodes: count }, feedback, "Analyzing log…");
+    if (!result || count !== Number(nodes.value)) return;
+    if (!result.ok) {
+      feedback.textContent = result.message || "Could not analyze the log.";
+      return;
+    }
+    showReport(result);
+  }
+
+  function showReport({ summary: s, count, plan, digest }) {
+    feedback.textContent = `Networks: ${s.networks} · With GPS: ${s.with_gps} · Mappable points: ${count}`;
+    add(report, "p", `Open: ${s.open} · WPA: ${s.wpa} · WEP: ${s.wep} · ` +
+      `2.4 GHz: ${s.band_24ghz} · 5 GHz: ${s.band_5ghz}`);
+    if (s.rssi_strongest != null) {
+      add(report, "p", `Signal range: ${s.rssi_weakest} to ${s.rssi_strongest} dBm`);
+    }
+    if (s.top_channels.length) {
+      const busiest = s.top_channels.map(([channel, total]) => `ch${channel} (${total})`);
+      add(report, "p", "Busiest channels: " + busiest.join(", "));
+    }
+    add(report, "h4", "Channel coverage plan");
+    add(report, "pre", plan);
+    if (!count) {
+      add(report, "p", "Export needs at least one Wi-Fi point with a valid location.", "field-note");
+      return;
+    }
+    add(report, "p", "Exports include network names, addresses and locations. " +
+      "Each copy stays in the app’s local folder.", "field-note");
+    const actions = add(report, "div", "", "field-actions");
+    const saved = add(report, "p");
+    saved.setAttribute("role", "status");
+    for (const label of ["KML", "GPX", "GeoJSON"]) {
+      button(actions, "Save " + label, async () => {
+        const fields = { format: label.toLowerCase(), digest };
+        const reply = await requestLog("/api/maps/convert-file", fields, saved, "Saving export…");
+        if (!reply) return;
+        saved.textContent = reply.ok ? "Saved to " + reply.saved : reply.message || "Could not save the export.";
+      });
     }
   }
 
@@ -65,10 +151,11 @@
     window.ccbridge.pick("wardrive", selected => {
       if (!selected) return;
       path.value = selected;
-      status.textContent = "";
+      clearResults();
     });
   });
-  path.addEventListener("input", () => { status.textContent = ""; });
+  path.addEventListener("input", clearResults);
+  nodes.addEventListener("input", clearResults);
   path.addEventListener("keydown", event => {
     if (event.key === "Enter" && !event.isComposing) openLog();
   });

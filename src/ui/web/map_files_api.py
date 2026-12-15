@@ -1,11 +1,98 @@
-"""Web route for reading a person-chosen local wardrive file."""
+"""Preview, analyze and export local wardrive logs."""
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import os
+import stat
+from pathlib import Path
+
 from flask import jsonify, request
 
-from src.core import wardrive_import
+from src.core import kept_files, local_paths, wardrive, wardrive_import, wardrive_planner
+from src.core.field import files
+from src.core.wardrive_import import POINT_LIMIT, TEXT_FILE_LIMIT, ImportFailure
 from src.ui.web import gate_api
+
+_EXPORTS = {
+    "kml": wardrive.wigle_csv_to_kml,
+    "gpx": wardrive.wigle_csv_to_gpx,
+    "geojson": wardrive.wigle_csv_to_geojson,
+}
+
+
+def _read_log(path: str) -> bytes:
+    why = local_paths.refusal(path)
+    if why:
+        raise ImportFailure("invalid_path", why)
+    chosen = Path(path)
+    before = chosen.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise ImportFailure("not_file", "Choose a regular file.")
+    with chosen.open("rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info):
+            raise ImportFailure("changed", "The log changed. Choose it again.")
+        if info.st_size > TEXT_FILE_LIMIT:
+            raise ImportFailure("too_large", "Choose a WiGLE CSV of at most 16 MiB.")
+        body = source.read(info.st_size + 1)
+        if info.st_mtime_ns != os.fstat(source.fileno()).st_mtime_ns or len(body) != info.st_size:
+            raise ImportFailure("changed", "The log changed. Choose it again.")
+    return body
+
+
+def _save_export(text: str, kind: str) -> str:
+    data = _EXPORTS[kind](text).encode("utf-8")
+    folder = kept_files.Kept("map-exports", "." + kind)
+    path = folder.take_name("wardrive")
+    try:
+        files.atomic_write_private(Path(path), data)
+    finally:
+        folder.let_go(path)
+    return path
+
+
+def _convert_file(data: dict) -> dict:
+    path = data.get("path")
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ImportFailure("invalid_path", "Choose a local WiGLE CSV.")
+    kind = data.get("format")
+    nodes = data.get("nodes", 3)
+    if "format" in data:
+        if not isinstance(kind, str) or kind not in _EXPORTS:
+            raise ImportFailure("invalid", "Choose KML, GPX or GeoJSON.")
+        if not isinstance(data.get("digest"), str) or set(data) - {"path", "format", "digest"}:
+            raise ImportFailure("invalid", "Analyze the log before saving an export.")
+    elif type(nodes) is not int or not 1 <= nodes <= 5000 or set(data) - {"path", "nodes"}:
+        raise ImportFailure("invalid", "Choose a whole number of nodes from 1 to 5,000.")
+
+    body = _read_log(path)
+    digest = hashlib.sha256(body).hexdigest()
+    if kind and data["digest"] != digest:
+        raise ImportFailure("changed", "The log changed. Analyze it again before saving.")
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = body.decode("latin-1")
+    if wardrive_import.sniff_wardrive_format(text) != "wigle":
+        raise ImportFailure("unsupported", "Analysis and export require a WiGLE CSV.")
+    count = len(wardrive.wigle_csv_to_points(text))
+    if count > POINT_LIMIT:
+        raise ImportFailure("too_many_points", f"File exceeds the {POINT_LIMIT}-point limit.")
+    if kind:
+        if not count:
+            raise ImportFailure("no_points", "No mappable points to export.")
+        try:
+            saved = _save_export(text, kind)
+        except (OSError, ValueError) as error:
+            raise ImportFailure("save_failed", "Could not save the export in the app's folder.") from error
+        return {"ok": True, "saved": saved}
+    summary = wardrive.summarize_wigle_csv(text)
+    if not summary["networks"]:
+        raise ImportFailure("no_networks", "No readable networks in this WiGLE CSV.")
+    return {"ok": True, "summary": summary, "plan": wardrive_planner.format_plan(text, nodes),
+            "count": count, "digest": digest}
 
 
 def register(app, *, requires_auth, requires_csrf, behind_proxy: bool) -> None:
@@ -28,5 +115,30 @@ def register(app, *, requires_auth, requires_csrf, behind_proxy: bool) -> None:
         response.headers["Cache-Control"] = "no-store"
         status = {"invalid_path": 400, "not_file": 400, "not_found": 404,
                   "unreadable": 403, "too_large": 413, "capture_open": 409,
+                  "changed": 409}.get(result.get("code"), 422)
+        return response, 200 if result["ok"] else status
+
+    @app.route("/api/maps/convert-file", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @gate_api.refusals
+    def api_map_file_convert():
+        gate_api.asked_here(app.extensions["cc_field"].local_only, behind_proxy,
+                            "A log can be analyzed or exported")
+        body = request.get_json(silent=True)
+        try:
+            result = _convert_file(body if isinstance(body, dict) else {})
+        except ImportFailure as error:
+            result = {"ok": False, "code": error.code, "message": error.message}
+        except (csv.Error, ValueError):
+            result = {"ok": False, "code": "parse_error", "message": "Could not read this WiGLE CSV."}
+        except FileNotFoundError:
+            result = {"ok": False, "code": "not_found", "message": "That log was not found."}
+        except OSError:
+            result = {"ok": False, "code": "unreadable", "message": "The app cannot read that log."}
+        response = jsonify(result)
+        response.headers["Cache-Control"] = "no-store"
+        status = {"invalid": 400, "invalid_path": 400, "not_file": 400, "not_found": 404,
+                  "unreadable": 403, "save_failed": 403, "too_large": 413,
                   "changed": 409}.get(result.get("code"), 422)
         return response, 200 if result["ok"] else status
