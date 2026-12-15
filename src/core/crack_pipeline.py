@@ -25,10 +25,12 @@ validated before it reaches a subprocess.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
@@ -774,3 +776,49 @@ def run_aircrack(capture: str, wordlist: str, on_line: Line,
         detail += f": {last}"
     on_line(f"[crack] {detail}")
     return CrackResult(cracked=False, detail=detail)
+
+
+#: The engines a capture file is cracked with.
+ENGINES = ("native", "hashcat", "aircrack")
+CHOOSE_AN_ENGINE = "Choose the native, hashcat or aircrack engine."
+
+
+def crack_file(capture: str, wordlist: str, engine: str, on_line: Line, *,
+               should_stop: Optional[Callable[[], bool]] = None,
+               on_proc: Optional[ProcSink] = None) -> CrackResult:
+    """Crack *capture*, a file of this computer, with *engine*, one of :data:`ENGINES`.
+
+    The capture is only read. For hashcat a raw capture is first converted into a hash file in
+    a scratch folder of its own. That folder is removed once every tool that may read it is
+    seen gone, and kept for the age cleanup otherwise, named by its file's base name in the
+    result. The caller checks the paths, the consent and who asks."""
+    if engine not in ENGINES:
+        raise ValueError(CHOOSE_AN_ENGINE)
+    if engine == "native":
+        return run_native(capture, wordlist, on_line, should_stop=should_stop)
+    tools = detect_tools()
+    if engine == "aircrack":
+        return run_aircrack(capture, wordlist, on_line, tools=tools, on_proc=on_proc)
+    if os.path.splitext(capture)[1].lower() == HASHFILE_EXT:
+        return run_hashcat(capture, wordlist, on_line, tools=tools, on_proc=on_proc)
+    from .flash_engine import CRACK_SCRATCH_FOLDER
+    folder = tempfile.mkdtemp(prefix=CRACK_SCRATCH_FOLDER)
+    seen_gone = True
+    try:
+        fd, hash_file = tempfile.mkstemp(dir=folder, suffix=HASHFILE_EXT)
+        os.close(fd)
+        try:
+            extracted = convert_capture(capture, hash_file, on_line, tools=tools,
+                                        on_proc=on_proc)
+        except ToolTreeUnseen as exc:
+            result = CrackResult(detail=str(exc), tree_seen_gone=False)
+        else:
+            result = (run_hashcat(hash_file, wordlist, on_line, tools=tools, on_proc=on_proc)
+                      if extracted else
+                      CrackResult(detail="no PMKID or handshake found in this capture"))
+        seen_gone = result.tree_seen_gone
+        return result if seen_gone else with_retained_hash_file(result, hash_file)
+    finally:
+        if seen_gone:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(folder)

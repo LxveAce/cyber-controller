@@ -46,7 +46,7 @@ from flask import (
     send_from_directory,
     session,
 )
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 
 from src.config import settings as app_settings
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
@@ -77,6 +77,7 @@ from src.ui.web import (
     activity_api,
     analysis_api,
     board_api,
+    crack_file_api,
     diagnostics_api,
     downloads_api,
     event_log_api,
@@ -2126,6 +2127,12 @@ def create_app(
         _stop_crack()
         return jsonify({"stopping": True})
 
+    crack_file_api.register(
+        app, socketio, requires_auth=requires_auth, requires_csrf_header=requires_csrf_header,
+        audit=_audit, owner=_crack_run, owner_lock=_crack_lock, start_lock=_start_lock,
+        closing=_closing, closing_answer=_closing_answer, reserve=work.reserve,
+        behind_proxy=bool(trusted_proxy_ips))
+
     @app.route("/api/gate-status")
     @requires_auth
     def api_gate_status():
@@ -3964,7 +3971,8 @@ def create_app(
     @socketio.on("connect")
     def on_ws_connect(auth=None):
         """Reject any socket that is not from an authenticated session (current generation) with a valid
-        CSRF/connection token. Returning False refuses the connection."""
+        CSRF/connection token. Returning False refuses the connection. A socket made at this
+        computer joins :data:`crack_file_api.HERE`."""
         if not _socket_authed():
             log.warning("Rejected unauthenticated WebSocket %s",
                         request_log.where(bool(trusted_proxy_ips)))
@@ -3988,6 +3996,8 @@ def create_app(
                 _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
+        if gate_api.made_here(bool(trusted_proxy_ips)):
+            join_room(crack_file_api.HERE)
         log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
         log.debug("WebSocket client authenticated as %s", session.get("user"))
         return True
