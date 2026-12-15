@@ -39,10 +39,14 @@ def _is_tshark(path):
 def register(app, ctx):
     unavailable = {"error": "unavailable", "message": "Service not available."}, 503
     closing = {"error": "closing", "message": "Cyber Controller is closing."}, 503
+    capability_check = (None, [])
+
+    def tshark_path():
+        prefs = ctx.load_settings().get("hostradio", {})
+        return prefs.get("tshark_path", "") if isinstance(prefs, dict) else ""
 
     @app.route("/api/hostradio/state")
     @ctx.requires_auth
-    @gate_api.refusals
     def hostradio_state():
         wifi = ctx.service("hostradio")
         ble = ctx.service("host_ble")
@@ -51,14 +55,36 @@ def register(app, ctx):
         state = dict(local=local, wifi=_status(wifi), ble=_status(ble), deepscan=_status(deep),
                      available=any(s is not None for s in (wifi, ble, deep)))
         if request.args.get("brief") != "1":
-            prefs = ctx.load_settings().get("hostradio", {})
-            state["tshark_configured"] = isinstance(prefs, dict) and bool(prefs.get("tshark_path"))
-            state["adapters"] = wifi.adapters() if wifi else []
-            state["capabilities"] = []
-            if local and deep is not None:
-                gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Monitor mode is checked")
-                state["capabilities"] = deep.capabilities()
+            path = tshark_path()
+            adapters = wifi.adapters() if wifi else []
+            checked, capabilities = capability_check
+            known = checked == (path, adapters)
+            state.update(adapters=adapters, tshark_configured=bool(path),
+                         capabilities=capabilities if known else [],
+                         capabilities_reason="" if known else "not looked yet")
         return state
+
+    @app.route("/api/hostradio/refresh", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @gate_api.refusals
+    def hostradio_refresh():
+        nonlocal capability_check
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Radio adapters are checked")
+        if request.content_length:
+            gate_api.sent()
+        wifi = ctx.service("hostradio")
+        if wifi is None:
+            return unavailable
+        with ctx.starting() as ready:
+            if not ready:
+                return closing
+            capability_check = (None, [])
+            adapters = wifi.adapters(refresh=True)
+            deep = ctx.service("deepscan")
+            if deep is not None:
+                capability_check = ((tshark_path(), adapters), deep.capabilities())
+        return {"ok": True, "count": len(adapters)}
 
     @app.route("/api/hostradio/sweep", methods=["POST"])
     @ctx.requires_auth

@@ -36,8 +36,44 @@ test("drop share requires a frame count and a status refresh keeps edits", () =>
   render({ deepscan });
   assert.match(root.textContent, /12 frames\/s · 2 dropped \(share unavailable\)/);
   render({ deepscan: { ...deepscan, listeners: [{ ...listener, frames: 8 }] } });
-  assert.match(root.textContent, /2 dropped \(20\.0%\)/);
+  assert.match(root.textContent, /8 accepted · 2 dropped \(20\.0%\)/);
+  render({ deepscan: { ...deepscan, listeners: [{ ...listener, frames: 0, dropped: 0 }] } });
+  assert.match(root.textContent, /0 accepted · 0 dropped \(share unavailable\)/);
   assert.equal(tagged(root, "input")[0].value, "in progress");
+});
+
+test("refresh checks adapters only on request and shows the configured TShark source", async () => {
+  let current = { ...state, adapters: [], wifi: { available: true, adapters_checked: false } };
+  const calls = [];
+  const { root, syncVisibility, render } = panel({
+    visible: () => true, csrf: () => "test", setTimeout() {}, clearTimeout() {},
+    async fetch(url, options) {
+      calls.push({ url, options });
+      if (options.method === "POST") {
+        current = { ...state, tshark_configured: true, capabilities: [{ interface: "wifi0", available: true }] };
+        return { ok: true, json: async () => ({ ok: true, count: 1 }) };
+      }
+      return { ok: true, json: async () => current };
+    },
+  });
+  syncVisibility();
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1);
+  assert.match(root.textContent, /Refresh to check Wi-Fi adapters/);
+  assert.doesNotMatch(root.textContent, /No Wi-Fi adapters found/);
+  assert.ok(button(root, "Start deep scan").disabled);
+  button(root, "Refresh adapters").click();
+  await new Promise(setImmediate);
+  assert.equal(calls[1].url, "/api/hostradio/refresh");
+  assert.equal(calls[1].options.method, "POST");
+  assert.equal(calls[1].options.headers["X-CSRF-Token"], "test");
+  assert.equal(calls[2].url, "/api/hostradio/state");
+  assert.match(root.textContent, /Ready/);
+  assert.match(root.textContent, /uses the configured TShark path/);
+  assert.ok(!button(root, "Start deep scan").disabled);
+  render({ local: false, capabilities: [], capabilities_reason: "not looked yet" });
+  assert.match(root.textContent, /not looked yet/);
+  assert.ok(button(root, "Refresh adapters").disabled);
 });
 
 test("polls only while visible and sends the selected adapter with CSRF", async () => {

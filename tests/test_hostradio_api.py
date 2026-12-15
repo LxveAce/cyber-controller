@@ -34,17 +34,46 @@ def radios():
     return app.test_client(), ctx, services
 
 
-def test_state_polls_without_reprobing_or_exposing_the_program_path(radios):
-    client, _, services = radios
+def test_only_explicit_refresh_probes_adapters_and_capabilities(radios):
+    client, ctx, services = radios
+    wifi, deep = services["hostradio"], services["deepscan"]
+    wifi.status.return_value["adapters_checked"] = False
+    adapters = wifi.adapters.return_value
+    wifi.adapters.return_value = []
+    initial = client.get("/api/hostradio/state").json
+    assert not initial["wifi"]["adapters_checked"] and not initial["adapters"]
+    assert initial["capabilities_reason"] == "not looked yet"
+    wifi.adapters.assert_called_once_with()
+    deep.capabilities.assert_not_called()
+
+    wifi.adapters.return_value = adapters
+    wifi.status.return_value["adapters_checked"] = True
+    assert client.post("/api/hostradio/refresh", json={}).json["count"] == 3
+    wifi.adapters.assert_called_with(refresh=True)
     state = client.get("/api/hostradio/state")
     assert state.json["capabilities"][0]["reason"] == "needs privilege"
     assert state.json["adapters"][1]["interface"] == "usb1"
     assert state.json["tshark_configured"] and b"private" not in state.data
+    wifi.adapters.assert_called_with()
+    wifi.adapters.return_value = [{"interface": "new"}]
+    assert not client.get("/api/hostradio/state").json["capabilities"]
+    wifi.adapters.return_value = adapters
+    ctx.load_settings = lambda: {}
+    changed = client.get("/api/hostradio/state").json
+    assert not changed["capabilities"] and changed["capabilities_reason"] == "not looked yet"
+    deep.capabilities.assert_called_once_with()
+
+
+def test_brief_state_keeps_listener_counts_without_checking_hardware(radios):
+    client, _, services = radios
+    listener = {"interface": "usb1", "frames": 8, "dropped": 2}
+    services["deepscan"].status.return_value["listeners"] = [listener]
     services["host_ble"] = None
     short = client.get("/api/hostradio/state?brief=1").json
+    assert short["deepscan"]["listeners"] == [listener]
     assert not short["ble"]["available"] and short["wifi"]["active"]
-    services["deepscan"].capabilities.assert_called_once_with()
-    services["hostradio"].adapters.assert_called_once_with()
+    services["deepscan"].capabilities.assert_not_called()
+    services["hostradio"].adapters.assert_not_called()
     assert client.post("/api/hostradio/ble", json={"action": "on"}).status_code == 503
 
 
@@ -89,8 +118,12 @@ def test_forwarded_requests_cannot_probe_or_control_radios(radios):
     headers = {"X-Forwarded-For": "192.0.2.1"}
     assert not client.get("/api/hostradio/state", headers=headers).json["local"]
     services["deepscan"].capabilities.assert_not_called()
-    for route in ("programs", "deepscan", "sweep", "ble"):
+    for route in ("programs", "deepscan", "sweep", "ble", "refresh"):
         assert client.post("/api/hostradio/" + route, headers=headers, json={}).status_code == 403
+    ctx.starting = lambda: nullcontext(False)
+    assert client.post("/api/hostradio/refresh", json={}).status_code == 503
+    services["hostradio"].adapters.assert_called_once_with()
+    services["deepscan"].capabilities.assert_not_called()
     ctx.local_only = False
     assert client.post("/api/hostradio/programs", json={"path": ""}).status_code == 403
     ctx.patch_settings.assert_not_called()

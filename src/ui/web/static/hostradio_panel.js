@@ -66,6 +66,7 @@
   const rows = el("tbody");
   head.append(headings);
   table.append(head, rows);
+  const refresh = button("Refresh adapters", () => post("refresh", {}));
   const wifi = el("p", "", "field-state");
   const adapter = el("select");
   const sweep = button("Sweep now", () => post("sweep", { adapter: adapter.value }));
@@ -87,7 +88,7 @@
   });
   const clear = button("Clear path", () => post("programs", { path: "" }));
   const card = el("section", "", "field-card");
-  card.append(el("h3", "Host radios"), info, table, wifi,
+  card.append(el("h3", "Host radios"), info, row(refresh, wifi), table,
     el("p", "An active scan sends probe requests.", "field-note"),
     row(label("Wi-Fi adapter", adapter), sweep),
     el("h4", "Bluetooth LE"), row(bluetooth, ble),
@@ -101,10 +102,12 @@
 
   function controls() {
     const blocked = pending || !state.local;
+    refresh.disabled = blocked || !state.wifi.available;
     adapter.disabled = sweep.disabled = blocked || !state.wifi.available || !adapter.value;
     bluetooth.disabled = blocked || (!state.ble.available && !state.ble.running);
-    monitor.disabled = plan.disabled = blocked || !state.deepscan.available || state.deepscan.running;
-    scan.disabled = blocked || (!state.deepscan.available && !state.deepscan.running);
+    const canStart = state.deepscan.available && state.adapters.length > 0;
+    monitor.disabled = plan.disabled = blocked || !canStart || state.deepscan.running;
+    scan.disabled = blocked || (!canStart && !state.deepscan.running);
     path.disabled = save.disabled = blocked;
     clear.disabled = blocked || !state.tshark_configured;
   }
@@ -112,8 +115,9 @@
   function activity(worker, listener) {
     if (listener) {
       const { frames, dropped, frames_per_s, cpu, channels, error } = listener;
-      const share = frames + dropped > 0 ? (100 * dropped / (frames + dropped)).toFixed(1) + "%" : "share unavailable";
-      return join(frames_per_s + " frames/s", dropped + " dropped (" + share + ")",
+      const total = frames + dropped;
+      const share = total > 0 ? (100 * dropped / total).toFixed(1) + "%" : "share unavailable";
+      return join(frames_per_s + " frames/s", frames != null && frames + " accepted", dropped + " dropped (" + share + ")",
         cpu != null && cpu + "% CPU", channels ? channels + " channels" : "Current channel", error);
     }
     if (worker) return join(worker.method, worker.sweeps + " sweeps", worker.sweep_seconds + " s",
@@ -141,7 +145,7 @@
       const role = listener ? (d.running && !listener.error ? "Listening" : "Stopped")
         : worker ? "Sweeping" : radio.connected ? "Connected" : "Idle";
       const item = el("tr");
-      const eligibility = capability && (capability.reason || (capability.available && "Ready"));
+      const eligibility = capability ? capability.reason || (capability.available && "Ready") : state.capabilities_reason;
       for (const value of [join(name, radio.label), radio.band_label || (radio.bands || []).join(", "),
         role, activity(worker, listener) || radio.reason, listener ? d.plan : eligibility]) {
         item.append(el("td", value || "—"));
@@ -149,14 +153,17 @@
       rows.append(item);
     }
     table.hidden = !radios.size;
-    wifi.textContent = join(!radios.size && "No Wi-Fi adapters found.", w.reason, w.fallback);
+    const inventory = w.adapters_checked === false ? "Refresh to check Wi-Fi adapters and deep scan support."
+      : !radios.size && w.available && "No Wi-Fi adapters found.";
+    wifi.textContent = join(inventory, w.reason, w.fallback);
     bluetooth.textContent = b.running ? "Stop Bluetooth" : "Start Bluetooth";
     ble.textContent = join(b.running ? "Listening" : "Off", b.reason,
       b.observations != null && b.observations + " observations", b.restarts != null && b.restarts + " restarts");
     scan.textContent = d.running ? "Stop deep scan" : "Start deep scan";
     deep.textContent = join(d.requested && "Requested " + d.plan, d.running ? "Listening" : "Off",
       d.reason || d.error, d.fallback);
-    program.textContent = join(state.tshark_configured && "Path saved.", "Deep scan currently looks for tshark on PATH.");
+    program.textContent = state.tshark_configured
+      ? "Deep scan uses the configured TShark path." : "Deep scan looks for tshark on PATH.";
     controls();
   }
 
