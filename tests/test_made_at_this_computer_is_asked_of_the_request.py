@@ -761,6 +761,8 @@ ENDPOINTS = [
     ("os_cancel", "POST", "/api/os/work/cancel", {"json": {"work_id": "w"}},
      (OSWorkService, "cancel")),
     ("diagnostics_make", "POST", "/api/diagnostics", {"json": {}}, (diagnostics_api, "sent")),
+    ("diagnostics_terminal_history", "POST", "/api/diagnostics/terminal-history",
+     {"json": {"scope": "all_ports"}}, (diagnostics_api, "sent")),
     ("diagnostics_give", "GET", "/api/diagnostics/a-report", {}, (diagnostics_api._Held, "get")),
     ("activity_log_clear", "POST", "/api/activity-log/clear", {"json": {}},
      (activity_api, "sent")),
