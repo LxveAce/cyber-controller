@@ -74,7 +74,13 @@ def register(app, ctx):
         work = queue()
         if work is None:
             return unavailable()
-        return safe(work.state())
+        state = safe(work.state())
+        state["connection"] = {
+            "local_only": ctx.local_only and not ctx.behind_proxy,
+            "internet": "not checked",
+            "handheld": "not checked",
+        }
+        return state
 
     @app.route("/api/uploads/keys", methods=["POST"])
     @ctx.requires_auth
@@ -104,7 +110,9 @@ def register(app, ctx):
     @app.route("/api/uploads/test", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_test():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "account check")
         work = queue()
         if work is None:
             return unavailable()

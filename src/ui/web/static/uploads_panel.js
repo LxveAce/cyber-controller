@@ -29,6 +29,7 @@
   function mount(root) {
     var timer = null;
     var status = element("p", "field-state", "Loading share status");
+    var connection = element("p", "field-note", "Checking local access");
     var services = element("div", "uploads-services");
     var path = element("textarea", "uploads-path");
     var selection = element("div", "field-actions");
@@ -37,6 +38,7 @@
     var ledger = element("pre", "field-note");
     var stats = element("pre", "field-note");
     var checks = {};
+    var results = {};
 
     function say(error) { status.textContent = error.message || String(error); }
     function chosen() { return SERVICES.filter(function (name) { return checks[name].checked; }); }
@@ -52,10 +54,21 @@
         status.textContent = state.available ?
           (state.mode === "auto" ? "Automatic uploads" : "Manual uploads") +
           " · " + state.waiting + " waiting" : "Uploads unavailable";
+        connection.textContent = state.connection && state.connection.local_only ?
+          "The workspace is listening on this computer only. Internet and handheld connectivity have not been checked." :
+          "The workspace may be available beyond this computer. Account checks are available only at this computer. Internet and handheld connectivity have not been checked.";
         SERVICES.forEach(function (name) {
           var marker = root.querySelector('[data-upload-status="' + name + '"]');
           var service = state.services && state.services[name];
           if (marker) marker.textContent = service && service.configured ? "Key saved" : "Key needed";
+          var last = service && service.test;
+          if (results[name]) {
+            results[name].textContent = last ?
+              "Last account check: " + (last.ok ? "accepted" : "not accepted") +
+              (last.time ? " at " + new Date(last.time * 1000).toLocaleString() : "") +
+              (last.detail ? ". " + last.detail : "") +
+              ". This result may predate a key change." : "Account not checked in this session";
+          }
         });
         show(waiting, (state.waiting_files || []).map(function (file) {
           return { name: file.name, ready: file.ready, services: file.services };
@@ -74,12 +87,15 @@
     root.textContent = "";
     root.classList.add("uploads-panel");
     root.appendChild(status);
+    root.appendChild(connection);
     root.appendChild(element("h3", "", "Services and keys"));
     SERVICES.forEach(function (name) {
       var card = element("section", "field-card");
       var title = element("h4", "", names[name]);
       var marker = element("span", "field-note", "Checking key");
       marker.setAttribute("data-upload-status", name);
+      var result = element("p", "field-note", "Account not checked in this session");
+      results[name] = result;
       var key = element("input", "uploads-key");
       key.type = "password";
       key.autocomplete = "new-password";
@@ -102,10 +118,14 @@
         return request("/api/uploads/keys/" + name, "DELETE", {}).then(refresh);
       }));
       actions.appendChild(button("Test", function () {
-        return request("/api/uploads/test", "POST", { service: name }).then(function (value) { show(preview, value); return refresh(); });
+        result.textContent = "Checking account";
+        return request("/api/uploads/test", "POST", { service: name }).then(refresh, function (error) {
+          result.textContent = error.message || String(error);
+        });
       }));
       card.appendChild(title);
       card.appendChild(marker);
+      card.appendChild(result);
       card.appendChild(key);
       card.appendChild(actions);
       card.appendChild(checkLabel);
