@@ -213,7 +213,6 @@
 
   views["hunt-ble"](ctx);
 
-  // ── live serial (Socket.IO), shared by every terminal sink ─────────
   // Dashboard and Operate can both display the same port. Share one
   // socket and deliver each serial_output event to every terminal
   // registered for that port, keeping other devices' output separate.
