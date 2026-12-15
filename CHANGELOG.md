@@ -610,6 +610,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - On Windows, access-gate files and the app's data folder lose explicit grants to other accounts when their permissions are hardened. Only the current account and SYSTEM remain.
 - If the gate stops accepting a recovery code but its vault slot cannot be removed, the app says the removal is unfinished. The next unlock with the password or key tries to remove the slot.
 - If a gate settings save raises after replacing the file, recovery-code removal, code confirmation and policy changes read the settings again while the store is locked. A change that landed is finished; a change that did not, or whose result cannot be read, is reported as such.
+- A whole image whose primary bootloader record crosses into the partition table, or whose table record lies outside its sector, is still listed as a whole image and is refused before any write, including a write at a place named by hand. A zero-length primary record is refused too.
+- An app alone is refused when any other partition overlaps the sectors its write would erase, or the slot data it would erase. A record contained inside the app, one extending into it from before its start, and two records claiming the same factory, slot-data or OTA-slot role stop before the write. Partition names in refusals are quoted as plain escaped text.
 
 ## [2.0.1] — 2026-09-04
 
