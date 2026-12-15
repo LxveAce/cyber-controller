@@ -1,0 +1,67 @@
+"""Exclusive receiver use across decoder, listening and radio jobs."""
+
+from dataclasses import dataclass
+from threading import Event, Lock
+
+from src.core.field.codec import identifier
+
+
+class Busy(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, eq=False)
+class Claim:
+    receiver_id: str
+    job_id: str
+    cancel: Event
+
+
+class ReceiverOwner:
+    def __init__(self):
+        self._lock = Lock()
+        self._claims: dict[str, set[Claim]] = {}
+        self._closed = False
+
+    def claim(self, receiver_id: str, job_id: str, *, share=False) -> Claim:
+        """Only the owning job may share a receiver with another of its workers."""
+        identifier(receiver_id)
+        identifier(job_id)
+        with self._lock:
+            if self._closed:
+                raise Busy("Receiver access is closed.")
+            claims = self._claims.setdefault(receiver_id, set())
+            current = next(iter(claims), None)
+            if current and (not share or current.job_id != job_id or current.cancel.is_set()):
+                raise Busy("The receiver is in use.")
+            claim = Claim(receiver_id, job_id, current.cancel if current else Event())
+            claims.add(claim)
+            return claim
+
+    def release(self, claim: Claim) -> None:
+        with self._lock:
+            claims = self._claims.get(claim.receiver_id)
+            if claims:
+                claims.discard(claim)
+                if not claims:
+                    self._claims.pop(claim.receiver_id)
+
+    def owner_of(self, receiver_id: str) -> str | None:
+        with self._lock:
+            claims = self._claims.get(receiver_id)
+            return next(iter(claims)).job_id if claims else None
+
+    def cancel_all(self) -> None:
+        # A stopping process can still have the device open until its worker releases it.
+        with self._lock:
+            for claims in self._claims.values():
+                next(iter(claims)).cancel.set()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+        self.cancel_all()
+
+
+def build(ctx) -> ReceiverOwner:
+    return ReceiverOwner()
