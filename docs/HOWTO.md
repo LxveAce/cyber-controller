@@ -16,7 +16,7 @@ If identification is uncertain, review the replies before confirming a firmware 
 
 ### Stop work
 
-Press STOP ALL to request a stop without waiting for confirmation. Read each board's result. A write to a port cannot tell you whether transmission stopped. Disconnected, unidentified, relayed or locked boards may receive nothing. A busy port may owe a stop when released. Check the equipment and disconnect power if necessary. Removing a warning does not stop a board.
+Press STOP ALL to request a stop without waiting for confirmation. Read each board's result. A write to a port cannot tell you whether transmission stopped. Disconnected, unidentified, relayed or locked boards may receive nothing. If a stop is pending, the app tries it when the port becomes free unless you withdraw the request or the board disconnects. Check the equipment and disconnect power if necessary. Removing a warning does not stop a board.
 
 ## Back up or restore flash
 
@@ -87,8 +87,14 @@ In Drive → Sources, review the available boards, host radios and position sour
 
 1. In Session, check readiness and GPS status. Start the survey and check which sources are reporting. Stop before disconnecting equipment.
 2. Open Files to check saved parts, preview a local survey and review rejected rows. You can save and reopen named GPS trails.
-3. Use Report to compare sessions or summarize a WiGLE log. Review coverage and map exports before sharing.
+3. Use Report to compare sessions. In Files, choose Analyze WiGLE CSV to review a local log and its channel coverage. KML, GPX and GeoJSON exports can include names, addresses and locations. Review them before sharing.
 4. At this computer, open Share to check accounts, preview selected files and services, and confirm an upload. Check file eligibility for WiGLE, WDG Wars and Wardrift. Check each service's reply and the upload history before retrying. A signed-in phone can still request retries or submit an existing WiGLE CSV through the older upload control. Uploaded data leaves this computer.
+
+Files previews WiGLE and ESP32-DIV CSV files, Kismet NetXML and Kismet databases on this computer. Close Kismet before opening its database. The preview limits are 16 MiB for text, 256 MiB for a database and 5,000 unique points.
+
+For Quartermaster logs, preview the files or folder, check damaged rows and save the selected files as one local session. Import does not upload them. The separate Handheld setup link can preview logs from a compatible device. Its setup page uses plain HTTP. Use it only on a trusted local network.
+
+For a WiGLE CSV in a terminal, use `cyber-controller --wardrive-summary <CSV>` for counts or `cyber-controller --wardrive-plan <CSV>` for coverage. The `--wardrive-kml`, `--wardrive-gpx` and `--wardrive-geojson` options each take a CSV path and print the converted data.
 
 Scanner Nodes shows Quartermaster board health, survey plans, links and hub membership. Check the response for each board. A proposed plan does not prove a node applied it.
 
@@ -96,9 +102,11 @@ Map shows session tracks and position sources. Check the age and confidence of a
 
 ## Check radio reports
 
+Operate → Antenna calculates element lengths. The command-line calculator accepts a frequency with `cyber-controller --antenna <FREQ>`.
+
 In Radio, check receiver support and which service holds a device. Compare spectrum snapshots with live sweeps or inspect decoder output and aircraft reports. Listen offers audio and recordings for supported receivers. LoRa has separate listening and public chat controls. Respect local law and obtain permission before receiving, recording or transmitting. Treat public chat as public.
 
-Alerts shows the feed and supporting evidence. Finder plots recent signal strength and offers optional audio. A strong signal does not identify a person. For sensing results and recordings from your own server, see the [RuView guide](ruview-workspace-operator.md).
+Alerts shows the feed and supporting evidence. You can export evidence, choose notification sounds or use Quiet 10 min. Finder plots recent signal strength and offers optional audio. A strong signal does not identify a person. For sensing results and recordings from your own server, see the [RuView guide](ruview-workspace-operator.md).
 
 ## Review authorized scans
 
@@ -108,7 +116,7 @@ Nmap is a separate installation. Custom commands and original XML downloads requ
 
 ## Review commands and saved work
 
-Operate → Macros lets you record, import and edit steps. Preview conditions with simulated devices, check placeholders and review playback speed. A preview sends nothing. Recorded commands can contain secrets. Broadcast reports each board's result. Enabled Cross-Comm rules may act on incoming reports. Check the rules and their history before leaving devices connected.
+Operate → Macros lets you record, import and edit steps. Preview conditions with simulated devices, check placeholders and review playback speed. A preview sends nothing. For a saved mission schedule, `cyber-controller --mission <FILE>` also previews steps without device I/O. Recorded commands can contain secrets. Broadcast reports each board's result. Enabled Cross-Comm rules may act on incoming reports. Check the rules and their history before leaving devices connected.
 
 Terminal keeps the displayed text separate from serial history used in reports. Clearing the display does not clear that history. In Settings, preview diagnostics before copying or saving them. Inspect the result for sensitive data.
 
@@ -127,54 +135,37 @@ Settings → Activity Log shows the latest 200 records and can check the hash ch
 Device holds writes while a board may be waiting for its Dead Man's Switch password. A wrong answer can erase the board, even on the first attempt. If a write was uncertain, check the board before trying again. Dismissing the question cannot unlock the board. The app cannot tell what the board would erase. Owners can review setup with `cyber-controller --prepare-flash`. The separate `--deadman-setup` command prepares a host configuration. It does not install it.
 
 ## Protect the app at startup
-If you set an admin password and/or a physical USB key, Cyber Controller is gated at launch: it stays
-locked (and its vault data stays encrypted at rest) until the password and/or key is provided. There is
-no "boot sequence" path around the gate. Use the configured factors or a recovery code.
-Manage it in Settings, Access Gate, at this computer. The same from the command line:
-`--gate-status`, `--set-admin-password`, `--create-physical-key --key-drive <dev>`,
-`--gate-policy {both|either|password|key}`, `--clear-gate`.
 
-A key goes in the top folder of a removable drive. On Windows it can also go on a drive that reports
-as fixed, which an external SSD and many large sticks do, as long as it is not the drive that Windows
-or the app's data is on. The lists mark such a drive as "reports as built in". On a drive that stays
-in the computer the key is always there and proves nothing, so use one that you take with you.
+On this computer, open Settings → Access Gate in Pro view. The gate checks a password, a physical key or both before the app starts working with devices. Closing the unlock dialog cannot bypass the gate. The web login is separate.
 
-Make a recovery code with `--new-recovery-code` and write it down. Typed where the password is asked
-for, it opens the app when the password is forgotten or the key is lost. `--remove-recovery-code` takes
-it away again. If the gate's settings file is damaged, `--recover-gate` rebuilds it from the password,
-the key or the recovery code.
+1. Check the current policy with `cyber-controller --gate-status`. Changing an existing gate requires proof that opens it.
+2. Set a password with `--set-admin-password` or create a physical key with `--create-physical-key --key-drive <dev>`. Use a drive you remove and keep with you. The key goes in its top folder.
+3. Make a recovery code with `--new-recovery-code`. Write it down, keep it away from the computer and confirm it. Anyone with the code and a copy of the vault can read the protected data.
+4. Use `--gate-policy` with `password`, `key`, `either` or `both`. Check the status again. It shows whether an older vault still accepts either factor alone.
 
-With both a password and a key, the policy `both` means the two together open the app and the
-encrypted vault, and a recovery code, if you made one, is the one other way in. Without a recovery
-code, losing either the password or the key loses everything in the vault for good. So the app tells
-you that, and makes the vault need both only once a recovery code has been made, typed back and
-seen to open it. No yes stands in for the code: make one first. A vault from an earlier version
-still opens with either factor alone until it is changed over: at the next unlock with the password
-and the key once a recovery code is confirmed, or when you choose `both` again (`--gate-policy both`,
-or Apply in Settings) after that. `--gate-status`, the Settings card and the unlock prompt say which
-it is, and an unlock at a console asks for the code at every start until it is done. A copy of the
-vault's files made before then still opens with one factor. A recovery code counts as the way out
-only once it has opened this vault: confirm it when you make it, or unlock with it once. A policy
-that asks for the password alone or the key alone keeps the other factor's way into the vault until
-you have such a code, or are told what removing it costs and answer yes. A new password then needs the key in its drive, and a new key needs the
-current password. If the password is forgotten and the key is lost, unlock with the recovery code and
-run `--set-admin-password`, or use Set it as the only thing asked in Settings: the new password
-becomes the one thing the app asks for. For a damaged settings file, `--recover-gate` needs the password and the key together, or the code.
+Windows can report an external SSD or large stick as fixed. The list marks these drives as “reports as built in”. The app excludes the Windows and app-data volumes. A key left in the machine proves nothing about who started it.
 
-`--clear-gate` removes the gate and keeps what the vault holds. The app then starts without asking, and
-the vault's data is protected only by the file permissions of your account until you set a password or
-make a key again.
+To encrypt saved macros, enable Encrypt saved macros under Secure Container after unlocking the gate. This setting leaves logs, captures and shared exports unencrypted.
 
-### Duress wipe
-In Settings, Access Gate you can set a number of wrong secrets in a row after which the app destroys
-its own keys: the encrypted vault, the gate's settings and the secure container. It is off unless you
-turn it on, the number is 3 or more, and you type it twice. The card lists what goes and what stays.
-Only a wrong password, a wrong recovery code or another gate's key counts. A stick that is not in
-does not.
+### Check recovery before requiring both factors
 
-After a wipe the app does not start. It says what happened, and `--reset-after-wipe` starts it fresh
-with no gate and no vault. The packaged app asks the same in a box. After a complete wipe the lost keys cannot be recovered, so keep a backup of the data folder somewhere else if you turn this on.
+Without a recovery code, losing either required factor permanently loses access to a vault that needs both. The app requires a code that has opened this vault before converting it. Confirm the code when you make it or use it to unlock once. To complete conversion, unlock with both factors or apply `--gate-policy both` again. The console asks about recovery until conversion finishes.
 
+Earlier copies can still open with one factor. If you change to a single factor, the other can still open the vault until you confirm recovery or accept the loss of that fallback. Check the actual vault status before relying on the new policy.
+
+Under `both`, changing the password needs the key and replacing the key needs the current password. If you lose both, use the recovery code and `--set-admin-password` to establish a password alone. The Settings option is Set it as the only thing asked.
+
+- If the settings file is damaged, `--recover-gate` rebuilds it from proof that opens the vault. A vault that requires both factors needs both together or the recovery code.
+- `--remove-recovery-code` removes the code. Read any warning that a code removed from the gate may still open the vault file.
+- `--clear-gate` retains the vault and starts the app without asking. Only account file permissions protect that data. Setting a gate again cannot protect copies taken in the meantime.
+
+### Understand the duress wipe
+
+The wipe is off by default. Before enabling it, keep a protected backup of the data folder elsewhere. In Settings → Access Gate, review what stays and what goes. The threshold is at least three consecutive wrong secrets. You must enter it twice.
+
+A wrong password, a validly formatted but incorrect recovery code or another gate's key can count. A missing stick alone cannot trigger the wipe. The wipe destroys the vault, gate settings and secure container. It leaves other records, including logs. A complete wipe loses the protected keys permanently.
+
+The app refuses normal startup afterward. If an interrupted wipe left a readable vault, check recovery before resetting. `--reset-after-wipe` destroys remaining protected data and starts fresh without a gate or vault. The packaged app offers the same choice in a dialog.
 
 ## Install an app update
 

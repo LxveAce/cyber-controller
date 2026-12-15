@@ -59,22 +59,22 @@ Use Ctrl+K to find a page or command. The [how-to guide](docs/HOWTO.md) covers c
 | Offline Data | Inspect saved samples, SigMF data and PCAP files or replay a [simulated transcript](docs/TRANSCRIPT-REPLAY.md). | Replay provides no evidence of hardware behavior. |
 | Settings | Choose visible tools, read offline help, review logs and preview diagnostics before sharing. | The activity log is readable text. See [Security](SECURITY.md) for what it retains. |
 
-At the [computer running the app](docs/MOBILE-REMOTE.md) you can back up and restore boards, write SD images, select a UF2 drive, import firmware, manage uploads and change the web password. These controls are unavailable on a phone. A signed-in phone can still control hardware.
+At the [computer running the app](docs/MOBILE-REMOTE.md) you can back up and restore boards, write SD images, select a UF2 drive, import firmware, set up uploads and change the web password. These controls are unavailable on a phone. A signed-in phone can still control hardware, request an upload retry or submit an existing WiGLE CSV.
 
 ## Supported firmware
 
-53 firmware profiles ship in `src/config/profiles/`. These are download and board definitions, not a bundled image library. Depending on the profile, the source is the latest upstream release, a named or pinned build, or a local file. Some entries have no downloadable image yet.
+53 firmware profiles ship in `src/config/profiles/`. These are download and board definitions, not a bundled image library. Depending on the profile, the source is the latest upstream release, a named or pinned build, or a local file. Some entries have no downloadable image yet. The firmware list marks HaleHound, MinigotchiV3, AirTag Scanner, Sky-Spy, OUI-Spy, Flock-You and Chasing Your Tail NG as source only.
 
-Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU or dfu-util has not been validated on real silicon. Finding the program does not prove it works on your board. UF2 copies also fall outside the five-backend count. Check the [historical bench results](docs/HARDWARE-FIRMWARE-MATRIX.md).
+Flashing with cc2538-bsl, HackRF (`hackrf_spiflash`), nRF DFU or dfu-util has not been validated on real silicon. Finding the program does not prove it works on your board. UF2 copies also fall outside the five-backend count. Check the [historical bench results](docs/HARDWARE-FIRMWARE-MATRIX.md).
 
-Device → Firmware lists Kept downloads for offline reuse with esptool. Check that the required build and its files are present before disconnecting. The old Firmware Vault folder setting does not select this store.
+Device → Firmware lists Kept downloads for offline reuse with esptool. Check that the required build and its files are present before disconnecting. The old Firmware Vault folder setting does not select this store. Use the separate SD card images panel for SD releases and the Orbic card for RayHunter.
 
-Check the exact board variant before flashing, especially for display, pinout and flash-size differences. The app reads the chip from the board and cannot tell which board that chip is on. Where a firmware has several builds for the chip, it stops before writing and asks which one.
+Check the exact board variant before flashing, especially for display, pinout and flash-size differences. The ESP flash path reads the chip. When several builds match, choose the exact board before writing.
 
 > [Hardware Guides](https://github.com/LxveAce/cyber-controller-guides) contains selected firmware, operating-system, and detector guides with PDF copies. Coverage is incomplete. Check the guide repository for the hardware you need.
 
 <details>
-<summary><b>See all 53 firmware profiles</b> (click to expand)</summary>
+<summary>See all 53 firmware profiles</summary>
 
 <br>
 
@@ -83,13 +83,13 @@ Check the exact board variant before flashing, especially for display, pinout an
 | **ESP32 Marauder** | Wi-Fi/BLE recon + attack suite | ESP32 / S2 / S3; C5 / C6 app update only | esptool |
 | GhostESP | Wi-Fi/BLE/SubGHz multitool | ESP32 / S2 / S3 / C-series | esptool (zip) |
 | Bruce | Pentest multitool | ESP32 / S3 / C-series | esptool (merged) |
-| M5Launcher | Multi-board firmware launcher / SD app loader (bmorcelli) | ESP32 / S3 / C5 / C6 | esptool (merged) |
-| POSEIDON ⚠ *illegal-tx* | Keyboard-first pentest multitool with a 2.4GHz CW/sub-GHz jammer + deauth/BLE-spam TX; authorized lab only, CC flashes firmware and authors no TX | ESP32-S3 (M5 Cardputer-Adv) | esptool (merged) |
+| M5Launcher | Firmware launcher and SD app loader by bmorcelli | ESP32 / S3 / C5 / C6 | esptool (merged) |
+| POSEIDON ⚠ *illegal-tx* | Keyboard-first pentest multitool with 2.4 GHz CW and sub-GHz jamming, deauthentication and BLE spam. Authorized lab only. The app supplies no transmit code | ESP32-S3 (M5 Cardputer-Adv) | esptool (merged) |
 | Nautilus | Sub-GHz RF (CC1101 300–928 MHz RX/TX) | ESP32-S3 (LilyGo T-Embed CC1101) | esptool (merged) |
-| ESP32-DIV | Wi-Fi/RF Swiss-army firmware | ESP32-S3 (v2) | esptool |
+| ESP32-DIV | Wi-Fi and RF firmware with on-device controls | ESP32 (CYD / v1) and ESP32-S3 (v2) | esptool |
 | HaleHound | CYD-native Wi-Fi tool | ESP32 (Cheap Yellow Display) | esptool |
 | MinigotchiV3 | Pwnagotchi-style handshake hunter | ESP32 dual-core / S3 | esptool |
-| Meshtastic | LoRa off-grid mesh comms | ESP32-S3 / Heltec LoRa | esptool (zip) |
+| Meshtastic | LoRa off-grid mesh comms | Heltec LoRa V3 / V4, selected nRF52840 / RP2040 / RP2350 boards | esptool (zip) or UF2 |
 | MeshCore | LoRa mesh (companion/repeater/room-server) | ESP32 / S3 / C3 / C6 | esptool (merged) |
 | MCLite (MeshCore fork) | Off-grid mesh comms | ESP32-S3 (T-Deck Plus / T-Watch Ultra) | esptool (merged) |
 | RNode | Reticulum LoRa radio interface | ESP32 / S3 (T-Beam / T3S3 / Heltec V3 / T-Deck / XIAO) | esptool (per-board zip) |
@@ -106,11 +106,11 @@ Check the exact board variant before flashing, especially for display, pinout an
 | Quartermaster Node | Wi-Fi/BLE scanner node (a flash is a first install and clears the node's settings) | ESP32-C5 / C3 / C6 / S3 (Seeed XIAO, Espressif DevKit) | esptool (SHA-256-pinned) |
 | ESP32 BLE Collector | Passive BLE advert logger to SD (app-only update) | M5Stack Core2/Fire/Basic, Odroid-GO, CoreS3 | esptool (pinned) |
 | RNode (nRF52) | Reticulum LoRa transport (nRF52840) | RAK4631 / T-Echo / Heltec T114 | nrf_dfu (Nordic DFU) |
-| WHAD ButteRFly | Multi-protocol BLE/Zigbee/ESB/Unifying/Mosart/ANT research fw | nRF52840 (Nordic dongle / Makerdiary MDK) | nrf_dfu / uf2 |
+| WHAD ButteRFly | BLE, Zigbee, ESB, Unifying, Mosart and ANT research firmware. Active functions require authorization | nRF52840 (Nordic dongle / Makerdiary MDK) | nrf_dfu |
 | Sniffle ⚠ *lab-only* | BLE 4.x/5.x link-layer sniffer (follow/relay) | TI CC13xx/CC26xx (SONOFF CC2652P / CatSniffer V3) | cc2538_bsl |
 | Z-Stack Coordinator | Zigbee 3.x coordinator/router | TI CC2652/CC1352 (SONOFF Zigbee 3.0 USB Dongle Plus, ZBDongle-P) | cc2538_bsl |
-| CatSniffer V3 | Passive 802.15.4/Zigbee/Thread/BLE/sub-GHz sniffer | TI CC1352P7 + RP2040 bridge | cc2538_bsl / uf2 |
-| nRF Sniffer for 802.15.4 | Passive Zigbee/Thread capture into Wireshark (RX-only) | Nordic nRF52840 Dongle (PCA10059) | nrf_dfu |
+| CatSniffer V3 | Passive 802.15.4/Zigbee/Thread/BLE/sub-GHz sniffer | TI CC1352P7 + RP2040 bridge | cc2538_bsl (radio) |
+| nRF Sniffer for 802.15.4 | Passive Zigbee/Thread capture into Wireshark (RX-only) | Nordic nRF52840 Dongle (PCA10059) | nrf_dfu (no fixed download) |
 | PortaPack Mayhem ⚠ *illegal-tx* | HackRF+PortaPack SDR firmware / RX recon (ADS-B, POCSAG/ACARS, TPMS, spectrum) + on-device TX apps on protected bands (authorized lab only. CC flashes firmware, authors no TX) | HackRF One / Pro / PortaRF (LPC43xx) | hackrf_spiflash |
 | Flock-You | Passive ALPR / Flock camera detector | ESP32-S3 | esptool |
 | LxveOS | Security-panel OS / passive Wi-Fi/BLE recon + defensive detectors, capture, arm-gated ops, LXVEOS/1 serial control bridge | ESP32 / S3 | esptool |
@@ -131,12 +131,12 @@ Check the exact board variant before flashing, especially for display, pinout an
 | BlueJammer-V2 (BW16) ⚠⚠ *lab-only* | BT/BLE jammer / flash-and-study only | RTL8720DN (AmebaD) | rtl8720 |
 | nRF BlueNullifier 2 ⚠⚠ *lab-only* | 2.4 GHz nRF24 RF stress / flash-and-study | 2× nRF24L01 + ESP32 | esptool |
 | BlueStress ⚠⚠ *STAGED / illegal-tx* | 2.4 GHz/BLE disruption (LxveLabs, GPL-3.0, derived from wirebits/nrfBlueNullifier + smoochiee Noisy-boy) / staged/preview: firmware not yet published, cannot flash in this build | ESP32 + nRF24L01 | esptool |
-| ESP-AT | Espressif AT-command Wi-Fi/BT modem firmware | ESP32 / S2 / S3 / C3 | esptool (zip) |
+| ESP-AT | Espressif AT-command Wi-Fi/BT modem firmware | ESP32 / S2 / S3 / C3 | esptool (local file) |
 | Custom / local `.bin` | Flash your own build | matching ESP32 | esptool |
 
 </details>
 
-> ⚠ marks firmware that can transmit and is included for authorized testing only. ⚠⚠ BlueJammer-V2 is a flash-and-study target for an authorized lab. RF jamming is illegal to transmit (FCC 47 U.S.C. §333). The profiles pin SHA-256 hashes for downloads at flash time. The app does not bundle those binaries. The workspace has no jammer operation panel. The parser reads telemetry. Do not rely on software to stop a transmitter.
+> ⚠ marks firmware that can transmit and is included for authorized testing only. ⚠⚠ BlueJammer-V2 is a flash-and-study target for an authorized, RF-shielded lab. Operating an RF jammer on air is illegal (FCC 47 U.S.C. §333). The profiles pin SHA-256 hashes for downloads at flash time. The app does not bundle those binaries. The workspace has no jammer operation panel. The parser reads telemetry. Do not rely on software to stop a transmitter.
 
 ## Supported hardware
 
@@ -154,13 +154,13 @@ Board examples vary by firmware and operation. Examples include Lonely Binary ES
 The [hardware test matrix](docs/HARDWARE-FIRMWARE-MATRIX.md) records earlier bench results. Listing a board here does not mean every firmware, display variant or operation has been tested on it.
 
 <details>
-<summary><b>Flash-offset reference</b> (wrong offsets can brick a board)</summary>
+<summary>ESP flash offsets (wrong offsets can brick a board)</summary>
 
 | Chip family | bootloader | partitions | boot_app0 | app |
 |-------------|-----------|-----------|-----------|-----|
 | ESP32, ESP32-S2 | `0x1000` | `0x8000` | `0xE000` | `0x10000` |
-| ESP32-S3, C2, C3, C6, C61, H2 | `0x0` | `0x8000` | `0xE000` | `0x10000` |
-| ESP32-C5, P4, H4 | `0x2000` | `0x8000` | `0xE000` | `0x10000` |
+| ESP32-S3, C2, C3, C6, C61, H2, H21, E22 | `0x0` | `0x8000` | `0xE000` | `0x10000` |
+| ESP32-C5, P4, H4, S31 | `0x2000` | `0x8000` | `0xE000` | `0x10000` |
 
 For merged images, use the offset specified by the build. The ESP flash path checks the chip and attempts to read the flash size. These offsets are for separate components. They do not supply a missing bootloader.
 </details>
@@ -192,7 +192,9 @@ chmod +x cyber-controller-v2.0.1-linux-x64
 ./cyber-controller-v2.0.1-linux-x64
 ```
 
-Use the `linux-arm64` filename for ARM64. If startup fails, keep the terminal error with your distribution and version when reporting it. ### Update the app
+Use the `linux-arm64` filename for ARM64. If startup fails, keep the terminal error with your distribution and version when reporting it.
+
+### Update the app
 
 In Settings → Updates, press Check now. An automatic check never installs anything. In the Windows single-file build's own window, press Download and check update for the offered stable release. Press Restart when safe to install it after the app closes. Check the running version when it reopens.
 
@@ -244,7 +246,7 @@ Cyber Controller flashes, drives, and coordinates firmware and tools it did not 
 These contributors helped shape the project.
 
 - [ESP Terminator](https://espterminator.com) helped shape the ESP32 firmware list.
-- [JustCallMeKoko](https://github.com/justcallmekoko/ESP32Marauder) and the ESP32 Marauder project and its wiki are the reference we ground our Marauder support (commands, boards, offsets) against.
+- [JustCallMeKoko](https://github.com/justcallmekoko/ESP32Marauder) maintains ESP32 Marauder. Its project and wiki document the commands, boards and offsets used here.
 - RedneckNetrunner (GOS Discord) contributed coverage requests and real-device testing that shaped the M5 / Cardputer support.
 
 Trademarks belong to their respective owners.
