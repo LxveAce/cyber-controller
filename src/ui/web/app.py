@@ -1141,14 +1141,14 @@ def create_app(
     @app.route("/api/ble-history")
     @requires_auth
     def api_ble_history():
-        """Bounded, read-only view of the in-memory BLE-history journal (opt-in
-        ``ble_history.mode=memory``; default disabled, never on disk). GET only, authenticated,
-        never cached. Reads the journal only -- never starting, flushing, closing, clearing, or
-        exporting it, and never turning a row into a Target/action. Query: ``?cursor=<opaque>``
-        and ``?limit=<1..256>``; a duplicate or unknown query param is a 400 before any journal
-        access. Outcomes map to 200 (rows / disabled), 400 (bad cursor or limit), 410 (a cursor
-        of an earlier run: the app started again or the history was cleared since), 503
-        (unavailable/unsupported-persistent/start-failed/missing)."""
+        """Authenticated, uncached GET of the selected BLE journal. Only cursor (opaque) and limit
+        (1..256) are allowed, each once. Reject unknown or repeated parameters before journal
+        access. Never start, flush, close, clear or export the journal or turn a row into a
+        target or action.
+
+        Return 200 for rows or disabled history, 400 for bad queries, 410 for a cursor from
+        before restart or clear, and 503 for missing, unavailable or failed journals.
+        """
         from src.ui.web import ble_history_runtime as hist
 
         def _resp(body, status):
@@ -1188,6 +1188,62 @@ def create_app(
                                      "to clear here."}), 409
         _audit("ble_history_cleared", user=session.get("user"), count=n)
         return jsonify({"status": "cleared", "count": n})
+
+    @app.route("/api/ble-history/storage")
+    @requires_auth
+    def api_ble_history_storage():
+        from src.core.ble_journal import JournalUnavailable
+
+        if ble_history is None:
+            return jsonify({"error": "ble_history_unavailable"}), 503
+        try:
+            return jsonify({"status": ble_history.status(),
+                            "segments": ble_history.segments()})
+        except (JournalUnavailable, OSError):
+            return jsonify({"error": "segment_unavailable"}), 503
+
+    @app.route("/api/ble-history/storage", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ble_history_storage_choice():
+        from src.config import settings as app_settings
+        from src.core.ble_history_policy import decide_ble_history_policy
+
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"mode", "plaintext_ack"}:
+            return jsonify({"error": "invalid_storage_choice"}), 400
+        mode = data.get("mode")
+        ack = data.get("plaintext_ack", False)
+        if mode not in ("disabled", "memory", "persistent") or type(ack) is not bool:
+            return jsonify({"error": "invalid_storage_choice"}), 400
+        changes = {"ble_history": {"mode": mode, "plaintext_ack": ack}}
+        snapshot = app_settings.load_settings()
+        choice = decide_ble_history_policy({**snapshot, "ble_history": changes["ble_history"]})
+        if choice.selected != mode:
+            return jsonify({"error": choice.reason}), 409
+        app_settings.patch_settings(changes)
+        return jsonify({"selected": mode, "takes_effect": "restart",
+                        "written": app_settings.last_change_written()})
+
+    @app.route("/api/ble-history/segments", methods=["DELETE"])
+    @requires_auth
+    @requires_csrf
+    def api_ble_history_segment_delete():
+        from src.core.ble_journal import JournalStateError, JournalUnavailable
+
+        if ble_history is None:
+            return jsonify({"error": "ble_history_unavailable"}), 503
+        data = request.get_json(silent=True)
+        name = data.get("name") if isinstance(data, dict) else None
+        try:
+            removed = ble_history.delete_segment(name)
+        except ValueError:
+            return jsonify({"error": "invalid_segment_name"}), 400
+        except JournalStateError:
+            return jsonify({"error": "active_segment"}), 409
+        except JournalUnavailable:
+            return jsonify({"error": "segment_unavailable"}), 503
+        return jsonify({"removed": removed})
 
     @app.route("/api/nodes-status")
     @requires_auth
@@ -4579,7 +4635,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     from src.config import settings as app_settings
     from src.core.ble_history_policy import decide_ble_history_policy
     from src.core.cross_comm_hub import CrossCommHub
-    from src.core.install import captures_dir
+    from src.core.install import captures_dir, config_dir
     from src.core.update_checker import UpdateChecker
     from src.ui.web.ble_history_runtime import BleHistoryRuntime
     from src.ui.web.server_lifecycle import close_preserving_primary
@@ -4587,11 +4643,23 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     from src.version import __version__
 
     callbacks = CallbackScope()
-    # One settings snapshot fixes this runtime's BLE-history policy for its whole lifetime (restart
-    # to change; a later /api/settings edit never swaps the sink or relabels the run). Default
-    # disabled; memory is opt-in and never touches disk. The hub is deferred so the started memory
-    # sink can be injected BEFORE any subscription is admitted that could submit into it.
-    history = BleHistoryRuntime(decide_ble_history_policy(app_settings.load_settings()))
+    # BLE storage is opt-in. Take one policy snapshot per run so settings edits can't
+    # switch journals mid-run. Start the sink before the hub admits any subscriptions.
+    from src.security.win_acl import secure_dir
+    decision = decide_ble_history_policy(app_settings.load_settings())
+    history_path = None
+    if decision.selected == "persistent":
+        history_path = str(config_dir() / "ble-history")
+        try:
+            secured = secure_dir(history_path)
+            if os.name != "nt":
+                os.chmod(history_path, 0o700)
+                secured = True
+        except OSError:
+            secured = False
+        if not secured:
+            history_path = None
+    history = BleHistoryRuntime(decision, persist_path=history_path)
     # The capture library is user data. Load it on startup and save every change.
     hub = CrossCommHub(device_manager, event_bus, target_pool,
                        captures_persist_path=str(captures_dir() / "captures.json"), defer=True,

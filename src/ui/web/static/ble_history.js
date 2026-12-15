@@ -1,12 +1,12 @@
-/* Bounded reader of the memory-only BLE session history.
+/* /api/ble-history starts at the oldest retained page. Its opaque
+ * cursor only moves forward, toward newer reports. The view keeps
+ * at most domCap rows and drops the oldest on overflow.
  *
- * The /api/ble-history journal is OLDEST-first with a forward opaque cursor: no cursor returns the
- * oldest retained page, and the returned cursor loads the NEXT (newer) page. This reader never
- * reverses the cursor or claims newest-page behaviour. Rows are passive reports with no target or
- * selection authority. Clearing history or restarting CC begins a new run, so a
- * run_id change or a 410 restarts from the oldest still-available page (at most one automatic
- * recovery per user action). It holds at most domCap rows, dropping the oldest when it overflows.
- */
+ * Clearing history or restarting CC starts a new run. A changed
+ * run_id or an expired cursor (410) means we need a fresh first
+ * page. Allow one automatic restart per user action.
+ *
+ * A history row is a passive report and cannot select a device. */
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
@@ -145,7 +145,8 @@
       try {
         deliver(rows.slice(), { has_more: hasMore, trimmed: everTrimmed, count: rows.length,
                                 can_check_newer: cursor !== null,
-                                can_clear: run !== null, full: run !== null && run.full,
+                                can_clear: run !== null && run.mode === "memory",
+                                full: run !== null && run.mode === "memory" && run.full,
                                 evicted: evicted, retained_from: evicted ? earliestSeq : null,
                                 rejected: rejectedKinds.length > 0, rejected_kinds: rejectedKinds.slice() });
       }
@@ -162,7 +163,8 @@
     // append=false replaces (refresh from oldest); append=true adds the next (newer) page.
     function apply(page, append, token) {
       if (!append || !run || page.run_id !== run.id) { rows = []; everTrimmed = false; }
-      run = { id: page.run_id, earliestSeq: page.earliest_seq, full: page.status.full === true,
+      run = { id: page.run_id, mode: page.status.effective_mode,
+              earliestSeq: page.earliest_seq, full: page.status.full === true,
               rejectedKinds: rejectionKinds(page.status) };
       cursor = page.cursor;
       hasMore = page.has_more;
@@ -177,7 +179,7 @@
       const body = result.body, http = result.httpStatus;
       if (http === 200) {
         const view = validate(body);
-        if (view.status.effective_mode === "memory") {
+        if (view.status.effective_mode === "memory" || view.status.effective_mode === "persistent") {
           if (append && run && run.id !== null && view.run_id !== run.id) {
             clearView(token);   // never mix rows from different runs
             return { handled: true, recover: true };
@@ -315,3 +317,84 @@
   }
   return { validate, transport, create, MAX_BYTES, MAX_ROWS };
 });
+
+if (typeof document !== "undefined") {
+  (function () {
+    const mode = document.getElementById("ble-history-storage-mode");
+    const ack = document.getElementById("ble-history-plaintext-ack");
+    const save = document.getElementById("ble-history-storage-save");
+    const message = document.getElementById("ble-history-storage-status");
+    const segments = document.getElementById("ble-history-segments");
+    if (!mode || !ack || !save || !message || !segments) return;
+
+    async function refresh() {
+      try {
+        const response = await fetch("/api/ble-history/storage", { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) throw new Error("storage unavailable");
+        const body = await response.json();
+        const status = body.status;
+        if (["disabled", "memory", "persistent"].includes(status.requested_mode)) {
+          mode.value = status.requested_mode;
+        }
+        ack.checked = status.requested_mode === "persistent";
+        message.textContent = status.available
+          ? (status.storage === "persistent" ? "Persistent history is active." : "Memory history is active.")
+          : status.effective_mode === "disabled" ? "History is off." : "History storage is unavailable.";
+        if (status.storage === "persistent" && status.full) {
+          message.textContent = "Disk history is full. Delete an old named segment to allow new reports.";
+        }
+        segments.replaceChildren();
+        if (!Array.isArray(body.segments)) return;
+        body.segments.forEach(function (entry) {
+          if (!entry || typeof entry.name !== "string") return;
+          const line = document.createElement("p");
+          const name = document.createElement("span");
+          name.textContent = entry.name + (entry.active ? " (active) " : " ");
+          line.append(name);
+          if (!entry.active) {
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "btn sm";
+            remove.textContent = "Delete segment";
+            remove.addEventListener("click", async function () {
+              if (!window.confirm("Delete BLE history segment " + entry.name + "? This cannot be undone.")) return;
+              try {
+                const result = await fetch("/api/ble-history/segments", {
+                  method: "DELETE", credentials: "same-origin",
+                  headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+                  body: JSON.stringify({ name: entry.name }),
+                });
+                if (!result.ok) throw new Error("delete failed");
+                await refresh();
+              } catch (_) { message.textContent = "The segment could not be deleted."; }
+            });
+            line.append(remove);
+          }
+          segments.append(line);
+        });
+      } catch (_) { message.textContent = "Storage policy could not be loaded."; }
+    }
+
+    save.addEventListener("click", async function () {
+      if (mode.value === "persistent" && !ack.checked) {
+        message.textContent = "Acknowledge plaintext storage before saving persistent history.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        const response = await fetch("/api/ble-history/storage", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+          body: JSON.stringify({ mode: mode.value, plaintext_ack: ack.checked }),
+        });
+        if (!response.ok) throw new Error("save failed");
+        const body = await response.json();
+        message.textContent = body.written
+          ? "Storage choice saved. Restart CC to apply it."
+          : "Storage choice holds for this run only. Settings could not be written.";
+      } catch (_) { message.textContent = "Storage choice could not be saved."; }
+      finally { save.disabled = false; }
+    });
+    refresh();
+  })();
+}

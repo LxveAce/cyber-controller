@@ -13,7 +13,14 @@
       </div>
       <details class="card collapsible" id="ble-history-card">
         <summary><span class="t">BLE session history</span><span class="r"><span id="ble-history-count">0</span> reports</span></summary>
-        <p class="footnote">Reports appear oldest first. You cannot select devices from this list. If you enable session history at startup, CC keeps reports in memory until you clear them or restart CC.</p>
+        <p class="footnote">Reports appear oldest first. You cannot select devices from this list. Storage changes take effect after restarting CC.</p>
+        <label for="ble-history-storage-mode">History storage</label>
+        <select id="ble-history-storage-mode"><option value="disabled">Off</option><option value="memory">Memory</option><option value="persistent">Persistent disk</option></select>
+        <label><input type="checkbox" id="ble-history-plaintext-ack"> I understand persistent BLE reports are stored as plaintext.</label>
+        <button type="button" class="btn sm" id="ble-history-storage-save">Save storage choice</button>
+        <p class="footnote" id="ble-history-storage-status" role="status">Checking storage policy.</p>
+        <p class="footnote">Memory keeps up to 4,096 reports and refuses more until cleared or restarted. Disk keeps up to four 16 MiB segments. Old segments stay until you delete them by name. When full, new reports are refused.</p>
+        <div id="ble-history-segments" aria-label="BLE history disk segments"></div>
         <p class="footnote" id="ble-history-status" role="status" aria-live="polite">Expand to load session history.</p>
         <p class="footnote" id="ble-history-trim" hidden></p>
         <p class="footnote" id="ble-history-retained" hidden></p>
