@@ -27,9 +27,12 @@ class SummaryFile:
 
 
 def _check(row: dict[str, str]) -> None:
-    codec.mac(row["MAC"])
     if row["Type"] not in ("WIFI", "BLE", "BT"):
         raise ValueError("invalid device type")
+    if row["MAC"]:
+        codec.mac(row["MAC"])
+    elif row["Type"] == "WIFI" or not row["Name"].strip():
+        raise ValueError("missing device identity")
     for key in ("Sightings", "LogRows"):
         if not row[key].isascii() or not row[key].isdigit():
             raise ValueError("invalid device count")
@@ -93,6 +96,8 @@ def _security(auth: str) -> str:
 
 @dataclass
 class _History:
+    kind: str
+    address: str
     first: float
     last: float
     name: str = ""
@@ -109,22 +114,26 @@ class _History:
         self.sightings += 1
         self.first = min(self.first, obs.heard_at)
         self.last = max(self.last, obs.heard_at)
-        self.name = obs.name or self.name
+        if self.address:
+            self.name = obs.name or self.name or obs.label or ""
+        else:
+            self.name = obs.label or obs.name
         self.auth = obs.auth or self.auth
         self.channel = obs.channel or self.channel
         self.frequency = obs.frequency_mhz or self.frequency
         self.band = obs.band or self.band
         if obs.lat is None or obs.rssi is None:
             return
-        self.logged += 1
+        if self.address:
+            self.logged += 1
         if self.strongest is None or obs.rssi > self.strongest.rssi:
             self.strongest = obs
         if self.weakest is None or obs.rssi < self.weakest.rssi:
             self.weakest = obs
 
-    def row(self, kind: str, address: str) -> tuple:
+    def row(self) -> tuple:
         return (
-            address.lower(), kind.upper(), self.name, _security(self.auth),
+            self.address.lower(), self.kind.upper(), self.name, _security(self.auth),
             self.channel, self.frequency, self.band,
             wigle_time(self.first), wigle_time(self.last), self.sightings, self.logged,
             *_point(self.strongest), *_point(self.weakest),
@@ -134,8 +143,8 @@ class _History:
 def summarize(observations: Iterable[Observation]) -> str:
     histories = {}
     for obs in observations:
-        key = (obs.kind, obs.address)
+        key = (obs.kind, obs.key)
         if key not in histories:
-            histories[key] = _History(obs.heard_at, obs.heard_at)
+            histories[key] = _History(obs.kind, obs.address or "", obs.heard_at, obs.heard_at)
         histories[key].add(obs)
-    return write(history.row(*key) for key, history in histories.items())
+    return write(history.row() for history in histories.values())

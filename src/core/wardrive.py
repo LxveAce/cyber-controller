@@ -368,12 +368,14 @@ def wigle_time(epoch: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(epoch))
 
 
-def to_wigle_row_full(obs: Observation) -> list[str]:
-    """Return unquoted WiGLE 1.6 cells in WIGLE_HEADER order."""
+def to_wigle_row_full(obs: Observation) -> list[str] | None:
+    """Return WiGLE 1.6 cells, or None when the required MAC is missing."""
+    if not obs.address:
+        return None
     wifi = obs.kind == "wifi"
     return [
         obs.address.lower(),
-        clean_csv_text(obs.name),
+        clean_csv_text(obs.name or obs.label or ""),
         clean_csv_text(obs.auth) or ("[ESS]" if wifi else "Misc [LE]"),
         wigle_time(obs.heard_at),
         str(obs.channel or 0) if wifi else "0",

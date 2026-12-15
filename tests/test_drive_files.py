@@ -13,7 +13,7 @@ from src.core.field.drive import DrivePart
 from src.core.field.geo import TrackPoint
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind, SourceRef
-from src.core.wardrive import WIGLE_HEADER, wigle_time
+from src.core.wardrive import WIGLE_HEADER, to_wigle_row_full, wigle_time
 from src.core.wardrive_import import iter_wigle_rows, read_wigle_file, sniff_kind, wardrive_points
 
 
@@ -120,3 +120,49 @@ def test_record_and_map_exports(survey):
     points = gpx.findall(".//{*}trkpt")
     assert len(points) == 2 and points[0].find("{*}ele") is None
     assert points[1].findtext("{*}time").endswith("Z")
+
+
+@pytest.fixture
+def labeled(survey):
+    store, session_id = survey
+    ble = Observation.from_json(store.read(session_id, "observations", 1, 1).rows[0])
+    tag = replace(ble, address=None, label="A<&", name="", seq=5)
+    rows = [tag, replace(tag, seq=6, rssi=-31), replace(tag, seq=7, label="B"),
+            replace(tag, seq=8, kind="bt", address="", label=None, name="A<&")]
+    store.append(session_id, "observations", [obs.to_json() for obs in rows])
+    return survey
+
+
+def test_labels_group_without_becoming_addresses(labeled):
+    text = export(*labeled, "summary")[1].decode()
+    summary = summary_csv.read(text)
+    assert summary.bad == 0
+    assert [(row["Type"], row["Name"], row["Sightings"]) for row in summary.rows if not row["MAC"]] == [
+        ("BLE", "A<&", "2"), ("BLE", "B", "1"), ("BT", "A<&", "1"),
+    ]
+    assert summary.rows[2]["StrongestRSSI"] == "-31"
+    assert summary.rows[2]["LogRows"] == "0"
+    assert summary_csv.read(text.replace(",BLE,B,", ",WIFI,B,")).bad == 1
+    assert summary_csv.read(text.replace(",BLE,B,", ",BLE,,")).bad == 1
+
+    wigle = read_wigle_file(export(*labeled, "wigle")[1].decode())
+    assert wigle.preamble["omittedNoAddress"] == "4"
+    assert len(wigle.rows) == 3 and wigle.bad == 0
+    assert "omittedNoAddress" not in read_wigle_file(export(*labeled, "wigle", 1)[1].decode()).preamble
+
+
+def test_label_and_missing_address_survive_downloads(labeled):
+    data = json.loads(export(*labeled, "json")[1])
+    tag = Observation.from_json(data["observations"][4])
+    assert tag.address is None and tag.label == "A<&"
+    assert to_wigle_row_full(tag) is None
+    rows = list(csv.DictReader(export(*labeled, "csv")[1].decode().splitlines()))
+    assert rows[4]["address"] == "" and rows[4]["label"] == tag.label
+    point = json.loads(export(*labeled, "geojson")[1])["features"][3]["properties"]
+    assert point["address"] is None and point["label"] == tag.label
+    kml = ElementTree.fromstring(export(*labeled, "kml")[1])
+    mark = kml.findall(".//{*}Placemark")[3]
+    assert mark.findtext("{*}name") == tag.label and not mark.findtext("{*}description")
+    assert len(ElementTree.fromstring(export(*labeled, "gpx")[1]).findall(".//{*}trkpt")) == 2
+    for fmt in ("wigle", "summary", "csv", "geojson", "kml", "json"):
+        assert tag.key.encode() not in export(*labeled, fmt)[1]

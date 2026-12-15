@@ -41,14 +41,22 @@ def _wigle(session: DriveSession, observations, part: int | None) -> str:
         else:
             raise ValueError("unknown WiGLE part")
     lines = [wigle_preamble(session.app_version), WIGLE_HEADER]
-    lines.extend(csv_line(to_wigle_row_full(obs), WIGLE_NUMERIC) for obs in placed)
+    omitted = 0
+    for obs in placed:
+        row = to_wigle_row_full(obs)
+        if row is None:
+            omitted += 1
+        else:
+            lines.append(csv_line(row, WIGLE_NUMERIC))
+    if omitted:
+        lines[0] += f",omittedNoAddress={omitted}"
     return "\n".join(lines) + "\n"
 
 
 def _csv(observations) -> str:
     columns = (
         "kind", "address", "name", "auth", "channel", "frequency_mhz", "band",
-        "rssi", "heard_at", "lat", "lon", "alt_m", "accuracy_m", "mfgr_id", "rcois",
+        "rssi", "heard_at", "lat", "lon", "alt_m", "accuracy_m", "mfgr_id", "rcois", "label",
     )
     lines = [csv_line(columns)]
     for obs in observations:
@@ -64,7 +72,7 @@ def _geojson(observations, track) -> dict:
         features.append({
             "type": "Feature",
             "geometry": {"type": "Point", "coordinates": [obs.lon, obs.lat]},
-            "properties": {"address": obs.address, "name": obs.name, "kind": obs.kind,
+            "properties": {"address": obs.address, "name": obs.name, "label": obs.label, "kind": obs.kind,
                            "rssi": obs.rssi, "heard_at": obs.heard_at},
         })
     points = [[p.lon, p.lat] for p in track]
@@ -84,8 +92,8 @@ def _kml(observations, track) -> str:
         if obs.lat is None:
             continue
         lines.append(
-            f"<Placemark><name>{_xml_text(obs.name or obs.address)}</name>"
-            f"<description>{obs.address}</description>"
+            f"<Placemark><name>{_xml_text(obs.label or obs.name or obs.address)}</name>"
+            f"<description>{obs.address or ''}</description>"
             f"<Point><coordinates>{obs.lon},{obs.lat}</coordinates></Point></Placemark>"
         )
     points = [f"{p.lon},{p.lat}" for p in track]
