@@ -111,6 +111,8 @@ def test_info_gets_the_first_word_whatever_space_ends_it(caplog, command, word):
     (f"#HUB,,{KEY.upper()}", "#HUB"),
     (f"#TO,ab12,HUB,6,{KEY}", "#TO"),
     (f"#HUB;6;{KEY}", "#HUB"),
+    (f"#HUB6,{KEY}", "#HUB"),
+    (f"#HUB_6_{KEY}", "#HUB"),
 ])
 def test_info_gets_only_the_name_of_a_node_command_which_has_no_space(caplog, command, word):
     caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
@@ -121,6 +123,25 @@ def test_info_gets_only_the_name_of_a_node_command_which_has_no_space(caplog, co
     assert first_word(command) == word
     told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
     assert told == [f"Action sent to COM3: {word}"]
+    assert not [r.getMessage() for r in caplog.records if KEY in r.getMessage().lower()]
+
+
+@pytest.mark.parametrize("command, word", [
+    (f'"#HUB,6,{KEY}', '"#HUB'),
+    (f"cmd=#HUB,6,{KEY}", "cmd=#HUB"),
+    (f"(#TO,ab12,HUB,6,{KEY})", "(#TO"),
+], ids=["after a quote", "after a name and an equals sign", "in brackets"])
+@pytest.mark.parametrize("case", [str.upper, str.lower])
+def test_info_gets_a_word_that_holds_a_node_command_only_as_far_as_its_name(caplog, command,
+                                                                           word, case):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+    action = TargetAction(name="Hub", command_template=case(command), description="")
+
+    execute_action(action, "COM3", StandIn(), origin=Origin.PERSON)
+
+    assert first_word(case(command)) == case(word)
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert told == [f"Action sent to COM3: {case(word)}"]
     assert not [r.getMessage() for r in caplog.records if KEY in r.getMessage().lower()]
 
 

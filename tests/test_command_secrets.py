@@ -245,6 +245,9 @@ PLACED = [
     ("#to,a1b2c3d4e5f6,#Hub,6,{key}{sum}", "#to,a1b2c3d4e5f6,#Hub,6,"),
     ("sent:#TO,a1b2c3d4e5f6,HUB,6,{key}{sum}", "sent:#TO,a1b2c3d4e5f6,HUB,6,"),
     ("#TO,HUB,6,{key}{sum}", "#TO,HUB,6,"),
+    ("#TO,a1b2c3d4e5f6 HUB,6,{key}{sum}", "#TO,a1b2c3d4e5f6 HUB,6,"),
+    ("#TO,a1b2c3d4e5f6HUB,6,{key}{sum}", "#TO,a1b2c3d4e5f6HUB,6,"),
+    ("#TO,aa:bb:cc:dd:ee:ff,HUB,,{key}{sum}", "#TO,aa:bb:cc:dd:ee:ff,HUB,,"),
 ]
 #: A hub command where it cannot: what follows its name is not a comma, a channel and a key.
 #: Nothing after the name is kept.
@@ -258,8 +261,13 @@ NOT_PLACED = [
     ("#HUB*69,6,{key}{sum}", "#HUB"),
     ('"#HUB","6","{key}{sum}"', '"#HUB'),
     ("cmd=#HUB:6:{key}{sum}", "cmd=#HUB"),
+    ("#HUB6,{key}{sum}", "#HUB"),
+    ("#HUB_6_{key}{sum}", "#HUB"),
     ("#TO,a1b2c3d4e5f6,HUB,{key}{sum}", "#TO,a1b2c3d4e5f6,HUB"),
     ("#TO;a1b2c3d4e5f6;HUB;6;{key}{sum}", "#TO;a1b2c3d4e5f6;HUB"),
+    ("#TO a1b2c3d4e5f6 HUB 6 {key}{sum}", "#TO a1b2c3d4e5f6 HUB"),
+    ('"#TO","a1b2c3d4e5f6","HUB","6","{key}{sum}"', '"#TO","a1b2c3d4e5f6","HUB'),
+    ("#TO,a1b2c3d4e5f6,HUB6,{key}{sum}", "#TO,a1b2c3d4e5f6,HUB"),
 ]
 #: No checksum, a whole one, and three broken ones.
 SUMS = ["", "*69", "*6", "*ZZ", "**69"]
@@ -312,12 +320,13 @@ def test_the_key_of_a_hub_command_is_in_no_report(monkeypatch):
 def test_a_command_passed_on_to_another_board_keeps_its_arguments(command):
     for line in (command, command + "*5A", command.lower()):
         assert without_secrets(line) == (line, False)
-        assert password_start(f"wrote {line} to the hub") is None
+        assert password_start(f"wrote {line} to COM7") is None
 
 
 @pytest.mark.parametrize("command", [
     "#HUB", "#HUB,", "#HUB,6", "#TO,a1b2c3d4e5f6,HUB", "#TO,a1b2c3d4e5f6,HUB,6",
-    'ssid -a -n "#Hub"', "#HUBS,6,7", "#PAIR,60", "#ADMIT,a1b2c3d4e5f6",
+    'ssid -a -n "#Hub"', 'ssid -a -n "#Hubble 5G"', "#HUBS,6,7", "#PAIR,60",
+    "#ADMIT,a1b2c3d4e5f6", 'ssid -a -n "#Tools at github.com 2"',
 ])
 def test_a_hub_command_with_no_key_after_it_is_recorded_as_typed(command):
     assert without_secrets(command) == (command, False)
@@ -341,3 +350,37 @@ def test_a_hub_key_is_held_against_the_other_lines_of_its_run_without_its_checks
 
     assert lines_without_secrets(lines) == (
         ["sent:#HUB,6,[removed]", "#TO,a1b2c3d4e5f6,IDENT,[removed]", "#PAIR,69"], True)
+
+
+@pytest.mark.parametrize("form, kept", NOT_PLACED, ids=[form for form, _kept in NOT_PLACED])
+def test_a_key_that_could_not_be_placed_is_held_against_the_other_lines_of_its_run(form, kept):
+    for ending in SUMS:
+        for case in (str, str.upper, str.lower):
+            lines = [KEY, case(form.format(key=KEY, sum=ending)), KEY.upper(),
+                     f'note "{KEY}" kept', "#STOP"]
+
+            recorded, removed = lines_without_secrets(lines)
+
+            assert KEY not in "".join(recorded).lower()
+            assert (recorded, removed) == ([REMOVED, case(kept) + REMOVED, REMOVED,
+                                            f"note {REMOVED} kept", "#STOP"], True)
+
+
+def test_a_key_that_could_not_be_placed_goes_from_each_later_line_as_it_is_met():
+    run = command_secrets.Run()
+
+    assert [run.without_secrets(line) for line in (KEY, f"#HUB;6;{KEY}*69", KEY, "#PAIR,69")] == [
+        (KEY, False), ("#HUB[removed]", True), (REMOVED, True), ("#PAIR,69", False)]
+
+
+def test_a_key_in_a_line_that_went_whole_is_held_against_the_lines_after_it():
+    lines = ["#HUB", f"6;{KEY}*69", f"#TO,a1b2c3d4e5f6,IDENT,{KEY}"]
+
+    assert lines_without_secrets(lines) == (
+        ["#HUB", REMOVED, "#TO,a1b2c3d4e5f6,IDENT,[removed]"], True)
+
+
+def test_what_stands_before_a_key_that_could_not_be_placed_is_held_with_it():
+    # No piece is too short to hold: the channel goes from the other lines of the run too.
+    assert lines_without_secrets([f"#HUB;6;{KEY}", "channel -s 6", "channel -s 11"]) == (
+        ["#HUB[removed]", "channel -s [removed]", "channel -s 11"], True)

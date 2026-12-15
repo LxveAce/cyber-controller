@@ -25,17 +25,20 @@ kept from one run to the next.
 
 A command is split at every space and, for an AT command, at every comma, whatever quotes it has.
 A firmware that reads quotes sees fewer and longer words than that, never more, so the cut falls
-at the start of the password or before it and never after. A Quartermaster node command
-(``#HUB,6,<key>*5A``) is split at every comma and at the ``*`` of its checksum as well, an empty
-argument still counting as one, as the node counts it. Its key is looked for wherever the command
-stands in a line: after other text with no space between (``cmd=#HUB,6,<key>``), in quotes, and
-passed on to another board (``#TO,<id>,HUB,6,<key>``). Where ``#HUB`` is not followed by a comma,
-a channel and a key, as in ``#HUB,<key>`` and ``#HUB;6;<key>``, everything after the name goes:
-where the key is cannot be told. A flag joined to its value by an
+at the start of the password or before it and never after. A flag joined to its value by an
 equals sign, ``join -a 0 -p=x``, is read as the flag with the value after it, so the password is
 cut there too, but only for a flag the command's own table entry reads: ``apcred -x=Guest`` is a
 network's name and no password. Held against a password, the value of any such flag is a word
 of its own. A flag joined by a colon is not read so: no table writes one.
+
+A Quartermaster node command (``#HUB,6,<key>*5A``) is split at every comma and at the ``*`` of
+its checksum as well, an empty argument still counting as one, as the node counts it. Its key is
+looked for wherever the command stands in a line: after other text with no space between
+(``cmd=#HUB,6,<key>``), in quotes, and passed on to another board, anywhere in the line after
+``#TO`` (``#TO,<id>,HUB,6,<key>``). Where ``#HUB`` is not followed by a comma, a channel and a
+key, as in ``#HUB,<key>`` and ``#HUB;6;<key>``, everything after the name goes: where the key is
+cannot be told. Each run of letters and digits in what went is then held against the other lines
+of the run, so that the key goes from a line where it stands alone.
 
 Not removed: a card key, a Sub-GHz code, the data of an RFID tag, text typed through BadUSB. A
 command that is in no table and names no secret is recorded as typed.
@@ -77,19 +80,17 @@ _AT = re.compile(r"\s*AT\+", re.IGNORECASE)
 _NODE = re.compile(r"\s*#[A-Za-z]")
 #: What ends an argument of a node command: a comma, or the ``*`` its checksum follows.
 _NODE_END = re.compile(r"[,*]")
-#: The name of a node command, wherever it stands in a line.
-_NODE_NAME = re.compile(r"#[A-Za-z]\w*")
-#: A node command from its name on, where it stands among other text: to the next white space
-#: or quote.
-_NODE_TEXT = re.compile(r"[^\s\"']*")
-#: The node command that carries a key, and the one that passes a command on to another board.
-_HUB, _TO = "#hub", "#to"
+#: The name of the node command that carries a key, and of the one that passes a command on to
+#: another board, wherever they stand in a line. A name is letters, and ends where they do.
+_HUB = re.compile(r"#hub(?![A-Za-z])", re.IGNORECASE)
+_TO = re.compile(r"#to(?![A-Za-z])", re.IGNORECASE)
 #: The command a board is passed, named without its ``#``: ``#TO,<id>,HUB,6,<key>``.
-_PASSED_HUB = re.compile(r"(?<!\w)hub(?!\w)", re.IGNORECASE)
+_PASSED_HUB = re.compile(r"hub(?![A-Za-z])", re.IGNORECASE)
 #: What a hub command has before its key: a channel of two digits at most, or nothing.
 _CHANNEL = re.compile(r"\d{0,2}")
-#: The key of a hub command, from where it starts.
-_KEY = re.compile(r"[^\s,*\"']*")
+#: A cut can leave an alphanumeric fragment after a checksum marker. Any non-alphanumeric
+#: character ends the fragment.
+_PIECE = re.compile(r"(\*?)([^\W_]+)")
 _LETTER_OR_DIGIT = re.compile(r"\w")
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
 _PART = re.compile(r"[^\s,=]+")
@@ -141,7 +142,7 @@ def _key_start(line: str, end: int) -> int | None:
 
     Where a key cannot be placed, *end* itself, so that nothing after the name is kept: what
     follows the name is not a comma and a channel, as in ``#HUB,<key>``, ``#HUB 6 <key>``,
-    ``#HUB;6;<key>`` and ``"#HUB","6","<key>"``."""
+    ``#HUB;6;<key>``, ``#HUB6,<key>`` and ``"#HUB","6","<key>"``."""
     if not _LETTER_OR_DIGIT.search(line, end):
         return None
     fields = _node_fields([(found.start(), found.group()) for found in _WORD.finditer(line, end)])
@@ -153,21 +154,30 @@ def _key_start(line: str, end: int) -> int | None:
 def _key_starts(line: str) -> Iterator[int]:
     """Where the key starts of each hub command in *line*, wherever the command stands: at the
     line's start, after other text with no space between (``cmd=#HUB,6,<key>``), in quotes, or
-    passed on to another board with or without its ``#`` (``#TO,<id>,HUB,6,<key>``)."""
+    passed on to another board with or without its ``#`` (``#TO,<id>,HUB,6,<key>``).
+
+    A command passed on is looked for in all of the line after ``#TO``, whatever stands between:
+    ``#TO <id> HUB 6 <key>`` and ``"#TO","<id>","HUB","6","<key>"`` are found too."""
     if "#" not in line:
         return
-    for name in _NODE_NAME.finditer(line):
-        named = name.group().lower()
-        if named == _HUB:
-            ends = [name.end()]
-        elif named == _TO:
-            passed = _NODE_TEXT.match(line, name.end()).end()
-            ends = [found.end() for found in _PASSED_HUB.finditer(line, name.end(), passed)]
-        else:
-            continue
-        for end in ends:
-            if (at := _key_start(line, end)) is not None:
-                yield at
+    ends = [name.end() for name in _HUB.finditer(line)]
+    for name in _TO.finditer(line):
+        ends += [passed.end() for passed in _PASSED_HUB.finditer(line, name.end())]
+    for end in ends:
+        if (at := _key_start(line, end)) is not None:
+            yield at
+
+
+def _key_pieces(line: str, at: int) -> tuple[str, ...]:
+    """What the key may be of a hub command of *line* cut at *at*: each run of letters and digits
+    of the line from there. Where the key was placed it is the first of them. Where it was not,
+    it is one of them, whatever stands between: ``#HUB;6;<key>`` and ``"#HUB","6","<key>"`` give
+    ``6`` and the key. A run holds each against its other lines.
+
+    A checksum is no piece: two characters at most after a ``*``. No other piece is too short
+    to hold. One character is held, as one word of any other password is."""
+    return tuple(piece for star, piece in _PIECE.findall(line, at)
+                 if not (star and len(piece) <= 2))
 
 
 def _holds_password(field: str) -> bool:
@@ -257,9 +267,10 @@ def _starting(fields: list[tuple[int, str]]) -> list[Rule]:
             if tuple(text.lower() for _start, text in fields[:len(rule[0])]) == rule[0]]
 
 
-def _cut(line: str) -> tuple[int, str] | None:
-    """Where the first password in the command *line* starts, and the rest of the field it
-    starts in, or None.
+def _cut(line: str) -> tuple[int, tuple[str, ...]] | None:
+    """Where the first password in the command *line* starts, and what of the cut is held against
+    the other fields of its run besides all of it: the rest of the field it starts in, and each
+    piece the key of a hub command may be (see ``_key_pieces``). None for a line with none.
 
     A value joined to a flag by an equals sign is a field of its own only for a flag that a rule
     beginning the line reads: ``join -a 0 -p=x`` is cut at ``x``, and ``apcred -x=Guest`` is a
@@ -281,11 +292,9 @@ def _cut(line: str) -> tuple[int, str] | None:
     if not starts and not keys:
         return None
     at = min([*starts, *keys])
-    if at in keys:
-        # The key alone is held against the other fields of the run, without its checksum.
-        return at, _KEY.match(line, at).group()
-    return at, next((text[at - start:] for start, text in fields
-                     if start <= at < start + len(text)), "")
+    field = next((text[at - start:] for start, text in fields
+                  if start <= at < start + len(text)), "")
+    return at, (field, *(_key_pieces(line, min(keys)) if keys else ()))
 
 
 def _compared(field: str) -> str:
@@ -324,7 +333,8 @@ class Run:
     goes too: a network name typed as its own password, or the password again in a later line.
     What a cut took is held whole and word by word, and so is the field the cut falls in, from
     the cut to that field's end: the second word of a password with a space and a second password
-    after the first go wherever they stand. A line that went whole is what was taken of it. A
+    after the first go wherever they stand. What the cut of a hub command took is held piece by
+    piece too (``_key_pieces``). A line that went whole is what was taken of it. A
     part of a field is kept, and so are the words a table's entry begins with at the start of a
     line: ``join`` of ``join -a 0 -p join``.
     """
@@ -348,7 +358,7 @@ class Run:
         due = _cut(f"{before} {first[0]}") if first else None
         if due is not None and len(before) <= due[0] <= len(before) + 1:
             # The field it falls in is read with the line whole: an AT argument may hold a space.
-            self._values |= _values(line, _cut(f"{before} {line}")[1])
+            self._values |= _values(line, *_cut(f"{before} {line}")[1])
             return _Kept("", [], True)
         every = _fields(line)
         # The words a table knows the command by stay: every such command has them.
@@ -356,8 +366,8 @@ class Run:
         cut = _cut(line)
         if cut is None:
             return _Kept(line, fields, False)
-        at, field = cut
-        self._values |= _values(line[at:], field)
+        at, held = cut
+        self._values |= _values(line[at:], *held)
         return _Kept(line[:at], [(start, text) for start, text in fields
                                  if start + len(text) <= at], True)
 

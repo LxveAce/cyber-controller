@@ -37,8 +37,9 @@ _RING: "RingLogHandler | None" = None
 _URL_SECRET = re.compile(r"""\b((?:token|sid)=)[^&\s"']+""")
 # Werkzeug colours its lines for a terminal. Anywhere else the codes are noise.
 _TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
-# The name a Quartermaster node command starts with: ``#HUB`` of ``#HUB,6,<key>*69``.
-_NODE_NAME = re.compile(r"#\w*")
+# The name of a Quartermaster node command, wherever it stands in a word: ``#HUB`` of
+# ``cmd=#HUB,6,<key>*69``. A name is letters, and ends where they do.
+_NODE_NAME = re.compile(r"#[A-Za-z]*")
 
 
 class LogLineFormatter(logging.Formatter):
@@ -58,9 +59,11 @@ class LogLineFormatter(logging.Formatter):
 def first_word(command: str) -> str:
     """What a log line at INFO says of a command sent to a board: its first word. The rest may
     hold a target's values, a network's name among them. A Quartermaster node command has no
-    space in it (``#HUB,6,<key>``), so of a word that starts with ``#`` only the name is given."""
+    space in it (``#HUB,6,<key>``), so a word with a ``#`` in it ends at the name after the
+    ``#``: ``cmd=#HUB`` of ``cmd=#HUB,6,<key>``."""
     word = next(iter(command.split(maxsplit=1)), "")
-    return _NODE_NAME.match(word).group() if word.startswith("#") else word
+    named = _NODE_NAME.search(word)
+    return word[:named.end()] if named else word
 
 
 @dataclass(frozen=True)
