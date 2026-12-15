@@ -21,6 +21,7 @@ from src.integrations.ruview.client import RuViewError, Server
 log = logging.getLogger(__name__)
 
 MAX_TOKEN = 512
+MAX_PROFILES = 12
 #: Leave room in the 64-character ID for an underscore and six random characters.
 MAX_TYPED_RECORDING_ID = 57
 #: Limit retries if the server already has a recording with the chosen ID.
@@ -88,6 +89,17 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         url, token = section.get("url"), section.get("token")
         return (url if isinstance(url, str) else "", token if isinstance(token, str) else "")
 
+    def profiles() -> tuple[dict, str]:
+        section = load_settings().get("ruview")
+        section = section if isinstance(section, dict) else {}
+        entries = section.get("profiles")
+        entries = entries if isinstance(entries, dict) else {}
+        valid = {name: value for name, value in entries.items()
+                 if isinstance(name, str) and isinstance(value, dict)
+                 and isinstance(value.get("url"), str) and isinstance(value.get("token"), str)}
+        active = section.get("active")
+        return valid, active if isinstance(active, str) and active in valid else ""
+
     def server() -> Server | None:
         url, token = saved()
         return Server(url, token) if url else None
@@ -101,7 +113,11 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     def api_ruview_config():
         """The saved address, and whether a token is saved. The token never leaves the app."""
         url, token = saved()
-        return jsonify({"url": url, "token_set": bool(token)})
+        entries, active = profiles()
+        answer = {"url": url, "token_set": bool(token)}
+        if entries:
+            answer.update({"profiles": sorted(entries), "active": active})
+        return jsonify(answer)
 
     @app.route("/api/ruview/config", methods=["POST"])
     @requires_auth
@@ -112,6 +128,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         is never carried over to another server."""
         data = body()
         raw_url, raw_token = data.get("url", ""), data.get("token", "")
+        name = data.get("name")
+        if name is not None and (not isinstance(name, str) or not name.strip()
+                                 or len(name.strip()) > 60 or any(ord(ch) < 0x20 for ch in name)):
+            return jsonify({"error": "Give the profile a name of up to 60 characters."}), 400
         if not isinstance(raw_url, str) or not isinstance(raw_token, str):
             return jsonify({"error": "The address and the token must be text."}), 400
         old_url, old_token = saved()
@@ -127,15 +147,57 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                 token = old_token if url == old_url else ""
             if len(token) > MAX_TOKEN or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
                 return jsonify({"error": "That does not look like a RuView token."}), 400
-        patch_settings({"ruview": {"url": url, "token": token}})
+        entries, active = profiles()
+        chosen = name.strip() if isinstance(name, str) else active
+        changes = {"url": url, "token": token}
+        if not url and not name:
+            chosen = ""
+            if active:
+                changes["active"] = ""
+        if chosen:
+            if chosen not in entries and len(entries) >= MAX_PROFILES:
+                return jsonify({"error": "The profile list is full."}), 400
+            if not url:
+                return jsonify({"error": "A named profile needs a server address."}), 400
+            entries[chosen] = {"url": url, "token": token}
+            changes.update({"profiles": entries, "active": chosen})
+        patch_settings({"ruview": changes})
         if url != old_url:
             recorder["active"] = None
         audit("ruview_config", url=url, token_set=bool(token))
         answer = {"url": url, "token_set": bool(token)}
+        if entries:
+            answer.update({"profiles": sorted(entries), "active": chosen})
         if not app_settings.last_change_written():
             answer["problem"] = app_settings.problem()
             answer["run_only"] = True
         return jsonify(answer)
+
+    @app.route("/api/ruview/profile/select", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_ruview_profile_select():
+        name = body().get("name")
+        entries, _ = profiles()
+        if not isinstance(name, str) or name not in entries:
+            return jsonify({"error": "Choose a saved profile."}), 400
+        chosen = entries[name]
+        patch_settings({"ruview": {"url": chosen["url"], "token": chosen["token"],
+                                   "active": name}})
+        recorder["active"] = None
+        answer = {"url": chosen["url"], "token_set": bool(chosen["token"]),
+                  "profiles": sorted(entries), "active": name}
+        if not app_settings.last_change_written():
+            answer.update({"problem": app_settings.problem(), "run_only": True})
+        return jsonify(answer)
+
+    @app.route("/api/ruview/capabilities")
+    @requires_auth
+    def api_ruview_capabilities():
+        target = server()
+        if target is None:
+            return jsonify({"error": "No RuView server is set up."}), 409
+        return jsonify({"operations": client.read_capabilities(target)})
 
     def read_round() -> dict:
         target = server()

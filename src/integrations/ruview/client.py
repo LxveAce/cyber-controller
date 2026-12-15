@@ -197,6 +197,77 @@ def _rows(value: Any) -> list[dict]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+READ_OPERATIONS = (
+    ("Sensing", "/api/v1/sensing/latest"),
+    ("Nodes", "/api/v1/nodes"),
+    ("Vital signs", "/api/v1/vital-signs"),
+    ("Models", "/api/v1/models"),
+    ("LoRA profiles", "/api/v1/models/lora/profiles"),
+    ("Pose", "/api/v1/pose/current"),
+    ("Calibration status", "/api/v1/calibration/status"),
+    ("Adaptive status", "/api/v1/adaptive/status"),
+    ("Recordings", "/api/v1/recording/list"),
+)
+
+COMMAND_OPERATIONS = (
+    ("Load model", "POST", "/api/v1/models/load"),
+    ("Unload model", "POST", "/api/v1/models/unload"),
+    ("Activate LoRA", "POST", "/api/v1/models/lora/activate"),
+    ("Activate Sona", "POST", "/api/v1/model/sona/activate"),
+    ("Delete model", "DELETE", "/api/v1/models/capability-check"),
+    ("Start recording", "POST", "/api/v1/recording/start"),
+    ("Stop recording", "POST", "/api/v1/recording/stop"),
+    ("Delete recording", "DELETE", "/api/v1/recording/capability-check"),
+    ("Start calibration", "POST", "/api/v1/calibration/start"),
+    ("Stop calibration", "POST", "/api/v1/calibration/stop"),
+    ("Cancel calibration", "POST", "/api/v1/calibration/cancel"),
+    ("Reset calibration", "POST", "/api/v1/calibration/reset"),
+    ("Calibrate pose", "POST", "/api/v1/pose/calibrate"),
+    ("Train adaptive model", "POST", "/api/v1/adaptive/train"),
+    ("Unload adaptive model", "POST", "/api/v1/adaptive/unload"),
+)
+
+
+def _command_availability(server: Server, method: str, path: str) -> str:
+    try:
+        parts = urlsplit(check_url(server.url))
+    except ValueError:
+        return "unknown"
+    connection_type = (http.client.HTTPSConnection if parts.scheme == "https"
+                       else http.client.HTTPConnection)
+    conn = connection_type(parts.hostname or "", parts.port, timeout=TIMEOUT_SECONDS)
+    headers = {"Authorization": f"Bearer {server.token}"} if server.token else {}
+    try:
+        conn.request("OPTIONS", path, headers=headers)
+        reply = conn.getresponse()
+        allowed = {word.strip().upper() for word in reply.getheader("Allow", "").split(",")}
+        if method in allowed:
+            return "available"
+        if reply.status == 404:
+            return "unavailable"
+        return "unknown"
+    except (OSError, http.client.HTTPException):
+        return "unknown"
+    finally:
+        conn.close()
+
+
+def read_capabilities(server: Server) -> list[dict[str, str]]:
+    """Check safe read paths. Command support cannot be inferred from a version string."""
+    operations = []
+    for name, path in READ_OPERATIONS:
+        try:
+            _request(server, "GET", path)
+            status = "available"
+        except RuViewError as error:
+            status = "unavailable" if error.kind == "bad_reply" and "HTTP 404" in str(error) else "unknown"
+        operations.append({"name": name, "kind": "read", "status": status})
+    operations.extend({"name": name, "kind": "command",
+                       "status": _command_availability(server, method, path)}
+                      for name, method, path in COMMAND_OPERATIONS)
+    return operations
+
+
 def read_status(server: Server) -> dict:
     """``/health/ready``: what the server is reading and whether frames arrive. It answers
     without a token even when the server wants one."""

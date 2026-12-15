@@ -227,7 +227,7 @@
       latest: null, nodes: null, vitals: null, recording: null, readAt: null, recordings: null, recordingsProblem: null };
     // After an uncertain start or stop, the prior recorder state may
     // be wrong. Wait for a definite reply before showing it again.
-    let timer = null, busy = false, running = false, announced = "", unsure = false;
+    let timer = null, busy = false, running = false, announced = "", unsure = false, capabilityRequest = 0;
 
     function card(title, id) {
       const box = el("div", "card ruview-card");
@@ -293,9 +293,24 @@
     const form = el("form", "ruview-form");
     const address = field("RuView server address", "ruview-url", "text");
     address.input.placeholder = "http://127.0.0.1:8080";
+    const profileWrap = el("div", "ruview-field");
+    const profileLabel = el("label", "", "Profile name");
+    profileLabel.htmlFor = "ruview-profile";
+    const profileInput = el("textarea", "field mono");
+    profileInput.id = "ruview-profile";
+    profileInput.rows = 1;
+    profileWrap.appendChild(profileLabel);
+    profileWrap.appendChild(profileInput);
+    const profileList = el("select", "field", "");
+    profileList.setAttribute("aria-label", "Saved RuView profiles");
+    const useProfile = el("button", "btn sm", "Use profile");
+    useProfile.type = "button";
     const token = field("Token, if the server wants one", "ruview-token", "password");
     const save = el("button", "btn sm", "Save");
     save.type = "submit";
+    form.appendChild(profileWrap);
+    form.appendChild(profileList);
+    form.appendChild(useProfile);
     form.appendChild(address.wrap);
     form.appendChild(token.wrap);
     form.appendChild(save);
@@ -315,6 +330,15 @@
     server.box.appendChild(formNote);
     server.box.appendChild(connection);
     server.box.appendChild(intro);
+
+    const capabilities = card("Server operations");
+    const checkCapabilities = el("button", "btn sm", "Check server operations");
+    checkCapabilities.type = "button";
+    const capabilityNote = el("div", "footnote", "Check this server's operations without running commands.");
+    const capabilityTable = table("Server operations", ["Operation", "Kind", "Availability"]);
+    capabilities.box.appendChild(checkCapabilities);
+    capabilities.box.appendChild(capabilityNote);
+    capabilities.box.appendChild(capabilityTable.scroll);
 
     // Source and freshness answer different questions.
     const source = card("Source");
@@ -382,13 +406,14 @@
 
     const live = [source, latest, nodes, vitals];
     const grid = el("div", "ruview-grid");
-    [server, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
+    [server, capabilities, source, latest, nodes, vitals, recordings].forEach(c => grid.appendChild(c.box));
     root.appendChild(grid);
 
     function render() {
       const line = connectionLine(view);
       if (line !== announced) { connection.textContent = line; announced = line; }
       intro.hidden = view.loading || view.configured;
+      capabilities.box.hidden = !view.configured;
       const connected = view.configured && view.readAt !== null;
       [source, latest, nodes, vitals, recordings].forEach(c => { c.box.hidden = !view.configured; });
       const fresh = freshness(view.readAt, deps.now());
@@ -422,6 +447,20 @@
     const getJSON = path => deps.fetch(path, { credentials: "same-origin" }).then(r => r.json());
     const postJSON = (path, body) => deps.fetch(path, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(body || {}) })
       .then(r => r.json().then(data => ({ ok: r.ok, data })));
+
+    function showProfiles(reply) {
+      const names = Array.isArray(reply.profiles) ? reply.profiles.filter(name => typeof name === "string") : [];
+      profileList.textContent = "";
+      profileList.appendChild(el("option", "", "Choose a saved profile"));
+      names.forEach(name => {
+        const option = el("option", "", name);
+        option.value = name;
+        profileList.appendChild(option);
+      });
+      profileList.value = text(reply.active) || "";
+      profileInput.value = text(reply.active) || "";
+      profileList.hidden = useProfile.hidden = names.length === 0;
+    }
 
     function take(reply) {
       const next = parseState(reply);
@@ -462,16 +501,21 @@
         if (!isRecord(reply)) return;
         address.input.value = text(reply.url) || "";
         token.input.value = reply.token_set === true ? MASK : "";
+        showProfiles(reply);
       }).catch(() => {});
     }
 
     form.addEventListener("submit", event => {
       event.preventDefault();
       formNote.textContent = "Saving…";
-      postJSON("/api/ruview/config", { url: address.input.value, token: token.input.value }).then(result => {
+      const profileName = profileInput.value.trim();
+      const sent = { url: address.input.value, token: token.input.value };
+      if (profileName && sent.url.trim()) sent.name = profileName;
+      postJSON("/api/ruview/config", sent).then(result => {
         if (!result.ok) { formNote.textContent = text(result.data && result.data.error) || "The address could not be saved."; return; }
         address.input.value = text(result.data.url) || "";
         token.input.value = result.data.token_set === true ? MASK : "";
+        showProfiles(result.data);
         const problem = text(result.data.problem);
         const runOnly = result.data.run_only === true;
         formNote.textContent = runOnly ?
@@ -480,11 +524,44 @@
             address.input.value ? "Saved." : "Cleared.");
         formNote.style.color = runOnly ? "var(--red)" : "";
         Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
+        capabilityRequest += 1;
+        fill(capabilityTable, [], false);
+        capabilityNote.textContent = "Check this server's operations without running commands.";
         render();
         if (timer !== null) deps.clearTimeout(timer);
         poll();
         if (address.input.value) loadRecordings();
       }).catch(() => { formNote.textContent = "The address could not be saved."; });
+    });
+    useProfile.addEventListener("click", () => {
+      if (!profileList.value) return;
+      postJSON("/api/ruview/profile/select", { name: profileList.value }).then(result => {
+        if (!result.ok) { formNote.textContent = text(result.data.error) || "The profile could not be selected."; return; }
+        address.input.value = text(result.data.url) || "";
+        token.input.value = result.data.token_set === true ? MASK : "";
+        showProfiles(result.data);
+        formNote.textContent = result.data.run_only === true ? "In use now, but not written to disk." : "Profile selected.";
+        Object.assign(view, { loading: true, readAt: null, recordings: null, recordingsProblem: null });
+        capabilityRequest += 1;
+        fill(capabilityTable, [], false);
+        capabilityNote.textContent = "Check this server's operations without running commands.";
+        render();
+        if (timer !== null) deps.clearTimeout(timer);
+        poll();
+        loadRecordings();
+      }).catch(() => { formNote.textContent = "The profile could not be selected."; });
+    });
+    checkCapabilities.addEventListener("click", () => {
+      const requestId = ++capabilityRequest;
+      capabilityNote.textContent = "Checking server operations…";
+      getJSON("/api/ruview/capabilities").then(reply => {
+        if (requestId !== capabilityRequest) return;
+        if (!Array.isArray(reply.operations)) throw new Error(UNREADABLE);
+        fill(capabilityTable, reply.operations.filter(isRecord).map(row => [text(row.name), text(row.kind), text(row.status)]), false);
+        capabilityNote.textContent = "Available commands were reported by this server's Allow header. Unknown means it did not confirm support.";
+      }).catch(() => {
+        if (requestId === capabilityRequest) capabilityNote.textContent = "The app could not check this server's operations.";
+      });
     });
     function doubt() {
       unsure = true;
