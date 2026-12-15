@@ -3,6 +3,40 @@ window.CCViews["navigation"] = function (ctx) {
   "use strict";
   const { settingsWriteFeedback, postJSON } = ctx;
 
+  document.querySelectorAll(
+    "#dash-dev-msg, #fw-port-msg, #rule-msg, #bc-status, #wd-msg, #flock-msg, #pw-status"
+  ).forEach(function (message) {
+    message.setAttribute("role", "status");
+  });
+  document.getElementById("ant-result").setAttribute("aria-live", "polite");
+
+  // The node list replaces its controls on refresh. Only the action message is live.
+  var nodes = document.getElementById("mesh-nodes-body");
+  new MutationObserver(function () {
+    var message = nodes.querySelector("#mesh-nodes-msg");
+    if (message) message.setAttribute("role", "status");
+  }).observe(nodes, { childList: true });
+
+  // Each progress event rewrites the phase, even when only the percentage changed.
+  var phase = document.getElementById("fw-status");
+  var firmwareAnnouncement = document.getElementById("firmware-announcement");
+  new MutationObserver(function () {
+    if (phase.textContent !== firmwareAnnouncement.textContent) {
+      firmwareAnnouncement.textContent = phase.textContent;
+    }
+  }).observe(phase, { childList: true });
+
+  // Console feedback can contain the entire command. Announce only its outcome.
+  var commandStatus = document.getElementById("op-status");
+  var commandAnnouncement = document.getElementById("command-announcement");
+  new MutationObserver(function () {
+    var result = commandStatus.textContent;
+    if (result.startsWith("» sent:")) commandAnnouncement.textContent = "Command sent.";
+    else if (result.startsWith("cancelled:")) commandAnnouncement.textContent = "Command cancelled.";
+    else if (result.startsWith("error:")) commandAnnouncement.textContent = "Command failed. Check the console.";
+    else if (result) commandAnnouncement.textContent = "Check the command and selected device.";
+  }).observe(commandStatus, { childList: true });
+
   // The rail and each subtab bar keep separate keyboard focus.
   var crumbNames = {
     device: "DEVICE", hunt: "HUNT", operate: "OPERATE", crack: "CRACK", recon: "RECON", ruview: "RUVIEW",
