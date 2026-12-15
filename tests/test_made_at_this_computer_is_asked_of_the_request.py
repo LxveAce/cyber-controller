@@ -766,9 +766,34 @@ def flipper_folder(asked):
                                                json={"op": "backup"}))
 
 
+CUSTOM = {"engine": "nmap", "targets": "192.0.2.1", "command": "-iL list.txt"}
+
+
+@sweeps("recon_check")
+def custom_check(asked):
+    from src.ui.web import recon_api
+
+    asked.stand_in(recon_api._Plan, "answer", "preview", {})
+    return refused_as_not_here(asked.make().ask("/api/recon/check", "POST", json=CUSTOM))
+
+
+@sweeps("recon_start")
+def custom_start(asked):
+    asked.stand_in(ReconService, "nmap", "program lookup")
+    return refused_as_not_here(asked.make().ask(
+        "/api/recon/scans", "POST", json={**CUSTOM, "confirm": True}))
+
+
+@sweeps("recon_export")
+def original_xml(asked):
+    asked.stand_in(ReconService, "exists", "scan lookup", False)
+    return refused_as_not_here(asked.make().ask("/api/recon/scans/sample/export?format=xml"))
+
+
 HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log_clear,
         firmware_file_upload, flash_file_at_a_place, cyd_probe]
 ASKED_NOW = [
+    custom_check, custom_start, original_xml,
     host_shell_open, generated_password, nmap_program, web_password, recovered_key,
     socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,
     field_row("api_flash", "POST", "/api/flash", {"profile_id": "Meshtastic",

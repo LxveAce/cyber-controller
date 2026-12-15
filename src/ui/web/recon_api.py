@@ -221,7 +221,7 @@ def _net_address(data: dict) -> str:
                    "192.168.1.20.")
 
 
-def _plan(data: object, *, starting: bool) -> _Plan:
+def _plan(data: object, *, starting: bool, made_here: bool) -> _Plan:
     if not isinstance(data, dict):
         raise _invalid("body", "The request must be a JSON object.")
     engine = data.get("engine")
@@ -250,6 +250,13 @@ def _plan(data: object, *, starting: bool) -> _Plan:
                 _text(data, "command", limit=_MAX_TEXT, required=False))
         except nmap_command.NmapCommandError as error:
             raise _invalid("command", str(error)) from None
+        if not made_here and command.args and not any(
+                command.args == profile.args for profile in nmap_command.PROFILES):
+            raise _Refused(403, {"error": "not_here", "field": "command", "message":
+                                 "Custom commands can read files on this computer. Enter them "
+                                 "only in the app's own window or a browser on this computer. "
+                                 "From another device, choose a profile without editing it "
+                                 "or leave Command empty. Enter targets in Targets."})
         return _Plan("nmap", label, targets_text, command.level, list(command.reasons),
                      [*command.notes, *notes], command=command, nmap_targets=words)
 
@@ -445,7 +452,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @requires_csrf
     @refusals
     def recon_check():
-        return jsonify(_plan(body(), starting=False).answer())
+        plan = _plan(body(), starting=False, made_here=gate_api.made_here(behind_proxy))
+        return jsonify(plan.answer())
 
     @app.route("/api/recon/scans", methods=["POST"])
     @requires_auth
@@ -453,7 +461,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @refusals
     def recon_start():
         data = body()
-        plan = _plan(data, starting=True)
+        plan = _plan(data, starting=True, made_here=gate_api.made_here(behind_proxy))
         confirmed = isinstance(data, dict) and data.get("confirm") is True
         if (plan.level != "routine" and not confirmed
                 and safety.confirmation_required(safety.LAB_ONLY, load_settings())):
@@ -580,15 +588,21 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @requires_auth
     @refusals
     def recon_export(scan_id):
-        known(scan_id)
         kind = request.args.get("format", "json")
         if kind == "xml":
+            if not gate_api.made_here(behind_proxy):
+                raise _Refused(403, {"error": "not_here", "message":
+                                     "The original XML can contain passwords. Download it only "
+                                     "on this computer or export JSON or CSV instead."})
+            known(scan_id)
             path = service.store.raw_xml_path(scan_id)
             if path is None:
                 return jsonify({"error": "no_xml", "message":
                                 "This scan has no Nmap XML. Export it as JSON or CSV."}), 404
-            return send_file(path, mimetype="application/xml", as_attachment=True,
-                             download_name=f"{scan_id}.xml", max_age=0)
+            answer = send_file(path, mimetype="application/xml", as_attachment=True,
+                               download_name=f"{scan_id}.xml", max_age=0)
+            answer.headers["Cache-Control"] = "no-store"
+            return answer
         scan, _progress = load(scan_id)
         seen = seen_by(scan_id)
         if seen["sightings_unreadable"]:

@@ -32,9 +32,14 @@ yourself.
 | Default scripts | `-sC` | Runs Nmap's default script set |
 | Trace routes | `--traceroute` | Records the route to responding hosts |
 
-A profile only fills in the **Command** field. That field takes the options your Nmap accepts,
-except those listed under **What is refused** below. Cyber Controller keeps no list of allowed options, so an option added to Nmap next year works here
-the day you install it.
+A profile fills in the **Command** field. To edit it, use the app's own window or open the app
+at `localhost` or `127.0.0.1` on this computer. That field takes the options your Nmap accepts,
+except those listed under **What is refused** below.
+
+Nmap can read files on this computer. From another device, leave **Command** empty or keep a
+profile's options in their original order. Enter targets in **Targets**. The same limits apply
+to forwarded requests and whenever a trusted proxy is configured. The app checks this before
+showing a command preview or starting a scan.
 
 - **What is added**: `-oX`, pointing at the scan's own folder, so the results can be read back, and
   `--stats-every 2s` for the progress bar unless you set `--stats-every` yourself.
@@ -60,7 +65,8 @@ the day you install it.
 
 ### Scans that ask first
 
-Nothing is blocked. A command that can do harm is labelled, says why, and runs after you confirm.
+The app labels a command that can do harm and explains why. Confirming a scan leaves the
+restrictions on remote commands in place.
 
 | Label | Script categories | Parts of a script's name | Options |
 | --- | --- | --- | --- |
@@ -193,9 +199,10 @@ after other lines, or the app could not send it. An interrupted scan keeps what 
 If the app cannot read Nmap's exit status, it marks the scan **Failed** and keeps the results
 it could read.
 
-- **Export**: JSON or CSV. A scan run by Nmap, and an imported file, also as Nmap XML. The XML
-  export is Nmap's own file, or the file you imported, and holds the command as it was typed,
-  passwords included.
+- **Export** offers JSON and CSV. For Nmap scans and imports, you can also download the original
+  XML on this computer under the same conditions as a custom command. The saved XML and its
+  download keep the full command, including any passwords. Review results before sharing them.
+  Script output can contain sensitive text even when the app hides command arguments.
 - **Import Nmap XML**: a file written by `nmap -oX` on any machine, up to 64 MiB, opens like a scan
   that was run here.
 - **Inventory**: the hosts of every kept scan and what every survey heard, in one view. A host and
