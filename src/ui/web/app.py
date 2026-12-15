@@ -88,6 +88,7 @@ from src.ui.web import (
     macro_api,
     map_cache_api,
     map_files_api,
+    map_trail_api,
     mesh_api,
     recon_api,
     recon_boards,
@@ -579,6 +580,8 @@ def create_app(
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
     flash_list_api.register(app, requires_auth=requires_auth, profiles=profiles)
+    map_trail_api.register(app, requires_auth=requires_auth, requires_csrf=requires_csrf,
+                           body=lambda: _json_body(), behind_proxy=bool(trusted_proxy_ips))
 
     diagnostics_api.register(
         app, requires_auth=requires_auth, requires_csrf=requires_csrf, audit=_audit,
