@@ -1,6 +1,7 @@
 """Passive Wi-Fi capture on spare adapters."""
 
 from dataclasses import dataclass, field, replace
+import json
 import math
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from threading import Event, RLock, Thread, current_thread
 import time
 
 from .. import tool_process
+from ..resources import resource_path
 from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from ..field.source import SourceRef
@@ -27,6 +29,37 @@ _FIVE = (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116,
          120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165)
 _SUBTYPES = {0x04: 0x40, 0x05: 0x50, 0x08: 0x80, 0x0A: 0xA0,
              0x0C: 0xC0, 0x0D: 0xD0, 0x20: 0x08, 0x28: 0x88}
+
+
+def _tshark(ctx) -> tuple[str | None, str]:
+    loaded = ctx.load_settings()
+    hostradio = loaded.get("hostradio", {}) if isinstance(loaded, dict) else {}
+    configured = hostradio.get("tshark_path", "") if isinstance(hostradio, dict) else ""
+    if configured:
+        path = Path(configured) if isinstance(configured, str) else Path("")
+        if (not isinstance(configured, str) or len(configured) > 4096
+                or not configured.isprintable() or not path.is_absolute()
+                or configured.startswith("//") or path.drive.startswith("\\\\")
+                or path.name.lower() not in ("tshark", "tshark.exe") or not path.is_file()):
+            return None, "Configured TShark path is invalid"
+        probe = tool_process.capture([configured, "--version"], whole=3)
+        if probe.code or not probe.seen_gone or not probe.stdout.startswith("TShark "):
+            return None, "Configured TShark did not answer"
+        return configured, ""
+    found = shutil.which("tshark")
+    return (found, "") if found else (None, "tshark is unavailable")
+
+
+def _watch_makers(ctx) -> tuple[str, ...]:
+    loaded = ctx.load_settings()
+    alerts = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
+    watch = alerts.get("watch", ()) if isinstance(alerts, dict) else ()
+    if not isinstance(watch, (list, tuple)):
+        watch = ()
+    with open(resource_path("src", "config", "alerts", "categories.json"), encoding="utf-8") as stream:
+        families = json.load(stream)["maker_families"]
+    names = [row["contains"] for row in families if isinstance(row.get("contains"), str)]
+    return tuple(names + [name for name in watch if isinstance(name, str)])
 
 
 def _default_route() -> set[str]:
@@ -243,14 +276,14 @@ class DeepScan:
         adapters = service.adapters() if service is not None else []
         routes = _default_route() if sys.platform.startswith("linux") else set()
         windows = sys.platform == "win32"
-        tshark = shutil.which("tshark")
+        tshark, tshark_reason = _tshark(self._ctx)
         iw = shutil.which("iw") if not windows else None
         privilege = _privilege(iw, tshark) if tshark and iw and not windows else ""
         rows = []
         for adapter in adapters:
             reason = _eligible(adapter, routes, windows)
             if not tshark:
-                reason = "tshark is unavailable"
+                reason = tshark_reason
             elif windows:
                 result = tool_process.capture([tshark, "-L", "-I", "-i", adapter["interface"]], whole=5)
                 if result.code or not result.stdout.strip():
@@ -266,7 +299,8 @@ class DeepScan:
         with self._lock:
             listeners = [dict(interface=w.adapter["interface"], original=w.adapter["interface"],
                               label=w.adapter.get("label", ""), bands=list(w.adapter.get("bands", ())),
-                              channels=len(w.steps), frames_per_s=w.rate, cpu=w.cpu,
+                              channels=len(w.steps), frames=w.frames,
+                              frames_per_s=w.rate, cpu=w.cpu,
                               dropped=w.dropped, error=w.error) for w in self._listeners]
             return dict(ok=not self._error, requested=self._requested,
                         running=bool(listeners) and any(not w.stop.is_set() and w.tree for w in self._listeners),
@@ -292,11 +326,12 @@ class DeepScan:
             if not windows and not sys.platform.startswith("linux"):
                 self._error = "Deep scan requires Windows or Linux"
                 return self.status()
-            tshark = shutil.which("tshark")
+            tshark, tshark_reason = _tshark(self._ctx)
             iw = shutil.which("iw") if not windows else None
             if not tshark or not windows and not iw:
-                self._error = "tshark or iw is unavailable"
+                self._error = tshark_reason or "iw is unavailable"
                 return self.status()
+            self._rules = FrameRules(_watch_makers(self._ctx))
             if not windows:
                 self._error = _privilege(iw, tshark)
                 if self._error:

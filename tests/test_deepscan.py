@@ -46,7 +46,7 @@ def test_missing_privilege_leaves_requested_but_inactive(monkeypatch):
     monkeypatch.setattr(deepscan.sys, "platform", "linux")
     monkeypatch.setattr(deepscan.shutil, "which", lambda name: "/bin/" + name)
     monkeypatch.setattr(deepscan, "_privilege", lambda iw, tshark: "needs privilege: CAP_NET_ADMIN on iw")
-    scan = deepscan.DeepScan(SimpleNamespace())
+    scan = deepscan.DeepScan(SimpleNamespace(load_settings=lambda: {}))
     status = scan.start("balanced", [adapter("wlan1")])
     assert status["requested"] is True
     assert status["running"] is False
@@ -70,3 +70,42 @@ def test_capture_failure_attempts_restoration(monkeypatch):
     scan._run(worker, "/bin/tshark", "/bin/iw")
     assert ["/bin/iw", "dev", "wlan1", "set", "type", "managed"] in calls
     assert worker.stop.is_set()
+
+
+def test_watch_names_include_personal_entries_and_maker_table():
+    ctx = SimpleNamespace(load_settings=lambda: {"alerts": {"watch": ["Apple"]}})
+    names = deepscan._watch_makers(ctx)
+    assert "Apple" in names
+    assert "hikvision" in names
+    assert "apple" in deepscan.FrameRules(names).watch_makers
+
+
+def test_saved_tshark_path_is_used_for_capability_and_start(monkeypatch, tmp_path):
+    program = tmp_path / "tshark.exe"
+    program.touch()
+    calls = []
+
+    def capture(argv, *, whole):
+        calls.append(argv)
+        return SimpleNamespace(code=0, seen_gone=True, stdout="TShark (Wireshark) 4.0.0")
+
+    monkeypatch.setattr(deepscan.tool_process, "capture", capture)
+    monkeypatch.setattr(deepscan.shutil, "which", lambda name: "/bin/iw")
+    monkeypatch.setattr(deepscan, "_privilege", lambda iw, tshark: "needs privilege")
+    monkeypatch.setattr(deepscan.sys, "platform", "linux")
+    ctx = SimpleNamespace(load_settings=lambda: {"hostradio": {"tshark_path": str(program)}},
+                          service=lambda name: SimpleNamespace(adapters=lambda: [adapter("wlan1")]))
+    scan = deepscan.DeepScan(ctx)
+    assert scan.capabilities()[0]["reason"] == "needs privilege"
+    assert scan.start("balanced", [adapter("wlan1")])["reason"] == "needs privilege"
+    assert calls == [[str(program), "--version"], [str(program), "--version"]]
+
+
+def test_listener_status_exposes_accepted_frames():
+    scan = deepscan.DeepScan(SimpleNamespace())
+    worker = deepscan._Listener(adapter("wlan1"), [])
+    worker.frames = 7
+    worker.dropped = 2
+    scan._listeners.append(worker)
+    assert scan.status()["listeners"][0]["frames"] == 7
+    assert scan.status()["listeners"][0]["dropped"] == 2
