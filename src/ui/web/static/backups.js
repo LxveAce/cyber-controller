@@ -21,6 +21,7 @@
     busy = value;
     start.disabled = value;
     refresh.disabled = value;
+    list.querySelectorAll("button").forEach((button) => { button.disabled = value; });
   }
 
   async function json(response) {
@@ -64,9 +65,15 @@
         if (row.size_detected === false) field(details, "div", "Flash capacity was estimated. This copy may be incomplete.");
         else if (row.size_detected !== true) field(details, "div", "Flash capacity detection is unknown.");
         item.appendChild(details);
+        const restore = field(item, "button", "Restore to selected board");
+        restore.type = "button";
+        restore.className = "btn sm";
+        restore.disabled = busy;
+        restore.addEventListener("click", () => restoreOne(row));
         const remove = field(item, "button", "Delete");
         remove.type = "button";
         remove.className = "btn sm";
+        remove.disabled = busy;
         remove.setAttribute("aria-label", "Delete backup " + row.name);
         remove.addEventListener("click", () => removeOne(row.name));
         list.appendChild(item);
@@ -97,6 +104,92 @@
     } finally {
       setBusy(false);
     }
+  }
+
+  async function restoreOne(row) {
+    if (busy || !row.name) return;
+    const port = selectedPort();
+    if (!port) {
+      progressNote.textContent = "Select the target board's port above before restoring.";
+      return;
+    }
+    if (!window.io) {
+      progressNote.textContent = "Live progress is unavailable. Reload the page before restoring.";
+      return;
+    }
+    try {
+      await local();
+    } catch (error) {
+      progressNote.textContent = error.message;
+      return;
+    }
+    const review = "Restore backup " + row.name + " (estimated write size: " + size(row.size) +
+      ", backup chip: " + (row.chip || "unknown") + ") to the board on " + port +
+      "? This overwrites everything on that board. Check the selected board and backup before continuing.";
+    if (!window.confirm(review)) return;
+    if (busy || selectedPort() !== port) {
+      progressNote.textContent = "The selected board changed. Review the port and backup again.";
+      return;
+    }
+
+    setBusy(true);
+    const job = { work: null, early: [], sent: false };
+    let finished = false;
+    const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
+
+    function finish(words) {
+      if (finished) return;
+      finished = true;
+      progressNote.textContent = words;
+      socket.disconnect();
+      setBusy(false);
+    }
+
+    function update(event) {
+      if (finished || !event || event.port !== port) return;
+      if (!job.work) {
+        job.early.push(event);
+        return;
+      }
+      if (event.work !== job.work) return;
+      if (!event.done) {
+        const percent = Number.isFinite(event.percent) && event.percent >= 0 && event.percent <= 100 ? event.percent + "%" : "in progress";
+        progressNote.textContent = "Restore " + job.work + " on " + port + ": " + percent + ". " + (event.message || "");
+        return;
+      }
+      const write = event.wrote === true ? "Write: the board was written." : event.wrote === false ? "Write: nothing written." : "Write: outcome unknown.";
+      const verification = event.verified === true ? "Verification: passed." : "Verification: not confirmed.";
+      finish("Restore " + job.work + (event.success === true ? " finished. " : " failed. ") +
+        write + " " + verification + (event.message ? " " + event.message : ""));
+    }
+
+    socket.on("restore_progress", update);
+    socket.on("connect_error", () => finish(job.sent ? "Lost restore progress. The write and verification outcomes are unknown." : "Could not connect to restore progress. No request was sent."));
+    socket.on("disconnect", () => finish(job.sent ? "Lost restore progress. The write and verification outcomes are unknown." : "Lost the progress connection. No request was sent."));
+    socket.once("connect", async () => {
+      if (finished) return;
+      try {
+        await local();
+        if (finished) return;
+        job.sent = true;
+        const answer = await fetch("/api/restore", {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+          body: JSON.stringify({ port, name: row.name, confirm: true })
+        }).then(json);
+        if (!answer || answer.port !== port || !answer.work) {
+          finish("Restore response had no matching work ID. The write and verification outcomes are unknown.");
+          return;
+        }
+        job.work = answer.work;
+        progressNote.textContent = "Restore " + job.work + " started on " + port + ". Waiting for progress…";
+        job.early.forEach(update);
+        job.early = [];
+      } catch (error) {
+        finish("Restore request was not accepted or its response was lost. Check the board before retrying. " + error.message);
+      }
+    });
+    progressNote.textContent = "Connecting to restore progress…";
   }
 
   start.addEventListener("click", async () => {
