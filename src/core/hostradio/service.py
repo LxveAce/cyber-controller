@@ -1,7 +1,8 @@
 """Managed Wi-Fi surveys and the host sources selected for a drive."""
 
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 from time import monotonic
 
 from .. import tool_process
@@ -76,8 +77,10 @@ class HostRadioService:
         self._ctx = ctx
         self._control = RLock()
         self._lock = RLock()
+        self._lookup = Lock()
+        self._adapters: list[dict] | None = None
         self._closed = False
-        self._stop = None
+        self._options = None
         self._session_id = None
         self._workers = {}
         self._manual = {}
@@ -86,13 +89,22 @@ class HostRadioService:
         self._reason = ""
         self._fallback = ""
 
-    def adapters(self) -> list[dict]:
-        return wifi_inventory.wifi_adapters()
+    def adapters(self, *, refresh: bool = False) -> list[dict]:
+        if refresh is not True:
+            with self._lock:
+                return deepcopy(self._adapters or [])
+        with self._lookup:
+            adapters = wifi_inventory.wifi_adapters()
+            with self._lock:
+                self._adapters = deepcopy(adapters)
+                self._sync()
+            return adapters
 
     def status(self) -> dict:
         with self._lock:
             return dict(
-                ok=not self._reason, reason=self._reason, running=self._stop is not None,
+                ok=not self._reason, reason=self._reason, running=self._options is not None,
+                adapters_checked=self._adapters is not None,
                 active=True, session_id=self._session_id, selected=list(self._workers),
                 fallback=self._fallback, workers=[w.status() for w in self._workers.values()],
             )
@@ -101,7 +113,7 @@ class HostRadioService:
         with self._control:
             if self._closed:
                 return {"ok": False, "reason": "Host radio service is closed."}
-            if self._stop is not None:
+            if self._options is not None:
                 return self.status()
             options = request.get("hostradio", request) if isinstance(request, dict) else None
             if not isinstance(options, dict):
@@ -125,7 +137,7 @@ class HostRadioService:
                         return {"ok": False, "reason": f"{key} not built"}
             if not wifi and not services:
                 return {"ok": False, "reason": "No host radio source selected."}
-            adapters = self.adapters() if wifi or deep else []
+            adapters = self.adapters(refresh=True) if wifi or deep else []
             preference = options.get("wifi_adapters", "all")
             if wifi:
                 selected, reason = _select(adapters, preference)
@@ -163,29 +175,22 @@ class HostRadioService:
                     if not isinstance(result, dict) or "listeners" not in result:
                         result = service.status()
                     reserved = _listener_radios(adapters, result)
-            if wifi and reserved:
-                selected, reason = _select(adapters, preference, reserved)
-                if not selected:
-                    self.stop()
-                    return {"ok": False, "reason": reason}
             with self._lock:
-                self._stop = Event()
+                self._options = options
                 self._session_id = session_id
                 self._reserved = reserved
-                if wifi:
-                    self._sync(selected, reason, options)
-                    Thread(target=self._refresh, args=(self._stop, options, reserved), daemon=True).start()
-                return self.status()
+                self._sync()
+                if not self._reason:
+                    return self.status()
+                reason = self._reason
+            self.stop()
+            return {"ok": False, "reason": reason}
 
-    def _refresh(self, stop, options, reserved):
-        while not stop.wait(5):
-            with tool_process.for_work(stop):
-                selected, reason = _select(self.adapters(), options.get("wifi_adapters", "all"), reserved)
-            with self._lock:
-                if not stop.is_set():
-                    self._sync(selected, reason, options)
-
-    def _sync(self, selected, reason, options):
+    def _sync(self) -> None:
+        options = self._options
+        if options is None or options.get("wifi", True) is not True:
+            return
+        selected, reason = _select(self._adapters, options.get("wifi_adapters", "all"), self._reserved)
         self._reason = "" if selected else reason
         self._fallback = reason if selected else ""
         current = {a["interface"]: a for a in selected}
@@ -257,7 +262,7 @@ class HostRadioService:
             stop = self._manual[name] = Event()
         try:
             with tool_process.for_work(stop):
-                selected, reason = _select(self.adapters(), [name], self._reserved)
+                selected, reason = _select(self.adapters(refresh=True), [name], self._reserved)
             if not selected:
                 return {"ok": False, "reason": reason}
             if stop.is_set():
@@ -275,13 +280,12 @@ class HostRadioService:
         finally:
             with self._lock:
                 self._manual.pop(name)
+                self._sync()
 
     def stop(self) -> dict:
         with self._control:
             with self._lock:
-                if self._stop is not None:
-                    self._stop.set()
-                    self._stop = None
+                self._options = None
                 for worker in self._workers.values():
                     worker.stop.set()
                 for stop in self._manual.values():

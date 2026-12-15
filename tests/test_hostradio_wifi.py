@@ -13,6 +13,42 @@ ADAPTER = {"interface": "wifi0", "bands": ["2.4", "6"], "external": False}
 NMCLI = r"02\:ab\:00\:00\:00\:01:Lab\: East:1:5955 MHz:80:WPA2 WPA3"
 
 
+def test_inventory_reads_stay_cached_until_an_explicit_refresh(monkeypatch):
+    host = service.build(SimpleNamespace())
+    answers = iter([[], [dict(ADAPTER, bands=["6"])]])
+    monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: next(answers))
+
+    assert host.adapters() == []
+    assert host.status()["adapters_checked"] is False
+    assert host.adapters(refresh=True) == []
+    assert host.status()["adapters_checked"] is True
+    assert host.adapters() == []
+
+    found = host.adapters(refresh=True)
+    found[0]["interface"] = "changed"
+    cached = host.adapters()
+    cached[0]["bands"].append("5")
+    assert host.adapters() == [dict(ADAPTER, bands=["6"])]
+    assert host.status()["adapters_checked"] is True
+
+
+def test_drive_tracks_inventory_changes_on_refresh(monkeypatch):
+    host = service.build(SimpleNamespace())
+    usb = dict(ADAPTER, interface="usb1", external=True)
+    answers = iter([[ADAPTER], [usb]])
+    monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: next(answers))
+    monkeypatch.setattr(wifi_sweep.Scanner, "sweep", lambda self: [])
+    try:
+        assert host.start("drive", {})["selected"] == ["wifi0"]
+        assert host.adapters() == [ADAPTER]
+        assert host.adapters(refresh=True) == [usb]
+        assert host.status()["selected"] == ["usb1"]
+    finally:
+        host.stop()
+    assert host.adapters() == [usb]
+    assert not host.status()["running"]
+
+
 def test_inventory_reports_only_enabled_bands_and_radio_state():
     assert wifi_inventory.parse_phy("""
         * monitor
@@ -115,6 +151,7 @@ def test_selected_adapter_publishes_once_and_reports_missing_sources(monkeypatch
     rows = []
     ctx.hub.subscribe("observation", rows.append)
     assert host.sweep_now("missing")["reason"]
+    assert host.adapters() == [ADAPTER]
     with pytest.raises(wifi_sweep.ScanError):
         wifi_sweep.sweep_once("missing")
     assert "not built" in host.start(None, {"wifi": False, "ble": True})["reason"]
@@ -134,7 +171,7 @@ def test_stopping_a_drive_prevents_late_delivery(monkeypatch):
     ctx = SimpleNamespace(hub=FieldHub())
     ctx.hub.subscribe("observation", rows.append)
     host = service.build(ctx)
-    monkeypatch.setattr(host, "adapters", lambda: [ADAPTER])
+    monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: [ADAPTER])
 
     def sweep(self):
         batch = wifi_sweep._Batch("wifi0", 5, {})
@@ -175,7 +212,7 @@ def test_deep_scan_gets_all_adapters_and_reserves_only_live_radios(monkeypatch):
         stop=lambda: calls.append("stop"),
     )
     host = service.build(SimpleNamespace(service=lambda key: deep))
-    monkeypatch.setattr(host, "adapters", lambda: adapters)
+    monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: adapters)
     monkeypatch.setattr(wifi_sweep.Scanner, "sweep", lambda self: [])
     try:
         state = host.start("drive", {"deep_scan": True, "deep_scan_plan": "flock"})
@@ -198,7 +235,7 @@ def test_listener_conflict_stops_only_new_services(monkeypatch, already_running)
     )
     host = service.build(SimpleNamespace(service=lambda key: deep))
     adapters = [ADAPTER, dict(ADAPTER, interface="usb1", external=True)]
-    monkeypatch.setattr(host, "adapters", lambda: adapters)
+    monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: adapters)
     monkeypatch.setattr(wifi_sweep.Scanner, "sweep", lambda self: [])
     try:
         state = host.start("drive", {"deep_scan": True, "wifi_adapters": ["usb1"]})
