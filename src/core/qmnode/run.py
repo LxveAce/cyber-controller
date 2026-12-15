@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import re
 
 from src.core.device_manager import Origin
 from src.core.qmnode import planner, wire
@@ -85,29 +86,38 @@ class ScannerRun:
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():
-                state = self._states.get(node_id, {})
-                if state.get("version") == plan.version and state.get("plan_state") in (
-                        "accepted", "sent") or (
-                        state.get("version") == plan.version and
-                        str(state.get("plan_state", "")).startswith("rejected:")):
+                health = next(node["health"] for node in ready if node["id"] == node_id)
+                if health["plan_version"] == plan.version and health["plan_state"] == "accepted":
+                    if self._states.get(node_id, {}).get("run_state") == "idle":
+                        self._start_node(node_id)
+                    continue
+                if health["plan_version"] == plan.version and (
+                        health["plan_state"] == "sent" or
+                        health["plan_state"].startswith("rejected:")):
                     continue
                 self._plans[node_id] = plan
                 args = (plan.version, plan.country, f"{plan.mask24:04X}",
                         f"{plan.mask5:X}", plan.active_min_ms, plan.active_max_ms,
                         plan.passive_ms, int(plan.ble))
                 ticket = self._links.send(node_id, "PLAN", *args, origin=Origin.STEP)
-                self._states[node_id] = {"version": plan.version, "plan_state": "sent",
-                                         "run_state": "idle"}
-                if ticket.wait(3.0) != "ok":
-                    detail = ticket.detail if ticket.state == "err" else ticket.state
-                    self._states[node_id]["plan_state"] = f"rejected:{detail}" if ticket.state == "err" else detail
+                if ticket.state == "unsent":
                     continue
-                self._states[node_id]["plan_state"] = "accepted"
-                started = self._links.send(node_id, "START", origin=Origin.STEP)
-                outcome = started.wait(3.0)
-                self._states[node_id]["run_state"] = (
-                    "run" if outcome == "ok" else
-                    "starting" if outcome in ("waiting", "unanswered") else outcome)
+                self._registry.set_plan_state(node_id, plan.version, "sent")
+                self._states[node_id] = {"run_state": "idle"}
+                if ticket.wait(3.0) != "ok":
+                    if ticket.state == "err":
+                        field = ticket.detail if re.fullmatch(r"[a-zA-Z0-9_]{1,55}", ticket.detail) else "unknown"
+                        self._registry.set_plan_state(node_id, plan.version, f"rejected:{field}")
+                    continue
+                self._registry.set_plan_state(node_id, plan.version, "accepted")
+                self._start_node(node_id)
+
+    def _start_node(self, node_id):
+        started = self._links.send(node_id, "START", origin=Origin.STEP)
+        outcome = started.wait(3.0)
+        self._states.setdefault(node_id, {})["run_state"] = (
+            "run" if outcome == "ok" else
+            "starting" if outcome in ("waiting", "unanswered") else outcome)
 
     def stop(self) -> dict:
         with self._lock:
@@ -137,8 +147,11 @@ class ScannerRun:
 
     def status(self) -> dict:
         with self._lock:
+            health = {node.id: node.health for node in self._registry.snapshot()}
             return {"running": self._running, "session_id": self._session_id,
-                    "nodes": {key: dict(value) for key, value in self._states.items()}}
+                    "nodes": {key: {"version": health[key].plan_version,
+                                    "plan_state": health[key].plan_state, **value}
+                              for key, value in self._states.items() if key in health}}
 
     def cancel_all(self):
         self.stop()

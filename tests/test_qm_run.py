@@ -1,13 +1,17 @@
+import time
 from types import SimpleNamespace
 
 from src.core.device_manager import Origin
+from src.core.qmnode import wire
+from src.core.qmnode.registry import NodeRegistry
 from src.core.qmnode.run import ScannerRun
 
 
 def node(ident, state="ready"):
     return {"id": ident, "saved": True, "link_state": state, "protocol": "1",
             "capabilities": ["wifi24"], "ble_enabled": False, "board": "c3",
-            "role": "usb", "is_hub": False}
+            "role": "usb", "is_hub": False,
+            "health": {"plan_version": None, "plan_state": "none"}}
 
 
 class Registry:
@@ -15,7 +19,13 @@ class Registry:
         self.nodes = nodes
 
     def snapshot(self):
-        return [SimpleNamespace(to_json=lambda row=row: row) for row in self.nodes]
+        return [SimpleNamespace(id=row["id"], health=SimpleNamespace(**row["health"]),
+                                to_json=lambda row=row: row) for row in self.nodes]
+
+    def set_plan_state(self, node_id, version, state):
+        for row in self.nodes:
+            if row["id"] == node_id and row["link_state"] == "ready":
+                row["health"].update(plan_version=version, plan_state=state)
 
 
 class Ticket:
@@ -45,14 +55,27 @@ class Links:
         return self.answers.get((ident, command), Ticket())
 
 
+def real_registry(*idents):
+    registry = NodeRegistry(lambda: {}, lambda changes: None)
+    for index, ident in enumerate(idents):
+        port = f"COM{index + 1}"
+        registry.apply(port, wire.Hello(1, ident, "1.3.0", "0.3", 4, 0,
+                                        "c3", ("wifi24",), "US", 0, "idle"), time.time())
+        registry.apply(port, wire.Ack(0, "HELLO", "ok", ""), time.time())
+        registry.save(ident, name="Survey", ble=False, led=None)
+    return registry
+
+
 def test_plan_acceptance_rejection_and_stop():
     first, second = "001122334455", "aabbccddeeff"
     links = Links({(second, "PLAN"): Ticket("err", "country")})
-    run = ScannerRun(links, Registry([node(first), node(second)]), None)
+    registry = real_registry(first, second)
+    run = ScannerRun(links, registry, None)
     result = run.start("drive", {"country": "US", "nodes": [first, second]})
     assert result["ok"]
-    assert result["nodes"][first]["plan_state"] == "accepted"
-    assert result["nodes"][second]["plan_state"] == "rejected:country"
+    health = {item.id: item.health for item in registry.snapshot()}
+    assert health[first].plan_state == "accepted"
+    assert health[second].plan_state == "rejected:country"
     assert [(ident, command) for ident, command, _, _ in links.calls] == [
         (first, "PLAN"), (first, "START"), (second, "PLAN")]
     assert all(origin is Origin.STEP for _, _, _, origin in links.calls)
@@ -89,3 +112,30 @@ def test_stop_after_start_without_ack():
     assert run.start(None, {})["nodes"][ident]["run_state"] == "starting"
     run.stop()
     assert [call[1] for call in links.calls] == ["PLAN", "START", "STOP"]
+
+
+def test_sent_plan_is_visible_and_late_acceptance_starts():
+    ident = "001122334455"
+    registry = Registry([node(ident)])
+    links = Links({(ident, "PLAN"): Ticket("waiting")})
+    run = ScannerRun(links, registry, None)
+    run.start(None, {})
+    assert registry.snapshot()[0].health.plan_state == "sent"
+    version = registry.snapshot()[0].health.plan_version
+    registry.set_plan_state(ident, version, "accepted")
+    run._reconcile()
+    assert registry.snapshot()[0].health.plan_state == "accepted"
+    assert [call[1] for call in links.calls] == ["PLAN", "START"]
+    run.stop()
+
+
+def test_real_registry_snapshot_shows_sent_plan():
+    ident = "001122334455"
+    registry = real_registry(ident)
+    links = Links({(ident, "PLAN"): Ticket("waiting")})
+    run = ScannerRun(links, registry, None)
+    run.start(None, {})
+    health = registry.snapshot()[0].health
+    assert health.plan_state == "sent"
+    assert health.plan_version is not None
+    run.stop()
