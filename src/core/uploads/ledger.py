@@ -1,10 +1,11 @@
 """The record of what was sent where, and what each service answered."""
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import threading
 import time
-from hashlib import sha256
 from pathlib import Path
 
 from src.core.field import files
@@ -18,6 +19,13 @@ STATES = SETTLED + WAITING
 DETAIL_LIMIT = 160
 REF_LIMIT = 64
 _LABEL_LIMIT = 200
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def digest_of(value) -> str:
+    """A SHA-256 hex digest in the one spelling the ledger keeps, or "" for anything else."""
+    spelled = value.strip().lower() if isinstance(value, str) else ""
+    return spelled if _DIGEST.fullmatch(spelled) else ""
 
 
 def _short(value, limit: int) -> str:
@@ -47,6 +55,8 @@ def _entry(row) -> dict | None:
     }
     if "sent" in row:
         entry["sent"] = _whole(row["sent"])
+    if digest_of(row.get("sha256")):
+        entry["sha256"] = digest_of(row["sha256"])
     return entry
 
 
@@ -93,8 +103,9 @@ class Ledger:
             self._aside = stored
 
     def get(self, file_key: str) -> dict[str, dict]:
-        """The file's entry per service: ``state``, ``detail``, ``ref``, ``time``, ``tries`` and,
-        for a batch a service confirmed in part, ``sent``."""
+        """The file's entry per service: ``state``, ``detail``, ``ref``, ``time``, ``tries``, for
+        a batch a service confirmed in part ``sent``, and ``sha256`` once the file's bytes were
+        read for queueing."""
         with self._lock:
             return {service: dict(entry) for service, entry in self._files.get(file_key, {}).items()}
 
@@ -105,12 +116,33 @@ class Ledger:
                 for file_key, services in self._files.items()
             }
 
+    def outcomes(self, sha256: str) -> dict[str, dict]:
+        """What each service answered for the file with exactly these bytes, as ``state``,
+        ``detail``, ``ref`` and ``time`` per service. Empty when no such file was queued. Where
+        the same bytes were queued under two names, the later answer is given."""
+        digest = digest_of(sha256)
+        latest: dict[str, dict] = {}
+        if not digest:
+            return latest
+        with self._lock:
+            for services in self._files.values():
+                for service, entry in services.items():
+                    if entry.get("sha256") == digest and entry["time"] >= latest.get(service, entry)["time"]:
+                        latest[service] = entry
+            return {
+                service: {name: entry[name] for name in ("state", "detail", "ref", "time")}
+                for service, entry in latest.items()
+            }
+
     def set(self, file_key: str, service: str, state: str, detail: str, ref: str, *,
-            sent: int | None = None) -> dict:
-        """Record where the file stands at a service and save. Raises ``OSError`` when the ledger
-        could not be saved; nothing is changed then."""
+            sent: int | None = None, sha256: str | None = None) -> dict:
+        """Record where the file stands at a service and save. ``sha256`` is the digest of the
+        file's bytes; left out, the one already recorded stays. Raises ``OSError`` when the
+        ledger could not be saved; nothing is changed then."""
         if state not in STATES:
             raise ValueError("unknown upload state")
+        if sha256 is not None and not digest_of(sha256):
+            raise ValueError("expected a SHA-256 digest")
         file_key, service = _label(file_key), _label(service)
         with self._lock:
             before = self._files.get(file_key, {}).get(service, {})
@@ -124,6 +156,9 @@ class Ledger:
             confirmed = before.get("sent") if sent is None else sent
             if confirmed is not None:
                 entry["sent"] = _whole(confirmed)
+            digest = digest_of(sha256) or before.get("sha256")
+            if digest:
+                entry["sha256"] = digest
             updated = {**self._files, file_key: {**self._files.get(file_key, {}), service: entry}}
             self._save(updated)
             self._files = updated
@@ -131,7 +166,7 @@ class Ledger:
 
     def _save(self, rows: dict) -> None:
         if self._aside:
-            name = f"{self._path.stem}.unreadable-{sha256(self._aside).hexdigest()[:12]}{self._path.suffix}"
+            name = f"{self._path.stem}.unreadable-{hashlib.sha256(self._aside).hexdigest()[:12]}{self._path.suffix}"
             files.atomic_write(self._path.with_name(name), self._aside)
             self._aside = b""
         text = json.dumps({"version": 1, "files": rows}, ensure_ascii=False, indent=1, sort_keys=True)

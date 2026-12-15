@@ -15,6 +15,7 @@ from src.core.uploads.ledger import Ledger
 WIGLE_KEY = "QUlEYWJjZGVmMTIzNDU2Nzg5MDpzZWNyZXQ="
 WDG_KEY = "ab12" * 16
 CSV = b"WigleWifi-1.6,appRelease=1\nMAC,SSID\n00:11:22:33:44:55,cafe\n"
+OTHER_CSV = b"WigleWifi-1.6,appRelease=1\nMAC,SSID\n66:77:88:99:aa:bb,bar\n"
 
 
 class Service:
@@ -42,6 +43,10 @@ def survey(tmp_path, name="drive1.wigle.csv", data=CSV):
     path = tmp_path / name
     path.write_bytes(data)
     return path
+
+
+def digest(data=CSV):
+    return hashlib.sha256(data).hexdigest()
 
 
 def queue_for(tmp_path, service, load=None, audit=None):
@@ -296,3 +301,46 @@ def test_build_keeps_the_ledger_in_the_uploads_folder(tmp_path, monkeypatch):
     assert (tmp_path / "uploads" / "ledger.json").is_file()
     queue.cancel_all()
     queue.close()
+
+
+def test_outcomes_are_found_by_the_digest_of_the_file_that_was_sent(tmp_path):
+    service = Service((200, {"success": True, "results": {"transids": [{"transId": "t-1"}]}}))
+    queue = queue_for(tmp_path, service)
+    files = [survey(tmp_path), survey(tmp_path, "drive2.wigle.csv", OTHER_CSV)]
+    queue.enqueue(files, ["wigle"], user="ace", confirmed=True)
+    assert queue.wait_idle(5)
+    found = queue.outcomes(digest().upper())
+    assert set(found) == {"wigle"} and set(found["wigle"]) == {"state", "detail", "ref", "time"}
+    assert (found["wigle"]["state"], found["wigle"]["ref"]) == ("done", "t-1")
+    assert queue.outcomes(digest(b"another file")) == {} and queue.outcomes("not a digest") == {}
+    assert Ledger(tmp_path / "ledger.json").outcomes(digest(OTHER_CSV))["wigle"]["state"] == "done"
+    assert WIGLE_KEY not in json.dumps(found)
+
+
+def test_state_counts_and_names_the_files_not_yet_sent(tmp_path):
+    service = Service((401, {}))
+    queue = queue_for(tmp_path, service)
+    files = [survey(tmp_path), survey(tmp_path, "drive2.wigle.csv", OTHER_CSV)]
+    queue.enqueue(files, ["wdgwars"], user="ace", confirmed=True)
+    assert queue.wait_idle(5)
+    state = queue.state()
+    assert state["waiting"] == 2 and state["waiting_files"] == [
+        {"key": "drive1.wigle.csv", "name": "drive1.wigle.csv", "ready": True, "services": {"wdgwars": "auth"}},
+        {"key": "drive2.wigle.csv", "name": "drive2.wigle.csv", "ready": True, "services": {"wdgwars": "pending"}},
+    ]
+    assert queue.outcomes(digest(OTHER_CSV))["wdgwars"]["state"] == "pending"
+    restarted = queue_for(tmp_path, service).state()
+    assert restarted["waiting"] == 2 and [row["ready"] for row in restarted["waiting_files"]] == [False, False]
+
+
+def test_entries_filed_before_digests_were_kept_still_load(tmp_path):
+    path = tmp_path / "ledger.json"
+    old = {"state": "done", "detail": "WiGLE took the file", "ref": "t-0", "time": 1767225600, "tries": 1}
+    path.write_text(json.dumps({"version": 1, "files": {"old.wigle.csv": {"wigle": old}}}), encoding="utf-8")
+    ledger = Ledger(path)
+    assert ledger.get("old.wigle.csv") == {"wigle": old} and ledger.outcomes(digest()) == {}
+    ledger.set("new.wigle.csv", "wigle", "pending", "", "", sha256=digest())
+    assert not [other for other in tmp_path.iterdir() if "unreadable" in other.name]
+    assert Ledger(path).outcomes(digest())["wigle"]["state"] == "pending"
+    with pytest.raises(ValueError):
+        ledger.set("new.wigle.csv", "wigle", "done", "", "", sha256="abc")
