@@ -1,3 +1,5 @@
+import os
+import stat
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -88,6 +90,35 @@ def test_finished_file_never_overwrites_another(tmp_path):
         files.promote(part, final)
     assert part.read_bytes() == b"new"
     assert final.read_bytes() == b"01\ntwo\nthree\n"
+
+
+def test_private_append_syncs_each_batch_after_flushing(tmp_path, monkeypatch):
+    path = tmp_path / "recon" / "evidence.jsonl"
+    synced = []
+    fsync = os.fsync
+
+    def sync(fd):
+        synced.append(os.fstat(fd).st_size)
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync)
+    first = '{"name":"café"}'
+    assert files.append_private_lines(path, [first + "\r\n"]) == 1
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        path.chmod(0o644)
+    assert files.append_private_lines(path, ["{}", "{}\n"]) == 2
+    expected = (first + "\n").encode("utf-8")
+    assert path.read_bytes() == expected + b"{}\n{}\n"
+    assert synced == [len(expected), len(expected) + 6]
+    if os.name != "nt":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_private_append_propagates_sync_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "fsync", Mock(side_effect=OSError("sync failed")))
+    with pytest.raises(OSError, match="sync failed"):
+        files.append_private_lines(tmp_path / "evidence.jsonl", ["{}"])
 
 
 def test_live_views_count_missed_rows_and_retire_by_rank():

@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import stat
 from collections import OrderedDict, deque
 from collections.abc import Callable, Hashable
 from itertools import islice
@@ -37,10 +38,74 @@ def atomic_write(path: Path, data: bytes) -> None:
         raise
 
 
+def _line_bytes(lines: list[str]) -> bytes:
+    return "".join(line.rstrip("\r\n") + "\n" for line in lines).encode("utf-8")
+
+
 def append_lines(path: Path, lines: list[str]) -> int:
     """Append one UTF-8 line per item and return the number of lines."""
-    data = "".join(line.rstrip("\r\n") + "\n" for line in lines)
-    append_bytes(path, data.encode("utf-8"))
+    append_bytes(path, _line_bytes(lines))
+    return len(lines)
+
+
+def _open_private_append(path: Path) -> int:
+    if os.name != "nt":
+        flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        return os.open(path, flags, 0o600)
+
+    import _winapi
+    import msvcrt
+
+    # Windows ignores the Unix permission bits. Exclude other opens until the
+    # handle has an owner-only ACL, including when reopening an older log.
+    write_dac = 0x40000
+    open_always = 4
+    open_reparse_point = 0x00200000
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_WRITE | write_dac, 0, 0,
+                                open_always, open_reparse_point, 0)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_APPEND | os.O_BINARY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
+
+
+def _restrict_to_owner(fd: int) -> None:
+    if os.name != "nt":
+        os.fchmod(fd, 0o600)
+        return
+
+    import ctypes
+    import msvcrt
+
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    descriptor = ctypes.c_void_p()
+    if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            "D:P(A;;FA;;;OW)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        protected_dacl = 0x80000004
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+        if not security.SetKernelObjectSecurity(handle, protected_dacl, descriptor):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        ctypes.windll.kernel32.LocalFree(descriptor)
+
+
+def append_private_lines(path: Path, lines: list[str]) -> int:
+    """Append UTF-8 evidence lines and return their count only after syncing the file."""
+    data = _line_bytes(lines)
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(_open_private_append(path), "ab") as stream:
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("evidence requires a regular file with a single link")
+        _restrict_to_owner(fd)
+        stream.writelines((data,))
+        stream.flush()
+        os.fsync(fd)
     return len(lines)
 
 
