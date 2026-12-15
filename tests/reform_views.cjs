@@ -49,18 +49,22 @@ if (require.main === module) {
   function boot(username) {
     const events = [], nodes = new Map(), listeners = {};
     let shared;
+    const element = id => ({
+      id, getAttribute: () => null, matches: () => false,
+      dataset: {}, style: {}, value: "", textContent: "", options: [],
+      classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
+      addEventListener() {}, setAttribute() {}, removeAttribute() {},
+      appendChild: child => child, insertBefore: child => child,
+      querySelectorAll: () => [], querySelector: () => null,
+      focus() { document.activeElement = this; events.push("focus " + id); },
+    });
     const document = {
       getElementById(id) {
-        if (!nodes.has(id)) nodes.set(id, {
-          id, getAttribute: () => null, matches: () => false,
-          dataset: {}, style: {}, value: "", textContent: "", options: [],
-          classList: { contains: () => false, toggle() {}, add() {}, remove() {} },
-          addEventListener() {}, setAttribute() {}, removeAttribute() {},
-          querySelectorAll: () => [], querySelector: () => null,
-          focus() { document.activeElement = this; events.push("focus " + id); },
-        });
+        if (!nodes.has(id)) nodes.set(id, element(id));
         return nodes.get(id);
       },
+      // A view may build its own controls; they are never looked up by id.
+      createElement: () => element(""),
       querySelector: () => null, querySelectorAll: () => [],
       addEventListener(type, fn, capture) { listeners[capture ? "capture " + type : type] = fn; },
     };
