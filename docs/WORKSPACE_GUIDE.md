@@ -40,6 +40,16 @@ Cross-Comm has rules you can add and turn on or off.
 
 An enabled Cross-Comm rule may act when a new target arrives, subject to consent and board gates.
 
+## Signal and radio features
+
+ALERTS has a separate Finder tab with a signal strength meter and a recent signal trace.
+
+Finder includes the Fox hunt display and optional audio.
+
+In DRIVE, the Sources tab includes Deep scan under Host radios.
+
+Deep scan collects new observations. A channel survey counts access points on each channel using existing results.
+
 ## Change settings
 
 Open SETTINGS to change app preferences.

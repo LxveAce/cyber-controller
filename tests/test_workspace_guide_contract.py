@@ -128,6 +128,13 @@ CLAIMS = {
     "Cross-Comm has rules you can add and turn on or off.": "check_rule_controls",
     ("An enabled Cross-Comm rule may act when a new target arrives, subject to consent "
      "and board gates."): "check_rule_event",
+    "## Signal and radio features": "check_guide_route",
+    ("ALERTS has a separate Finder tab with a signal strength meter and a recent signal "
+     "trace."): "check_finder",
+    "Finder includes the Fox hunt display and optional audio.": "check_finder",
+    "In DRIVE, the Sources tab includes Deep scan under Host radios.": "check_deep_scan",
+    ("Deep scan collects new observations. A channel survey counts access points on each "
+     "channel using existing results."): "check_deep_scan",
     "## Change settings": "check_settings_controls",
     "Open SETTINGS to change app preferences.": "check_settings_controls",
     "Press Save Settings to submit your changes.": "check_settings_submit",
@@ -385,6 +392,30 @@ class Evidence:
         pool.add(Target("AA:BB:CC:DD:EE:03", TargetType.AP))
         assert sent == [("fake-board", "scanall")]
         router.close()
+
+    def check_finder(self):
+        self.page.has("railtab-alerts", "div", "ALERTS")
+        self.page.has("subtab-alerts-finder", "button", "Finder")
+        self.page.has("finder-root", "div")
+        _route(self.app, "/api/alerts/finder", "GET")
+        panel = (GUIDE.parents[1] / "src/ui/web/static/finder_panel.js").read_text(encoding="utf-8")
+        for marker in ("Signal heat", "Recent signal trace", "Sound:", "AudioContext",
+                       'volume === "off"'):
+            assert marker in panel
+
+    def check_deep_scan(self):
+        self.page.has("railtab-drive", "div", "DRIVE")
+        self.page.has("subtab-drive-sources", "button", "Sources")
+        self.page.has("hostradio-root", "div")
+        _route(self.app, "/api/hostradio/deepscan", "POST")
+        panel = (GUIDE.parents[1] / "src/ui/web/static/hostradio_panel.js").read_text(encoding="utf-8")
+        for label in ("Host radios", "Deep scan", "network observations"):
+            assert label in panel
+
+        self.pool.add(Target("AA:BB:CC:DD:EE:03", TargetType.AP, channel=6))
+        survey = self.client.get("/api/channels")
+        assert survey.status_code == 200
+        assert survey.get_json()["per_channel"]["6"] == 1
 
     def check_settings_controls(self):
         self.page.has("railtab-settings", "div", "SETTINGS")

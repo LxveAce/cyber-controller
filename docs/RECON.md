@@ -212,6 +212,16 @@ it could read.
 | BlueJammer-V2 RF controls | The dedicated panel appears only in the older Qt interface. | The panel requires confirmation that you own the hardware and have an authorized, RF-shielded enclosure. |
 | Tool console | The dedicated tool console remains in the older Qt interface. **TERMINAL** offers serial terminals and an optional **Local (host shell)**. | The Qt tool console runs only known tools. The host shell runs general commands on this computer. It is off by default and available only for local connections. |
 
+## Signal and radio features
+
+| Feature | Availability |
+| --- | --- |
+| Finder | **ALERTS** has a separate **Finder** tab with a signal strength meter and a recent signal trace. |
+| Fox hunt | **Finder** includes the display and optional audio. In browsers that support Web Audio, Finder can beep while the tab is visible and the signal is live. There is no separate Fox hunt tab. |
+| Marauder radio | Recon's board surveys require a connected board running Marauder. The computer's own radios cannot take the board's place in Recon. |
+| Deep scan | In **DRIVE**, the **Sources** tab includes **Deep scan** under **Host radios**. Deep scan uses a supported adapter to collect new observations and reports event counts. |
+| Channel survey | The survey counts access points on each channel using existing results. It collects no new observations. |
+
 ## Recon beside Nmap
 
 What each engine does, line by line. "Yes" under Nmap means Recon passes the option to your Nmap
