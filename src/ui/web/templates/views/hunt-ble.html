@@ -1,4 +1,5 @@
     <div class="sub on" data-sub="ble" id="subpanel-hunt-ble" role="tabpanel" aria-labelledby="subtab-hunt-ble">
+      <p class="field-warn">These rows show what a board printed. CC has not verified them. A nearby device’s name can add a row.</p>
       <div class="card"><h3><span class="t">BLE scan reports</span><span class="r"><span id="ble-observation-count">0</span> reports</span></h3>
         <p class="footnote">Recent scan output from connected devices. Some firmware reports a name or address in the same field, so these labels cannot identify a device. The latest 200 reports stay here until CC closes.</p>
         <p class="footnote">Removing or clearing scan reports leaves session history and shared targets unchanged.</p>
@@ -35,6 +36,29 @@
         <button type="button" class="btn sm" id="ble-history-refresh">Refresh (oldest first)</button>
         <button type="button" class="btn sm" id="ble-history-clear" disabled>Clear session history</button>
       </details>
+      <section class="field-card" aria-labelledby="ble-signal-title">
+        <h3 id="ble-signal-title">BLE signal history</h3>
+        <div class="field-row">
+          <label for="ble-signal-sort">Sort devices by</label>
+          <select id="ble-signal-sort">
+            <option value="rssi">Strongest signal</option>
+            <option value="recent">Most recently seen</option>
+            <option value="name">Name</option>
+            <option value="hits">Most reports</option>
+          </select>
+          <button type="button" id="ble-signal-pause">Pause plot</button>
+          <button type="button" id="ble-signal-clear" disabled>Clear plot</button>
+        </div>
+        <p class="field-note">The analyzer plots up to six of the strongest signals from the last minute. Each line runs from 60 seconds before the newest sample to that sample. Higher means stronger (−120 to 0 dBm).</p>
+        <p class="field-note">Pause and clear affect only this view. Reports and session history stay intact.</p>
+        <p class="field-state" id="ble-signal-status" role="status">Waiting for signal data.</p>
+        <div tabindex="0" role="region" aria-label="BLE signal readings" style="max-height:28rem;overflow:auto">
+          <table class="field-table">
+            <thead><tr><th>Name</th><th>Address</th><th>Reports</th><th>Last RSSI</th><th>Signal over time</th></tr></thead>
+            <tbody id="ble-signal-rows"></tbody>
+          </table>
+        </div>
+      </section>
       <div class="card"><h3><span class="t">BLE Analyzer</span><span class="r" id="hunt-ble-sub">addresses reported by firmware</span></h3>
         <div class="tiles" id="hunt-ble-tiles" style="margin-bottom:12px"></div>
         <p class="footnote" data-target-status role="status" hidden></p>
