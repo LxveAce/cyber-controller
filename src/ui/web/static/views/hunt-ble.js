@@ -40,54 +40,63 @@ window.CCViews["hunt-ble"] = function (ctx) {
   window.addEventListener("pagehide", function () { bleReports.suspend(); });
   window.addEventListener("pageshow", function (event) { if (event.persisted) bleReports.resume(); });
 
-  // BLE session history (memory-only, OLDEST-first with a forward cursor). Read-only: a row is never
-  // a Target or an action. Loads lazily on first expand of the collapsible card.
-  var bleHistoryCount = 0, bleHistoryLoaded = false;
+  var bleHistoryLoaded = false;
+  var historyPage = { count: 0 };
+  var more = document.getElementById("ble-history-more");
+  var checkNewer = document.getElementById("ble-history-check-newer");
+  var refresh = document.getElementById("ble-history-refresh");
+  var clear = document.getElementById("ble-history-clear");
   var BLE_HISTORY_KINDS = { ble_found: "found", ble_observation: "observation" };
-  // Per-category wording for admission rejections — each category is named accurately (only
-  // queue-full is load/rate related), never a blanket "rate limit".
   var BLE_HISTORY_REJECTIONS = {
     invalid: "malformed reports",
     queue_full: "reports arriving faster than they could be recorded",
+    full_rejected: "reports received after the memory journal filled up",
     degraded_rejected: "reports while recording was degraded",
     closing_rejected: "reports arriving while the session was closing",
   };
+  function historyCell(row, value, classes) {
+    var cell = row.insertCell();
+    cell.textContent = value;
+    if (classes) cell.className = classes;
+    return cell;
+  }
+  function renderHistory(rows) {
+    var body = document.getElementById("ble-history-rows");
+    body.replaceChildren();
+    if (!rows.length) {
+      historyCell(body.insertRow(), "No reports loaded.", "off").colSpan = 5;
+      return;
+    }
+    rows.forEach(function (r) {
+      var row = body.insertRow();
+      historyCell(row, r.label || "Unnamed");
+      historyCell(row, r.rssi === null ? "—" : r.rssi + " dBm", "r mono");
+      historyCell(row, r.source_port + (r.source_firmware ? " (" + r.source_firmware + ")" : ""), "mono");
+      historyCell(row, BLE_HISTORY_KINDS[r.kind] || r.kind);
+      historyCell(row, ageOf(r.observed_at), "r").title = r.observed_at;
+    });
+  }
   var bleHistory = window.CCBLEHistory.create({
     onPage: function (rows, meta) {
-      document.getElementById("ble-history-rows").innerHTML = rows.length ? rows.map(function (r) {
-        return "<tr><td>" + esc(r.label) + '</td><td class="r mono">' + esc(r.rssi) +
-          ' dBm</td><td class="mono" title="' + esc(r.source_firmware ? "firmware: " + r.source_firmware : "") +
-          '">' + esc(r.source_port) + "</td><td>" +
-          esc(BLE_HISTORY_KINDS[r.kind] || r.kind) + '</td><td class="r" title="' +
-          esc(r.observed_at) + '">' + esc(ageOf(r.observed_at)) + "</td></tr>";
-      }).join("") : '<tr><td class="off" colspan="5">No session history in this run.</td></tr>';
-      bleHistoryCount = meta.count;
-      document.getElementById("ble-history-count").textContent = bleHistoryCount;
-      document.getElementById("ble-history-more").disabled = !meta.has_more;
-      // "Check for newer" polls the held forward cursor; offer it once caught up (no more pages) when
-      // a cursor exists, so newly-arrived reports are reachable without restarting from oldest.
-      document.getElementById("ble-history-check-newer").disabled = meta.has_more || !meta.can_check_newer;
+      historyPage = meta;
+      renderHistory(rows);
+      document.getElementById("ble-history-count").textContent = meta.count;
       var trim = document.getElementById("ble-history-trim");
       trim.hidden = !meta.trimmed;
       if (meta.trimmed) {
         trim.textContent = "Showing the most recent " + rows.length +
-          " loaded reports; older rows were trimmed from view.";
+          " loaded reports. The browser trimmed older rows from view only.";
       }
-      // Server-side retention notice — distinct from the client trim above: the memory journal aged
-      // older reports out of its window (earliest retained seq > 1). retained_from is the SERVER's
-      // window start, NOT the displayed first row (older reports loaded earlier may still be shown
-      // below it) and NOT a lost count.
       var retained = document.getElementById("ble-history-retained");
       retained.hidden = !meta.evicted;
       if (meta.evicted) {
-        retained.textContent = "The server retains reports from #" + meta.retained_from +
-          " onward; older reports have aged out of its window, though some may still be shown " +
-          "here from an earlier load.";
+        retained.textContent = "The first report available on the server is #" + meta.retained_from + ".";
       }
-      // Admission-rejection notice — a THIRD distinct signal from the server-retention and client-trim
-      // notices above: the recorder declined to record some reports for the named reasons. Categories
-      // only, never an exact count; shown only when a rejection was actually counted (absent/unknown
-      // counters show nothing, so no false zero-loss assurance).
+      var full = document.getElementById("ble-history-full");
+      full.hidden = !meta.full;
+      if (meta.full) {
+        full.textContent = "The memory journal is full. CC keeps existing reports and refuses new ones until you clear session history or restart CC.";
+      }
       var rejected = document.getElementById("ble-history-rejected");
       rejected.hidden = !meta.rejected;
       if (meta.rejected) {
@@ -98,28 +107,32 @@ window.CCViews["hunt-ble"] = function (ctx) {
           reasons.join("; ") + ").";
       }
     },
-    onStatus: function (state) {
+    onStatus: function (state, detail) {
       var el = document.getElementById("ble-history-status");
-      var more = document.getElementById("ble-history-more");
-      var checkNewer = document.getElementById("ble-history-check-newer");
-      // "loading" (a user read) AND "expired" (the one automatic recovery reloading from oldest) are
-      // both read-in-flight: keep the controls marked busy for either, so a pending reload is never
-      // reported as settled. Every other state is finite and clears busy.
-      var pending = state === "loading" || state === "expired";
+      var pending = state === "loading" || state === "expired" || state === "clearing";
+      more.disabled = state === "clearing" || !historyPage.has_more;
+      checkNewer.disabled = state === "clearing" || historyPage.has_more || !historyPage.can_check_newer;
+      refresh.disabled = state === "clearing";
+      clear.disabled = state !== "fresh" || !historyPage.can_clear;
       more.setAttribute("aria-busy", pending ? "true" : "false");
       checkNewer.setAttribute("aria-busy", pending ? "true" : "false");
+      clear.setAttribute("aria-busy", state === "clearing" ? "true" : "false");
       el.textContent =
+        state === "clearing" ? "Clearing session history…" :
+        state === "cleared" ? "Cleared " + detail.count + " report" + (detail.count === 1 ? "" : "s") + " from memory. Refresh to see new reports." :
+        state === "clear-unavailable" ? "There is no memory journal to clear. Refresh to check session history." :
+        state === "clear-error" ? "CC could not confirm that session history was cleared. Refresh before trying again." :
         state === "loading" ? "Loading session history. Any rows shown are from the last successful read." :
-        state === "expired" ? "The retained history window moved; reloading from the oldest still-available report." :
+        state === "expired" ? "Session history changed. Reloading from the oldest available report." :
         state === "disabled" ? "Session history is off for this session." :
         state === "unavailable" ? "Session history is unavailable in this session." :
         state === "unauthorized" ? "Sign in again to load session history." :
-        state === "stale" ? "The retained history window moved past the last reload. Use Refresh to load the current oldest page." :
+        state === "stale" ? "Session history changed again. Refresh to load the oldest available reports." :
         state === "error" ? "Session history could not refresh. Any rows shown are from the last successful read. Use Refresh to retry." :
         state === "idle" ? "No session history loaded. Expand or use Refresh to load (oldest first)." :
         state === "empty" ? "No session history in the current run." :
-        bleHistoryCount ? "Oldest first. " + bleHistoryCount + " report" + (bleHistoryCount === 1 ? "" : "s") +
-          " loaded." + (more.disabled ? " Caught up — use Check for newer to poll for new reports." : "") :
+        historyPage.count ? "Oldest first. " + historyPage.count + " report" + (historyPage.count === 1 ? "" : "s") +
+          " loaded." + (checkNewer.disabled ? "" : " Caught up. Use Check for newer to look for new reports.") :
         "No session history in the current run.";
     },
   });
@@ -127,19 +140,20 @@ window.CCViews["hunt-ble"] = function (ctx) {
   bleHistoryCard.addEventListener("toggle", function () {
     if (bleHistoryCard.open && !bleHistoryLoaded) { bleHistoryLoaded = true; bleHistory.refresh(); }
   });
-  document.getElementById("ble-history-refresh").addEventListener("click", function () {
+  clear.addEventListener("click", function () {
+    if (!clear.disabled && window.confirm("Clear all BLE session history from memory, including reports you haven't loaded? This cannot be undone.")) {
+      bleHistory.clear();
+    }
+  });
+  refresh.addEventListener("click", function () {
     bleHistoryLoaded = true;
-    // Do NOT pre-hide the trim/retained notices here: a refresh whose read then FAILS (503/error)
-    // preserves the prior rows WITHOUT re-presenting, so pre-hiding would leave the notices gone
-    // while the rows they describe stay shown. present() re-sets both on the next successful load,
-    // keeping notice and rows consistent in every outcome.
     bleHistory.refresh();
   });
-  document.getElementById("ble-history-more").addEventListener("click", function (event) {
+  more.addEventListener("click", function (event) {
     bleHistory.loadMore();
     event.currentTarget.focus();   // keep focus on the button after appending newer rows
   });
-  document.getElementById("ble-history-check-newer").addEventListener("click", function (event) {
+  checkNewer.addEventListener("click", function (event) {
     bleHistory.checkNewer();
     event.currentTarget.focus();   // keep focus on the button after appending any newer rows
   });

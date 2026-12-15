@@ -10,10 +10,11 @@
       </div>
       <details class="card collapsible" id="ble-history-card">
         <summary><span class="t">BLE session history</span><span class="r"><span id="ble-history-count">0</span> reports</span></summary>
-        <p class="footnote">Oldest first, newest at the bottom. Memory only &#8212; not saved to disk and cleared when CC restarts. These are reports, not devices: no address or selection authority. Off unless session history is turned on at startup.</p>
+        <p class="footnote">Reports appear oldest first. You cannot select devices from this list. If you enable session history at startup, CC keeps reports in memory until you clear them or restart CC.</p>
         <p class="footnote" id="ble-history-status" role="status" aria-live="polite">Expand to load session history.</p>
         <p class="footnote" id="ble-history-trim" hidden></p>
         <p class="footnote" id="ble-history-retained" hidden></p>
+        <p class="footnote" id="ble-history-full" hidden></p>
         <p class="footnote" id="ble-history-rejected" hidden></p>
         <div class="ble-observation-scroll" tabindex="0" role="region" aria-label="BLE session history, oldest first">
           <table><thead><tr><th>Reported label</th><th class="r">RSSI</th><th>Source</th><th>Kind</th><th class="r">Seen</th></tr></thead>
@@ -22,6 +23,7 @@
         <button type="button" class="btn sm" id="ble-history-more" disabled>Load more (newer)</button>
         <button type="button" class="btn sm" id="ble-history-check-newer" disabled>Check for newer</button>
         <button type="button" class="btn sm" id="ble-history-refresh">Refresh (oldest first)</button>
+        <button type="button" class="btn sm" id="ble-history-clear" disabled>Clear session history</button>
       </details>
       <div class="card"><h3><span class="t">BLE Analyzer</span><span class="r" id="hunt-ble-sub">addresses reported by firmware</span></h3>
         <div class="tiles" id="hunt-ble-tiles" style="margin-bottom:12px"></div>
