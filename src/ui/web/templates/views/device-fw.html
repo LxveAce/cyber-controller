@@ -2,7 +2,7 @@
       <div class="fw-workspace">
         <div class="fw-setup" role="region" tabindex="0" aria-label="Firmware setup">
         <div class="fw-guidance">
-      <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick the target port + a firmware, then Flash. The port must be free (disconnect any serial monitor first).</div>
+      <div class="notebar warnbar">Flashing writes to the device and cannot be undone mid-write. Pick a firmware, then Flash. Serial firmware also needs its target port, free of any serial monitor. Device-finding tools do not use the selected serial port.</div>
       <details class="fw-help notebar" open><summary>Download mode help</summary><div tabindex="0" aria-label="Download mode instructions">Some boards need help entering the bootloader. If the board does not answer, check the port and USB data cable. <b>Hold BOOT</b> (IO0/FLASH), tap EN/RST once and keep holding BOOT until the board connects, then release.</div></details>
         </div>
         <div class="card fw-port-panel">
@@ -62,7 +62,8 @@
                   </label>
                   <span class="field-note fw-mode-review" role="status">The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.</span>
                   {% endif %}
-                  <button class="btn sm green fw-flash" data-profile="{{ row.name }}">Flash</button>
+                  <button class="btn sm green fw-flash" data-profile="{{ row.name }}" data-port="{{ row.port }}">Flash</button>
+                  {% if row.port == 'none' %}<span class="field-note">This tool finds its device without a serial port selection.</span>{% endif %}
                   <div style="grid-column:1/-1;min-width:0;width:100%;overflow-wrap:anywhere">
                     <span class="fw-lookup field-state" role="status"></span>
                     <button class="btn sm fw-retry" type="button" aria-label="Retry build lookup for {{ row.name }}" hidden>Retry lookup</button>
@@ -130,7 +131,7 @@
           <div class="field-note" id="fw-mode-result" role="status"></div>
           <button class="btn sm" id="fw-mode-retry" type="button" hidden>Retry same build</button>
           </div>
-          <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash.</div></div>
+          <div class="term" id="fw-log" role="region" tabindex="0" aria-label="Flash terminal"><div class="p">Pick a port + firmware, then Flash. Device-finding tools need no port selection.</div></div>
         </section>
       </div>
       <dialog id="tool-requirements" class="field-card" aria-labelledby="tool-title" aria-describedby="tool-scope"

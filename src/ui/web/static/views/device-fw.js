@@ -446,7 +446,7 @@ window.CCViews["device-fw"] = function (ctx) {
       renderProgress(job);
       if (logEl) {
         logEl.innerHTML = "";
-        appendLine(logEl, "p", "[Flashing " + job.profile + " → " + job.port + "]");
+        appendLine(logEl, "p", "[Flashing " + job.profile + " → " + (job.port || "device-finding tool") + "]");
         if (job.last) {
           appendLine(logEl, "rx", job.last);
           job.lastLine = logEl.lastChild;
@@ -463,7 +463,9 @@ window.CCViews["device-fw"] = function (ctx) {
       stopWatching(job);
       jobs.delete(job);
       if (job === latest) latest = Array.from(jobs).pop();
-      if (portMsg && fwPort === job.port) portMsg.textContent = job.profile + " on " + job.port + ": " + reason;
+      if (portMsg && (job.port === "" || fwPort === job.port)) {
+        portMsg.textContent = job.profile + " on " + (job.port || "device-finding tool") + ": " + reason;
+      }
       if (current !== job && jobs.has(current)) return;
       if (latest && jobs.has(latest)) {
         if (current !== latest) showJob(latest);
@@ -475,7 +477,9 @@ window.CCViews["device-fw"] = function (ctx) {
     }
 
     function startFlash(btn, retryMode, retryVariant) {
-        if (!fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
+        var portless = btn.dataset.port === "none";
+        if (!portless && !fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
+        var targetPort = portless ? "" : fwPort;
         var profile = btn.dataset.profile;
         var picker = Array.from(document.querySelectorAll(".fw-variant")).find(function (sel) {
           return sel.dataset.profile === profile;
@@ -487,15 +491,16 @@ window.CCViews["device-fw"] = function (ctx) {
         var mode = retryMode || (modeSelect ? modeSelect.value : "");
         if (!Object.hasOwn(modeReview, mode)) return;
         var review = modeReview[mode];
-        if (!window.confirm("Flash " + profile + " to " + fwPort + "?\n\n" + review + "\n\nThis overwrites the device firmware and cannot be undone mid-write.\n\n" + bootHelp)) return;
+        var target = portless ? "the device found by its tool" : fwPort;
+        if (!window.confirm("Flash " + profile + " to " + target + "?\n\n" + review + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
         if (modeRetry) modeRetry.hidden = true;
         if (modeResult) modeResult.textContent = "";
         retryJob = null;
-        var job = { profile: profile, port: fwPort, picker: picker, button: btn, variant: variant,
+        var job = { profile: profile, port: targetPort, picker: picker, button: btn, variant: variant,
                     mode: mode, early: [], status: "Starting…" };
         latest = job;
         jobs.add(job);
-        if (portMsg) portMsg.textContent = "target: " + job.port;
+        if (portMsg) portMsg.textContent = "target: " + target;
         if (!jobs.has(current)) showJob(job);
         ensureSocket();
         var request = { port: job.port, profile_id: profile, variant: variant };
@@ -508,9 +513,11 @@ window.CCViews["device-fw"] = function (ctx) {
             job.portless = answer.port === "";
             job.timer = setTimeout(function () {
               if (!job.timer || current !== job) return;
-              setStatusLine("No response yet — the board may not be in download mode.", "er");
-              showHelp(bootHelp);
-              appendLine(logEl, "er", "No progress yet. If the flash fails to connect, hold BOOT and try again, or reconnect the cable.");
+              setStatusLine(job.portless ? "No response yet from the device-finding tool." :
+                            "No response yet — the board may not be in download mode.", "er");
+              showHelp(job.portless ? "" : bootHelp);
+              appendLine(logEl, "er", job.portless ? "No progress yet. Check the tool and device connection." :
+                         "No progress yet. If the flash fails to connect, hold BOOT and try again, or reconnect the cable.");
             }, 12000);
             if ((answer.profile && answer.profile !== profile) || (answer.port && answer.port !== job.port)) {
               stopWatching(job);
@@ -531,7 +538,7 @@ window.CCViews["device-fw"] = function (ctx) {
     });
     if (modeRetry) modeRetry.addEventListener("click", function () {
       if (!retryJob) return;
-      if (fwPort !== retryJob.port) {
+      if (retryJob.port && fwPort !== retryJob.port) {
         modeResult.textContent = "Select the original target port before retrying.";
         return;
       }
