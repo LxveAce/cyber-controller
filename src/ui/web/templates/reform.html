@@ -37,7 +37,9 @@
     <span id="field-status-root"></span>
     <span class="lamp unsure" id="lamp-top" role="status" title="The app has not answered whether anything is armed."><span class="dot"></span> <span class="lt">NOT SURE</span></span>
     <span class="seg" id="depth" title="Pro or Simple view (Ctrl+M)">{% if simple_depth %}<button data-depth="pro">Pro</button><button class="on" data-depth="simple">Simple</button>{% else %}<button class="on" data-depth="pro">Pro</button><button data-depth="simple">Simple</button>{% endif %}</span>
-    <button class="icon-btn" title="Pop out (detach)" aria-label="Pop out"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M14 2 8.5 7.5M7 14H2V9M2 14l5.5-5.5"/></svg></button>
+    <button class="icon-btn" type="button" id="command-open" title="Find a page or command (Ctrl+K)" aria-label="Command palette" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" aria-controls="command-palette"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/></svg></button>
+    <button class="icon-btn" id="pop-out" title="Pop out (detach)" aria-label="Pop out"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2h5v5M14 2 8.5 7.5M7 14H2V9M2 14l5.5-5.5"/></svg></button>
+    <button class="btn sm" type="button" id="redock" title="Return this view to the main window" hidden>Redock</button>
     <button class="icon-btn" title="Settings" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21a2 2 0 0 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.04H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.04-1.56V3a2 2 0 0 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.56 1.04H21a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
   </header>
 
@@ -98,6 +100,23 @@
 
   </main>
 </div>
+
+<dialog id="command-palette" class="field-card" aria-labelledby="command-title" style="margin:auto;width:min(32rem,94vw);max-height:90vh;background:var(--card);color:var(--tx)">
+  <h2 id="command-title" style="margin:0 0 10px;font-size:16px">Command palette</h2>
+  <input id="command-search" class="field" type="search" autocomplete="off" spellcheck="false" aria-label="Find a page or command" placeholder="Find a page or command" aria-controls="command-results" aria-describedby="command-hint">
+  <p id="command-hint" class="field-note">Use ↑ and ↓ to select, Enter to open or Esc to cancel.</p>
+  <select id="command-results" class="field" size="7" aria-label="Matching pages and commands" style="font-size:14px;max-height:38vh"></select>
+  <div class="field-actions">
+    <span id="command-status" role="status" style="flex:1"></span>
+    <button type="button" class="btn" id="command-close">Cancel</button>
+    <button type="button" class="btn acc" id="command-go">Open</button>
+  </div>
+</dialog>
+<dialog id="redock-status" class="field-card" aria-labelledby="redock-title" aria-describedby="redock-message" style="margin:auto;width:min(26rem,94vw);background:var(--card);color:var(--tx)">
+  <h2 id="redock-title" style="margin:0;font-size:16px">Could not redock</h2>
+  <p id="redock-message">Check that the main window is still open. Close any dialogs there and make sure this tab is available.</p>
+  <form method="dialog"><button class="btn" type="submit">Stay here</button></form>
+</dialog>
 
 {% include 'views/hunt-dialogs.html' %}
 {% include 'views/close-dialog.html' %}

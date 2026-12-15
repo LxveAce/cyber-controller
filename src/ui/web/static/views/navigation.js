@@ -58,6 +58,7 @@ window.CCViews["navigation"] = function (ctx) {
       n.setAttribute("tabindex", on ? "0" : "-1");
     });
     document.querySelectorAll(".main .view").forEach(function (sec) { sec.classList.toggle("on", sec.dataset.view === v); });
+    if (window.CCPalette) window.CCPalette.selectView(v);
     updateFwMode();   // the active subtab can change with the main view
     var view = document.querySelector('.view[data-view="' + v + '"]');
     var tabs = view.querySelector(".subtabs button.on");
@@ -169,6 +170,7 @@ window.CCViews["navigation"] = function (ctx) {
         x.setAttribute("tabindex", on ? "0" : "-1");
       });
       scope.querySelectorAll(":scope > .sub").forEach(function (s) { s.classList.toggle("on", s.dataset.sub === b.dataset.sub); });
+      if (window.CCPalette) window.CCPalette.selectTab(bar.dataset.tabs, b.dataset.sub);
       if (window.CCMeshStatus) window.CCMeshStatus.syncVisibility();   // Mesh workspace: refresh on enter, drop in-flight on leave
       if (window.CCIncidents) window.CCIncidents.syncVisibility();     // Incidents workspace: drop in-flight import on subtab leave
       if (["drive", "scanners", "radio", "lora", "alerts", "map"].includes(bar.dataset.tabs)) {
@@ -193,6 +195,7 @@ window.CCViews["navigation"] = function (ctx) {
       var app = document.getElementById("app");
       return !(app && app.classList && app.classList.contains("pro-hidden"));
     }
+    if (window.CCPalette) window.CCPalette.addTabs(bar, subButtons, subVisible);
     function stepTo(fromIdx, dir) {   // next visible tab in a direction, wrapping; the current index if none other
       var n = subButtons.length;
       for (var i = 1; i <= n; i++) {
@@ -288,5 +291,8 @@ window.CCViews["navigation"] = function (ctx) {
     if (s) s.click();
   });
 
+  if (window.CCPalette) window.CCPalette.mountWorkspace(navitems, crumbNames, activateNav, function () {
+    if (drawerOpen) setDrawer(false, railMenu);
+  });
   Object.assign(ctx, { crumbNames, activateNav, setDepth });
 };
