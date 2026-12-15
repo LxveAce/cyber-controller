@@ -93,9 +93,12 @@ class Trail:
 
 
 class Rig:
-    """The app as the desktop window builds it, with a checker whose release list is the test's."""
+    """The app as the desktop window builds it, with a checker whose release list is the test's.
+    With *window* false the app has its token and no window has given the close hold its close
+    yet, as in a browser launch or before a desktop window is made."""
 
-    def __init__(self, *, desktop=True, local=True, proxies=None, checked=True, version="2.0.1"):
+    def __init__(self, *, desktop=True, window=True, local=True, proxies=None, checked=True,
+                 version="2.0.1"):
         self.rows, self.error, self.fetches = [], None, 0
         self.checker = uc.UpdateChecker(version, enabled=False, manual_cooldown_seconds=0,
                                         fetch=self._fetch, wall_clock=lambda: STAMP)
@@ -105,6 +108,8 @@ class Rig:
             availability=UpdateAvailability(self.checker) if checked else None,
             desktop_token="synthetic-bootstrap" if desktop else None,
             host_shell_loopback=local, trusted_proxies=proxies)
+        if desktop and window:
+            self.app.extensions["cc_close_hold"].on_safe(lambda: None)
 
     def _fetch(self):
         self.fetches += 1
@@ -247,6 +252,22 @@ def test_a_browser_is_not_offered_an_install(make):
                "from the release page.")
 
 
+NOT_IN_WINDOW = ("An update is installed from the app's own window. In a browser, download it "
+                 "from the release page.")
+
+
+def test_a_token_with_no_window_is_not_offered_an_install_until_a_window_gives_its_close(make):
+    rig = make(window=False)
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"], answer["release_page"]) == (
+        False, NOT_IN_WINDOW, updater.RELEASES_PAGE)
+    rig.check(TAG)
+    assert rig.read()["release_page"] == PAGE
+    rig.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"]) == (True, None)
+
+
 def test_the_release_page_is_the_one_the_last_check_offered(rig):
     assert rig.read()["release_page"] == updater.RELEASES_PAGE
     rig.check(TAG)
@@ -271,25 +292,25 @@ INSTALL = {"confirm": "install-update", "tag": TAG}
 
 
 class Download:
-    """Stands in for self_update.self_update: records each call and stages a few bytes beside
-    the stand-in program."""
+    """Stands in for self_update.stage: records each call, stages a few bytes beside the
+    stand-in program and gives the SHA-256 they were checked against."""
 
     def __init__(self, home):
         self.home, self.calls, self.during = home, [], None
 
-    def __call__(self, result, releases=None, timeout=None, progress=None, restart=True):
-        self.calls.append(SimpleNamespace(result=result, releases=releases, restart=restart))
+    def __call__(self, result, releases=None, timeout=None, progress=None):
+        self.calls.append(SimpleNamespace(result=result, releases=releases))
         if self.during is not None:
             self.during(progress)
         staged = self.home.program / f"cyber-controller-{result.latest_tag}-windows-x64.exe.new"
         staged.write_bytes(CHECKED)
-        return str(staged)
+        return str(staged), hashlib.sha256(CHECKED).hexdigest()
 
 
 @pytest.fixture
 def download(home, monkeypatch):
     stand_in = Download(home)
-    monkeypatch.setattr(su, "self_update", stand_in)
+    monkeypatch.setattr(su, "stage", stand_in)
     return stand_in
 
 
@@ -322,7 +343,7 @@ def test_two_requests_make_one_download_of_the_checked_tag(rig, kept, download):
     (call,) = download.calls
     assert (call.result.status, call.result.latest_tag, call.result.latest_url) == (
         updater.NEWER, TAG, PAGE)
-    assert call.restart is False and call.releases is None
+    assert call.releases is None
     answer = rig.read()
     assert (answer["phase"], answer["tag"]) == ("staged", TAG)
     assert answer["said"] == "v9.9.9 is downloaded and checked. It is not installed yet."
@@ -430,6 +451,19 @@ def test_a_browser_cannot_start_an_install(make, kept, download):
     assert kept == []
 
 
+def test_a_start_with_no_window_starts_nothing(make, kept, download):
+    rig = make(window=False)
+    rig.check(TAG)
+    assert refusal(rig.start()) == (403, {"error": "not_in_window", "message": NOT_IN_WINDOW})
+    assert kept == [] and download.calls == [] and started(rig) == []
+    answer = rig.read()
+    assert (answer["phase"], answer["tag"]) == ("idle", None)
+    rig.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    assert rig.start().status_code == 202
+    assert len(kept) == 1
+    assert started(rig) == [("update_install_started", {"ip": "127.0.0.1", "tag": TAG})]
+
+
 @pytest.mark.parametrize("kind, platform, words", [
     ("source", "windows-x64", "This copy runs from source."),
     ("onedir", "windows-x64", "This copy was installed by the installer."),
@@ -503,6 +537,21 @@ def test_a_checked_download_is_staged_beside_the_program(home, rig, published):
     assert rig.read()["phase"] == "staged"
     assert (home.program / (NAME + ".new")).read_bytes() == GOOD
     assert beside(home) == ["CyberController.exe", NAME + ".new"]
+
+
+@pytest.mark.parametrize("bytes_now, answer", [(GOOD, 200), (GOOD[:-1] + b"!", 409)],
+                         ids=["as checked", "one byte changed"])
+def test_a_checked_download_is_handed_over_only_as_it_was_checked(home, rig, published, applied,
+                                                                  bytes_now, answer):
+    hold = Hold(rig.app)
+    rig.check(TAG)
+    assert rig.start().status_code == 202
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(bytes_now)
+    assert rig.post(RESTART_PATH, RESTART).status_code == answer
+    assert applied == ([((str(home.exe), str(staged), "windows-x64"), {})] if answer == 200
+                       else [])
+    hold.free.set()
 
 
 def header_refused(path, key):
@@ -582,6 +631,43 @@ def test_an_offer_the_download_would_refuse_as_not_stable_is_not_offered(home, m
     assert beside(home) == ["CyberController.exe"]
 
 
+def not_published(tag, done=""):
+    return (f"{tag} is not marked as a published release, and the app puts only a published "
+            f"release in place itself.{done} Download it from the release page.")
+
+
+@pytest.mark.parametrize("row", [
+    without(release(TAG), "draft"),
+    {**release(TAG), "draft": None},
+    {**release(TAG), "draft": 0},
+    {**release(TAG), "draft": ""},
+    {**release(TAG), "draft": []},
+    without(without(release(TAG), "draft"), "prerelease"),
+    {**release(TAG), "draft": None, "prerelease": None},
+    {**release(TAG), "draft": 0, "prerelease": ""},
+], ids=["not marked", "marked none", "marked zero", "marked empty", "marked an empty list",
+        "neither marked", "both marked none", "both marked nothing"])
+def test_an_offer_the_download_would_refuse_as_not_published_is_not_offered(home, rig, kept,
+                                                                           download, row):
+    with pytest.raises(update_select.ReleaseSelectionError, match="not explicitly published"):
+        update_select.select_published_release([row], TAG)
+    assert rig.check(row).latest_tag == TAG
+    answer = rig.read()
+    assert (answer["in_place"], answer["not_in_place"], answer["release_page"]) == (
+        False, not_published(TAG), PAGE)
+    assert refusal(rig.start()) == (409, {"error": "not_in_place", "message": not_published(TAG),
+                                          "release_page": PAGE})
+    assert kept == [] and download.calls == [] and started(rig) == []
+    assert rig.read()["phase"] == "idle" and beside(home) == ["CyberController.exe"]
+
+
+def test_a_release_marked_a_draft_is_not_offered_at_all(rig, kept):
+    for flag in (True, "true", 1):
+        assert rig.check({**release(TAG), "draft": flag}).state == uc.UP_TO_DATE
+        assert refusal(rig.start())[1]["error"] == "check_again"
+    assert kept == []
+
+
 def stable_release(tag):
     """A release of *tag* marked stable, with the stand-in build and its checksum."""
     name = f"cyber-controller-{tag}-windows-x64.exe"
@@ -634,7 +720,7 @@ def test_each_refusal_of_a_start_answers_before_anything_after_it_is_asked(make,
 
     rig = make(desktop=not upto("window"))
     works = []
-    monkeypatch.setattr(su, "self_update", refuse("self_update"))
+    monkeypatch.setattr(su, "stage", refuse("the download"))
     monkeypatch.setattr(update_install_api, "_start",
                         works.append if level == "busy" else refuse("the download"))
     if level == "busy":
@@ -810,19 +896,64 @@ NO_OFFER = ("The last check offers no update, not the downloaded v9.9.9.{done} C
             "again, and download what it offers.")
 
 
+def no_longer_taken(tag, done=""):
+    """What is said of the staged *tag* when the last check marks it as a release the download
+    would refuse as not stable."""
+    return (f"{tag} is not marked as a stable release, and the app puts only a stable release in "
+            f"place itself.{done} Download it from the release page.")
+
+
+def changed(message):
+    return {"error": "offer_changed", "message": message}
+
+
+def not_taken(message):
+    return {"error": "not_in_place", "message": message}
+
+
+UNMARKED = without(release(TAG), "prerelease")
+
+
 @pytest.mark.parametrize("checks, said, refused, applies", [
     ([(TAG,)], STAGED, None, 1),
-    ([("v9.10.0",)], OTHER_OFFER.format(done=""), OTHER_OFFER.format(done=NOTHING_DONE), 0),
-    ([()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
-    ([("v2.0.1",)], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
-    ([("v9.10.0",), ()], NO_OFFER.format(done=""), NO_OFFER.format(done=NOTHING_DONE), 0),
+    ([("v9.10.0",)], OTHER_OFFER.format(done=""), changed(OTHER_OFFER.format(done=NOTHING_DONE)),
+     0),
+    ([()], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([("v2.0.1",)], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([("v9.10.0",), ()], NO_OFFER.format(done=""), changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
     ([(OSError("offline, a stand-in"),)], STAGED, None, 1),
     ([("not-a-version",)], STAGED, None, 1),
     ([("v9.10.0",), (OSError("offline, a stand-in"),)], OTHER_OFFER.format(done=""),
-     OTHER_OFFER.format(done=NOTHING_DONE), 0),
+     changed(OTHER_OFFER.format(done=NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": True},)], NO_OFFER.format(done=""),
+     changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
+    ([(UNMARKED,)], no_longer_taken(TAG), not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": None},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": 0},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "prerelease": ""},)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([(UNMARKED,), (OSError("offline, a stand-in"),)], no_longer_taken(TAG),
+     not_taken(no_longer_taken(TAG, NOTHING_DONE)), 0),
+    ([(UNMARKED,), (TAG,)], STAGED, None, 1),
+    ([(without(release(TAG), "draft"),)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": None},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": []},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": None, "prerelease": None},)], not_published(TAG),
+     not_taken(not_published(TAG, NOTHING_DONE)), 0),
+    ([({**release(TAG), "draft": True},)], NO_OFFER.format(done=""),
+     changed(NO_OFFER.format(done=NOTHING_DONE)), 0),
 ], ids=["offered again", "another offered", "none offered", "up to date at its own tag",
         "another, then none",
-        "offline", "the list not read", "another, then offline"])
+        "offline", "the list not read", "another, then offline",
+        "marked a pre-release", "no longer marked stable", "marked none", "marked zero",
+        "marked empty", "not marked, then offline", "not marked, then marked stable",
+        "no longer marked published", "marked published none", "marked published empty",
+        "neither marked", "marked a draft"])
 def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, download, applied,
                                                               hold, checks, said, refused,
                                                               applies):
@@ -841,9 +972,27 @@ def test_a_restart_hands_over_only_what_the_last_check_offers(home, rig, kept, d
         assert applied == [((str(home.exe), str(home.program / (NAME + ".new")), "windows-x64"),
                             {})]
     else:
-        assert refusal(answer) == (409, {"error": "offer_changed", "message": refused})
+        assert refusal(answer) == (409, refused)
         assert (rig.read()["phase"], hold.asked) == ("staged", 0)
         assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    hold.free.set()
+
+
+@pytest.mark.parametrize("flag", [True, "true", 1], ids=["marked so", "by a word", "by a number"])
+def test_a_beta_marked_a_pre_release_after_it_was_staged_is_not_handed_over(make, kept, download,
+                                                                           applied, flag):
+    rig = make(version="2.0.1-beta.1")
+    hold = Hold(rig.app)
+    rig.check(release(BETA))
+    assert rig.start(BETA).status_code == 202
+    kept[-1]()
+    assert rig.check({**release(BETA), "prerelease": flag}).latest_tag == BETA
+    assert rig.read()["said"] == no_longer_taken(BETA)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (
+        409, not_taken(no_longer_taken(BETA, NOTHING_DONE)))
+    assert applied == [] and (rig.read()["phase"], hold.asked) == ("staged", 0)
+    rig.check(release(BETA))
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200 and len(applied) == 1
     hold.free.set()
 
 
@@ -982,6 +1131,82 @@ def test_a_staged_file_gone_when_apply_refused_is_not_said_to_stay(home, rig, ke
     assert (hold.begun, hold.asked) == (0, 0)
 
 
+CHANGED = ("v9.9.9 was not installed: the downloaded update changed after it was checked, so "
+           "download it again. The program you are running was not changed.")
+
+
+def test_a_staged_file_written_again_with_the_checked_bytes_is_handed_over(home, rig, kept,
+                                                                           download, applied,
+                                                                           hold):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(CHECKED)
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200
+    assert applied == [((str(home.exe), str(staged), "windows-x64"), {})]
+    hold.free.set()
+
+
+@pytest.mark.parametrize("bytes_now", [
+    CHECKED[:5] + bytes([CHECKED[5] ^ 1]) + CHECKED[6:],
+    CHECKED[:-1],
+    bytes(reversed(CHECKED)),
+], ids=["one byte changed", "cut short", "replaced by a file of the same size"])
+def test_a_staged_file_that_changed_after_it_was_checked_is_not_handed_over(home, rig, kept,
+                                                                           download, applied,
+                                                                           hold, bytes_now):
+    stage(rig, kept)
+    staged = home.program / (NAME + ".new")
+    staged.write_bytes(bytes_now)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {"error": "staged_changed",
+                                                              "message": CHANGED})
+    assert applied == [] and (hold.begun, hold.asked) == (0, 0)
+    assert staged.read_bytes() == bytes_now, "nothing is removed on its own"
+    answer = rig.read()
+    assert (answer["phase"], answer["said"]) == ("failed", CHANGED)
+    assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    assert refusal(rig.post(RESTART_PATH, RESTART))[1]["error"] == "nothing_staged"
+    assert rig.start().status_code == 202
+    kept[-1]()
+    assert rig.post(RESTART_PATH, RESTART).status_code == 200 and len(applied) == 1
+    hold.free.set()
+
+
+def test_a_staged_file_replaced_between_two_restarts_is_not_handed_over(home, rig, kept,
+                                                                       download, monkeypatch,
+                                                                       hold):
+    stage(rig, kept)
+    calls = []
+
+    def refuses(*args, **kwargs):
+        calls.append(args)
+        raise su.SelfUpdateError("could not launch the self-update swap helper: a stand-in; "
+                                 "update staged but not applied")
+
+    monkeypatch.setattr(su, "apply", refuses)
+    assert rig.post(RESTART_PATH, RESTART).get_json()["error"] == "not_handed_over"
+    (home.program / (NAME + ".new")).write_bytes(b"another program, a stand-in")
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {"error": "staged_changed",
+                                                              "message": CHANGED})
+    assert len(calls) == 1 and rig.read()["phase"] == "failed"
+
+
+def test_a_staged_file_that_cannot_be_read_again_is_not_handed_over(home, rig, kept, download,
+                                                                   applied, monkeypatch, hold):
+    stage(rig, kept)
+
+    def unreadable(path, *args):
+        raise PermissionError(13, "a stand-in")
+
+    monkeypatch.setattr(su, "sha256_file", unreadable)
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (409, {
+        "error": "not_handed_over",
+        "message": "The update could not be handed over: it could not be read again ([Errno 13] "
+                   "a stand-in). v9.9.9 stays downloaded, and the program you are running was "
+                   "not changed. You can try again."})
+    assert applied == [] and (hold.begun, hold.asked) == (0, 0)
+    assert rig.read()["phase"] == "staged"
+
+
 @pytest.mark.parametrize("phase", ["idle", "downloading", "failed"])
 def test_nothing_is_handed_over_before_a_checked_update_is_staged(rig, kept, download, hold,
                                                                   phase):
@@ -1014,6 +1239,25 @@ def test_a_restart_not_asked_in_the_window_at_this_computer_is_refused(make, opt
         assert answer.get_json()["message"] == (
             "An update is installed only at this computer, in the app's own window. Nothing "
             "was handed over.")
+
+
+def test_a_restart_asked_of_a_hold_with_no_window_hands_nothing_over(home, rig, kept, download,
+                                                                     applied):
+    stage(rig, kept)
+    bare = DesktopCloseHold(lambda: (), refuse("the begin of a close"))
+    bare.close_when_safe = refuse("the close")
+    rig.app.extensions["cc_close_hold"] = bare
+    assert refusal(rig.post(RESTART_PATH, RESTART)) == (403, {"error": "not_in_window",
+                                                              "message": NOT_IN_WINDOW})
+    assert applied == [] and rig.read()["phase"] == "staged"
+    assert not [entry for entry in started(rig) if entry[0] == "update_handed_over"]
+    assert (home.program / (NAME + ".new")).read_bytes() == CHECKED
+    hold = Hold(rig.app)
+    hold.free.set()
+    answer = rig.post(RESTART_PATH, RESTART)
+    assert (answer.status_code, answer.get_json()["phase"]) == (200, "handed_over")
+    assert len(applied) == 1 and hold.asked == 1
+    assert hold.safe.wait(60)
 
 
 @pytest.mark.parametrize("body", [{}, {"confirm": "yes"}, {**RESTART, "path": "C:/x.exe"},

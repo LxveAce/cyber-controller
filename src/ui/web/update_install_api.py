@@ -10,7 +10,8 @@ A download is asked for at this computer, in the app's own window, and only for 
 app's own last completed check offered: a request names no release, asset or address. A second
 yes hands the checked update to the swap helper, which waits for this process to end, and asks
 the desktop close hold to close the app when no work would be cut. It is handed over only while
-the last check that read the list of releases still offers it.
+the last check that read the list of releases still offers it, as a release a download would
+take.
 """
 from __future__ import annotations
 
@@ -42,8 +43,12 @@ BUILT = {
     "unknown": "The app could not tell how this copy was built, so it does not replace itself. "
                "Download the new build from the release page.",
 }
-NOT_STABLE = ("{tag} is not marked as a stable release, and the app puts only a stable release in "
-              "place itself. Download it from the release page.")
+NOT_TAKEN = {
+    "draft": "{tag} is not marked as a published release, and the app puts only a published "
+             "release in place itself.{done} Download it from the release page.",
+    "prerelease": "{tag} is not marked as a stable release, and the app puts only a stable "
+                  "release in place itself.{done} Download it from the release page.",
+}
 NOT_HERE = "An update is installed only at this computer, in the app's own window."
 SEND_INSTALL = ('Send {"confirm": "install-update", "tag": the tag the last check offered}, and '
                 'nothing else.')
@@ -59,12 +64,16 @@ NO_NOTICE = ("This copy runs from source, and only a built copy has this notice.
              "removed.")
 NOT_HANDED_OVER = ("The update could not be handed over: {error}. {tag} stays downloaded and "
                    "checked, and the program you are running was not changed. You can try again.")
+NOT_READ_AGAIN = ("The update could not be handed over: it could not be read again ({error}). "
+                  "{tag} stays downloaded, and the program you are running was not changed. You "
+                  "can try again.")
 OFFERS_ANOTHER = ("The last check offers {now}, not the downloaded {tag}.{done} Download {now} to "
                   "install it.")
 OFFERS_NONE = ("The last check offers no update, not the downloaded {tag}.{done} Check for updates "
                "again, and download what it offers.")
 NOTHING_DONE = " Nothing was put in place, and the program you are running was not changed."
 GONE = "the downloaded update is no longer beside the program, so download it again"
+CHANGED = "the downloaded update changed after it was checked, so download it again"
 SAID = {
     "downloading": "Downloading {tag} and checking it.",
     "staged": "{tag} is downloaded and checked. It is not installed yet.",
@@ -76,10 +85,12 @@ SAID = {
 
 @dataclass
 class Install:
-    """This run's install. ``staged`` is the checked update beside the program, once staged."""
+    """This run's install. ``staged`` is the checked update beside the program, once staged,
+    and ``checked`` the SHA-256 the download verified it against."""
     phase: str = "idle"
     tag: str = ""
     staged: str = ""
+    checked: str = ""
     progress: dict | None = None
     error: str = ""
 
@@ -112,10 +123,11 @@ def not_in_place(desktop: bool) -> str | None:
     return None
 
 
-def not_stable(check) -> str | None:
-    """Why the release *check* offers is not put in place, when a download would refuse it as not
-    stable, or None. The check asked the download's own rule of it."""
-    return NOT_STABLE.format(tag=check.latest_tag) if check and not check.stable else None
+def not_taken(check, done: str = "") -> str | None:
+    """Why the release *check* offers is not put in place, when a download would refuse it, or
+    None. The check asked the download's own rules of it."""
+    return (NOT_TAKEN[check.refused_by].format(tag=check.latest_tag, done=done)
+            if check and check.refused_by else None)
 
 
 def refused(status: int, error: str, message: str, **also):
@@ -124,10 +136,15 @@ def refused(status: int, error: str, message: str, **also):
 
 def register(app, *, requires_auth, requires_csrf, audit, availability, desktop: bool,
              local_only: bool, behind_proxy: bool) -> None:
-    """Add the ``/api/updates/install`` routes to *app*. *availability* is the app's update
-    check, *desktop* says the app was built for its own window, and *local_only* and
-    *behind_proxy* say what :func:`gate_api.made_here` needs to tell a request made here."""
+    """*availability* supplies update checks. *local_only* and *behind_proxy* describe local
+    access for gate_api.made_here. Even when *desktop* is true, ask the close hold about the
+    window on every request. The server starts before the window exists, and a browser launch
+    never has one.
+    """
     install, lock = Install(), threading.Lock()
+
+    def in_window() -> bool:
+        return desktop and app.extensions["cc_close_hold"].has_window
 
     def offered():
         """The last completed check of this run when it offered a release, else None."""
@@ -138,23 +155,28 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
             return None
         return finished.result
 
-    def offered_now() -> str | None:
-        """The tag the last check of this run that read the list offers, or None. Asked only
-        once an update is staged, which a check that read the list has offered."""
+    def not_handed(tag: str, done: str = "") -> tuple[str, str] | None:
+        """For a staged update, return an error and message or None. The last check to read the
+        release list this run must still offer *tag* and allow the download.
+        """
         answered = availability.checker.latest_answered().result
-        return answered.latest_tag if answered.state == AVAILABLE else None
+        now = answered.latest_tag if answered.state == AVAILABLE else None
+        if now != tag:
+            return "offer_changed", no_longer_offered(tag, now, done)
+        reason = not_taken(answered, done)
+        return None if reason is None else ("not_in_place", reason)
 
     def release_page() -> str:
         check = offered()
         return updater.release_page_url(check.latest_url) if check else updater.RELEASES_PAGE
 
     def state() -> dict:
-        reason = not_in_place(desktop) or not_stable(offered())
+        reason = not_in_place(in_window()) or not_taken(offered())
         with lock:
             phase, tag, progress, said = (install.phase, install.tag or None, install.progress,
                                           install.said())
-        if phase == "staged" and (now := offered_now()) != tag:
-            said = no_longer_offered(tag, now)
+        if phase == "staged" and (why := not_handed(tag)) is not None:
+            said = why[1]
         return {
             "build": self_update.installed_kind(),
             "in_place": reason is None,
@@ -175,16 +197,16 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
                 install.progress = {"done": done, "total": total}
 
         try:
-            staged = self_update.self_update(
+            staged, checked = self_update.stage(
                 updater.CheckResult(status=updater.NEWER, latest_tag=tag, latest_url=release),
-                progress=progress, restart=False)
+                progress=progress)
         except Exception as failed:
             with lock:
                 install.phase, install.error = "failed", str(failed)
             log.info("Update %s was not staged", tag)
             return
         with lock:
-            install.phase, install.staged = "staged", staged
+            install.phase, install.staged, install.checked = "staged", staged, checked
         log.info("Update %s is staged", tag)
 
     @app.route("/api/updates/install")
@@ -198,14 +220,14 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
     def update_install_start():
         if not here():
             return refused(403, "not_here", NOT_HERE + " Nothing was downloaded.")
-        if not desktop:
+        if not in_window():
             return refused(403, "not_in_window", NOT_IN_WINDOW)
         body = request.get_json(silent=True)
         if (type(body) is not dict or set(body) != {"confirm", "tag"}
                 or body["confirm"] != "install-update" or type(body["tag"]) is not str):
             return refused(400, "invalid", SEND_INSTALL)
         tag = body["tag"]
-        reason = not_in_place(desktop)
+        reason = not_in_place(in_window())
         if reason is not None:
             return refused(409, "not_in_place", reason, release_page=release_page())
         if availability is None:
@@ -213,7 +235,7 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         check = offered()
         if check is None or check.latest_tag != tag:
             return refused(409, "check_again", CHECK_AGAIN.format(tag=tag))
-        if (reason := not_stable(check)) is not None:
+        if (reason := not_taken(check)) is not None:
             return refused(409, "not_in_place", reason, release_page=release_page())
         with lock:
             if install.phase in ("downloading", "handed_over"):
@@ -225,11 +247,11 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         _start(lambda: download(tag, check.latest_url))
         return jsonify(state()), 202
 
-    def lost(error: str):
-        """The staged update is no longer beside the program: it fails, and has to be downloaded
-        again. Called under the lock."""
+    def lost(error: str, code: str = "staged_gone"):
+        """The staged update is no longer beside the program, or no longer what was checked: it
+        fails, and has to be downloaded again. Called under the lock."""
         install.phase, install.error = "failed", error
-        return refused(409, "staged_gone", install.said())
+        return refused(409, code, install.said())
 
     @app.route("/api/updates/install/restart", methods=["POST"])
     @requires_auth
@@ -241,18 +263,24 @@ def register(app, *, requires_auth, requires_csrf, audit, availability, desktop:
         """
         if not here():
             return refused(403, "not_here", NOT_HERE + " Nothing was handed over.")
-        if not desktop:
+        if not in_window():
             return refused(403, "not_in_window", NOT_IN_WINDOW)
         if request.get_json(silent=True) != {"confirm": "restart-to-install"}:
             return refused(400, "invalid", SEND_RESTART)
         with lock:
             handed, tag = install.phase == "staged", install.tag
             if handed:
-                if (now := offered_now()) != tag:
-                    return refused(409, "offer_changed",
-                                   no_longer_offered(tag, now, NOTHING_DONE))
+                if (why := not_handed(tag, NOTHING_DONE)) is not None:
+                    return refused(409, *why)
                 if not os.path.isfile(install.staged):
                     return lost(GONE)
+                try:
+                    now = self_update.sha256_file(install.staged)
+                except OSError as unread:
+                    return refused(409, "not_handed_over",
+                                   NOT_READ_AGAIN.format(error=unread, tag=tag))
+                if now != install.checked:
+                    return lost(CHANGED, "staged_changed")
                 try:
                     self_update.apply(self_update.current_exe(), install.staged,
                                       self_update.platform_key())

@@ -190,9 +190,10 @@ class OperationResult:
     behind: Optional[int]
     checked_at: str
     error_code: Optional[str]
-    # Whether the offered release says it is not a pre-release, by the rule a download holds it
-    # to (update_select.explicitly_stable). None for offline/error.
-    stable: Optional[bool] = None
+    # The flag by which a download would refuse the offered release, "draft" or "prerelease",
+    # asked by the download's own rules and in their order (update_select.explicitly_published,
+    # then explicitly_stable). None when it would take it, and when nothing is offered.
+    refused_by: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -426,8 +427,11 @@ def _classify_releases_with_count(current_version: str, releases: Sequence[dict]
         safe = updater.RELEASES_PAGE
     url_out = _cap(safe, MAX_URL_CHARS) if safe else None
     state = AVAILABLE if behind >= 1 else UP_TO_DATE
-    stable = newest is not None and update_select.explicitly_stable(newest)
-    return state, tag_out, url_out, behind, stable
+    refused_by = (None if newest is None
+                  else "draft" if not update_select.explicitly_published(newest)
+                  else "prerelease" if not update_select.explicitly_stable(newest)
+                  else None)
+    return state, tag_out, url_out, behind, refused_by
 
 
 def _cap(text: str, limit: int) -> str:
@@ -787,7 +791,7 @@ class UpdateChecker:
 
     def _do_check_cycle(self, operation_id: str) -> None:
         """Fetch and classify outside the lock. Publish only if the runtime is still active."""
-        state, tag, url, error_code, behind, stable = self._fetch_and_classify()
+        state, tag, url, error_code, behind, refused_by = self._fetch_and_classify()
         with self._lock:
             self._in_flight = False
             if (self._closed or self._active_operation is None
@@ -812,7 +816,7 @@ class UpdateChecker:
             result = OperationResult(
                 state, tag if successful else None, url if successful else None,
                 behind if successful else None, self._checked_at,
-                None if successful else finite_error, stable)
+                None if successful else finite_error, refused_by)
             self._terminal_operation = replace(self._active_operation, phase="completed", result=result)
             if successful:
                 self._answered_operation = self._terminal_operation
@@ -836,7 +840,8 @@ class UpdateChecker:
             # The injected fetch has the same finite list contract as the default bounded transport.
             if len(releases) > MAX_RELEASE_ITEMS:
                 return ERROR, self._latest_tag, self._latest_url, ERR_TOO_LARGE, None, None
-            state, tag, url, behind, stable = _classify_releases_with_count(self._current, releases)
+            state, tag, url, behind, refused_by = _classify_releases_with_count(self._current,
+                                                                                releases)
         except Exception:  # noqa: BLE001 — a classification bug is ERROR, distinct from offline
             return ERROR, self._latest_tag, self._latest_url, ERR_PAYLOAD, None, None
-        return state, tag, url, ERR_PAYLOAD if state == ERROR else None, behind, stable
+        return state, tag, url, ERR_PAYLOAD if state == ERROR else None, behind, refused_by
