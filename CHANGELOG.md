@@ -658,6 +658,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - Settings save and reset, first-run acknowledgement, Recon Nmap, and RuView configuration responses include `run_only: true` when an edit holds only until the app closes. A written edit has no `run_only` field.
 - The Settings activity card keeps a warning for a full log, records not written or records it cannot read. The warning stays through view changes and failed reads until a successful read reports no gap. A chain check with unread or unchecked records says that the readable links check out but the whole trail could not be confirmed.
 - After Clear, the activity card says whether the clear record was written, not written or unconfirmed. When the clear answer cannot be read, it says the result is unknown until Refresh.
+- If the activity log ends in a whole JSON line with no usable record hash, the app keeps that file and starts a new one with a record saying the chain cannot be linked across the break. The next event stays in the new file. If no older file place remains, the event is counted as not written.
 
 ## [2.0.1] — 2026-09-04
 
