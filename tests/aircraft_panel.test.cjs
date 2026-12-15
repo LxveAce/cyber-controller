@@ -26,10 +26,13 @@ test("north-up track wraps across the date line and never joins a reception gap"
   assert.match(root.textContent, /no positions/i);
 });
 
-test("selection follows the ICAO through reordering and polling stops when hidden", async () => {
+async function selectedAircraft() {
   const root = panelRoot();
   let visible = true, next;
-  const plane = { icao: "ABC123", callsign: "<flight>", distance_km: 2, gs_kt: 0 };
+  const plane = {
+    icao: "ABC123", callsign: "<flight>", distance_km: 2, gs_kt: 0,
+    airspeed_kt: null, placements: null,
+  };
   const other = { icao: "DEF456", distance_km: 4 };
   const replies = {
     state: { viewer: true, capture: {} },
@@ -47,8 +50,37 @@ test("selection follows the ICAO through reordering and polling stops when hidde
   await panel.syncVisibility();
   button(root, "ABC123").click();
   await new Promise(resolve => setImmediate(resolve));
+  return {
+    root, replies, other, refresh: () => next(),
+    hide() { visible = false; panel.syncVisibility(); },
+    get pending() { return next; },
+  };
+}
+
+test("airspeed and total positions distinguish missing values, zero and retained points", async () => {
+  const { root, replies, refresh } = await selectedAircraft();
+  function reading(label) {
+    return tagged(root, "dt").find(dt => dt.textContent === label).parentNode.children[1].textContent;
+  }
+  assert.equal(reading("Airspeed"), "Unknown");
+  assert.equal(reading("Total positions"), "Unknown");
+  replies.ABC123 = { ...replies.ABC123, airspeed_kt: 0, placements: 0 };
+  await refresh();
+  assert.equal(reading("Airspeed"), "0 kt");
+  assert.equal(reading("Total positions"), "0");
+  replies.ABC123 = { ...replies.ABC123, airspeed_kt: 156, placements: 2345 };
+  replies["ABC123/route"].positions = 2000;
+  await refresh();
+  assert.equal(reading("Airspeed"), "156 kt");
+  assert.equal(reading("Total positions"), "2345");
+  assert.equal(reading("Retained positions"), "2000");
+});
+
+test("selection follows the ICAO through reordering and polling stops when hidden", async () => {
+  const panel = await selectedAircraft();
+  const { root, replies, other, refresh } = panel;
   replies.list = { rows: [{ ...other, distance_km: 1 }], next_cursor: 5, dropped: 0 };
-  await next();
+  await refresh();
   assert.equal(tagged(root, "tbody")[0].children[0].children[0].textContent, "DEF456");
   assert.equal(button(root, "ABC123").getAttribute("aria-pressed"), "true");
   assert.match(root.textContent, /0 kt/);
@@ -56,7 +88,6 @@ test("selection follows the ICAO through reordering and polling stops when hidde
   assert.equal(tagged(root, "flight").length, 0);
   button(root, "Show route").click();
   assert.match(root.textContent, /no positions/i);
-  visible = false;
-  panel.syncVisibility();
-  assert.equal(next, null);
+  panel.hide();
+  assert.equal(panel.pending, null);
 });

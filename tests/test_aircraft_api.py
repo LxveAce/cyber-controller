@@ -53,10 +53,13 @@ def test_cursor_and_retired_selection(viewer):
 
 def test_sample_preserves_break_and_endpoints(viewer):
     client, aircraft, _, _ = viewer
-    aircraft.detail.return_value = {"icao": "ABC123"}
+    aircraft.detail.return_value = {"icao": "ABC123", "airspeed_kt": 156, "placements": 2345}
     aircraft.route.return_value = [
         {"time_utc": i if i < 101 else i + 121, "gap_before": False} for i in range(244)
     ]
+    detail = client.get(BASE + "/ABC123").json
+    assert detail["airspeed_kt"] == 156
+    assert detail["placements"] == 2345
     page = client.get(BASE + "/ABC123/route").json
     points = page["rows"]
     assert page["positions"] == 244

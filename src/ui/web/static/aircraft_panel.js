@@ -47,14 +47,15 @@
       ["Barometric altitude", unit(a.alt_baro_ft, "ft")],
       ["GNSS altitude", unit(a.alt_geom_ft, "ft")],
       ["Ground speed", unit(a.gs_kt, "kt")],
-      [a.tas != null ? "True airspeed" : "Indicated airspeed", unit(a.tas ?? a.ias, "kt")],
+      ["Airspeed", unit(a.airspeed_kt, "kt")],
       track == null ? ["Magnetic heading", heading(a.mag_heading_deg)] : ["Track", heading(track)],
       ["Vertical rate", a.vert_rate_fpm === 0 ? "Level" : unit(a.vert_rate_fpm, "ft/min")],
       ["Position", position], ["Position age", age(a.pos_time)],
       ["Distance", distance(a.distance_km)], ["Bearing", a.bearing || unknown],
       ["Messages", a.messages ?? unknown], ["First heard", age(a.first_seen)],
       ["Last heard", age(a.last_seen)], ["Peak signal", unit(a.rssi_strongest, "dBFS", 1)],
-      ["Weakest signal", unit(a.rssi_weakest, "dBFS", 1)], ["Retained positions", positions],
+      ["Weakest signal", unit(a.rssi_weakest, "dBFS", 1)],
+      ["Total positions", a.placements ?? unknown], ["Retained positions", positions],
     ];
   }
 
