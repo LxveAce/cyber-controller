@@ -905,12 +905,21 @@ def create_app(
     def index():
         return redirect("/reform")
 
+    def _dashboard_health() -> dict[str, Any]:
+        from src.core.health_monitor import HealthMonitor
+
+        fix = _gps_tracker.snapshot()
+        fields = ("has_fix", "port", "age_s", "sure", "why", "stale")
+        return {
+            **HealthMonitor.get_system_health(),
+            "gps_fix": fix["has_fix"],
+            "gps": {key: fix[key] for key in fields if key in fix},
+        }
+
     def _gauge_ctx() -> dict[str, Any]:
         """Seed System Health so the Dashboard isn't blank before reform.js polls
         /api/system-health every five seconds.
         """
-        from src.core.health_monitor import HealthMonitor
-
         def _color(v: float | None, invert: bool = False) -> str:
             # Low battery and high resource use are the warning cases.
             if v is None:
@@ -922,7 +931,7 @@ def create_app(
                 return "var(--yellow)"
             return "var(--red)"
 
-        s = HealthMonitor.get_system_health()
+        s = _dashboard_health()
         cpu, ram, disk = s["cpu_percent"], s["memory_percent"], s["disk_percent"]
         batt = s.get("battery_percent")
         return {
@@ -935,7 +944,7 @@ def create_app(
             "batt_c": _color(batt, invert=True) if batt is not None else "var(--dim)",
             "batt_n": round(batt) if batt is not None else "--",
             "batt_d": f"{round(batt)}%" if batt is not None else "no battery",
-            "gps": s.get("gps_fix", False),
+            "gps": s["gps_fix"],
         }
 
     def _device_readiness(dev: Device) -> dict[str, str]:
@@ -1026,9 +1035,7 @@ def create_app(
     @app.route("/api/system-health")
     @requires_auth
     def api_system_health():
-        from src.core.health_monitor import HealthMonitor
-
-        return jsonify(HealthMonitor.get_system_health())
+        return jsonify(_dashboard_health())
 
     @app.route("/api/flock")
     @requires_auth

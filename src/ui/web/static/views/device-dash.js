@@ -295,8 +295,19 @@ window.CCViews["device-dash"] = function (ctx) {
     g.querySelector(".det").textContent = det;
   }
 
+  function renderGps(fix) {
+    var gps = document.getElementById("dash-gps");
+    if (!gps) return;
+    var sure = fix && fix.has_fix && !fix.stale && fix.sure === true;
+    gps.className = sure ? "con" : "dim";
+    gps.textContent = (sure ? "● " : "○ ") + window.CCGeoMap.gpsStatus(fix);
+  }
+
+  var healthRequest = 0;
   function refreshHealth() {
-    getJSON("/api/system-health").then(function (s) {
+    var request = ++healthRequest;
+    return getJSON("/api/system-health").then(function (s) {
+      if (request !== healthRequest) return;
       // A stale sample must not look like a current CPU reading.
       if (s.cpu_stale) {
         setGauge("cpu", 0, 0, "stale");
@@ -312,13 +323,10 @@ window.CCViews["device-dash"] = function (ctx) {
       } else {
         setGauge("batt", Math.round(s.battery_percent), Math.round(s.battery_percent), Math.round(s.battery_percent) + "%", true);
       }
-      var gps = document.getElementById("dash-gps");
-      if (gps) {
-        gps.className = s.gps_fix ? "con" : "dim";
-        gps.style.fontWeight = "600";
-        gps.innerHTML = s.gps_fix ? "● Fix Acquired" : "○ no fix";
-      }
-    }).catch(function () { /* transient — keep last render */ });
+      renderGps(s.gps);
+    }).catch(function () {
+      if (request === healthRequest) renderGps(null);
+    });
   }
 
   function refreshDevices() {

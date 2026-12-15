@@ -5,6 +5,15 @@
   const world = [-90, -180, 90, 180];
   const labels = { wifi: "Wi-Fi", ble: "BLE", bt: "Bluetooth", aircraft: "Aircraft", mesh: "Mesh", alert: "Alerts" };
 
+  function gpsStatus(g) {
+    if (!g) return "unavailable";
+    if (g.stale) return "stale fix · " + g.age_s + " s old";
+    if (!g.has_fix) return "no fix";
+    const source = g.port + " · " + g.age_s + " s old";
+    if (g.sure === true) return source + " · sure fix";
+    return source + " · uncertain fix" + (g.why ? ". " + g.why : "");
+  }
+
   function latitude(y) {
     return Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
   }
@@ -66,7 +75,7 @@
     const raster = window.CCMapRaster, outline = window.CCMapOutline;
     const kinds = (options.kinds || Object.keys(labels)).map(kind => kind === "alerts" ? "alert" : kind);
     const session = options.session || "";
-    let bounds, view, selected, current, baseKey, geography, timer, destroyed = false;
+    let bounds, view, selected, current, baseKey, geography, timer, gpsTimer, destroyed = false;
     let trail = [];
     let follow = options.follow;
 
@@ -147,6 +156,11 @@
     if (kinds.length > 1) controls.appendChild(layer);
     controls.append(provider, button("Zoom in", () => zoom(0.5)), button("Zoom out", () => zoom(2)),
       button("Fit", reset), button("Refresh", refresh));
+    const gps = options.liveGps ? el("div", "GPS: checking…") : null;
+    if (gps) {
+      gps.className = "field-state";
+      controls.appendChild(gps);
+    }
     panel.append(controls, note, layout, credit);
     root.appendChild(panel);
 
@@ -329,12 +343,26 @@
       sessions.value = id;
     }
 
+    function hidden() {
+      return (gps && document.hidden) || (root.getClientRects && !root.getClientRects().length);
+    }
+
+    async function refreshGps(signal) {
+      if (signal.aborted || hidden()) return;
+      const fix = await read("/api/gps", signal).catch(() => null);
+      if (signal.aborted) return;
+      gps.textContent = "GPS: " + gpsStatus(fix);
+      gpsTimer = setTimeout(() => refreshGps(signal), 5000);
+    }
+
     async function refresh() {
       if (destroyed) return;
       clearTimeout(timer);
+      clearTimeout(gpsTimer);
       if (current) current.abort();
       current = new AbortController();
       const signal = current.signal;
+      if (gps) refreshGps(signal);
       if (!bounds) note.textContent = "Loading map…";
       try {
         const id = encodeURIComponent(session || sessions.value);
@@ -372,16 +400,18 @@
 
     function pause() {
       clearTimeout(timer);
+      clearTimeout(gpsTimer);
       if (current) current.abort();
       viewer.cancel();
       baseKey = null;
     }
 
     function syncVisibility() {
-      if (root.getClientRects && !root.getClientRects().length) pause();
+      if (hidden()) pause();
       else refresh();
     }
 
+    if (gps) document.addEventListener("visibilitychange", syncVisibility);
     sessions.addEventListener("change", reset);
     layer.addEventListener("change", reset);
     provider.addEventListener("change", refresh);
@@ -392,16 +422,17 @@
       destroy() {
         destroyed = true;
         pause();
+        if (gps) document.removeEventListener("visibilitychange", syncVisibility);
         panel.remove();
       }
     };
   }
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { mount, projection, fit };
+    module.exports = { mount, projection, fit, gpsStatus };
   } else {
     const root = document.getElementById("geo-map-root");
-    const panel = root && mount(root);
-    window.CCGeoMap = { mount, syncVisibility() { if (panel) panel.syncVisibility(); } };
+    const panel = root && mount(root, { liveGps: true });
+    window.CCGeoMap = { mount, gpsStatus, syncVisibility() { if (panel) panel.syncVisibility(); } };
   }
 })();
