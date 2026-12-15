@@ -134,7 +134,8 @@ test('a tool error leaves the board contents unknown on the card', () => {
   const ending = context.flashEnding({ success: false, wrote: true,
     message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
   assert.deepEqual([ending.text, ending.note],
-    ['✖ Tool ended with an error', 'Tool ended with an error']);
+    ['⚠ Write may have happened. Check the board before retrying',
+      'Write may have happened. Check the board before retrying']);
 });
 
 test('a partition name with markup reaches the flash card as text', () => {

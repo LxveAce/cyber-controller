@@ -618,6 +618,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - `GET /api/downloads` still lists other kept files when one older copy cannot be restored. Its `storage_warning` field names the waiting file, says why it cannot be used, and tells you to check storage access and refresh the list. The workspace page does not show this warning yet.
 - A flash using only files kept on this computer restores a verified older copy before deciding its name is missing. It does not fetch a replacement or use bytes that fail the kept record.
 - A plain backup saved to a chosen file now appears only after the requested byte count and its metadata are complete. A cancelled, failed or short read leaves the chosen file and its metadata in place. If the app cannot remove a private incomplete file, the failure message names it.
+- The firmware card says a write may have happened and asks you to check the board before retrying when the final flash result cannot prove what was written. It says "Flashed and verified" only when success, writing and verification are all confirmed. Its desktop notice gives the same warning.
+- A successful flash whose final event confirms writing but has no verification result now says "Flashed" on the card, not that the write may have happened. It does not claim verification.
 
 ## [2.0.1] — 2026-09-04
 
