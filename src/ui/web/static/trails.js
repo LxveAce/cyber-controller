@@ -2,7 +2,8 @@
   "use strict";
 
   const card = document.getElementById("drive-trails");
-  if (!card) return;
+  const local = document.getElementById("plot-local");
+  const loaded = document.getElementById("plot-loaded");
   const saved = document.getElementById("trail-saved");
   const sessions = document.getElementById("trail-session");
   const name = document.getElementById("trail-name");
@@ -10,6 +11,9 @@
   const save = document.getElementById("trail-save");
   const trails = "/api/maps/trails";
   let points = [];
+
+  if (local) setupPreview();
+  if (!card) return;
 
   function action(button, progress, run) {
     button.addEventListener("click", async () => {
@@ -28,6 +32,7 @@
 
   async function request(url, draft) {
     let response, data;
+    const saving = url === trails && draft;
     try {
       response = await fetch(url, draft ? {
         method: "POST",
@@ -37,17 +42,17 @@
       } : { credentials: "same-origin" });
       data = await response.json();
     } catch {
-      throw new Error(draft ? "Could not confirm the save. Check the saved trails before trying again." :
+      throw new Error(saving ? "Could not confirm the save. Check the saved trails before trying again." :
         "Could not read the result. Refresh the workspace and try again.");
     }
-    if (response.ok) return data;
-    if (response.status === 409 && draft && !draft.replace && typeof data.exists === "string" && data.exists) {
+    if (response.ok && data.ok !== false) return data;
+    if (response.status === 409 && saving && !draft.replace && typeof data.exists === "string" && data.exists) {
       if (!window.confirm('Replace the saved trail "' + data.exists + '" with the loaded points?')) {
         throw new Error("Kept " + data.exists + " unchanged. Choose another name to save a copy.");
       }
       return request(trails, { ...draft, replace: data.exists });
     }
-    throw new Error(data.error || "Could not complete the trail request.");
+    throw new Error(data.error || data.message || "Could not complete the map request.");
   }
 
   function choices(select, button, rows, empty) {
@@ -89,6 +94,108 @@
     return count + (count === 1 ? " point" : " points");
   }
 
+  function setupPreview() {
+    const path = document.getElementById("plot-path");
+    const select = document.getElementById("plot-saved");
+    const open = document.getElementById("plot-open");
+    const controls = document.getElementById("plot-controls");
+    const layer = document.getElementById("plot-layer");
+    const result = document.getElementById("plot-result");
+    const sources = document.getElementById("plot-sources");
+    let survey, track, revision = 0;
+
+    function render() {
+      window.CCGeoMap.preview({
+        points: survey && layer.value !== "gps" ? survey.points : [],
+        tracks: track && layer.value !== "wifi" ? [track] : []
+      });
+    }
+
+    function showAll() {
+      controls.hidden = false;
+      sources.textContent = [survey?.name, track?.session].filter(Boolean).join(" · ");
+      layer.value = "";
+      layer.disabled = !survey || !track;
+      render();
+    }
+
+    function plotTrail(label, pairs) {
+      if (!pairs.length) throw new Error("This trail has no points.");
+      track = { session: label, total: pairs.length, points: pairs.map(([lat, lon]) => ({ lat, lon })) };
+      showAll();
+    }
+
+    async function readLocal(url, draft, apply) {
+      if (local.disabled) return;
+      const version = ++revision;
+      local.disabled = true;
+      result.textContent = "Reading local data…";
+      try {
+        const data = await request(url, draft);
+        if (version !== revision) return;
+        result.textContent = "";
+        apply(data);
+      } catch (error) {
+        if (version === revision) result.textContent = error.message;
+      } finally {
+        if (version === revision) local.disabled = false;
+      }
+    }
+
+    document.getElementById("plot-browse").addEventListener("click", () => {
+      window.ccbridge.pick("wardrive", selected => {
+        if (selected) path.value = selected;
+      });
+    });
+    document.getElementById("plot-file").addEventListener("click", () => {
+      const file = path.value;
+      if (!file.trim()) {
+        result.textContent = "Enter the full path of a log on this computer.";
+        path.focus();
+        return;
+      }
+      readLocal("/api/maps/import-file", { path: file }, data => {
+        if (path.value !== file) return;
+        if (!data.points.length) throw new Error("This survey has no mappable points.");
+        survey = {
+          name: file.split(/[\\/]/).pop(),
+          points: data.points.map(([lat, lon, label]) => ({
+            lat, lon, kind: "wifi", label: label.slice(0, 64), count: 1
+          }))
+        };
+        const rejected = data.rejected || 0;
+        result.textContent = pointCount(survey.points.length) + " · " + rejected +
+          (rejected === 1 ? " rejected row." : " rejected rows.");
+        showAll();
+      });
+    });
+    document.getElementById("plot-refresh").addEventListener("click", () => {
+      readLocal(trails, null, data => {
+        choices(select, open, data.trails, "No saved trails");
+        result.textContent = data.trails.length ? "Select a trail to plot." : "No saved trails.";
+      });
+    });
+    open.addEventListener("click", () => {
+      const id = select.value;
+      readLocal(trails + "/" + encodeURIComponent(id), null, data => {
+        if (select.value === id) plotTrail(data.name, data.points);
+      });
+    });
+    loaded.addEventListener("click", () => {
+      result.textContent = "";
+      plotTrail(document.getElementById("trail-summary").textContent, points);
+    });
+    layer.addEventListener("change", render);
+    document.getElementById("plot-clear").addEventListener("click", () => {
+      revision++;
+      local.disabled = false;
+      controls.hidden = true;
+      survey = track = null;
+      path.value = result.textContent = sources.textContent = "";
+      window.CCGeoMap.preview(null);
+    });
+  }
+
   function showTrail(label, pairs, fileName, total) {
     const coordinates = pairs.map(pair => pair.join(", ")).join("\n");
     const count = total > pairs.length ?
@@ -100,7 +207,8 @@
     document.getElementById("trail-summary").textContent = label + " · " + count;
     name.value = fileName;
     name.disabled = save.disabled = false;
-    status.textContent = "Trail loaded.";
+    if (loaded) loaded.disabled = !pairs.length;
+    status.textContent = loaded ? "Trail loaded. You can plot it in Map under Layers." : "Trail loaded.";
   }
 
   action(document.getElementById("trail-load"), "Reading the GPS track…", async () => {

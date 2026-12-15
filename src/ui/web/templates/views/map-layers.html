@@ -1,3 +1,31 @@
     <div class="sub on" data-sub="layers" id="subpanel-map-layers" role="tabpanel" aria-labelledby="subtab-map-layers">
+      <fieldset class="field-card" id="plot-local">
+        <legend>Preview on the offline map</legend>
+        <p class="field-note" id="plot-help">Open this app’s WiGLE CSV export, ESP32-DIV CSV, Kismet NetXML or a Kismet database on this computer. View a GPS trail alone or over the survey. Nothing is saved or uploaded.</p>
+        <div class="field-actions">
+          <label for="plot-path">Full local file path</label>
+          <input id="plot-path" type="text" autocomplete="off" spellcheck="false" aria-describedby="plot-help">
+          <button id="plot-browse" type="button" data-native-only hidden>Browse…</button>
+          <button id="plot-file" type="button">Plot survey</button>
+        </div>
+        <div class="field-actions">
+          <button id="plot-refresh" type="button">List saved trails</button>
+          <label for="plot-saved">Saved trail</label>
+          <select id="plot-saved" disabled></select>
+          <button id="plot-open" type="button" disabled>Plot trail</button>
+          <button id="plot-loaded" type="button" disabled>Use trail loaded in Drive</button>
+        </div>
+        <p class="field-state" id="plot-result" role="status"></p>
+      </fieldset>
+      <div class="field-actions" id="plot-controls" hidden>
+        <span id="plot-sources"></span>
+        <label for="plot-layer">Preview layer</label>
+        <select id="plot-layer">
+          <option value="">All local layers</option>
+          <option value="wifi">Survey only</option>
+          <option value="gps">Trail only</option>
+        </select>
+        <button id="plot-clear" type="button">Clear preview and return to sessions</button>
+      </div>
       <div id="geo-map-root"></div>
     </div>

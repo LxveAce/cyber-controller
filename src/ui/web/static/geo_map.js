@@ -76,6 +76,7 @@
     const kinds = (options.kinds || Object.keys(labels)).map(kind => kind === "alerts" ? "alert" : kind);
     const session = options.session || "";
     let bounds, view, selected, current, baseKey, geography, timer, gpsTimer, destroyed = false;
+    let preview = null;
     let trail = [];
     let follow = options.follow;
 
@@ -319,6 +320,16 @@
       refresh();
     }
 
+    function showPreview(data) {
+      preview = data;
+      sessions.hidden = layer.hidden = Boolean(data);
+      if (gps) gps.hidden = Boolean(data);
+      canvas.setAttribute("aria-label", data ? "Local survey and trail" : "Session positions and GPS tracks");
+      overlay.replaceChildren();
+      body.replaceChildren();
+      reset();
+    }
+
     async function read(url, signal) {
       const response = await window.fetch(url, { signal });
       if (!response.ok) throw new Error("Map data not available");
@@ -362,22 +373,29 @@
       if (current) current.abort();
       current = new AbortController();
       const signal = current.signal;
-      if (gps) refreshGps(signal);
+      if (gps && !preview) refreshGps(signal);
       if (!bounds) note.textContent = "Loading map…";
       try {
         const id = encodeURIComponent(session || sessions.value);
         const filter = encodeURIComponent(layer.value || kinds.join(","));
         const pointsURL = "/api/geo/points?session=" + id + "&kinds=" + filter + "&bbox=";
         const [markers, tracks, land] = await Promise.all([
-          read(pointsURL + (bounds || world).join(","), signal),
-          read("/api/geo/tracks?session=" + id, signal),
+          preview ? null : read(pointsURL + (bounds || world).join(","), signal),
+          preview ? null : read("/api/geo/tracks?session=" + id, signal),
           geography || outline.boundedLoad(window.fetch.bind(window), "/api/maps/world-outline", {},
             8 * 1024 * 1024, signal).catch(() => null),
-          session ? null : listSessions(signal)
+          session || preview ? null : listSessions(signal)
         ]);
         if (signal.aborted) return;
         if (!geography && land) baseKey = null;
         geography = land;
+        if (preview) {
+          if (!bounds) bounds = fit(raster, null, preview.tracks, false, preview.points);
+          const [s, w, n, e] = bounds;
+          const points = preview.points.filter(p => p.lat >= s && p.lat <= n && p.lon >= w && p.lon <= e);
+          draw({ points, merged: 0 }, preview.tracks);
+          return;
+        }
         let data = markers;
         if (!bounds || follow) {
           const next = fit(raster, markers.bounds, tracks.tracks, follow, trail);
@@ -417,7 +435,7 @@
     provider.addEventListener("change", refresh);
     syncVisibility();
     return {
-      refresh, syncVisibility, setTrail,
+      refresh, syncVisibility, setTrail, showPreview,
       clearTrail() { setTrail([]); },
       destroy() {
         destroyed = true;
@@ -433,6 +451,10 @@
   } else {
     const root = document.getElementById("geo-map-root");
     const panel = root && mount(root, { liveGps: true });
-    window.CCGeoMap = { mount, gpsStatus, syncVisibility() { if (panel) panel.syncVisibility(); } };
+    window.CCGeoMap = {
+      mount, gpsStatus,
+      syncVisibility() { if (panel) panel.syncVisibility(); },
+      preview(data) { if (panel) panel.showPreview(data); }
+    };
   }
 })();
