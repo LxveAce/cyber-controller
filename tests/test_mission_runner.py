@@ -130,6 +130,25 @@ def test_a_refused_command_password_is_absent_from_debug_log(caplog):
     assert not any("hunter2" in str(record.args) for record in caplog.records)
 
 
+@pytest.mark.parametrize("command, begins", [
+    ('AT+CWSAP="NET7","hunter2",6,3', 'AT+CWSAP="NET7",[removed]'),
+    ('AT+CWJAP="NET7","hunter2 and more"', 'AT+CWJAP="NET7",[removed]'),
+    ("psk=hunter2", "psk=[removed]"),
+], ids=["an access point's", "a network's, with spaces", "a setting's"])
+def test_a_refused_command_with_no_space_before_its_password_is_logged_without_it(
+        caplog, command, begins):
+    mission = _mission(MissionStep("COM3", command))
+    caplog.set_level(logging.DEBUG, logger="src.core.mission_runner")
+
+    run, sends, _naps = _run(mission, classify=lambda _command: "lab-only")
+
+    assert sends.sent == [] and run.refused[0].command == command
+    assert [record.getMessage() for record in caplog.records] == [
+        f"mission 'm': refusing lab-only on un-ARMED COM3 ({begins})",
+        f"mission 'm': refused command begins: {begins}"]
+    assert not any("hunter2" in str(record.args) for record in caplog.records)
+
+
 def test_offensive_verb_runs_when_port_armed():
     mission = _mission(MissionStep("COM3", "deauth 0"))
     run, sends, _naps = _run(

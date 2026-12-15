@@ -1,6 +1,7 @@
-"""What running a target action writes to the log: the port and the first word of each line at
-INFO, the whole line only at DEBUG. A line carries the target's values, a network's name among
-them, and INFO goes into the log file and the recent-log buffer that a report is made from."""
+"""INFO reaches the log file and diagnostic reports, so keep only the port and first word.
+DEBUG can include target values. Neither may include a password, even when it starts inside
+the first word.
+"""
 from __future__ import annotations
 
 import contextlib
@@ -9,15 +10,26 @@ import logging
 import pytest
 
 from src.core.action_resolver import ActionResolver, execute_action
+from src.core.command_secrets import REMOVED, SECRET_WORDS
 from src.core.device_manager import Origin
 from src.core.diagnostics import first_word
 from src.models.action import TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import marauder
+from tests.test_command_secrets import PASSWORD, WITH_A_PASSWORD, typed
 
 NAME = "Home Net 5G"
 #: The key of a Quartermaster hub command: thirty-two hex digits that stand nowhere else.
 KEY = "5f3a9c1e7b2d4f608a1c3e5d7f9b0a2c"
+#: The first word of the password the table entries are typed with: the part of it that a
+#: command with no space has in its first word.
+FIRST = PASSWORD.split()[0]
+#: The table entries with no space before their password, and what INFO says of each.
+NO_SPACE_BEFORE_THE_PASSWORD = {
+    'AT+CWSAP="<ssid>","<pwd>",<chl>,<ecn>': f'AT+CWSAP="NET7",{REMOVED}',
+    'AT+CWJAP="<ssid>","<pwd>"': f'AT+CWJAP="NET7",{REMOVED}',
+    "#HUB,<channel>,<psk>": "#HUB",
+}
 
 
 class StandIn:
@@ -93,6 +105,7 @@ class FailsAt(StandIn):
     ("scanap", "scanap"),
     ("scanap\tHome Net 5G", "scanap"),
     (" scanap Home Net 5G", "scanap"),
+    ("AT+CWMODE=1", "AT+CWMODE=1"),
     ("", ""),
 ])
 def test_info_gets_the_first_word_whatever_space_ends_it(caplog, command, word):
@@ -143,6 +156,53 @@ def test_info_gets_a_word_that_holds_a_node_command_only_as_far_as_its_name(capl
     told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
     assert told == [f"Action sent to COM3: {case(word)}"]
     assert not [r.getMessage() for r in caplog.records if KEY in r.getMessage().lower()]
+
+
+@pytest.mark.parametrize("firmware, entry", WITH_A_PASSWORD,
+                         ids=[f"{f}: {e}" for f, e in WITH_A_PASSWORD])
+@pytest.mark.parametrize("password", [PASSWORD, FIRST], ids=["of three words", "of one word"])
+def test_no_part_of_the_password_of_a_command_of_the_tables_is_written(caplog, firmware, entry,
+                                                                       password):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+    command = typed(entry).replace(PASSWORD, password)
+    word = NO_SPACE_BEFORE_THE_PASSWORD.get(entry, command.split()[0])
+    action = TargetAction(name="Join", command_template=command, description="")
+
+    execute_action(action, "COM3", StandIn(), origin=Origin.PERSON)
+
+    assert first_word(command) == word and FIRST not in word
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+    assert told == [f"Action sent to COM3: {word}"]
+    assert not [r.getMessage() for r in caplog.records if FIRST in r.getMessage()]
+
+
+def test_the_entries_with_no_space_before_their_password_are_entries_of_the_tables():
+    assert NO_SPACE_BEFORE_THE_PASSWORD.keys() <= {entry for _firmware, entry in WITH_A_PASSWORD}
+
+
+@pytest.mark.parametrize("name", sorted(SECRET_WORDS))
+def test_info_gets_no_value_joined_to_a_word_that_names_a_secret(caplog, name):
+    caplog.set_level(logging.DEBUG, logger="src.core.action_resolver")
+
+    for word in (name, name.upper(), f"--{name}", f"ap_{name}"):
+        caplog.clear()
+        action = TargetAction(name="Set", command_template=f"{word}={KEY} 7", description="")
+
+        execute_action(action, "COM3", StandIn(), origin=Origin.PERSON)
+
+        assert first_word(f"{word}={KEY} 7") == f"{word}={REMOVED}"
+        told = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
+        assert told == [f"Action sent to COM3: {word}={REMOVED}"]
+        assert not [r.getMessage() for r in caplog.records if KEY in r.getMessage()]
+
+
+@pytest.mark.parametrize("command, word", [
+    (f"{KEY} --password {KEY}", REMOVED),
+    (f'AT+CWJAP="{KEY}","{KEY}"', f"AT+CWJAP={REMOVED}"),
+    (f'AT+CWJAP=\t"{KEY}","{KEY}"', f"AT+CWJAP={REMOVED}"),
+], ids=["the first word", "a network's name", "a network's name after a tab"])
+def test_info_gets_a_word_that_is_the_password_again_as_taken_out(command, word):
+    assert first_word(command) == word
 
 
 @pytest.mark.parametrize("at, told", [(1, []), (2, ["Pre-command sent to COM3: ssid"])])

@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from typing import BinaryIO
 
 from src.core import kept_files, redaction
+from src.core.command_secrets import REMOVED, without_secrets
 from src.core.report_preview import MAX_ALLOW, _render_scalar, build_preview
 from src.version import __version__
 
@@ -57,11 +58,21 @@ class LogLineFormatter(logging.Formatter):
 
 
 def first_word(command: str) -> str:
-    """What a log line at INFO says of a command sent to a board: its first word. The rest may
-    hold a target's values, a network's name among them. A Quartermaster node command has no
-    space in it (``#HUB,6,<key>``), so a word with a ``#`` in it ends at the name after the
-    ``#``: ``cmd=#HUB`` of ``cmd=#HUB,6,<key>``."""
-    word = next(iter(command.split(maxsplit=1)), "")
+    """What a log line at INFO says of a command sent to a board: the first word of what may be
+    recorded of it. The rest may hold a target's values, a network's name among them.
+
+    A command with no space in it has its password in that word, so the word is taken from the
+    command as the activity log records it (``without_secrets``) and ends at the first thing
+    taken out: ``AT+CWSAP="net",[removed]`` and ``psk=[removed]``. A Quartermaster node command
+    (``#HUB,6,<key>``) is given by its name alone: a word with a ``#`` in it ends at the name
+    after the ``#``, ``cmd=#HUB`` of ``cmd=#HUB,6,<key>``."""
+    recorded, removed = without_secrets(command)
+    word = next(iter(recorded.split(maxsplit=1)), "")
+    if removed:
+        # A field taken out may have held the space the word ended at, so nothing after the
+        # first one is given.
+        kept, cut, _after = word.partition(REMOVED)
+        word = kept + cut
     named = _NODE_NAME.search(word)
     return word[:named.end()] if named else word
 
