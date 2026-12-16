@@ -120,8 +120,7 @@ def test_deauth_of_a_client_says_that_it_deauths_the_client_s_whole_access_point
     assert "Deauth Client" not in actions
     deauth = actions["Deauth Client's AP"]
     assert deauth.description == (
-        "Disconnect every client of this client's access point. Marauder deauths by access "
-        "point, not by client. " + SWITCHES)
+        "Disconnect every client of this client's access point. " + SWITCHES)
     assert deauth.lines == ("select -a 0", "attack -t deauth")
 
 

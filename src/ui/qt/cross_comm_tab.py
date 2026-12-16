@@ -110,7 +110,7 @@ class AddRuleDialog(QDialog):
         form.addRow("Send to device port:", self.port_combo)
 
         self.command_edit = QLineEdit()
-        self.command_edit.setPlaceholderText("e.g. deauth {mac} on ch {channel}")
+        self.command_edit.setPlaceholderText("Command template with optional {mac} or {channel}")
         self.command_edit.setToolTip("Placeholders: {mac}, {ssid}, {channel}")
         form.addRow("Command template:", self.command_edit)
 

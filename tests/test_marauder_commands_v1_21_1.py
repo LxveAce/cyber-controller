@@ -112,6 +112,17 @@ def test_the_disruptive_commands_are_as_they_were_and_none_is_new():
     assert not any(name.startswith(("attack", "blespam")) for name in others)
 
 
+def test_the_station_warning_names_the_affected_devices():
+    from src.core.op_spec import op_help_spec
+
+    info = MarauderProtocol().command_info("attack -t deauth -c <ch>")
+    help_text = op_help_spec(info)
+    assert "selected stations" in help_text["description"].lower()
+    assert "channel" not in help_text["description"].lower()
+    assert help_text["args"] != "ch"
+    assert help_text["danger"] == safety.LAB_ONLY
+
+
 def test_no_added_command_is_offered_as_an_attack():
     added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in NON_DISRUPTIVE}
 

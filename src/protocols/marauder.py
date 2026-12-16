@@ -979,10 +979,8 @@ class MarauderProtocol(BaseProtocol):
         if client:
             ap_mac = client.group(2)
             data = {"client_mac": client.group(1), "ap_mac": ap_mac}
-            # "Deauth Client's AP" runs `select -a {index}`. Marauder can only deauth by AP, so the
-            # client is acted on through its own AP's scan ordinal. Attach it only when that AP was
-            # seen this scan (so the index is real); an unknown AP leaves it unset and the resolver
-            # drops the action rather than firing `select -a` on a guessed/wrong AP.
+            # "Deauth Client's AP" affects the whole access point. Only attach its index
+            # if this scan saw the AP, so the resolver never guesses a missing index.
             ap_idx = self._ap_indices.get(ap_mac.lower())  # match _assign_index's lower-cased key
             if ap_idx is not None:
                 data["index"] = ap_idx
@@ -1143,7 +1141,11 @@ class MarauderProtocol(BaseProtocol):
                         "Select APs whose name equals or contains a text", "filter"),
             # The firmware has no separate deselect operation.
             CommandInfo("attack -t deauth", "Offensive", "Deauthentication attack on selected"),
-            CommandInfo("attack -t deauth -c <ch>", "Offensive", "Deauth on a channel", "ch"),
+            # The legacy template is retained for saved commands. CommandLine.cpp:1252,1271-1273
+            # checks for the flag itself and does not read the trailing value as a channel.
+            CommandInfo("attack -t deauth -c <ch>", "Offensive",
+                        "Deauthentication can disconnect the selected stations",
+                        "Legacy placeholder (ignored by firmware)"),
             CommandInfo("attack -t beacon -l", "Offensive", "Beacon spam (AP list)"),
             CommandInfo("attack -t beacon -r", "Offensive", "Beacon spam (random SSIDs)"),
             CommandInfo("attack -t beacon -a", "Offensive", "Beacon spam (rickroll SSIDs)"),
@@ -1387,8 +1389,7 @@ TARGET_ACTIONS: dict[TargetType, list[TargetAction]] = {
     ],
     TargetType.CLIENT: [
         TargetAction("Deauth Client's AP", "attack -t deauth",
-                     "Disconnect every client of this client's access point. Marauder deauths "
-                     "by access point, not by client. " + _SELECT_SWITCHES,
+                     "Disconnect every client of this client's access point. " + _SELECT_SWITCHES,
                      ActionCategory.ATTACK, requires_selection=True,
                      pre_commands=["select -a {index}"]),
         TargetAction("Track Client", "sniffbeacon", "Sniff beacons to track this client's probes", ActionCategory.MONITOR),
