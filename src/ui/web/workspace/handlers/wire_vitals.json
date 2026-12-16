@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "inventory", "id": "inventory.vitals", "handler": "inventory.vitals",
+      "classes": ["READ"],
+      "freeText": ["connection", "clock", "clockTime", "peripheral", "peripheralTime", "firmware"]
+    }
+  ]
+}

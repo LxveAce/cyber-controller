@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "extends": "inventory",
+  "name": "wire-vitals",
+  "title": "System health and saved readings",
+  "commands": [
+    {
+      "id": "inventory.vitals", "label": "Review system health", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Review system health"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "document"], "handler": "inventory.vitals",
+      "requestSchema": {
+        "connection": "string", "clock": "string", "clockTime": "string",
+        "peripheral": "string", "peripheralTime": "string", "firmware": "string"
+      },
+      "confirmation": "none",
+      "outputs": [{"type": "health", "redact": ["serial_number", "connection_id"]}]
+    }
+  ]
+}
