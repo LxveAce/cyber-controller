@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "slug": "equipment",
+  "page": "preferences",
+  "commands": [
+    {
+      "id": "equipment.reload", "label": "Reload equipment", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Reload equipment"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.reload", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.choose", "label": "Choose your loadout", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Choose your loadout"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.choose", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.full", "label": "Full Stack (everything)", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Full Stack (everything)"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.full", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.apply", "label": "Apply selection", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Apply selection"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.apply", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.browse", "label": "Browse...", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Browse..."], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"picker","equals":true,"reason":"Type a path or use the desktop folder picker."}],
+      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.browse", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.reset", "label": "Reset to Defaults", "page": "preferences",
+      "menuPath": ["Tools","Settings","Preferences","Equipment","Reset to Defaults · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.reset", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.save", "label": "Save Settings", "page": "preferences",
+      "menuPath": ["File","Settings","Preferences","Equipment","Save Settings · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.save", "requestSchema": {"changes":"string"},
+      "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.touch", "label": "Save touch mode", "page": "preferences",
+      "menuPath": ["File","Settings","Preferences","Equipment","Save touch mode · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.touch", "requestSchema": {"density":"string"},
+      "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    },
+    {
+      "id": "equipment.token", "label": "Save token", "page": "preferences",
+      "menuPath": ["File","Settings","Preferences","Equipment","Save token · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer to change upload tokens."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "equipment.token", "requestSchema": {"service":"string"},
+      "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
+    }
+  ]
+}
