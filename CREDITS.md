@@ -33,13 +33,13 @@ build or have no downloadable image yet; a catalog entry is not a bundled firmwa
 | ESP32 Marauder | justcallmekoko (JustCallMeKoko) | https://github.com/justcallmekoko/ESP32Marauder | `verify:` (no LICENSE file detected in repo) |
 | Bruce | BruceDevices / Pr3y & contributors | https://github.com/BruceDevices/firmware | AGPL-3.0 |
 | GhostESP | GhostESP-Revival project | https://github.com/GhostESP-Revival/GhostESP | GPL-3.0 |
-| HaleHound (CYD) | Jesse C. Hale (JesseCHale) | https://github.com/JesseCHale/HaleHound-CYD | `verify:` (custom / unrecognized LICENSE in repo) |
+| HaleHound (CYD) | Jesse C. Hale (JesseCHale) | https://github.com/JesseCHale/HaleHound-CYD | HaleHound-CYD proprietary license. CiferTech's ESP32-DIV retains its MIT notice. |
 | ESP32-DIV | CiferTech | https://github.com/cifertech/ESP32-DIV | MIT |
 | MinigotchiV3 | dj1ch | https://github.com/dj1ch/minigotchi-V3 | `verify:` (no LICENSE file detected in repo) |
 | Meshtastic firmware | Meshtastic project | https://github.com/meshtastic/firmware | GPL-3.0 |
-| Flock-You | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/flock-you | `verify:` (no LICENSE file detected in repo) |
-| OUI-Spy (unified-blue) | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/oui-spy-unified-blue | `verify:` (no LICENSE file detected in repo) |
-| Sky-Spy (drone RemoteID) | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/Sky-Spy | `verify:` (no LICENSE file detected in repo) |
+| Flock-You | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/flock-you | MIT |
+| OUI-Spy (unified-blue) | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/oui-spy-unified-blue | MIT |
+| Sky-Spy (drone RemoteID) | colonelpanichacks (Colonel Panic) | https://github.com/colonelpanichacks/Sky-Spy | MIT |
 | AirTag Scanner | Matthew KuKanich (MatthewKuKanich) | https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner | `verify:` (no LICENSE file detected in repo) |
 | Chasing Your Tail NG | Argelius Labs | https://github.com/ArgeliusLabs/Chasing-Your-Tail-NG | MIT |
 | T-REX firmware | Abdallah Natsheh (abdallahnatsheh) | https://github.com/abdallahnatsheh/T-REX-FIRMWARE | AGPL-3.0 |
@@ -65,10 +65,50 @@ build or have no downloadable image yet; a catalog entry is not a bundled firmwa
 
 | Firmware / Image | Author / Org | Upstream | License |
 |------------------|-------------|----------|---------|
-| Pwnagotchi (maintained fork) | jayofelony (Jayofelony) | https://github.com/jayofelony/pwnagotchi | `verify:` (custom / unrecognized LICENSE in repo; pwnagotchi lineage is GPL-3.0) |
+| Pwnagotchi (maintained fork) | jayofelony (Jayofelony) | https://github.com/jayofelony/pwnagotchi | GPL-3.0 text in the fork's LICENSE |
 | RaspyJack | 7h30th3r0n3 | https://github.com/7h30th3r0n3/RaspyJack | MIT |
 | RayHunter (IMSI-catcher detector) | Electronic Frontier Foundation (EFF) | https://github.com/EFForg/rayhunter | GPL-3.0 |
 | Kali Linux ARM images | OffSec (Offensive Security) | https://www.kali.org/get-kali/ · https://kali.download/arm-images/ | distribution of many packages under their own licenses; "Kali Linux" is a trademark of OffSec |
+
+### Other projects in the profile catalog
+
+These are the upstream projects named in the [board profiles](src/config/profiles/).
+Thanks to the maintainers listed here. I use their project names to identify
+the firmware each profile refers to. A repository license doesn't necessarily
+cover every binary or third-party component in a release.
+
+| Project | Author or project account | Repository license or notice |
+|---|---|---|
+| ESP32-BLECollector | tobozo | MIT |
+| CatSniffer-Firmware | Electronic Cats | CERN Open Hardware Licence v1.2 in the repository. Check individual firmware terms. |
+| drone-mesh-mapper | colonelpanichacks | MIT |
+| ESP32DualBandWardriver | justcallmekoko | MIT |
+| esp32-wifi-penetration-tool | risinek | MIT |
+| esp8266_deauther | Spacehuhn Technologies | MIT text with an additional notice about marketing and redistribution |
+| ESP-AT | Espressif Systems | Apache-2.0 |
+| RogueMaster Flipper firmware | RogueMaster | GPL-3.0 |
+| LxveOS | LxveAce / LxveLabs | MIT for the core |
+| M5Gotchi | Devsur11 | MIT |
+| Launcher | bmorcelli | MIT |
+| M5Stick-NEMO | Noah Axon (n0xa) | GPL-2.0 or GPL-3.0 |
+| Mayhem firmware | portapack-mayhem | GPL-3.0 |
+| MeshCore | meshcore-dev | MIT |
+| minigotchi-ESP32 | dj1ch | GPL-3.0 |
+| Nautilus-Firmware | n0xa | GPL-3.0 |
+| nRF-Sniffer-for-802.15.4 | Nordic Semiconductor ASA | Nordic Semiconductor's license with hardware-specific terms |
+| nrfBlueNullifier | wirebits | GPL-3.0 |
+| M5PORKCHOP | 0ct0sec | MIT |
+| poseidon | GeneralDussDuss | `verify:` upstream terms unconfirmed |
+| RNode_Firmware | Mark Qvist | GPL-3.0 |
+| Sniffle | NCC Group | GPL-3.0 |
+| butterfly | whad-team | MIT |
+| WiFiDuck | Spacehuhn Technologies | MIT |
+| Z-Stack-firmware | Koenkk | MIT for the repository |
+
+For LxveAce's BlueStress, LxveLabs also credits wirebits' nrfBlueNullifier
+(GPL-3.0) and smoochiee's Noisy-boy for the references described in the
+[README](README.md#credits). I couldn't confirm separate license terms for
+BlueStress or Noisy-boy.
 
 ### Closed-source / pre-compiled firmware
 
@@ -86,14 +126,14 @@ transmit/operate control for them.
 
 ## Field survey, radio nodes & alerts
 
-The drive survey, the survey files, the SDR and LoRa receivers and the alert categories cover
-ground that other projects covered first. The code for them here was written for this app and
-none of these projects is bundled or copied. Where a file layout, a wire format or a list of
-names has to match theirs so that their files and hardware work with Cyber Controller, it does.
+These projects informed the drive survey, session files, SDR and LoRa support
+and alert categories. I wrote the code for Cyber Controller. It follows the
+file layouts, wire formats and names needed for compatibility. None of the
+three projects is copied into the app or bundled with it.
 
 | Project | Author / Org | Upstream | License | What Cyber Controller owes it |
 |---------|-------------|----------|---------|-------------------------------|
-| Quartermaster | Valleytech Custom Solutions | https://github.com/valleytechsolutions/Quartermaster | GPL-3.0 | The shape of the drive survey and its session files, the idea of a fleet of scanner nodes with a hub, upload queueing, and much of the SDR, LoRa and aircraft feature set. Its wardrive, mesh and aircraft files import here. The scanner node firmware in the flash list is theirs, unchanged: Cyber Controller downloads the published image from their repository when you flash a node, checks its SHA-256, and then talks to the node in the firmware's own line protocol. |
+| Quartermaster | Valleytech Custom Solutions | https://github.com/valleytechsolutions/Quartermaster | GPL-3.0 from 1.2.2, MIT on earlier releases | The shape of the drive survey and its session files, the idea of a fleet of scanner nodes with a hub, upload queueing, and much of the SDR, LoRa and aircraft feature set. Its wardrive, mesh and aircraft files import here. The scanner node firmware in the flash list is theirs, unchanged: Cyber Controller downloads the published image from their repository when you flash a node, checks its SHA-256, and then talks to the node in the firmware's own line protocol. |
 | SquachWatch (through SquachWatch-CYD) | Talking Sasquach; CYD port by skizzophrenic | https://github.com/skizzophrenic/SquachWatch-CYD | GPL-3.0 | The detection types that the alert categories follow, by name. |
 | Dragon Detector | Valleytech Custom Solutions | https://github.com/valleytechsolutions/dragon-detector | MIT | The adult-device and car-alarm alert kinds, and the alert lines a detector prints over USB, which Cyber Controller reads. |
 
@@ -106,8 +146,8 @@ instead of implementing its own versions.
 
 | Tool | Author / Org | Link | License |
 |------|-------------|------|---------|
-| esptool | Espressif Systems | https://github.com/espressif/esptool | GPL-2.0 |
-| Realtek AmebaD ImageTool / `upload_image_tool` | Realtek Semiconductor | https://www.realtek.com (Ameba IoT SDK) | `verify:` (proprietary Realtek SDK tooling) — **provided by the user, not bundled or redistributed by this project** |
+| esptool | Fredrik Ahlberg, Angus Gratton and Espressif Systems | https://github.com/espressif/esptool | GPL-2.0-or-later (5.6.0) |
+| Realtek AmebaD ImageTool / `upload_image_tool` | Realtek Semiconductor | https://www.realtek.com (Ameba IoT SDK) | `verify:` proprietary Realtek SDK tooling. Users supply their own copy. Cyber Controller doesn't bundle or redistribute it. |
 | qFlipper | Flipper Devices Inc. | https://github.com/flipperdevices/qFlipper | GPL-3.0 |
 
 ---
@@ -121,24 +161,46 @@ open-source libraries listed in `pyproject.toml`.
 
 | Library | Author / Org | Link | License |
 |---------|-------------|------|---------|
-| PyQt5 | Riverbank Computing | https://www.riverbankcomputing.com/software/pyqt/ | GPL-3.0 (or commercial) |
+| PyQt5 (non-Windows) | Riverbank Computing | https://www.riverbankcomputing.com/software/pyqt/ | GPL-3.0 (or commercial) |
 | pyserial | Chris Liechti | https://github.com/pyserial/pyserial | BSD-3-Clause |
-| esptool | Espressif Systems | https://github.com/espressif/esptool | GPL-2.0 |
+| esptool | Fredrik Ahlberg, Angus Gratton and Espressif Systems | https://github.com/espressif/esptool | GPL-2.0-or-later (5.6.0) |
 | requests | Kenneth Reitz & the Python Software Foundation | https://github.com/psf/requests | Apache-2.0 |
 | psutil | Giampaolo Rodolà | https://github.com/giampaolo/psutil | BSD-3-Clause |
 | cryptography | Python Cryptographic Authority (PyCA) | https://github.com/pyca/cryptography | Apache-2.0 OR BSD-3-Clause |
+| Flask | Pallets | https://github.com/pallets/flask | BSD-3-Clause |
+| Flask-SocketIO | Miguel Grinberg | https://github.com/miguelgrinberg/Flask-SocketIO | MIT |
+| esp-idf-nvs-partition-gen | Espressif Systems | https://pypi.org/project/esp-idf-nvs-partition-gen/ | Apache-2.0 |
+| pyzipper | Daniel Hillier | https://pypi.org/project/pyzipper/ | MIT |
+| defusedxml | Christian Heimes | https://pypi.org/project/defusedxml/ | Python Software Foundation License |
 
-### Optional / extras dependencies
+Flask and Flask-SocketIO run the web interface. The base installation includes
+both, and the `web` extra lists them too. Espressif supplies the NVS partition
+generator. Thanks to Daniel Hillier for encrypted ZIP support and Christian
+Heimes for safer XML parsing.
+
+### Optional libraries and development tools
 
 | Library | Author / Org | Link | License |
 |---------|-------------|------|---------|
-| Flask (`web` extra) | Pallets | https://github.com/pallets/flask | BSD-3-Clause |
-| Flask-SocketIO (`web` extra) | Miguel Grinberg | https://github.com/miguelgrinberg/Flask-SocketIO | MIT |
+| Bleak (Bluetooth LE) | Henrik Blidh and contributors | https://pypi.org/project/bleak/ | MIT |
+| PyUSB (USB) | Wander Lairson Costa and PyUSB contributors | https://github.com/pyusb/pyusb | BSD-3-Clause |
+| pywebview (desktop window) | Roman Sirokov | https://pypi.org/project/pywebview/ | BSD-3-Clause |
+| PyQtWebEngine (Qt browser bindings) | Riverbank Computing | https://pypi.org/project/PyQtWebEngine/ | GPL-3.0 |
+| QtPy (Qt compatibility) | Colin Duquesnoy and the Spyder Development Team | https://pypi.org/project/QtPy/ | MIT |
+| pythonnet (Windows .NET integration) | Python.NET contributors | https://pypi.org/project/pythonnet/ | MIT |
+| PyInstaller (packaging) | Hartmut Goebel, Giovanni Bajo, David Vierra, David Cortesi, Martin Zibricky and contributors | https://pypi.org/project/pyinstaller/ | GPL-2.0-or-later with the PyInstaller exception |
 | pytest (`dev` extra) | Holger Krekel & the pytest-dev team | https://github.com/pytest-dev/pytest | MIT |
 | Ruff (`dev` extra) | Astral | https://github.com/astral-sh/ruff | MIT |
 | setuptools (build) | Python Packaging Authority (PyPA) | https://github.com/pypa/setuptools | MIT |
 
 ---
+
+## Browser assets and data
+
+- The [Socket.IO team](https://www.npmjs.com/package/socket.io-client/v/4.7.4) supplies the MIT-licensed browser client. The [bundled copy](src/ui/web/static/vendor/README.md) lets the workspace load it offline.
+- Thanks to Nordic Semiconductor for the [Bluetooth company table](src/config/ble_company_ids.SOURCE.md) (BSD-3-Clause). The identifiers come from the Bluetooth SIG.
+- The [address prefix table](src/config/oui_table.SOURCE.md) uses IEEE Registration Authority assignments from Wireshark's `manuf` file. The source note records the attribution. I couldn't confirm a separate license for the assignments.
+- The [wordlist notice](src/config/wordlists/README.md) credits Daniel Miessler and the SecLists contributors. The included subset retains the MIT license.
 
 ## Operating-system images (Software-OS writer)
 
