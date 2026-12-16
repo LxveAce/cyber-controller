@@ -593,11 +593,19 @@
     raw.id = "work-raw";
     rawToggle.setAttribute("aria-controls", raw.id);
     rawToggle.setAttribute("aria-expanded", "false");
+    // The raw reply opens only from its toggle. A panel may still hide it for its own replies.
+    let rawOpen = false;
     rawToggle.onclick = () => {
-      raw.hidden = !raw.hidden;
-      rawToggle.setAttribute("aria-expanded", String(!raw.hidden));
+      rawOpen = !rawOpen;
+      raw.hidden = !rawOpen;
+      rawToggle.setAttribute("aria-expanded", String(rawOpen));
     };
     raw.hidden = true;
+    if (win.MutationObserver) {
+      new win.MutationObserver(() => {
+        if (!rawOpen && !raw.hidden) raw.hidden = true;
+      }).observe(raw, {attributes: true, attributeFilter: ["hidden"]});
+    }
     raw.setAttribute("aria-label", "Result");
     const results = add(output, "div");
     results.className = "ws-result-grids";
@@ -834,6 +842,7 @@
 
     // The page draws first. The app's table and its filter show here only when the page draws
     // no table of its own.
+    win.CCLayouts?.appearance(doc, initial.display);
     mountOwnPage();
     if (initial.hasTable && !pageHost.querySelector(".cc-grid")) {
       const label = add(bar, "label", "Display filter");
