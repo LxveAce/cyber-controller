@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "listen", "id": "listen.discover", "handler": "listen.discover", "classes": ["READ"], "freeText": []},
+    {"scope": "listen", "id": "listen.start", "handler": "listen.start", "classes": ["WRITES"], "freeText": ["receiver","mode"]},
+    {"scope": "listen", "id": "listen.retune", "handler": "listen.retune", "classes": ["WRITES"], "freeText": ["runId"]},
+    {"scope": "listen", "id": "listen.follow", "handler": "listen.follow", "classes": ["READ"], "freeText": ["runId"]},
+    {"scope": "listen", "id": "listen.halt", "handler": "listen.halt", "classes": ["STOP"], "freeText": ["runId"]}
+  ]
+}

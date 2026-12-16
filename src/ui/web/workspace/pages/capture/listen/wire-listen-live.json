@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "extends": "listen",
+  "name": "wire-listen-live",
+  "title": "Live receiver",
+  "replaces": {"listen.discover": "listen.refresh", "listen.start": "listen.play", "listen.retune": "listen.tune", "listen.halt": "listen.stop"},
+  "commands": [
+    {
+      "id": "listen.discover", "label": "Refresh receivers", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Refresh receivers"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.discover",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.start", "label": "Start receiver", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Start receiver · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.start",
+      "requestSchema": {"receiver":"string","mode":"string","freq_hz":"integer","acknowledged":"boolean"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.retune", "label": "Tune", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Tune · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.retune",
+      "requestSchema": {"runId":"string","freq_hz":"integer"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.follow", "label": "Receiver status", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Receiver status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.follow",
+      "requestSchema": {"runId":"string","decoder":"boolean"},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.halt", "label": "Stop receiver", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Stop receiver"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.halt",
+      "requestSchema": {"runId":"string","decoder":"boolean"},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    }
+  ]
+}
