@@ -35,7 +35,7 @@ I built Cyber Controller to manage boards on my bench. You can identify connecte
 
 The [v2.0.1 release](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) keeps flash output visible beside the firmware controls and adds a collapsible target list. See the [changelog](CHANGELOG.md) for changes to Flipper controls, RayHunter reports, connection recovery, web sessions and Linux packaging.
 
-This tree identifies itself as `2.1.0-beta.1`. The features below describe this source. A change here does not replace a [release download](https://github.com/LxveAce/cyber-controller/releases).
+This tree identifies itself as `2.1.0-beta.1`, and the [v2.1.0-beta.1 prerelease](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1) is built from it. The features below describe this source. A later change here does not replace a [release download](https://github.com/LxveAce/cyber-controller/releases).
 <!-- STATUS-ROADMAP:END -->
 
 ## Workspace

@@ -3,7 +3,7 @@
 All notable changes to Cyber Controller are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0-beta.1] — 2026-12-16
 
 ### Added
 
@@ -2798,7 +2798,7 @@ A large feature + hardening release. Every change below was validated against th
 First official release: flash-core overhaul, web remote + security baseline, and the initial
 firmware/profile set.
 
-[Unreleased]: https://github.com/LxveAce/cyber-controller/compare/v2.0.0-beta...HEAD
+[2.1.0-beta.1]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1
 [2.0.0-beta]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.0-beta
 [1.1.0]: https://github.com/LxveAce/cyber-controller/releases/tag/v1.1.0
 [1.0.0]: https://github.com/LxveAce/cyber-controller/releases/tag/v1.0.0

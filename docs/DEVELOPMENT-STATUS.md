@@ -1,6 +1,6 @@
 # Development status
 
-This source identifies itself as `2.1.0-beta.1`. The [unreleased changes](../CHANGELOG.md#unreleased) describe this tree. The published 2.0.1 package has its own release notes. A source change does not update an installed program.
+This source identifies itself as `2.1.0-beta.1`. The [2.1.0-beta.1 entry of the changelog](../CHANGELOG.md) describes this tree, and the [v2.1.0-beta.1 prerelease](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1) is built from it. The published 2.0.1 package has its own release notes. A source change does not update an installed program.
 
 ## What you can check in the app
 
