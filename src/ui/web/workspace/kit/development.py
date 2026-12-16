@@ -1,8 +1,9 @@
 """Which GUI a signed-in person gets when they open the app.
 
 Running the source, as the dev branch is run, opens the workspace. A packaged or installed copy
-counts as a release and keeps the existing pages until its entry in DEFAULTS changes. Every
-build keeps the existing pages at EXISTING_PAGES.
+of an alpha, beta or release candidate counts as a prerelease and opens the workspace too. A
+packaged or installed copy of a final version counts as a release and keeps the existing pages
+until its entry in DEFAULTS changes. Every build keeps the existing pages at EXISTING_PAGES.
 
 The first of these that applies decides:
 
@@ -25,13 +26,14 @@ from pathlib import Path
 
 from flask import current_app, jsonify
 
+from src import version as app_version
 from src.config import settings as app_settings
 
 WORKSPACE, EXISTING = "workspace", "existing"
 GUIS = (WORKSPACE, EXISTING)
-DEVELOPMENT, RELEASE = "development", "release"
+DEVELOPMENT, PRERELEASE, RELEASE = "development", "prerelease", "release"
 #: What each build opens when nothing else chooses.
-DEFAULTS = {DEVELOPMENT: WORKSPACE, RELEASE: EXISTING}
+DEFAULTS = {DEVELOPMENT: WORKSPACE, PRERELEASE: WORKSPACE, RELEASE: EXISTING}
 SWITCH = "CC_WORKSPACE"
 OVERRIDE = "WORKSPACE_ENABLED"
 #: The launcher names the build here. An app made without it behaves as a release.
@@ -41,9 +43,10 @@ _CHECKOUT = Path(__file__).resolve().parents[5]
 
 
 def build():
-    """A source checkout is a development build. A packaged or installed copy is a release."""
+    """A source checkout is a development build. A packaged or installed copy is a prerelease
+    when the application version has an alpha, beta or rc stage, and a release otherwise."""
     if getattr(sys, "frozen", False) or not (_CHECKOUT / ".git").exists():
-        return RELEASE
+        return PRERELEASE if app_version.is_prerelease(app_version.__version__) else RELEASE
     return DEVELOPMENT
 
 

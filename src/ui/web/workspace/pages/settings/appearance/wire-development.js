@@ -8,13 +8,14 @@
 
   const choose = "development.choose";
   const names = {workspace: "the workspace", existing: "the existing pages"};
+  const builds = {development: "This development build", prerelease: "This prerelease"};
 
   // What the panel says about a policy from /api/work/development, and the one change it offers.
   function explain(policy) {
     const opens = names[policy.gui];
     const value = policy.gui === "workspace" ? "1" : "0";
     const summary = {
-      build: (policy.build === "development" ? "This development build" : "This release") +
+      build: (builds[policy.build] || "This release") +
         " opens " + opens + " after sign-in.",
       setting: "This computer opens " + opens + " after sign-in, as chosen here.",
       environment: policy.switch + "=" + value + " is set, so the app opens " + opens + ".",

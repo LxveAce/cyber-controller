@@ -9,7 +9,8 @@ import pytest
 
 import src
 from src.version import __version__ as VERSION
-from src.version import package_version, parse_release_tag, parse_version, release_tag
+from src.version import (
+    is_prerelease, package_version, parse_release_tag, parse_version, release_tag)
 
 
 def _pyproject_version() -> str:
@@ -43,6 +44,20 @@ def test_the_package_form_of_a_version(version, packaged):
 def test_a_version_in_another_form_is_refused(version):
     with pytest.raises(ValueError):
         package_version(version)
+
+
+@pytest.mark.parametrize("version, staged", [
+    ("2.1.0", False), ("10.0.0", False), ("2.1.0-alpha.1", True), ("2.1.0-beta.2", True),
+    ("3.0.0-rc.1", True),
+])
+def test_a_prerelease_is_a_version_with_a_stage(version, staged):
+    assert is_prerelease(version) is staged
+
+
+def test_a_version_in_another_form_is_not_called_a_prerelease_or_a_release():
+    for version in ("2.1.0-beta", "2.1.0b2", "v2.1.0"):
+        with pytest.raises(ValueError):
+            is_prerelease(version)
 
 
 def test_the_running_version_is_in_a_form_that_has_a_package_form():

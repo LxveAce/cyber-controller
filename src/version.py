@@ -23,6 +23,11 @@ def parse_version(version: str) -> tuple[int, int, int, int, int]:
     return major, minor, patch, _STAGE_ORDER[stage], int(serial) if serial is not None else 0
 
 
+def is_prerelease(version: str) -> bool:
+    """Whether a declared application version has an alpha, beta or rc stage."""
+    return parse_version(version)[3] != _STAGE_ORDER[None]
+
+
 def parse_recorded_version(version: str) -> tuple[int, int, int, int, int]:
     """Read a version written by this build or an older build with a bare stage."""
     if _BARE_STAGE.fullmatch(version):

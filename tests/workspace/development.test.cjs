@@ -61,13 +61,22 @@ test("the kit script leaves before the workspace starts and stays put otherwise"
 });
 
 test("the panel says what opens, why, and offers the one change it can make", () => {
-  const dev = explain(POLICY);
-  assert.equal(dev.summary, "This development build opens the workspace after sign-in.");
-  assert.equal(dev.label, "Open the existing pages by default");
-  assert.deepEqual(dev.request, {gui: "existing"});
-  assert.equal(dev.blocked, "");
+  // Running the source and a packaged prerelease open the workspace and offer the rollback.
+  for (const [build, words] of [["development", "This development build"],
+    ["prerelease", "This prerelease"]]) {
+    const opened = explain({...POLICY, build});
+    assert.equal(opened.summary, words + " opens the workspace after sign-in.");
+    assert.equal(opened.label, "Open the existing pages by default");
+    assert.deepEqual(opened.request, {gui: "existing"});
+    assert.equal(opened.blocked, "");
+  }
+  // A packaged final release keeps the existing pages.
+  const release = explain({...POLICY, build: "release", gui: "existing", served: false,
+    changeable: false});
+  assert.equal(release.summary, "This release opens the existing pages after sign-in.");
+  assert.equal(release.request, null);
 
-  const rolled = explain({...POLICY, gui: "existing", setBy: "setting"});
+  const rolled = explain({...POLICY, build: "prerelease", gui: "existing", setBy: "setting"});
   assert.equal(rolled.summary, "This computer opens the existing pages after sign-in, as chosen here.");
   assert.deepEqual(rolled.request, {gui: "workspace"});
   assert.equal(rolled.label, "Open the workspace by default");
@@ -76,10 +85,12 @@ test("the panel says what opens, why, and offers the one change it can make", ()
   assert.equal(switched.summary, "CC_WORKSPACE=0 is set, so the app opens the existing pages.");
   assert.equal(switched.request, null);
   assert.match(switched.blocked, /Remove CC_WORKSPACE/);
+  assert.equal(explain({...POLICY, build: "release", setBy: "environment", changeable: false})
+    .summary, "CC_WORKSPACE=1 is set, so the app opens the workspace.");
   assert.equal(explain({...POLICY, setBy: "config", changeable: false}).summary,
     "The app's configuration opens the workspace.");
-  assert.equal(explain({...POLICY, build: "release", gui: "existing", served: false}).summary,
-    "This release opens the existing pages after sign-in.");
+  assert.equal(explain({...POLICY, build: "prerelease", gui: "existing", setBy: "config",
+    changeable: false}).summary, "The app's configuration opens the existing pages.");
   for (const broken of [{...POLICY, gui: "other"}, {...POLICY, setBy: "other"}]) {
     assert.throws(() => explain(broken), TypeError);
   }
@@ -134,29 +145,34 @@ function panel({policy = POLICY, role = "operator", answer = 200, written = true
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-test("the panel reads the policy, keeps the existing pages one link away and rolls back once", async () => {
-  const {host, view, context, fetched, invoked, status, button, link} = panel();
-  assert.equal(status.textContent, "Loading the default GUI…");
-  await settled();
-  assert.deepEqual(fetched, [["/api/work/development", "same-origin", "no-store"]]);
-  assert.equal(link.href, "/reform?workspace=legacy");
-  assert.equal(link.textContent, "Open the existing pages");
-  assert.equal(status.textContent, "This development build opens the workspace after sign-in.");
-  assert.equal(button.textContent, "Open the existing pages by default");
-  assert.equal(button.disabled, false);
-  assert.deepEqual(context.requests["development.choose"], {gui: "existing"});
+for (const [build, words] of [["development", "This development build"],
+  ["prerelease", "This prerelease"]]) {
+  test(`the ${build} panel reads the policy, keeps the existing pages one link away and rolls back once`,
+    async () => {
+      const {host, view, context, fetched, invoked, status, button, link} = panel({
+        policy: {...POLICY, build}});
+      assert.equal(status.textContent, "Loading the default GUI…");
+      await settled();
+      assert.deepEqual(fetched, [["/api/work/development", "same-origin", "no-store"]]);
+      assert.equal(link.href, "/reform?workspace=legacy");
+      assert.equal(link.textContent, "Open the existing pages");
+      assert.equal(status.textContent, words + " opens the workspace after sign-in.");
+      assert.equal(button.textContent, "Open the existing pages by default");
+      assert.equal(button.disabled, false);
+      assert.deepEqual(context.requests["development.choose"], {gui: "existing"});
 
-  await button.listeners.click();
-  assert.deepEqual(invoked, [["development.choose", {gui: "existing"}]]);
-  assert.equal(status.textContent, "This computer opens the existing pages after sign-in, as chosen here.");
-  assert.equal(button.textContent, "Open the workspace by default");
-  assert.deepEqual(context.requests["development.choose"], {gui: "workspace"});
+      await button.listeners.click();
+      assert.deepEqual(invoked, [["development.choose", {gui: "existing"}]]);
+      assert.equal(status.textContent, "This computer opens the existing pages after sign-in, as chosen here.");
+      assert.equal(button.textContent, "Open the workspace by default");
+      assert.deepEqual(context.requests["development.choose"], {gui: "workspace"});
 
-  view.unmount();
-  assert.equal(host.children.length, 0);
-  assert.equal("development.choose" in context.requests, false);
-  assert.equal(button.listeners.click, undefined);
-});
+      view.unmount();
+      assert.equal(host.children.length, 0);
+      assert.equal("development.choose" in context.requests, false);
+      assert.equal(button.listeners.click, undefined);
+    });
+}
 
 test("the panel says when a choice lasts only until the app closes", async () => {
   const {button, status} = panel({written: false});
