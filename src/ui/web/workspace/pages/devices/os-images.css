@@ -1,0 +1,146 @@
+.os-images {
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.os-images :where(button, select, input, summary, progress) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.os-images :is(.oi-row, .oi-check) {
+  display: flex;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+}
+
+.os-images .oi-row { flex-wrap: wrap; }
+.os-images .oi-head, .os-images .oi-log .oi-row { justify-content: space-between; }
+.os-images :is(.oi-head, .oi-actions, .oi-command, .oi-alert, .oi-log .oi-row) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  min-block-size: var(--ws-command-height);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+  background: var(--ws-chrome);
+}
+
+.os-images .oi-head [role="tab"] {
+  background: transparent;
+  border-radius: 0;
+  border-color: transparent;
+  min-block-size: var(--ws-tabs-height);
+}
+
+.os-images .oi-head [aria-selected="true"] {
+  color: var(--ws-focus);
+  border-block-end-color: var(--ws-focus);
+}
+
+.os-images .oi-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.os-images :is(.oi-columns > section, .oi-preview, dialog[open]) {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--ws-gap-sm);
+  min-inline-size: 0;
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+}
+
+.os-images :is(.oi-columns > section, .oi-preview, dialog) > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.os-images .oi-columns section + section {
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.os-images :is(.oi-columns, .oi-preview) h2 {
+  background: var(--ws-header);
+  justify-self: stretch;
+  padding: var(--ws-unit) var(--ws-control-inset);
+  min-block-size: var(--ws-header-height);
+}
+
+.os-images .oi-field {
+  display: grid;
+  grid-template-columns: var(--ws-dock-open) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  inline-size: 100%;
+}
+
+.os-images :is(.oi-alert, p, .oi-row):empty { display: none; }
+.os-images p, .os-images dl, .os-images dd { margin: 0; }
+.os-images summary {
+  cursor: pointer;
+  color: var(--ws-focus);
+  min-block-size: var(--ws-control-height);
+}
+.os-images .oi-actions span { flex: 1 1 var(--ws-pane-min); }
+.os-images dl {
+  display: grid;
+  grid-template-columns: var(--ws-dock-open) minmax(0, 1fr);
+  inline-size: 100%;
+}
+
+.os-images :is(dt, dd) {
+  padding: var(--ws-unit) var(--ws-control-inset);
+  min-block-size: var(--ws-row-height);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.os-images dt {
+  color: var(--ws-secondary);
+  background: var(--ws-chrome);
+}
+
+.os-images .oi-check { min-block-size: var(--ws-control-height); }
+.os-images .oi-check input { flex: none; margin: 0; }
+.os-images .oi-command {
+  border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+.os-images .oi-command textarea {
+  flex: 1 1 var(--ws-pane-min);
+  resize: vertical;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  field-sizing: content;
+  line-height: var(--ws-raw-line);
+}
+.os-images .oi-command select { inline-size: var(--ws-dock-open); }
+.os-images button.ws-danger { border-color: var(--ws-danger); }
+.os-images .oi-log .oi-row { background: var(--ws-header); }
+.os-images .ws-raw {
+  max-block-size: var(--ws-dock-open);
+  padding-inline: var(--ws-pane-inset);
+  white-space: pre-wrap;
+}
+
+.os-images dialog[open] {
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+  max-inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+  font-size: var(--ws-body-size);
+}
+.os-images dialog > button { justify-self: end; }
+.os-images dialog .oi-row { justify-self: end; }
+
+@media (max-width: 980px) {
+  .os-images .oi-columns { grid-template-columns: minmax(0, 1fr); }
+  .os-images .oi-columns section + section { border-inline-start: 0; }
+}
+
+@media (max-width: 640px) {
+  .os-images .oi-field, .os-images dl { grid-template-columns: minmax(0, 1fr); }
+  .os-images .oi-command textarea { flex-basis: 100%; }
+}

@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "slug": "os-images",
+  "page": "os-images",
+  "extensions": [],
+  "commands": [
+    {
+      "id": "os-images.latest", "label": "Check latest", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Check latest"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.latest",
+      "requestSchema": {"image_id":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.browse", "label": "Browse…", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.browse",
+      "requestSchema": {"image_id":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.rescan", "label": "Rescan", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Rescan"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.rescan",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.prepare", "label": "Prepare image", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Prepare image"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.prepare",
+      "requestSchema": {"image_id":"string","source":"string","selection":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.status", "label": "Check status", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Check status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.status",
+      "requestSchema": {"work":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.discard", "label": "Discard preview", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Discard preview"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.discard",
+      "requestSchema": {"work":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.write", "label": "Write image to reviewed drive", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Write image to reviewed drive"], "shortcut": null,
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.write",
+      "requestSchema": {"image":"string","source":"string","digest":"string","device":"string","identity":"string","work":"string"}, "confirmation": "required",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.sd-images", "label": "Find images", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Find images"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.sd-images",
+      "requestSchema": {"profile":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.sd-drives", "label": "Find removable drives", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Find removable drives"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.sd-drives",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.sd-write", "label": "Review and write image", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Review and write image"], "shortcut": null,
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.sd-write",
+      "requestSchema": {"profile":"string","image":"string","device":"string","identity":"string"}, "confirmation": "required",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    },
+    {
+      "id": "os-images.sd-stop", "label": "Request safe stop", "page": "os-images",
+      "menuPath": ["Tools", "Devices", "OS images", "Request safe stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current image fixture."},
+        {"capability": "local", "equals": true, "reason": "Open on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "os-images.sd-stop",
+      "requestSchema": {"work":"string","device":"string"}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": ["local_image", "selection", "confirmation"]}]
+    }
+  ]
+}
