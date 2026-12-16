@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "slug": "palette",
+  "commands": [
+    {
+      "id": "palette", "label": "Command palette", "page": "palette",
+      "menuPath": ["Go", "Command palette"], "shortcut": "Ctrl+K",
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "palette.open", "requestSchema": {},
+      "confirmation": "none", "outputs": []
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+[data-workspace] .ws-palette {
+  inline-size: calc(var(--ws-list-min) + var(--ws-pane-min));
+  max-inline-size: calc(100% - 2 * var(--ws-control-inset));
+  max-block-size: calc(100% - 2 * var(--ws-control-inset));
+  margin: auto;
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  border-radius: var(--ws-radius);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  overflow-wrap: anywhere;
+}
+
+.ws-palette[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ws-gap-sm);
+}
+
+[data-workspace] .ws-palette button[hidden],
+[data-workspace] button.palette-trigger[hidden] {
+  display: none;
+}
+
+.ws-palette .palette-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+}
+
+.ws-palette button {
+  white-space: normal;
+}
+
+.ws-palette .palette-line > :first-child {
+  flex: 1 1 var(--ws-pane-min);
+}
+
+.ws-palette input {
+  min-block-size: var(--ws-command-height);
+}
+
+.ws-palette .palette-list {
+  overflow: auto;
+  min-block-size: var(--ws-command-height);
+  max-block-size: var(--ws-list-min);
+  background: var(--ws-canvas);
+  border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-palette .palette-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-xs) var(--ws-gap-md);
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  min-block-size: var(--ws-command-height);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  cursor: pointer;
+}
+
+.ws-palette .palette-option > :first-child {
+  flex: 1 1 var(--ws-pane-min);
+}
+
+.ws-palette .palette-name {
+  font-weight: var(--ws-heading-weight);
+}
+
+.ws-palette .palette-reason {
+  flex-basis: 100%;
+}
+
+[data-workspace] .palette-option[aria-disabled="true"] {
+  opacity: 1;
+  cursor: default;
+}
+
+.ws-palette .palette-option[aria-disabled="true"] .palette-name {
+  opacity: var(--ws-disabled-opacity);
+}
+
+.ws-palette .palette-option[aria-selected="false"]:hover {
+  background: var(--ws-header);
+}
+
+.ws-palette .palette-line button:last-child:enabled {
+  border-color: var(--ws-focus);
+}
