@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "slug": "contract",
+  "kind": "kit",
+  "commands": [],
+  "route": "/work/kit/contract",
+  "entry": "CCWorkspaceContract.mount",
+  "preview": "CCWorkspaceContract.preview",
+  "symbols": [
+    ["devices", "scan", "capture", "analyze", "operate", "reports", "settings"],
+    ["open", "save", "start", "stop", "restart", "find", "export", "detach", "stop-all"],
+    ["filter", "valid", "warning", "collapsed", "expanded", "sort-up", "sort-down"]
+  ],
+  "groups": [
+    {
+      "id": "frame", "label": "Device picker", "keys": "F6 · Shift+F6",
+      "samples": [
+        ["Connected", "Device A · Updated 2 s ago", "valid"],
+        ["Disconnected", "Device A · Snapshot frozen. Reconnect to refresh.", "warning"],
+        ["No device", "Select a device to see its link status."],
+        ["ARMED", "Device A reports an active rule.", "danger"],
+        ["SAFE", "All devices and rules report clear.", "valid"],
+        ["NOT SURE", "No recent device report.", "warning"]
+      ]
+    },
+    {
+      "id": "menus", "label": "Menu and palette", "keys": "F10 · Ctrl+K · Shift+F10",
+      "samples": [
+        ["Open", "File / Open recording"],
+        ["Filtered", "Find “rec” · Open recording"],
+        ["Disabled", "Export unavailable. Select a row first.", "warning"]
+      ]
+    },
+    {
+      "id": "run-bar", "label": "Run bar", "keys": "F5 · Shift+F5 · Ctrl+Enter",
+      "samples": [
+        ["Draft", "READ · Preview recording 04"],
+        ["Custom", "READ · Preview rows 2 and 3"],
+        ["Invalid", "Choose a recording before starting.", "danger"],
+        ["Reviewed", "WRITES · Replace sample label on row 2", "warning"],
+        ["Frozen", "READ · Recording 04 · Request 3 is read-only."]
+      ]
+    },
+    {
+      "id": "grid", "label": "Grid", "keys": "Arrows · Home · End · Space",
+      "samples": [
+        ["Sorted", "Record number · Ascending"],
+        ["Selected", "Row 2 of 3 · 1 selected"],
+        ["Pinned", "Record number stays on the left."],
+        ["Hidden selection", "1 selected row is hidden. Clear the filter to use it.", "warning"],
+        ["Appending", "3 rows shown · 2 more arrived"]
+      ]
+    },
+    {
+      "id": "tree-split", "label": "Fields and bytes", "keys": "Left · Right · Up · Down",
+      "samples": [
+        ["Expanded", "Header / Kind · 01"],
+        ["Collapsed", "Header · 2 fields"],
+        ["Selected", "Kind · Byte 0 · 01"],
+        ["Derived", "Elapsed time · Calculated from timestamps"],
+        ["Truncated", "Body · Last 2 bytes missing", "warning"]
+      ]
+    },
+    {
+      "id": "documents", "label": "Splitter and tabs", "keys": "Arrows · Ctrl+Page Up/Down",
+      "samples": [
+        ["Active", "Recording 04 · Details on the right"],
+        ["Detached", "Recording 04 · Second window"],
+        ["Unavailable", "Detach requires a second window.", "warning"]
+      ]
+    },
+    {
+      "id": "filter", "label": "Filter", "keys": "/ · Enter · Esc",
+      "samples": [
+        ["Valid", "id == 2 · 1 match", "valid"],
+        ["Pending", "Checking id == 3"],
+        ["Invalid", "id == ? · Expected a number at character 7. Showing id == 2.", "danger"],
+        ["Last applied", "id == 2 · 1 of 3 rows"]
+      ]
+    },
+    {
+      "id": "dialog", "label": "Confirmation", "keys": "Tab · Shift+Tab · Esc",
+      "samples": [
+        ["Invalidated", "Selection changed. Review the new request.", "warning"],
+        ["Cancelled", "Sample label unchanged."],
+        ["Accepted", "WRITES · Accepted for this sample revision only."]
+      ]
+    },
+    {
+      "id": "dock", "label": "Raw output and dock", "keys": "Ctrl+F · End",
+      "samples": [
+        ["Following", "Log · Read 3 records"],
+        ["Paused", "Tasks · Scrolling paused. Collection continues."],
+        ["Stale", "Terminal · Link lost. Reconnect to resume.", "warning"],
+        ["Lost", "Alerts · Gap of 2 bytes", "danger"]
+      ]
+    },
+    {
+      "id": "status", "label": "Status and alerts", "keys": "Tab · Enter",
+      "samples": [
+        ["Current", "1 recording · 2 jobs running · 1 warning"],
+        ["Stale", "Last update 3 min ago. Refresh the snapshot.", "warning"],
+        ["Unknown", "Transmitting devices · Unknown", "warning"]
+      ]
+    }
+  ]
+}
