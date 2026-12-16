@@ -55,6 +55,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - On the Firmware card, a board the app does not know as a Marauder board is no longer offered "Update" after Read running version refuses it. The card says why, and an update is offered only after the version was read from a board the app knows runs Marauder.
 - After a flash whose write is not known, the Firmware card says the board may have been written, not that it was. It still clears the version it read before.
 - Each row after the first of a Marauder Remote ID list is marked as not sure, because a drone's label can write a whole extra row, including the last one, which no later row shows up.
+- Recon asks for confirmation before a Marauder board scans its network. Changing the scan requires a fresh confirmation.
 
 ## [2.1.0-beta.1] (2026-12-16)
 
