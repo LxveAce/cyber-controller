@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "firmware", "id": "firmware.boardFit", "handler": "firmware.boardFit",
+      "classes": ["READ"], "freeText": ["source", "reference", "candidate", "releaseUrl"]
+    }
+  ]
+}
