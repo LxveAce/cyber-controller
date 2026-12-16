@@ -4,7 +4,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from importlib.util import find_spec
 from threading import Event, RLock, Thread, current_thread
 
@@ -13,6 +13,7 @@ from ..field.files import LiveRing
 from ..field.geo import placement_accuracy
 from ..field.mesh import LoraOperator, MeshMessage, MeshPacket, MeshPeer, MeshPoint
 from . import companion_feed, lorawan, meshcore, meshtastic_air, plans, radios
+from .ch341 import RadioTransportError
 from .sx1262 import RxFrame, Sx1262
 
 
@@ -212,17 +213,104 @@ def _no_usb() -> str:
     return "USB radios need the optional PyUSB package."
 
 
-def _open(radio_id, owner):
-    for info in radios.list_radios():
+_RETRY_DELAYS = (1, 2, 4)
+_RX_COUNTS = ("received", "header_errors", "crc_errors", "rx_timeouts", "empty_buffers")
+
+
+@dataclass(frozen=True)
+class _Selection:
+    port: str
+    serial: str
+    kind: str
+    product: str
+
+    @classmethod
+    def identify(cls, info, devices):
+        serial = info.get("serial") or ""
+        if not serial.strip(" 0") or sum(item.get("serial") == serial for item in devices) != 1:
+            return None
+        return cls(info["port"], serial, info.get("kind", ""), info.get("product", ""))
+
+
+class _Reservation:
+    """Keep one receiver claim across the short-lived USB handles of a listener."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.held = None
+        self.recovering = False
+
+    def claim(self, receiver_id, job_id):
+        if self.held is None:
+            self.held = self.owner.claim(receiver_id, job_id)
+        elif self.held.receiver_id != receiver_id or self.held.cancel.is_set():
+            raise radios.RadioOpenError("busy")
+        return self.held
+
+    def release(self, claim):
+        if not self.recovering and claim is self.held:
+            self.held = None
+            self.owner.release(claim)
+
+    def close(self):
+        self.recovering = False
+        if self.held is not None:
+            self.release(self.held)
+
+
+def _find(radio_id):
+    devices = radios.list_radios()
+    for info in devices:
         canonical = f'lora:{info["bus"]}-{info["address"]}'
         if radio_id in ("auto", canonical, info["port"], "lora-usb:" + info["port"]):
-            try:
-                return radios.open_radio(info, owner), canonical
-            except radios.RadioOpenError as exc:
-                if exc.reason == "missing":
-                    raise radios.RadioOpenError(_no_usb() or exc.reason) from exc
-                raise
+            return info, canonical, _Selection.identify(info, devices)
     raise radios.RadioOpenError("absent")
+
+
+def _open(radio_id, owner, selected=None):
+    info, canonical, identity = _find(radio_id)
+    changed = "Radio changed. Select a radio to listen."
+    if selected is not None and identity != selected:
+        raise radios.RadioOpenError(changed)
+    try:
+        radio = radios.open_radio(info, owner)
+    except radios.RadioOpenError as exc:
+        if exc.reason == "missing":
+            raise radios.RadioOpenError(_no_usb() or exc.reason) from exc
+        raise
+    try:
+        if identity is not None:
+            _, address, current = _find(identity.port)
+            if address != canonical or current != identity:
+                raise radios.RadioOpenError(changed)
+        return radio, canonical, identity
+    except (OSError, RuntimeError):
+        _close_radio(radio)
+        raise
+
+
+def _totals(previous, radio):
+    if radio is None:
+        return {name: previous.get(name) for name in _RX_COUNTS}
+    try:
+        counts = radio.counters()
+    except (AttributeError, OSError, RuntimeError):
+        counts = None
+    totals = {}
+    for name in _RX_COUNTS:
+        value = counts.get(name) if isinstance(counts, dict) else None
+        before = previous.get(name, 0)
+        totals[name] = (before + value if before is not None and type(value) is int
+                        and value >= 0 else None)
+    return totals
+
+
+def _close_radio(radio):
+    try:
+        radio.close()
+    except (OSError, RadioTransportError):
+        # A disconnected bridge may fail its final standby command.
+        pass
 
 
 def _configure(radio, turn):
@@ -251,6 +339,12 @@ class LoraService:
         self._lock = RLock()
         self._lifecycle = RLock()
         self.radio_lock = RLock()
+        self.submission_lock = RLock()
+        self._reservation = _Reservation(owner)
+        self._selected = None
+        self._completed = {}
+        self._signal = None
+        self._losses = self._attempts = self._resumes = 0
         self._transmit_hook = None
         # Late relays can arrive after the panel has closed and reopened.
         self._sent = LiveRing(100)
@@ -286,19 +380,23 @@ class LoraService:
             if self._owner is None:
                 return {"ok": False, "reason": "receiver owner unavailable"}
             radio_id = request.get("radio_id", "auto")
+            if self._losses > self._resumes and radio_id == "auto" and session_id is None:
+                return {"ok": False, "reason": "Select a radio after losing reception."}
             settings = self._ctx.load_settings().get("lora", {})
             own = settings.get("mt_node_id")
             own_id = f"{own:08x}" if type(own) is int and own else None
-            radio = None
+            radio = selected = None
             try:
-                radio, radio_id = _open(radio_id, self._owner)
+                radio, radio_id, selected = _open(radio_id, self._reservation)
                 _configure(radio, turns[0])
             except radios.RadioOpenError as exc:
+                self._reservation.close()
                 if session_id is None or radio_id != "auto" or exc.reason != "absent":
                     return {"ok": False, "reason": exc.reason}
             except (OSError, RuntimeError, ValueError):
                 if radio:
-                    radio.close()
+                    _close_radio(radio)
+                self._reservation.close()
                 return {"ok": False, "reason": "radio setup failed"}
 
             with self._lock:
@@ -308,6 +406,10 @@ class LoraService:
                 self._located = False
                 self._attached_until = 0
                 self._radio = radio
+                self._selected = selected
+                self._completed = {}
+                self._signal = None
+                self._losses = self._attempts = self._resumes = 0
                 self._reason = "" if radio else "waiting for radio"
                 self._stop.clear()
                 self._thread = Thread(target=self._listen, name="LoRa listener", daemon=True)
@@ -334,13 +436,14 @@ class LoraService:
                 if self._stop.wait(4):
                     return
                 try:
-                    radio, radio_id = _open("auto", self._owner)
+                    radio, radio_id, selected = _open("auto", self._reservation)
                 except radios.RadioOpenError as exc:
                     if exc.reason == "absent":
                         continue
                     raise
                 with self._lock:
                     self._radio, self._radio_id = radio, radio_id
+                    self._selected = selected
                     self._reason = ""
                 _configure(radio, self._turn)
 
@@ -352,14 +455,27 @@ class LoraService:
                 with self.radio_lock:
                     now = time.monotonic()
                     turn = plan.current(now)
-                    if turn is not self._turn:
-                        started = now
-                        _configure(self._radio, turn)
-                        with self._lock:
-                            self._turn = turn
-                    frame = self._radio.receive(0.2)
+                    try:
+                        if turn is not self._turn:
+                            started = now
+                            _configure(self._radio, turn)
+                            with self._lock:
+                                self._turn = turn
+                        frame = self._radio.receive(0.2)
+                    except (OSError, RadioTransportError):
+                        if self._stop.is_set() or not self._recover(turn):
+                            break
+                        started = time.monotonic()
+                        continue
                     if frame is None:
                         self._idle(turn, started)
+                    else:
+                        try:
+                            signal = number(frame.rssi_dbm), number(frame.snr_db)
+                        except ValueError:
+                            continue
+                        with self._lock:
+                            self._signal = signal
                 if self._stop.is_set():
                     break
                 if frame is None and not self._waiting():
@@ -388,6 +504,59 @@ class LoraService:
         finally:
             self._finish(reason)
 
+    def _cancel_pending(self):
+        sender = self._ctx.service("lora_sender")
+        if sender:
+            sender.cancel_all()
+
+    def _recover(self, turn):
+        with self.submission_lock:
+            with self._lock:
+                radio, self._radio = self._radio, None
+                self._completed = _totals(self._completed, radio)
+                self._losses += 1
+                self._reason = "Reception paused. Waiting for the selected radio."
+            self._reservation.recovering = True
+            try:
+                self._cancel_pending()
+            finally:
+                _close_radio(radio)
+
+        if self._selected is None:
+            raise radios.RadioOpenError("Radio identity is uncertain. Select a radio to listen.")
+        while self._attempts < len(_RETRY_DELAYS):
+            if self._stop.wait(_RETRY_DELAYS[self._attempts]):
+                return False
+            with self._lock:
+                self._attempts += 1
+            radio = None
+            try:
+                radio, radio_id, _ = _open(self._selected.port, self._reservation, self._selected)
+                if self._stop.is_set():
+                    return False
+                _configure(radio, turn)
+                with self._lock:
+                    if self._stop.is_set():
+                        return False
+                    self._radio, self._radio_id = radio, radio_id
+                    self._turn = turn
+                    self._resumes += 1
+                    self._reason = ""
+                    self._reservation.recovering = False
+                    return True
+            except radios.RadioOpenError as exc:
+                if exc.reason not in ("absent", "busy"):
+                    raise
+                reason = "Radio busy" if exc.reason == "busy" else "Selected radio absent"
+            except (OSError, RadioTransportError):
+                reason = "Radio did not respond"
+            finally:
+                if radio is not None and radio is not self._radio:
+                    _close_radio(radio)
+            with self._lock:
+                self._reason = f"Reception paused. {reason}."
+        raise radios.RadioOpenError("Retry limit reached. Select a radio to listen.")
+
     def _idle(self, turn: dict, started: float) -> None:
         with self._lock:
             hook = self._transmit_hook
@@ -402,19 +571,25 @@ class LoraService:
     def _finish(self, reason):
         with self._lock:
             radio, self._radio = self._radio, None
+            self._completed = _totals(self._completed, radio)
             self._turn = self._session_id = None
             self._reason = reason
-        if radio:
-            with self.radio_lock:
-                radio.close()
+        try:
+            if radio:
+                with self.radio_lock:
+                    _close_radio(radio)
+                if reason:
+                    with self.submission_lock:
+                        self._cancel_pending()
+        finally:
+            self._reservation.close()
 
     def stop(self):
         with self._lifecycle:
             if self._thread:
                 self._stop.set()
-                sender = self._ctx.service("lora_sender")
-                if sender:
-                    sender.cancel_all()
+                with self.submission_lock:
+                    self._cancel_pending()
                 if self._thread is not current_thread():
                     self._thread.join()
                     self._thread = None
@@ -450,10 +625,22 @@ class LoraService:
             # No radio can come while PyUSB is absent, so that is said in place of the wait.
             if self._radio is None and reason in ("", "waiting for radio"):
                 reason = _no_usb() or reason
+            phase = "listening" if self._radio is not None else "waiting"
+            if not running:
+                phase = "selection" if self._losses > self._resumes else "stopped"
+            elif self._losses > self._resumes:
+                phase = "paused"
+            rssi, snr = self._signal or (None, None)
+            health = dict(phase=phase, losses=self._losses, resumes=self._resumes,
+                          attempts=self._attempts, limit=len(_RETRY_DELAYS),
+                          rssi_dbm=rssi, snr_db=snr,
+                          counters=_totals(self._completed, self._radio))
             return dict(
                 ok=running or not self._reason, reason=reason, running=running,
+                health=health,
                 session_id=self._session_id, radio_id=self._radio_id, waiting_for_fix=self._waiting(),
-                turns=[dict(t) for t in self._turns], current=dict(self._turn) if self._turn else None,
+                turns=[dict(t) for t in self._turns],
+                current=dict(self._turn) if phase == "listening" else None,
                 listened=listened, nodes=len(feed.peers), dropped=feed.dropped,
                 packets=feed.received, incoming=feed.incoming, operators=len(feed.operators),
             )

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "lora",
+  "name": "lo-ra-health",
+  "title": "Radio health"
+}

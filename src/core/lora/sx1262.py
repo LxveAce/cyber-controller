@@ -1,8 +1,8 @@
 """SX1262 command and packet handling over a USB SPI bridge."""
 
+import time
 from dataclasses import dataclass
 from threading import Event
-import time
 
 from .ch341 import RadioTransportError
 
@@ -27,7 +27,8 @@ class Sx1262:
         self._configured = False
         self._packet_params = b""
         self._counts = {"buffers": 0, "received": 0, "header_errors": 0,
-                        "crc_errors": 0, "transmitted": 0}
+                        "crc_errors": 0, "rx_timeouts": 0, "empty_buffers": 0,
+                        "transmitted": 0}
         try:
             bridge.reset()
             self._command(0x80, b"\x00")
@@ -101,13 +102,15 @@ class Sx1262:
                 return None
             time.sleep(min(1 / 30, max(0, end - time.monotonic())))
         flags = int.from_bytes(self._command(0x12, read=2), "big")
-        self._command(0x02, flags.to_bytes(2, "big"))
         self._counts["header_errors"] += bool(flags & 0x20)
         self._counts["crc_errors"] += bool(flags & 0x40)
+        self._counts["rx_timeouts"] += bool(flags & 0x200)
+        self._command(0x02, flags.to_bytes(2, "big"))
         if not flags & 0x02:
             return None
         length, offset = self._command(0x13, read=2)
         if not length:
+            self._counts["empty_buffers"] += 1
             return None
         payload = self._command(0x1E, bytes((offset,)), read=length)
         self._counts["buffers"] += 1

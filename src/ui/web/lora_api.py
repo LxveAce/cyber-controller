@@ -181,10 +181,15 @@ def register(app, ctx):
         if ctx.limited():
             return {"error": "Too many requests."}, 429
         sender = ctx.service("lora_sender")
-        if sender is None:
+        listener = ctx.service("lora")
+        if sender is None or listener is None:
             return {"error": "Sending is unavailable."}, 503
-        result = sender.submit(data["network"], data["text"], user=session.get("user"),
-                               confirmed=data.get("confirm") is True)
+        radio = listener.radio()
+        with listener.submission_lock:
+            if radio is None or listener.radio() is not radio:
+                return {"error": "Radio unavailable. Check the listener before sending."}, 409
+            result = sender.submit(data["network"], data["text"], user=session.get("user"),
+                                   confirmed=data.get("confirm") is True)
         return result, result.get("status", 200)
 
     @app.route("/api/lora/chat/stop", methods=["POST"])
