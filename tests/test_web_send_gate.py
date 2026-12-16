@@ -421,10 +421,9 @@ def test_version_read_does_not_send_to_another_firmware(rig):
 
 
 @pytest.mark.parametrize("closed", [False, True], ids=["connected", "connection closed"])
-def test_a_version_read_of_another_firmware_is_refused_as_such(version_rig, closed):
+def test_a_version_read_of_another_firmware_is_refused_as_such(rig, closed):
     """The Firmware card offers an update only where the app knows the board runs Marauder, so
     the refusal names the reason before a connection or busy answer could hide it."""
-    rig = version_rig
     conn = rig.open(firmware="ghostesp")
     rig.start()
     if closed:
