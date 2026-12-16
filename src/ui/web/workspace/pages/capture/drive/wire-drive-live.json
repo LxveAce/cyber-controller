@@ -1,0 +1,60 @@
+{
+  "version": 1, "extends": "drive", "name": "wire-drive-live", "title": "Drive recorder",
+  "replaces": {"drive.begin":"drive.start","drive.finish":"drive.save"},
+  "commands": [
+    {
+      "id": "drive.preflight", "label": "Check drive inputs", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Check drive inputs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.preflight", "requestSchema": {"board":"string"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.begin", "label": "Start drive", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Start drive · TX · WRITES"], "shortcut": "F5",
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.begin", "requestSchema": {"board":"string","check":"string"},
+      "confirmation": "required", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.monitor", "label": "Refresh drive", "page": "drive",
+      "menuPath": ["View", "Capture", "Drive", "Refresh drive"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.monitor", "requestSchema": {"record":"string","cursor":"integer"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.finish", "label": "Stop and save", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Stop and save"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.finish", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.halt", "label": "End drive locally", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "End drive locally"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.halt", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.summary", "label": "Open drive report", "page": "drive",
+      "menuPath": ["File", "Capture", "Drive", "Open drive report"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.summary", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+
+test("Drive checks the board, follows the recorder and opens the saved report", async t => {
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({headless: true, channel: "chrome",
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  t.after(() => browser.close());
+  const server = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_drive_live"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
+  const exit = once(server, "exit");
+  t.after(async () => {
+    server.stdin.end();
+    assert.equal((await exit)[0], 0);
+  });
+  const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
+  const origin = "https://workspace.invalid";
+  const page = await browser.newPage({serviceWorkers: "block"});
+  const posts = [];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const headers = Object.fromEntries(Object.entries(request.headers()).filter(([key]) =>
+      ["x-workspace-document", "x-csrf-token", "x-workspace-decision", "x-workspace-confirm",
+        "content-type"].includes(key)));
+    const message = {path: url.pathname, data: request.postData(), headers, method: request.method()};
+    if (message.path === "/api/work/invoke") {
+      const {id} = JSON.parse(message.data);
+      if (id.startsWith("drive.")) posts.push(id);
+    }
+    server.stdin.write(JSON.stringify(message) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done, url.pathname);
+    await route.fulfill(JSON.parse(line.value));
+  });
+
+  async function begin() {
+    await page.goto(origin + "/work/capture/drive");
+    await page.getByText(/USB-A is ready/).waitFor();
+    await page.getByRole("button", {name: /^Start drive/}).click();
+    const review = page.locator("dialog[open]");
+    assert.match(await review.innerText(), /USB-A/);
+    await review.getByText("Confirm", {exact: true}).click();
+    const grid = page.getByRole("grid", {name: "Drive sources"});
+    await grid.getByText("USB-A", {exact: true}).waitFor();
+    assert.match(await grid.innerText(), /Trusted/);
+    assert.match(await grid.innerText(), /1\.25/);
+    assert.doesNotMatch(await page.locator("#document").innerText(), /fixture|synthetic|private/i);
+  }
+  await begin();
+  await page.getByRole("button", {name: "Stop and save", exact: true}).click();
+  await page.getByText(/1 saved row/).waitFor();
+  await page.getByRole("button", {name: "Open drive report", exact: true}).click();
+  await page.getByText(/1 saved row/).waitFor();
+  assert.equal(posts.filter(id => id === "drive.begin").length, 2);
+  assert.equal(posts.filter(id => id === "drive.finish").length, 1);
+  await begin();
+  await page.locator("#stop-all").click();
+  await page.getByText(/1 saved row/).waitFor();
+  assert.equal(posts.filter(id => id === "drive.halt").length, 1);
+  assert.deepEqual(errors, []);
+});

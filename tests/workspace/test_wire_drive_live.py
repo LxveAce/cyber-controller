@@ -1,0 +1,172 @@
+"""Drive through a signed-in workspace, with a local store and an in-memory board feed."""
+
+import json
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+
+from src.core.drive import service
+from src.core.drive.board_feed import BoardSource
+from src.core.drive.store import SessionStore
+from src.core.field.geo import Fix
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
+
+PAGE = "/work/capture/drive"
+
+
+@contextmanager
+def opened(root):
+    with (
+        patch("socket.socket.connect", side_effect=AssertionError),
+        patch("subprocess.Popen", side_effect=AssertionError),
+        patch("serial.Serial.open", side_effect=AssertionError),
+        factory() as app,
+    ):
+        app.config["WORKSPACE_ENABLED"] = True
+        field = app.extensions["cc_field"]
+        field.load_settings = lambda: {}
+        field.health = lambda: {}
+        ingestor = SimpleNamespace(add_event_observer=Mock(), remove_event_observer=Mock())
+        field._services.update(
+            boards=BoardSource(ingestor, field.hub, field.device_manager),
+            drive_store=SessionStore(root),
+            position=SimpleNamespace(
+                status=lambda: dict(usable=True, sure=True, age_seconds=1.25),
+                nearest=lambda at: Fix(at, 1.5, 2.5, None, None, None, None, 3, "3d", 5,
+                                       "manual", True),
+            ),
+            alert_watch=SimpleNamespace(start=lambda *_: None, stop=lambda: None),
+            drive=service.build(field),
+        )
+        client, headers = sign_in(app)
+        yield client, headers, field, ingestor
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    with opened(tmp_path) as (client, headers, field, ingestor):
+        boot = bootstrap(client, PAGE)[1]
+
+        def send(command, data=None, decision=None, **changes):
+            event = dict(id=command, documentId=boot["documentId"], revision=boot["revision"],
+                         registryRevision=client.get(COMMANDS).json["revision"], request=data or {})
+            extra = {"X-Workspace-Decision": decision,
+                     "X-Workspace-Confirm": "true"} if decision else {}
+            return client.post(INVOKE, headers=headers | extra, json=event | changes)
+
+        yield send, field, ingestor, boot
+
+
+def preflight(send):
+    response = send("drive.preflight", {"board": "USB-A"})
+    assert response.status_code == 200, response.json
+    check = response.json["result"]
+    assert check["ok"], check
+    return {"board": "USB-A", "check": check["check"]}
+
+
+def start(send):
+    data = preflight(send)
+    review = send("drive.begin", data)
+    assert review.status_code == 428, review.json
+    started = send("drive.begin", data, review.json["decision"])
+    assert started.status_code == 200, started.json
+    return started.json["result"]["record"]
+
+
+def observe(ingestor):
+    callback, = ingestor.add_event_observer.call_args.args
+    callback(SimpleNamespace(event_type="ap_found", data={
+        "bssid": "02:00:00:00:00:01", "ssid": "password=private", "heard_at": time(),
+        "rssi": -45, "channel": 1, "frequency_mhz": 2412,
+    }), "USB-A")
+
+
+def test_passive_observations_stop_save_and_report(workspace):
+    send, field, ingestor, _ = workspace
+    record = start(send)
+    observe(ingestor)
+    query = {"record": record, "cursor": 0}
+    status = send("drive.monitor", query).json["result"]
+    assert status["record"] == record
+    assert status["position"] == {"usable": True, "sure": True, "age_seconds": 1.25}
+    assert status["sources"][0]["wifi"] == 1
+    assert status["rows"][0]["source"] == "USB-A"
+    assert "private" not in str(status) and "02:00" not in str(status)
+    query["cursor"] = status["next_cursor"]
+    assert not send("drive.monitor", query).json["result"]["rows"]
+    assert send("drive.finish", {"record": "wrong"}).status_code == 409
+    assert field.service("drive").state()["active"]
+    saved = send("drive.finish", {"record": record})
+    assert saved.json["result"]["state"] == "stopped"
+    ingestor.remove_event_observer.assert_called_once()
+    summary = send("drive.summary", {"record": record}).json["result"]
+    assert summary["overview"]["wifi"] == 1 and summary["state"] == "ok"
+    assert send("drive.summary", {"record": "../unlisted"}).status_code == 404
+
+
+def test_review_binds_board_preferences_and_revision(workspace):
+    send, field, ingestor, boot = workspace
+    data = preflight(send)
+    assert send("drive.begin", data, revision=boot["revision"] + 1).status_code == 409
+    assert send("drive.begin", data | {"board": "USB-B"}).status_code == 409
+    assert send("drive.begin", data | {"check": ""}).status_code == 409
+    decision = send("drive.begin", data).json["decision"]
+    field.load_settings = lambda: {"drive": {"row_policy": "full"}}
+    assert send("drive.begin", data, decision).status_code == 409
+    field.load_settings = lambda: {"uploads": {"auto_upload": True}}
+    assert not send("drive.preflight", {"board": "USB-A"}).json["result"]["ok"]
+    field.device_manager.get_device("USB-A").connected = False
+    check = send("drive.preflight", {"board": "USB-A"}).json["result"]
+    assert not check["ok"] and not check["boards"] and check["reason"]
+    ingestor.add_event_observer.assert_not_called()
+
+
+def test_emergency_stop_keeps_drive_local(workspace):
+    send, field, ingestor, _ = workspace
+    record = start(send)
+    observe(ingestor)
+    field.load_settings = lambda: {"uploads": {"auto_upload": True}}
+    assert send("drive.finish", {"record": record}).status_code == 409
+    assert send("drive.halt").status_code == 200
+    assert not field.service("drive").state()["active"]
+    assert field.service("drive_store").load(record).state == "stopped"
+
+
+def test_only_a_local_unfiltered_document_can_start(tmp_path):
+    with opened(tmp_path) as (client, headers, field, ingestor):
+        saved = field.service("drive_store").create("live", "Earlier")
+        boot = bootstrap(client, PAGE + "?run=" + saved.id)[1]
+        event = dict(id="drive.preflight", documentId=boot["documentId"], revision=boot["revision"],
+                     registryRevision=client.get(COMMANDS).json["revision"],
+                     request={"board": "USB-A"})
+        assert client.post(INVOKE, json=event).status_code == 403
+        remote = headers | {"Forwarded": "for=192.0.2.1"}
+        assert client.post(INVOKE, json=event, headers=remote).status_code == 403
+        result = client.post(INVOKE, json=event, headers=headers).json["result"]
+        assert not result["ok"] and "saved session" in result["reason"]
+        ingestor.add_event_observer.assert_not_called()
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder, opened(Path(folder)) as (client, _, field, ingestor):
+        for line in sys.stdin:
+            message = json.loads(line)
+            path = message["path"]
+            assert path.startswith("/work/assets/") or path in {
+                PAGE, COMMANDS, INVOKE, "/api/work/query", "/api/broadcast/intent",
+            }
+            if path == "/api/broadcast/intent":
+                assert json.loads(message["data"]) == {"verb": "stop_all"}
+                assert not client.application.config.get("cc_hub")
+            reply = client.open(**message)
+            if path == INVOKE and reply.status_code == 200 and reply.json["id"] == "drive.begin":
+                observe(ingestor)
+            print(json.dumps(dict(status=reply.status_code, contentType=reply.content_type,
+                                  body=reply.get_data(as_text=True))), flush=True)

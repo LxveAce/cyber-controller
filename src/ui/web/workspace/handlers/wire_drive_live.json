@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"drive","id":"drive.preflight","handler":"drive.preflight","classes":["READ"],"freeText":["board"]},
+    {"scope":"drive","id":"drive.begin","handler":"drive.begin","classes":["TX","WRITES"],"freeText":["board","check"]},
+    {"scope":"drive","id":"drive.monitor","handler":"drive.monitor","classes":["READ"],"freeText":["record"]},
+    {"scope":"drive","id":"drive.finish","handler":"drive.finish","classes":["STOP"],"freeText":["record"]},
+    {"scope":"drive","id":"drive.halt","handler":"drive.halt","classes":["STOP"],"freeText":[]},
+    {"scope":"drive","id":"drive.summary","handler":"drive.summary","classes":["READ"],"freeText":["record"]}
+  ]
+}
