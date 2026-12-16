@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/handlers/wire_frames.py",
+    "function": "Capture.build",
+    "receiver": "source",
+    "writer": "write_bytes",
+    "why": "Save capture bytes to a fixed file in a new temporary directory for offline indexing."
+  }
+]
