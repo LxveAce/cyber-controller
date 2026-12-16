@@ -1,0 +1,241 @@
+{
+  "version": 1,
+  "slug": "trails",
+  "page": "map",
+  "commands": [
+    {
+      "id": "trails.view", "label": "Flock / ALPR", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Flock / ALPR"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.view", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.recording", "label": "Recording", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Recording"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.recording", "requestSchema": {"index": "integer"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.reset", "label": "Reset view", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Reset view"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.reset", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.center", "label": "Center on me", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Center on me"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.center", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.pan", "label": "Pan", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Pan"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.pan", "requestSchema": {"x": "number", "y": "number"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.in", "label": "Zoom in", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Zoom in"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.in", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.out", "label": "Zoom out", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Zoom out"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.out", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.cameras", "label": "Load cameras.geojson…", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Load cameras.geojson…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.cameras", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.folder", "label": "Open data folder", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Open data folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.folder", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.export", "label": "Export CSV…", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Export CSV… · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.export", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.osm", "label": "Import from OSM", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Import from OSM · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.osm", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.wardrive", "label": "Import wardrive log…", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Import wardrive log…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.wardrive", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.save", "label": "Save trail…", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Save trail… · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.save", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.load", "label": "Load trail…", "page": "map",
+      "menuPath": ["File", "Analyze", "Map", "Trails", "Load trail…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.load", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.refresh", "label": "Refresh ports", "page": "map",
+      "menuPath": ["Tools", "Analyze", "Map", "Trails", "Refresh ports"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.refresh", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.start", "label": "Start scan", "page": "map",
+      "menuPath": ["Run", "Analyze", "Map", "Trails", "Start scan · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.start", "requestSchema": {"gps": "string", "device": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.stop", "label": "Stop scan", "page": "map",
+      "menuPath": ["Run", "Analyze", "Map", "Trails", "Stop scan"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.stop", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.online", "label": "Online tiles", "page": "map",
+      "menuPath": ["Tools", "Analyze", "Map", "Trails", "Online tiles · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."},{"capability": "local", "equals": true, "reason": "Use a local workspace for this preview."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.online", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.world", "label": "World basemap", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "World basemap"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.world", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.flock", "label": "Flock cameras", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Flock cameras"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.flock", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.wifi", "label": "Wi-Fi APs", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Wi-Fi APs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.wifi", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.trail", "label": "Trail", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Trail"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.trail", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.streets", "label": "Street map", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Street map"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.streets", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.location", "label": "My location (GPS)", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "My location (GPS)"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.location", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.follow", "label": "Follow", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Follow"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.follow", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "trails.unload", "label": "Unload when off-tab", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Unload when off-tab"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic trail."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["map"], "handler": "trails.unload", "requestSchema": {"enabled": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    }
+  ]
+}
