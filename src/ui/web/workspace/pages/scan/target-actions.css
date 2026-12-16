@@ -1,0 +1,94 @@
+.target-actions {
+  min-inline-size: 0;
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.target-actions .ta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-command-height);
+}
+
+.target-actions .ta-heading {
+  background: var(--ws-header);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.target-actions .ta-heading > span { margin-inline-end: auto; }
+
+.target-actions .ta-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm) var(--ws-gap-lg);
+  padding: var(--ws-pane-inset);
+  margin: 0;
+}
+
+.target-actions .ta-stats dd {
+  margin: var(--ws-gap-xs) 0 0;
+  font-family: var(--ws-font-data);
+}
+
+.target-actions .ta-filter,
+.target-actions .ta-panel > .ta-line:not(.ta-heading),
+.target-actions .ta-details,
+.target-actions .ta-notice:not(:empty) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+}
+
+.target-actions .ta-filter { background: var(--ws-chrome); }
+.target-actions .ta-filter > input { flex: 1 1 var(--ws-pane-min); }
+
+.target-actions .ta-pool {
+  block-size: calc(var(--ws-pane-min) + var(--ws-toolbar-height));
+  min-inline-size: 0;
+}
+
+.target-actions .ta-panel label,
+.target-actions .ta-panel .ta-line > div {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.target-actions button { white-space: normal; }
+.target-actions .ta-panel label { flex: 1 1 var(--ws-list-min); }
+.target-actions .ta-panel select { margin-block: var(--ws-gap-xs); }
+.target-actions .ta-notice:not(:empty) {
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+  background: var(--ws-chrome);
+}
+
+.target-actions dialog {
+  max-inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.target-actions dialog .ta-line:first-child {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--ws-chrome);
+}
+
+.target-actions dialog p,
+.target-actions .ta-details p,
+.target-actions pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--ws-gap-sm) 0;
+}
+
+.target-actions pre {
+  padding: var(--ws-control-inset);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-secondary);
+  background: var(--ws-canvas);
+}
+
+@media (max-width: 640px) {
+  .target-actions .ta-pool { block-size: var(--ws-list-min); }
+  .target-actions .ta-panel select { display: block; inline-size: 100%; }
+}
