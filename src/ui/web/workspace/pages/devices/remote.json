@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "slug": "remote",
+  "page": "remote",
+  "commands": [
+    {
+      "id": "remote.view", "label": "View remote devices", "page": "remote",
+      "menuPath": ["Go", "Devices", "Remote", "View remote devices"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.view",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "remote.open", "label": "Open restricted Remote", "page": "remote",
+      "menuPath": ["Go", "Devices", "Remote", "Open restricted Remote"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.open",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "remote.devices", "label": "Open Devices", "page": "remote",
+      "menuPath": ["Go", "Devices", "Remote", "Open Devices"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.devices",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "remote.terminal", "label": "Open terminal", "page": "remote",
+      "menuPath": ["Go", "Devices", "Remote", "Open terminal"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.terminal",
+      "requestSchema": {"device": "string"}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "remote.read", "label": "Read from device", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Read from device"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.stop", "label": "Stop device action", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Stop device action"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.write", "label": "Write to device", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Write to device"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.erase", "label": "Erase device data", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Erase device data"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.transmit", "label": "Transmit from device", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Transmit from device"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.lab", "label": "Send lab command", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Send lab command"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    },
+    {
+      "id": "remote.illegal", "label": "Send restricted transmission", "page": "remote",
+      "menuPath": ["Tools", "Devices", "Remote", "Send restricted transmission"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "remote.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "receipt", "redact": ["command"]}]
+    }
+  ]
+}
