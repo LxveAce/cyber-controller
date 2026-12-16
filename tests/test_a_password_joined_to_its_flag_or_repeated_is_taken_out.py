@@ -165,7 +165,7 @@ def test_a_report_masks_a_word_that_is_the_same_as_the_password():
     assert text == "12:00:01 sent to the board: apcred <secret> <secret>"
 
 
-#: What a person reads of these rules, at the end of Fixed under Unreleased.
+#: What a person reads of these rules, at the end of Fixed under 2.1.0-beta.1.
 CHANGELOG_LINE = (
     "- A password typed straight after its flag with an equals sign, as in "
     "`join -a 0 -p=<password>`, is now left out of the activity log, the audit records, the log "
@@ -187,7 +187,7 @@ CHANGELOG_LINE = (
 
 def test_the_changelog_says_what_a_record_now_leaves_out_and_what_it_still_shows():
     changelog = (Path(__file__).parent.parent / "CHANGELOG.md").read_text("utf-8")
-    unreleased = changelog.split("\n## [")[1]
-    fixed = unreleased.split("\n### Fixed\n")[1].split("\n### ")[0]
+    released = changelog.split("\n## [2.1.0-beta.1]")[1].split("\n## [")[0]
+    fixed = released.split("\n### Fixed\n")[1].split("\n### ")[0]
 
     assert CHANGELOG_LINE in fixed.splitlines()

@@ -2,9 +2,11 @@
 
 This log covers notable changes to Cyber Controller. Releases follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [2.1.0-beta.2] (2026-12-16)
 
 These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev) after the [v2.1.0-beta.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1). Some have no controls in the app yet.
+
+Nothing in this beta has been tried on hardware. Many of the new workspace pages run on offline or sample data until they are wired to devices.
 
 ### Added
 
@@ -13,12 +15,16 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
 - Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
-- Running the source now opens the new workspace after sign-in. Settings / Appearance links to the existing pages and can make them the default again, and the activity log records that choice. `CC_WORKSPACE=0` keeps the existing pages and `CC_WORKSPACE=1` opens the workspace in any build. A release still opens the existing pages.
+- Running the source now opens the new workspace after sign-in. Settings / Appearance links to the existing pages and can make them the default again, and the activity log records that choice. `CC_WORKSPACE=0` keeps the existing pages and `CC_WORKSPACE=1` opens the workspace in any build. A final release still opens the existing pages.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
 - Marauder flashes in full to ESP32-C5 and ESP32-C6 boards. Each board gets the bootloader, partition table and OTA data that upstream's v1.21.1 installer archive holds for it, each checked against its pinned SHA-256 before anything is written.
 - A Marauder board running an older release is offered "Update to" the listed release first, on the Firmware card and the workspace Firmware page. The update writes the app alone and says what it leaves: the bootloader, the partition table, NVS, the SPIFFS settings and the SD card. A board on the listed release is up to date, and one whose version is unknown is offered the update and the full flash.
 - Marauder gains the commands of v1.21.1 that do not disrupt, for recon, Remote ID, CSI motion, fox hunts by index, AirTag, Flipper, probe, Pineapple and multi-SSID lists, station selection, geofences, GPS output and points of interest. The device menu gains sniffers, lists, selection, clearing, tracking and GPS entries, and the parser reads their start lines, GPS answers and listings only behind the echo of a command the app sent.
+
+### Changed
+
+- A beta now opens the new workspace after sign-in, as running the source does, and so does an alpha or a release candidate. The existing pages are one click away in Settings / Appearance, which can also make them the default again.
 
 ### Fixed
 
@@ -2808,6 +2814,7 @@ This release adds features and tightens security while keeping backward compatib
 
 The first official release included a rebuilt flash engine, the web remote, baseline security controls and the first set of firmware and profiles.
 
+[2.1.0-beta.2]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.2
 [2.1.0-beta.1]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1
 [2.0.0-beta]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.0-beta
 [1.1.0]: https://github.com/LxveAce/cyber-controller/releases/tag/v1.1.0
