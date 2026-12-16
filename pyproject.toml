@@ -126,11 +126,27 @@ src = [
     "ui/qt/theme/*.qss",
     "ui/web/static/*",
     "ui/web/static/icons/*",
+    "ui/web/static/activity_words/*.json",
+    "ui/web/workspace/shell.html",
+    "ui/web/workspace/handlers/*.json",
+    "ui/web/workspace/kit/*.json",
+    "ui/web/workspace/kit/*.css",
+    "ui/web/workspace/kit/*.js",
+    "ui/web/workspace/kit/startup/*.json",
+    "ui/web/workspace/kit/startup/*.js",
+    "ui/web/workspace/pages/*/*.json",
+    "ui/web/workspace/pages/*/*.css",
+    "ui/web/workspace/pages/*/*.js",
+    "ui/web/workspace/pages/*/*/*.json",
+    "ui/web/workspace/pages/*/*/*.js",
     "ui/web/static/vendor/*",
     "ui/web/static/views/*.js",
     "ui/web/templates/*.html",
     "ui/web/templates/views/*.html",
 ]
+
+[tool.setuptools.exclude-package-data]
+src = ["ui/web/workspace/kit/*.corpus.json"]
 
 [tool.setuptools.data-files]
 # These legacy repo-root resources cannot be package-data. pip installs them below sys.prefix;

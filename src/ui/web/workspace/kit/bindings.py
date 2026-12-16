@@ -102,8 +102,13 @@ def _declarations(root, commands, owners):
         declarations[path.stem] = ids
     for stem in declarations:
         spec = find_spec(f"{PACKAGE}.{stem}")
-        if not spec or (not getattr(sys, "frozen", False)
-                        and spec.origin != str((root / "handlers" / (stem + ".py")).resolve())):
+        try:
+            installed = spec and (getattr(sys, "frozen", False) or (
+                spec.origin and (root / "handlers" / (stem + ".py")).samefile(spec.origin)
+            ))
+        except (OSError, ValueError):
+            installed = False
+        if not installed:
             raise ValueError(f"{stem}.py: missing installed module")
     return declarations
 
