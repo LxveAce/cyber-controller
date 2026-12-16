@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "extends": "library",
+  "name": "archive",
+  "title": "Aircraft recovery",
+  "commands": [
+    {
+      "id": "library.archivePreview", "label": "Preview recovery", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Preview recovery"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Recovery requires local-only access."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "library.archivePreview",
+      "requestSchema": {"selection": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path"]}]
+    },
+    {
+      "id": "library.archiveRecover", "label": "Recover missing files", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Recover missing files"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Recovery requires local-only access."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "library.archiveRecover",
+      "requestSchema": {"revision": "string"}, "confirmation": "required",
+      "outputs": [{"type": "session", "redact": ["path"]}]
+    }
+  ]
+}

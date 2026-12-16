@@ -7,12 +7,15 @@ import json
 import re
 import time
 import zlib
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from ..field import codec, files
 from ..field.aircraft import Aircraft, AircraftPoint
+from ..field.source import FileKind, SourceRef
 
 STEM = r"quartermaster_[0-9]{8}-[0-9]{6}(?:-[0-9]+)?"
 _UTC = "%Y-%m-%d %H:%M:%S"
@@ -202,6 +205,124 @@ def read_aircraft_gz(data: bytes) -> list[Aircraft]:
                        item.get("category", ""), last, last, item.get("rssi"), None, alt, near, None))
 
     return _valid_rows(doc["aircraft"], parse)
+
+
+@dataclass(frozen=True)
+class Companion:
+    data: bytes
+    rows: int
+    journal_digest: str
+
+
+@dataclass
+class Recovery:
+    inputs: list[tuple[str, str]]
+    missing: dict[str, Companion] = field(default_factory=dict)
+    present: list[str] = field(default_factory=list)
+    rejected: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    planes: dict[str, Aircraft] = field(default_factory=dict)
+    accepted: int = 0
+
+    def preview(self) -> dict:
+        review = dict(missing=list(self.missing), present=self.present, rejected=self.rejected,
+                      conflicts=self.conflicts, accepted=self.accepted)
+        outputs = {name: sha256(item.data).hexdigest() for name, item in self.missing.items()}
+        revision = sha256(json.dumps([self.inputs, outputs, review]).encode()).hexdigest()
+        return dict(review, revision=revision)
+
+    def save(self, store):
+        if self.conflicts or not self.missing:
+            raise ValueError("no reviewed companions")
+        session = store.create("import", "Recovered aircraft")
+        originals = []
+        sources = []
+        for name, item in self.missing.items():
+            saved = store.add_original(session.id, name, item.data)
+            kind = FileKind.AIRCRAFT_CSV if name.endswith(".csv") else FileKind.AIRCRAFT_GZ
+            note = f"Recovered from aircraft journal with SHA-256 {item.journal_digest}."
+            originals.append(replace(saved, kind=kind, schema=kind.value, rows_ok=item.rows,
+                                     notes=(note,)))
+            sources.append(SourceRef("qm_file", saved.sha256[:16], "recovery", None, False))
+        snapshot = [plane.to_json() for plane in self.planes.values()]
+        store.write_snapshot(session.id, "aircraft", snapshot)
+        saved = replace(session, files=tuple(originals), sources=tuple(sources), state="stopped",
+                        stopped_at=time.time(), counts=dict(rows=0, aircraft=len(snapshot)),
+                        row_policy="full")
+        store.save(saved)
+        return saved
+
+
+def _journal_rows(rows: list, index: int, rejected: list[str]) -> list[Aircraft]:
+    valid = []
+    bad = 0
+    sample = []
+    for number, row in enumerate(rows, 1):
+        try:
+            if not isinstance(row, list):
+                raise ValueError("expected aircraft row")
+            plane = _plane(row)
+            plane.callsign.encode()
+            plane.category.encode()
+            valid.append(plane)
+        except (ValueError, TypeError, OverflowError):
+            bad += 1
+            if bad <= 10:
+                sample.append(str(number))
+    if bad:
+        more = f" and {bad - 10} more" if bad > 10 else ""
+        rejected.append(f"File {index} has invalid rows {', '.join(sample)}{more}.")
+    return valid
+
+
+def preview_recovery(staged: list[tuple[str, bytes]], sessions) -> Recovery:
+    """Only the staged journal's own stem may supply companion names."""
+    plan = Recovery([(name, sha256(data).hexdigest()) for name, data in staged])
+    known = {}
+    for session in sessions:
+        for source in session.files:
+            known.setdefault(source.name.casefold(), set()).add(source.sha256)
+    selected = set()
+    for index, (name, _) in enumerate(staged, 1):
+        if name.casefold() in selected:
+            plan.conflicts.append(f"File {index} has a duplicate name.")
+        selected.add(name.casefold())
+
+    for index, (name, raw) in enumerate(staged, 1):
+        if re.fullmatch(STEM + r"\.aircraft\.(csv|json\.gz)", name, re.IGNORECASE):
+            continue
+        match = re.fullmatch(r"\.(" + STEM + r")\.aircraft\.json\.part", name)
+        if not match:
+            plan.rejected.append(f"File {index} is not an aircraft journal or companion.")
+            continue
+        stem = match[1]
+        try:
+            codec.filename(name)
+            stem_time(stem)
+            doc, now = _document(raw)
+            expected = stem + ".aircraft.json.gz"
+            if doc.get("name", expected) != expected:
+                plan.rejected.append(f"File {index} names a different companion.")
+                continue
+            valid = _journal_rows(doc["aircraft"], index, plan.rejected)
+            if not valid:
+                plan.rejected.append(f"File {index} has no complete aircraft records.")
+                continue
+            outputs = _encode(valid, stem, now)
+        except (ValueError, OSError, OverflowError):
+            plan.rejected.append(f"File {index} has an invalid or incomplete journal.")
+            continue
+        plan.accepted += len(valid)
+        for filename, content in outputs.items():
+            existing = known.get(filename.casefold(), set())
+            if filename.casefold() in selected or sha256(content).hexdigest() in existing:
+                plan.present.append(filename)
+            elif existing:
+                plan.conflicts.append(filename)
+            else:
+                plan.missing[filename] = Companion(content, len(valid), plan.inputs[index - 1][1])
+                plan.planes.update((plane.icao, plane) for plane in valid)
+    return plan
 
 
 def recover_drive_files(root: Path) -> list[str]:

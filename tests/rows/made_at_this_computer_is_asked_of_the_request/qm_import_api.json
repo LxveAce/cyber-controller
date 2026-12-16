@@ -1,0 +1,4 @@
+[
+  {"table": "SWEPT", "route": "qm_archive_preview", "method": "POST", "path": "/api/qm/import/archive/preview", "body": null},
+  {"table": "SWEPT", "route": "qm_archive_commit", "method": "POST", "path": "/api/qm/import/archive/commit", "body": null}
+]
