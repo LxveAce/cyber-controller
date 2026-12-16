@@ -185,15 +185,22 @@ class Captures:
                 del self.views[key]
 
     def find(self, user, ref):
-        """Return (owner, capture) for a view this user opened, and keep the view in use."""
+        """Look up the opener without renewing a view that may no longer be authorized."""
+        with self.lock:
+            self.expire(monotonic())
+            for (owner, key), capture in self.views.items():
+                if owner[0] == user and key == ref:
+                    return owner, capture
+        return None
+
+    def renew(self, owner, ref):
         with self.lock:
             now = monotonic()
             self.expire(now)
-            for (owner, key), capture in self.views.items():
-                if owner[0] == user and key == ref:
-                    capture.last_used = now
-                    return owner, capture
-        return None
+            capture = self.views.get((owner, ref))
+            if capture is not None:
+                capture.last_used = now
+            return capture
 
 
 def classify(call):

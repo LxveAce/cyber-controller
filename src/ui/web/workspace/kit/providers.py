@@ -96,12 +96,15 @@ class FieldDocuments:
         found = self.captures and self.role() == "operator" and self.captures.find(user, ref)
         if not found:
             return None
-        (_, key, revision), capture = found
+        owner, _ = found
+        _, key, revision = owner
         opener = session.get("workspace", {}).get(key)
         if not opener or opener[0] != user or opener[1] != "packets" or "file" in opener[2]:
             return None
         current = self.document(user, opener[1], opener[2])
-        return capture if current is not None and current.revision == revision else None
+        if current is None or current.revision != revision:
+            return None
+        return self.captures.renew(owner, ref)
 
     def authorize(self, page, refs):
         if page not in PAGES:

@@ -3,6 +3,7 @@
 import base64
 import ipaddress
 import struct
+from time import monotonic
 from unittest.mock import patch
 
 import pytest
@@ -108,6 +109,22 @@ def test_capture_view_needs_the_operator_its_document_and_the_same_devices(desk)
                                 if key != opener}
     assert query(client, headers, document).status_code == 403
     assert client.get(path).status_code == 404
+
+
+def test_refused_reopen_does_not_extend_capture_lifetime(desk):
+    client, _, ref = desk
+    path = f"{PAGE}?file={ref}"
+    device = client.application.extensions["cc_field"].device_manager.get_device("USB-B")
+    with patch("src.ui.web.workspace.handlers.wire_frames.monotonic") as clock:
+        start = monotonic()
+        clock.return_value = start
+        assert client.get(path).status_code == 200
+        clock.return_value = start + 1700
+        device.connected = True
+        assert client.get(path).status_code == 404
+        device.connected = False
+        clock.return_value = start + 1900
+        assert client.get(path).status_code == 404
 
 
 def test_device_change_retires_capture_views(desk):
