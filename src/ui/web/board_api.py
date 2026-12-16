@@ -464,7 +464,12 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         Only the job's final event says whether it stopped."""
         if limited():
             return jsonify({"error": "rate limited"}), 429
-        data = body()
+        return cancel_work(body())
+
+    def cancel_work(data: dict):
+        """What /api/cancel answers to *data* once its sign-in, request token and limit have
+        passed. The workspace's stops make their own checks first and skip the limit: a stop
+        there is never held up by it."""
         work = data.get("work")
         if data.get("port", "") == "" and isinstance(work, str) and work.strip():
             for name, backend in flash_backends.BACKENDS.items():
@@ -496,3 +501,5 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return jsonify({"error": "not_running",
                             "message": f"Nothing that can be cancelled is running on {port}."}), 409
         return cancel_requested(port, work)
+
+    app.extensions["cc_cancel_work"] = cancel_work

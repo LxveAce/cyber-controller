@@ -1,6 +1,5 @@
 """Report board work without reserving ports or starting a worker."""
 
-import json
 import re
 from dataclasses import asdict, replace
 
@@ -8,7 +7,7 @@ from flask import abort, current_app
 
 from src.core.port_arbitration import canonical_port
 
-from ..kit.dispatch import Invocation, fixed_view
+from ..kit.dispatch import Invocation
 from .wire_reports import _report
 
 
@@ -49,10 +48,10 @@ def bind(services):
         return set(), set()
 
     def cancel(call: Invocation):
-        # Only forward the exact target. A STOP must never confirm interrupting a write.
+        # Only forward the exact target. A STOP must never confirm interrupting a write, and the
+        # shared limit on requests never holds it up.
         target = dict(port=call.request["port"], work=call.request["work"])
-        response = fixed_view(current_app, "api_cancel", "/api/cancel",
-                              body=json.dumps(target).encode())
+        response = current_app.make_response(current_app.extensions["cc_cancel_work"](target))
         if response.status_code not in (200, 409):
             abort(response)
         return dict(target, status=response.status_code, receipt=response.get_json())

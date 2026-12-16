@@ -144,6 +144,23 @@ def test_no_engine_on_denied_role_missing_csrf_or_a_closed_page_but_its_stop():
             assert post(desk, stop, documentId=closed["documentId"]).status_code == 403
 
 
+@pytest.mark.parametrize("command", [CANCEL, STOP])
+def test_a_stop_is_never_held_up_by_the_shared_limit_on_requests(command):
+    with desktop() as desk:
+        event = event_for(desk) | dict(id=command)
+        target = dict(port="USB-A", work="ab123456")
+        with desk.engine._port_guard("USB-A", "backup", target["work"]), \
+                patch("src.security.web_auth.RateLimiter.allow", return_value=False):
+            assert desk.client.post("/api/cancel", headers=desk.headers,
+                                    json=target).status_code == 429
+            desk.cancel.assert_not_called()
+            answer = post(desk, event, request=target)
+            assert answer.status_code == 200, answer.json
+            assert answer.json["result"]["receipt"] == dict(target, cancel_requested=True)
+            assert desk.engine._here.work.stop.is_set()
+            assert [call.kwargs for call in desk.cancel.call_args_list] == [{"meant": False}]
+
+
 def test_tool_release_and_unstoppable_work_remain_distinct():
     with desktop() as desk:
         event = event_for(desk)
