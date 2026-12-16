@@ -1,0 +1,7 @@
+[
+  {
+    "table": "READERS",
+    "file": "src/ui/web/workspace/pages/operate/console.js",
+    "why": "Show reported telemetry as plain text in the console status line. The arm control uses a separate field."
+  }
+]
