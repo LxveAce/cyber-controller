@@ -54,7 +54,7 @@
       "asset": "ws_c5_35",
       "name": "Waveshare ESP32-C5",
       "chip": "esp32c5",
-      "flash_size": "4MB",
+      "flash_size": "8MB",
       "flash_mode": "dio",
       "flash_freq": "80m",
       "arming_pin": null,
@@ -70,6 +70,9 @@
       "asset": "esp32c5devkitc1",
       "name": "BFFB v2 (ESP32-C5-DevKitC-1)",
       "chip": "esp32c5",
+      "flash_size": "8MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m",
       "dual_band": true,
       "external_modules": ["CC1101 400MHz", "CC1101 900MHz", "NRF24 (Ebyte)", "GPS"]
     },
@@ -114,7 +117,7 @@
       "asset": "mini_v3",
       "name": "Marauder Mini v3 (C5 Edition)",
       "chip": "esp32c5",
-      "flash_size": "4MB",
+      "flash_size": "8MB",
       "flash_mode": "dio",
       "flash_freq": "80m",
       "dual_band": true
@@ -139,14 +142,17 @@
       "asset": "v8",
       "name": "Marauder v8",
       "chip": "esp32c5",
-      "flash_size": "4MB",
+      "flash_size": "8MB",
       "flash_mode": "dio",
       "flash_freq": "80m"
     },
     {
       "asset": "m5nanoc6",
       "name": "M5 Nano C6",
-      "chip": "esp32c6"
+      "chip": "esp32c6",
+      "flash_size": "4MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     },
     {
       "asset": "v6",
@@ -196,27 +202,42 @@
     {
       "asset": "xiao_esp32c5",
       "name": "Seeed XIAO ESP32-C5",
-      "chip": "esp32c5"
+      "chip": "esp32c5",
+      "flash_size": "8MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     },
     {
       "asset": "t_dongle_c5",
       "name": "LilyGo T-Dongle C5",
-      "chip": "esp32c5"
+      "chip": "esp32c5",
+      "flash_size": "16MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     },
     {
       "asset": "pancake",
       "name": "Marauder Pancake",
-      "chip": "esp32c5"
+      "chip": "esp32c5",
+      "flash_size": "8MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     },
     {
       "asset": "poom",
       "name": "POOM",
-      "chip": "esp32c5"
+      "chip": "esp32c5",
+      "flash_size": "8MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     },
     {
       "asset": "dual_mini_c5",
       "name": "Dual Mini C5",
-      "chip": "esp32c5"
+      "chip": "esp32c5",
+      "flash_size": "8MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     }
   ],
   "default_baud": 115200,
@@ -224,7 +245,7 @@
     "repo": "https://github.com/justcallmekoko/ESP32Marauder",
     "latest": "https://github.com/justcallmekoko/ESP32Marauder/releases/latest"
   },
-  "note": "Board suffixes and chip families follow the v1.21.1 installer target list. A listed board does not establish boot file availability, flash geometry or hardware verification. The support files for the S3 are shared with the MultiBoard.",
+  "note": "Board suffixes and chip families follow the v1.21.1 installer target list. The support files for the S3 are shared with the MultiBoard. The ESP32-C5 and ESP32-C6 boot files are each board's own bootloader, partition table and OTA data from marauder-installer-assets.zip of release v1.21.1, which upstream's build_installer_manifests.yml built at d693a13f with Arduino-ESP32 3.3.4. Each is pinned by SHA-256 from that archive's firmware-manifest.json. The bootloaders equal esptool elf2image of the 3.3.4 libs bootloader_qio_80m.elf with dio, 80m and the board's flash size; the tables equal Arduino-ESP32 3.3.4 default_8MB.csv and min_spiffs.csv and upstream's installer/partitions/t_dongle_c5.csv; the OTA data equals Arduino-ESP32 3.3.4 tools/partitions/boot_app0.bin. Bootloader offsets are esptool's BOOTLOADER_FLASH_OFFSET: 0x2000 on the C5, 0x0 on the C6. The C5 and C6 board geometry is the manifest's. Hardware verification is pending.",
   "repo": "justcallmekoko/ESP32Marauder",
   "core_id": "marauder",
   "supports_suicide": true,
@@ -256,7 +277,65 @@
     "include_boot_app0": true,
     "bootloader_offset_rule": "standard",
     "partitions_offset": "0x8000",
-    "boot_app0_offset": "0xe000"
+    "boot_app0_offset": "0xe000",
+    "by_board": {
+      "release": "v1.21.1",
+      "archive": {
+        "name": "marauder-installer-assets.zip",
+        "url": "https://github.com/justcallmekoko/ESP32Marauder/releases/download/v1.21.1/marauder-installer-assets.zip",
+        "size": 33555155,
+        "digest": "sha256:f512b02f5d566d354cd7118aa700c74207d946a67da054dfaffe409570dffc75"
+      },
+      "member": "esp32_marauder_installer_v1_21_1_20261203_{board}.{part}.bin",
+      "sets": [
+        {
+          "boards": ["ws_c5_35", "esp32c5devkitc1", "mini_v3", "v8", "xiao_esp32c5", "pancake",
+                     "poom", "dual_mini_c5"],
+          "chip": "esp32c5",
+          "flash_mode": "dio",
+          "flash_freq": "80m",
+          "flash_size": "8MB",
+          "files": [
+            {"part": "bootloader", "offset": "0x2000", "size": 20784,
+             "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13"},
+            {"part": "partition-table", "offset": "0x8000", "size": 3072,
+             "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c"},
+            {"part": "ota-data", "offset": "0xe000", "size": 8192,
+             "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"}
+          ]
+        },
+        {
+          "boards": ["t_dongle_c5"],
+          "chip": "esp32c5",
+          "flash_mode": "dio",
+          "flash_freq": "80m",
+          "flash_size": "16MB",
+          "files": [
+            {"part": "bootloader", "offset": "0x2000", "size": 20784,
+             "sha256": "17de08a91939c76a3852ffd3a59b978976e4cf96e0d9555571c177b8b0fbd491"},
+            {"part": "partition-table", "offset": "0x8000", "size": 3072,
+             "sha256": "c9799f7cda44b767eb9a27ecd14c70d2e02522909b3cb51567b0b80207d21779"},
+            {"part": "ota-data", "offset": "0xe000", "size": 8192,
+             "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"}
+          ]
+        },
+        {
+          "boards": ["m5nanoc6"],
+          "chip": "esp32c6",
+          "flash_mode": "dio",
+          "flash_freq": "80m",
+          "flash_size": "4MB",
+          "files": [
+            {"part": "bootloader", "offset": "0x0", "size": 21120,
+             "sha256": "93a61ad0b3d23931db555e2d66abca157c356cec86908872854db156b4b144d2"},
+            {"part": "partition-table", "offset": "0x8000", "size": 3072,
+             "sha256": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7"},
+            {"part": "ota-data", "offset": "0xe000", "size": 8192,
+             "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"}
+          ]
+        }
+      ]
+    }
   },
   "resolver_params": {
     "api_url": "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest",

@@ -49,7 +49,7 @@ The earlier check reported difficulty entering download mode. Check the board’
 ### 6. Waveshare ESP32-C5 ×2, ESP32-C5 (WiFi 6, N16R8)
 | Firmware | Status | Flash detail |
 |---|---|---|
-| Marauder-C5 | 🟡 App update only | the app alone, into the app partition of the board's own table, on a board that already runs Marauder. A blank board needs upstream's Marauder Installer first: CC has no C5 bootloader or partition table |
+| Marauder-C5 | 🟡 Full flash and app update, untested on hardware | full: the board's own bootloader at 0x2000, table at 0x8000 and OTA data at 0xe000 from upstream's v1.21.1 installer archive, SHA-256 pinned, then the build at 0x10000. App update: the app alone, into the app partition of the board's own table |
 | Bruce-C5 | 🟢 Compatible | `Bruce-*c5*` merged |
 | GhostESP-C5 | 🟢 Compatible | C5 build exists |
 
@@ -76,6 +76,6 @@ The earlier check reported difficulty entering download mode. Check the board’
 ## Coverage summary
 
 - This matrix records 4 firmware families on classic ESP32 boards (Marauder, Bruce, HaleHound, DIV v1.1.0), all hash-verified, all booted, plus one refusal (GhostESP refused on classic).
-- **Untested but compatible:** all **S3** builds listed here, all **C5** builds except Marauder's, which is an app update only, 4" ST7796 display variants. This designation is an earlier estimate. Check the exact build separately.
+- **Untested but compatible:** all **S3** builds listed here, all **C5** builds, 4" ST7796 display variants. This designation is an earlier estimate. Check the exact build separately.
 - The run lacked images for source-only profiles, a BW16 write result and a working Pi Zero.
 - Further checks would need a spare 8 MB ESP32-S3, an IPEX to SMA pigtail for the BW16 and a working Pi Zero 2 W.

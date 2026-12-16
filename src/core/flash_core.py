@@ -2631,15 +2631,18 @@ def _emit_label(emit: Dict, name: str, match: Optional["re.Match"]) -> str:
     return label
 
 
-def _dated_board_builds(boards: List[Dict], assets: List[Dict]) -> List[Dict]:
-    """Match the complete board suffix. A new Mini variant cannot inherit Mini's chip."""
+_DATED_BUILD = re.compile(r"esp32_marauder_v[0-9]+_[0-9]+_[0-9]+_([0-9]{8})_(.+)\.bin")
+
+
+def _dated_board_builds(boards: List[Dict], assets: List[Dict],
+                        by_board: Optional[Dict] = None) -> List[Dict]:
+    """Match the complete board suffix. A new Mini variant cannot inherit Mini's chip. A board
+    whose boot files the profile pins (``support_files.by_board``) has them on its build."""
     chips = {board["asset"]: board["chip"] for board in boards if "asset" in board}
     newest = {}
     undated = []
     for asset in assets:
-        match = re.fullmatch(
-            r"esp32_marauder_v[0-9]+_[0-9]+_[0-9]+_([0-9]{8})_(.+)\.bin", asset["name"]
-        )
+        match = _DATED_BUILD.fullmatch(asset["name"])
         if not match:
             undated.append(asset)
             continue
@@ -2647,6 +2650,9 @@ def _dated_board_builds(boards: List[Dict], assets: List[Dict]) -> List[Dict]:
         if board not in chips:
             continue
         asset["chip"] = chips[board]
+        boot_files = _pinned_boot_files_of(by_board, board, chips[board])
+        if boot_files:
+            asset["boot_files"] = boot_files
         rank = date, asset.get("updated_at", "")
         if board in newest:
             best, winner = newest[board]
@@ -2656,6 +2662,73 @@ def _dated_board_builds(boards: List[Dict], assets: List[Dict]) -> List[Dict]:
             asset["older_builds"] = count
         newest[board] = rank, asset
     return undated + [asset for _, asset in newest.values()]
+
+
+def _boot_set_of(by_board: Optional[Dict], board: str, chip: str) -> Optional[Dict]:
+    """The set of pinned boot files *by_board* holds for *board* with *chip*, or None."""
+    for boot_set in (by_board or {}).get("sets", []):
+        if board in boot_set["boards"] and boot_set["chip"] == chip:
+            return boot_set
+    return None
+
+
+def _pinned_boot_files_of(by_board: Optional[Dict], board: str, chip: str) -> Optional[Dict]:
+    """What a build for *board* carries of its pinned boot files: the archive they are taken out
+    of, each file's member name, place and SHA-256, and the flash mode, frequency and size the
+    bootloader's header was made with. None for a board with no set."""
+    boot_set = _boot_set_of(by_board, board, chip)
+    if boot_set is None:
+        return None
+    return {
+        "board": board,
+        "release": by_board["release"],
+        "archive": dict(by_board["archive"]),
+        "flash_mode": boot_set["flash_mode"],
+        "flash_freq": boot_set["flash_freq"],
+        "flash_size": boot_set["flash_size"],
+        "files": [{"part": f["part"], "offset": f["offset"], "size": f["size"],
+                   "sha256": f["sha256"].lower(),
+                   "member": by_board["member"].format(board=board, part=f["part"])}
+                  for f in boot_set["files"]],
+    }
+
+
+def _megabytes(size: str) -> int:
+    """The whole megabytes of a flash size written as ``8MB``."""
+    return int(size.upper().removesuffix("MB"))
+
+
+def pinned_boot_files(build: Dict, cache: str, on_line: Line,
+                      flash_mb: Optional[int] = None) -> Dict[str, str]:
+    """Place to path of the boot files *build* carries (``boot_files``), each taken out of the
+    archive they are pinned to and held against its SHA-256 before it is handed back.
+
+    Raises ``downloads.Refused`` before anything is fetched when the board's flash is smaller
+    than the flash the files were made for, and for a file that is not the one pinned."""
+    boot = build["boot_files"]
+    needs_mb = _megabytes(boot["flash_size"])
+    if flash_mb and flash_mb < needs_mb:
+        raise downloads.Refused(
+            f"Nothing was written. The boot files of {boot['board']} are made for {needs_mb}MB "
+            f"of flash, and this board has {flash_mb}MB, so it would not start. Choose the build "
+            "for this board, or flash the app alone to a board already running this firmware.")
+    archive = boot["archive"]
+    address = downloads.Address(_require_allowed_url(archive["url"]))
+    address.said = downloads.Said(size=archive.get("size"), digest=archive.get("digest", ""))
+    on_line(f"[boot] {boot['board']}: {boot['flash_mode']}, {boot['flash_freq']}, "
+            f"{boot['flash_size']}, from {archive['name']} of {boot['release']}")
+    support: Dict[str, str] = {}
+    for f in boot["files"]:
+        path = download_and_extract(address, cache, archive["name"], f["member"], on_line)
+        try:
+            verify_sha256(path, f["sha256"], on_line)
+        except ValueError:
+            raise downloads.Refused(
+                f"Nothing was written. {f['member']} does not match the SHA-256 this firmware "
+                "pins, so it is not the file that was meant.") from None
+        on_line(f"[boot] {f['part']} at {f['offset']}")
+        support[f["offset"]] = path
+    return support
 
 
 def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
@@ -2728,7 +2801,8 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             assets.append({**asset, "name": build, "label": _emit_label(emit, build, match),
                            "zip_name": name, "zip_member": member})
     if am.get("expand") == "dated_boards":
-        assets = _dated_board_builds(cfg["boards"], assets)
+        assets = _dated_board_builds(cfg["boards"], assets,
+                                     (cfg.get("support_files") or {}).get("by_board"))
     return tag, assets
 
 
@@ -2977,6 +3051,13 @@ class GenericProfile(FirmwareProfile):
             dirmap = sf.get("support_dir_by_chip")
             if dirmap is not None:
                 d = dirmap.get(chip)
+                if not d and self._every_board_pins_its_boot_files(chip):
+                    # Each build of such a board carries its own (``pinned_boot_files``).
+                    raise downloads.Refused(
+                        f"Nothing was written. The boot files for {chip_label(chip)} are pinned "
+                        "for each board, and this build names none of the boards. Choose the "
+                        "build for this board, or flash the app alone to a board already running "
+                        "this firmware.")
                 if not d:
                     raise RuntimeError(
                         f"No auto support-file mapping for {chip}; use local files for a full flash.")
@@ -3018,8 +3099,18 @@ class GenericProfile(FirmwareProfile):
             return False
         if sf["source"] == "repo_tree":
             by_chip = sf.get("support_dir_by_chip")
-            return by_chip is None or bool(by_chip.get(chip))
+            return (by_chip is None or bool(by_chip.get(chip))
+                    or self._every_board_pins_its_boot_files(chip))
         return sf["source"] == "pinned"
+
+    def _every_board_pins_its_boot_files(self, chip: str) -> bool:
+        """Whether the profile lists boards with *chip* and pins boot files for each of them
+        (``support_files.by_board``)."""
+        by_board = (self.cfg.get("support_files") or {}).get("by_board")
+        boards = [b["asset"] for b in self.cfg.get("boards") or []
+                  if isinstance(b, dict) and b.get("chip") == chip and b.get("asset")]
+        return bool(by_board and boards) and all(
+            _boot_set_of(by_board, board, chip) for board in boards)
 
     def flash_assets(self, port: str, chip: str, app_path: str, on_line: Line,
                      mode: str = "app", baud: int = 921600,
@@ -3059,6 +3150,9 @@ def _validate_profile_urls(cfg: Dict) -> None:
     src = rp.get("url_sources")
     if isinstance(src, dict):
         urls.extend(v for v in src.values() if isinstance(v, str))
+    by_board = (cfg.get("support_files") or {}).get("by_board")
+    if isinstance(by_board, dict):
+        urls.append((by_board.get("archive") or {}).get("url"))
     for u in urls:
         _require_allowed_url(u)
 

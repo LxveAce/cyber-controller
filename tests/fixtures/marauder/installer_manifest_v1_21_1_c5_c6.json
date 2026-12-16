@@ -1,0 +1,645 @@
+{
+ "schemaVersion": 1,
+ "kind": "esp32-marauder-installer-release",
+ "metadataStatus": "authoritative",
+ "sourceRepository": "justcallmekoko/ESP32Marauder",
+ "sourceCommit": "d693a13f6ebb4b1e9b9c1b90303364154fa55885",
+ "channel": "stable",
+ "version": "v1.21.1",
+ "targets": [
+  {
+   "id": "dual-mini-c5",
+   "displayName": "Dual Mini C5",
+   "aliases": [
+    "Dual C5 Mini"
+   ],
+   "buildFlag": "DUAL_MINI_C5",
+   "assetSuffix": "dual_mini_c5",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2087776,
+       "sha256": "79248a5bf0792267112e3b59f849488c1e6f5cbefea839cc0b1663b9c2b6c89e",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_dual_mini_c5.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_dual_mini_c5.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_dual_mini_c5.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_dual_mini_c5.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2087776,
+       "sha256": "79248a5bf0792267112e3b59f849488c1e6f5cbefea839cc0b1663b9c2b6c89e",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_dual_mini_c5.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "esp32-c5-devkitc-1",
+   "displayName": "ESP32-C5-DevKitC-1",
+   "aliases": [
+    "ESP32-C5 DevKit",
+    "BFFB V2",
+    "C5 Lowkey",
+    "Marauder C5 Adapter"
+   ],
+   "buildFlag": "MARAUDER_C5",
+   "assetSuffix": "esp32c5devkitc1",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1881136,
+       "sha256": "49ec3501f8eb0c3c066d6ba36390a3fd9488f8904417ade2438255f3f1b400ce",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_esp32c5devkitc1.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_esp32c5devkitc1.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_esp32c5devkitc1.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_esp32c5devkitc1.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1881136,
+       "sha256": "49ec3501f8eb0c3c066d6ba36390a3fd9488f8904417ade2438255f3f1b400ce",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_esp32c5devkitc1.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "lilygo-t-dongle-c5",
+   "displayName": "LilyGo T-Dongle C5",
+   "aliases": [
+    "T-Dongle C5",
+    "T Dongle C5"
+   ],
+   "buildFlag": "MARAUDER_T_DONGLE_C5",
+   "assetSuffix": "t_dongle_c5",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 16777216,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1898640,
+       "sha256": "5ad372b4fe3cdce87326be2e0b9c500b8c97603854edb31192185c4c7ad0fca7",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_t_dongle_c5.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "17de08a91939c76a3852ffd3a59b978976e4cf96e0d9555571c177b8b0fbd491",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_t_dongle_c5.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "c9799f7cda44b767eb9a27ecd14c70d2e02522909b3cb51567b0b80207d21779",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_t_dongle_c5.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_t_dongle_c5.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1898640,
+       "sha256": "5ad372b4fe3cdce87326be2e0b9c500b8c97603854edb31192185c4c7ad0fca7",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_t_dongle_c5.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "m5-nano-c6",
+   "displayName": "M5 Nano C6",
+   "aliases": [
+    "M5NanoC6"
+   ],
+   "buildFlag": "MARAUDER_M5_NANO_C6",
+   "assetSuffix": "m5nanoc6",
+   "chipFamily": "ESP32-C6",
+   "esptoolChip": "esp32c6",
+   "flash": {
+    "sizeBytes": 4194304,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1630912,
+       "sha256": "8a8026de1575ced7088a5e72ab3f64ccd7aa557ccd27acf4635d78594918b6a7",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_m5nanoc6.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 0,
+       "size": 21120,
+       "sha256": "93a61ad0b3d23931db555e2d66abca157c356cec86908872854db156b4b144d2",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_m5nanoc6.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_m5nanoc6.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_m5nanoc6.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1630912,
+       "sha256": "8a8026de1575ced7088a5e72ab3f64ccd7aa557ccd27acf4635d78594918b6a7",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_m5nanoc6.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "marauder-c5-3-5",
+   "displayName": "Waveshare ESP32-C5-Touch-LCD-3.5",
+   "aliases": [
+    "Waveshare ESP32-C5-Touch-LCD-3.5",
+    "WS C5 3.5"
+   ],
+   "buildFlag": "MARAUDER_WS_C5_35",
+   "assetSuffix": "ws_c5_35",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2102976,
+       "sha256": "383b426f1e21d3afb6d4cfcc69293d41f8178846100d157ae0ff50bf2c6fd2f6",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_ws_c5_35.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_ws_c5_35.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_ws_c5_35.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_ws_c5_35.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2102976,
+       "sha256": "383b426f1e21d3afb6d4cfcc69293d41f8178846100d157ae0ff50bf2c6fd2f6",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_ws_c5_35.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "marauder-mini-v3",
+   "displayName": "Marauder Mini v3",
+   "aliases": [
+    "Mini v3"
+   ],
+   "buildFlag": "MARAUDER_MINI_V3",
+   "assetSuffix": "mini_v3",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2089008,
+       "sha256": "7f11b5e4dc4947beb3ac83f4d0c5e7a0dfbb6b948cc92d08d89ba6ae5bc92306",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_mini_v3.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_mini_v3.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_mini_v3.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_mini_v3.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2089008,
+       "sha256": "7f11b5e4dc4947beb3ac83f4d0c5e7a0dfbb6b948cc92d08d89ba6ae5bc92306",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_mini_v3.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "marauder-pancake",
+   "displayName": "Marauder Pancake",
+   "aliases": [
+    "Pancake Marauder V8"
+   ],
+   "buildFlag": "MARAUDER_PANCAKE",
+   "assetSuffix": "pancake",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2115312,
+       "sha256": "bde0e58b9702e0b53ac28b30c148a492880297bd695152b456894374e69e0ebb",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_pancake.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_pancake.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_pancake.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_pancake.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2115312,
+       "sha256": "bde0e58b9702e0b53ac28b30c148a492880297bd695152b456894374e69e0ebb",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_pancake.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "marauder-v8",
+   "displayName": "Marauder v8",
+   "aliases": [],
+   "buildFlag": "MARAUDER_V8",
+   "assetSuffix": "v8",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2114128,
+       "sha256": "a4edd0e3451ebd1a03b59833e21053856bd36467ec9f7bbc12443cd3837b7d9b",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_v8.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_v8.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_v8.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_v8.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 2114128,
+       "sha256": "a4edd0e3451ebd1a03b59833e21053856bd36467ec9f7bbc12443cd3837b7d9b",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_v8.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "poom",
+   "displayName": "POOM",
+   "aliases": [
+    "Stellar IoT POOM"
+   ],
+   "buildFlag": "MARAUDER_POOM",
+   "assetSuffix": "poom",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1980528,
+       "sha256": "2aca7176c18e5877f247e2fd03eaf73f2a96a93f6daf86dd3b5e7667ba976f11",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_poom.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_poom.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_poom.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_poom.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1980528,
+       "sha256": "2aca7176c18e5877f247e2fd03eaf73f2a96a93f6daf86dd3b5e7667ba976f11",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_poom.bin"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "seeed-xiao-esp32-c5",
+   "displayName": "Seeed XIAO ESP32-C5",
+   "aliases": [
+    "XIAO ESP32-C5",
+    "XIAO C5"
+   ],
+   "buildFlag": "XIAO_ESP32_C5",
+   "assetSuffix": "xiao_esp32c5",
+   "chipFamily": "ESP32-C5",
+   "esptoolChip": "esp32c5",
+   "flash": {
+    "sizeBytes": 8388608,
+    "mode": "dio",
+    "frequency": "80m",
+    "update": {
+     "erase": false,
+     "preservesUserData": true,
+     "segments": [
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1700224,
+       "sha256": "d49db92305c85222c4592a2b6d9318c30a9e2cbc3d84c88a3f1f3bb8bf92dca5",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_xiao_esp32c5.bin"
+      }
+     ]
+    },
+    "factory": {
+     "erase": true,
+     "preservesUserData": false,
+     "segments": [
+      {
+       "role": "bootloader",
+       "offset": 8192,
+       "size": 20784,
+       "sha256": "f0cc3970dbf6001eb398e589244047f0731acbc0ded1ccfa952cd7559c083b13",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_xiao_esp32c5.bootloader.bin"
+      },
+      {
+       "role": "partition-table",
+       "offset": 32768,
+       "size": 3072,
+       "sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_xiao_esp32c5.partition-table.bin"
+      },
+      {
+       "role": "ota-data",
+       "offset": 57344,
+       "size": 8192,
+       "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_xiao_esp32c5.ota-data.bin"
+      },
+      {
+       "role": "application",
+       "offset": 65536,
+       "size": 1700224,
+       "sha256": "d49db92305c85222c4592a2b6d9318c30a9e2cbc3d84c88a3f1f3bb8bf92dca5",
+       "fileName": "esp32_marauder_installer_v1_21_1_20261203_xiao_esp32c5.bin"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

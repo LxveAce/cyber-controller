@@ -6,7 +6,7 @@ The [catalog](../site-data.json) lists 53 firmware profiles, 15 protocol parsers
 
 The app distinguishes a missing program from a flash that has no hardware evidence. In particular, cc2538-bsl, HackRF, nRF DFU and dfu-util remain unproven on real hardware. UF2 drive detection and a successful copy do not establish that the device accepted the file. Each result needs the exact board, build and operation before it can support a compatibility claim.
 
-Earlier work on classic ESP32 boards cannot qualify an S3 or C5 display variant. A Marauder C5 or C6 update still needs a compatible boot chain. The [hardware matrix](HARDWARE-FIRMWARE-MATRIX.md) records the earlier work.
+Earlier work on classic ESP32 boards cannot qualify an S3 or C5 display variant. A Marauder C5 or C6 full flash, with each board's pinned boot files, still needs a run on real hardware. The [hardware matrix](HARDWARE-FIRMWARE-MATRIX.md) records the earlier work.
 
 ## Which proposed features are absent?
 

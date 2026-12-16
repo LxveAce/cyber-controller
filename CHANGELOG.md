@@ -15,6 +15,7 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
+- Marauder flashes in full to ESP32-C5 and ESP32-C6 boards. Each board gets the bootloader, partition table and OTA data that upstream's v1.21.1 installer archive holds for it, each checked against its pinned SHA-256 before anything is written.
 
 ### Fixed
 

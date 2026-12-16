@@ -154,7 +154,8 @@ READERS = {
     "chip_uf2_boards": ("flash_core._expand_chip_uf2_boards",),
     "pinned asset": ("flash_core._resolve_pinned",),
     "support_files": ("flash_core.GenericProfile.support_files", "flash_core._tree_url",
-                      "flash_core._fetch_tree"),
+                      "flash_core._fetch_tree",
+                      "flash_core.GenericProfile._every_board_pins_its_boot_files"),
     "default_variant": ("flash_core.GenericProfile.default_variant",),
     "nrf_dfu_pkg_generate": ("flash_engine.FlashEngine._nrf_dfu_pkg_from_hex",),
 }

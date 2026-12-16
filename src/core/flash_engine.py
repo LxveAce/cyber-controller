@@ -1794,6 +1794,8 @@ class FlashEngine:
                         archive.said = flash_core.downloads.Said(archive=kept.archive)
                         of_the_app = {**variant, "url": archive}
                     support = _support_from_zip_members(of_the_app, cache, on_line)
+                elif variant.get("boot_files"):
+                    support = flash_core.pinned_boot_files(variant, cache, on_line, flash_mb)
                 else:
                     support = core.support_files(chip, cache, on_line)
         except flash_core.downloads.NotKept as not_kept:

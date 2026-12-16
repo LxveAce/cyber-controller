@@ -220,16 +220,15 @@ def test_the_app_alone_into_a_table_with_one_app_is_the_app_alone(bench):
     (None, f"The partition table of the board on {PORT} could not be read, and an app goes to "
            "the place that table gives."),
 ], ids=["the older table, too small for the build", "a blank board", "a table not read"])
-def test_the_app_alone_that_cannot_go_onto_a_c5_sends_the_person_to_the_installer(
-        bench, table, why):
-    """The firmware has no boot chain for an ESP32-C5 here, so a full flash is no way out."""
+def test_the_app_alone_that_cannot_go_onto_a_c5_offers_a_full_flash(bench, table, why):
+    """Each ESP32-C5 board's own boot files are pinned, so a full flash is the way out."""
     b = bench(board=("esp32c5", 8), table=table)
 
     outcome = b.flash(flash_mode="app", variant="v8")
 
-    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app", message=(
-        f"Nothing was written. {why} {INSTALLER_FIRST}"))
-    assert outcome.try_mode == ""
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app",
+                                   try_mode="full", message=(
+        f"Nothing was written. {why} {FULL_FIRST}"))
     assert b.writes == [] and b.said[-1] == (0, outcome.message)
 
 
@@ -317,11 +316,11 @@ CUT_INTO_WHY = ("the partition \"storage\" of its table is said to begin at 0x20
 
 
 @pytest.mark.parametrize("profile, board, builds, variant, then, try_mode", [
-    ("marauder", ("esp32c5", 8), {"v8": build(C5)}, "v8", INSTALLER_FIRST, ""),
+    ("marauder", ("esp32c5", 8), {"v8": build(C5)}, "v8", FULL_FIRST, "full"),
     ("marauder", ("esp32", 4), {"old_hardware": build(ESP32)}, "old_hardware", FULL_FIRST,
      "full"),
     ("ble_collector", ("esp32", 16), None, "M5Core2", INSTALLER_FIRST, ""),
-], ids=["a C5, which has no full flash", "a classic ESP32, which has one", "the BLE collector"])
+], ids=["a C5, which has a full flash", "a classic ESP32, which has one", "the BLE collector"])
 def test_the_app_alone_is_not_written_where_the_table_would_erase_the_start_of_another_partition(
         bench, profile, board, builds, variant, then, try_mode):
     b = bench(board=board, builds=builds, table=CUT_INTO)
@@ -401,8 +400,8 @@ NO_ERASE = ("Nothing was written. An app alone cannot be flashed with the whole 
 
 @pytest.mark.parametrize("board, builds, variant, try_mode", [
     (("esp32", 8), {"old_hardware": build(ESP32)}, "old_hardware", "full"),
-    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", ""),
-], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has none"])
+    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", "full"),
+], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has one too"])
 def test_the_app_alone_is_never_written_over_a_flash_erased_whole(
         bench, board, builds, variant, try_mode):
     """An erase of the whole flash takes the bootloader and the table with it, and an app alone
@@ -499,20 +498,14 @@ def test_an_app_for_a_chip_with_a_number_nobody_knows_is_left_to_esptool(bench):
     assert any("is not an an ESP32-C5 image" in line for line in b.lines)
 
 
-@pytest.mark.parametrize("board, builds, label", [
-    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "ESP32-C5"),
-    (("esp32c6", 4), {"m5nanoc6": build(C6, 1_626_416)}, "ESP32-C6"),
-], ids=["an ESP32-C5", "an ESP32-C6"])
-@pytest.mark.parametrize("asked", [{"flash_mode": "full"}, {}], ids=["full", "no mode named"])
-def test_a_full_flash_with_no_boot_chain_for_the_chip_ends_before_anything_is_fetched(
-        bench, board, builds, label, asked):
-    b = bench(board=board, builds=builds)
+def test_a_full_flash_with_no_boot_chain_for_the_chip_ends_before_anything_is_fetched(bench):
+    b = bench(board=("esp32", 16))
 
-    outcome = b.flash(variant=next(iter(builds)), **asked)
+    outcome = b.flash(profile="ble_collector", flash_mode="full", variant="M5Core2")
 
-    assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="full", try_mode="app",
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", try_mode="app",
                                    message=(
-        f"Nothing was written. The profile has no boot files for {label}. "
+        "Nothing was written. The profile has no boot files for ESP32. "
         "App only requires a board already running this firmware. "
         "For a first installation, check the board maker's documentation."))
     assert b.fetched == 0 and b.downloaded == [] and b.boot_files == [] and b.ran == []
@@ -536,7 +529,8 @@ def test_a_full_flash_on_a_classic_esp32_writes_the_boot_chain_and_the_build(ben
 
 @pytest.mark.parametrize("profile, chip, has", [
     ("marauder", "esp32", True), ("marauder", "esp32s2", True), ("marauder", "esp32s3", True),
-    ("marauder", "esp32c5", False), ("marauder", "esp32c6", False),
+    ("marauder", "esp32c5", True), ("marauder", "esp32c6", True),
+    ("marauder", "esp32h2", False),
     ("m5gotchi", "esp32s3", True), ("m5gotchi", "esp32c5", True),
     ("rnode", "esp32c5", True), ("esp32_wardriver", "esp32c5", True),
     ("ble_collector", "esp32", False),
@@ -544,15 +538,27 @@ def test_a_full_flash_on_a_classic_esp32_writes_the_boot_chain_and_the_build(ben
 def test_a_profile_says_whether_it_has_a_boot_chain_for_a_chip_without_fetching(
         monkeypatch, profile, chip, has):
     """A whole image carries its own, and so does a build of RNode. Marauder's come from its
-    tree, one folder a chip. Pinned files are the firmware's own."""
+    tree, one folder a chip, and for a C5 or a C6 each board's are pinned. Pinned files are the
+    firmware's own."""
     monkeypatch.setattr(flash_core, "download_to", lambda *_args: pytest.fail("fetched"))
 
     assert flash_core.get_profile(profile).has_boot_chain(chip) is has
 
 
 def test_the_boot_chain_of_a_chip_with_none_is_still_refused_where_it_is_fetched():
-    with pytest.raises(RuntimeError, match="No auto support-file mapping for esp32c5"):
+    with pytest.raises(RuntimeError, match="No auto support-file mapping for esp32h2"):
+        flash_core.get_profile("marauder").support_files("esp32h2", "unused", lambda line: None)
+
+
+def test_a_c5_build_that_names_no_board_gets_no_boot_files_of_its_chip():
+    """Each C5 board pins its own, so a build without a board takes none of them."""
+    with pytest.raises(flash_core.downloads.Refused) as refused:
         flash_core.get_profile("marauder").support_files("esp32c5", "unused", lambda line: None)
+
+    assert str(refused.value) == (
+        "Nothing was written. The boot files for ESP32-C5 are pinned for each board, and this "
+        "build names none of the boards. Choose the build for this board, or flash the app alone "
+        "to a board already running this firmware.")
 
 
 def test_the_app_alone_goes_where_the_table_puts_it_and_the_data_for_the_slot(bench):
@@ -647,8 +653,8 @@ def test_a_profile_made_of_a_config_says_whether_it_has_a_boot_chain(cfg, chip, 
 @pytest.mark.parametrize("option", ["--erase-all", "-e"])
 @pytest.mark.parametrize("board, builds, variant, try_mode", [
     (("esp32", 8), {"old_hardware": build(ESP32)}, "old_hardware", "full"),
-    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", ""),
-], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has none"])
+    (("esp32c5", 8), {"v8": build(C5, V8_BYTES)}, "v8", "full"),
+], ids=["a classic ESP32, which has a full flash", "an ESP32-C5, which has one too"])
 def test_an_erase_among_the_options_of_a_profile_is_an_erase_for_the_app_alone(
         bench, board, builds, variant, try_mode, option):
     """esptool takes ``--erase-all`` from the options the same as from erase_first."""

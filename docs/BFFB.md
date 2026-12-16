@@ -6,12 +6,12 @@ The v2 profile lists GPS, two CC1101 radios for the 400 MHz and 900 MHz ranges, 
 
 ## Flashing the ESP32-C5 with Cyber Controller
 
-Only the ESP32-C5 receives this app update. The CC1101 and NRF24 modules are peripherals.
+Only the ESP32-C5 is flashed. The CC1101 and NRF24 modules are peripherals.
 
 1. Connect the C5 board over USB.
 2. In Device → Firmware, select ESP32 Marauder. Look for the ESP32-C5-DevKitC-1 (BFFB v2) build.
-
-3. Pick the build for your board and flash it as the **app alone**. CC reads the board's own partition table, writes the build into the app partition that table names, and empties the data that says which slot to start, so the board starts the new version. The bootloader, the table and the rest of the flash stay as they are. This is for a board that already runs Marauder. If the board has no partition table, or its app partition is too small for the build, CC writes nothing and says so. Set such a board up with upstream's [Marauder Installer](https://justcallmekoko.github.io/MarauderInstaller/) first. CC has no bootloader or partition table for the ESP32-C5, so it cannot flash Marauder to it in full.
+3. For a board that already runs Marauder, flash the build as the **app alone**. CC reads the board's own partition table, writes the build into the app partition that table names, and empties the data that says which slot to start, so the board starts the new version. The bootloader, the table and the rest of the flash stay as they are. If the board has no partition table, or its app partition is too small for the build, CC writes nothing and offers a full flash.
+4. For a blank board, or one running other firmware, flash it **in full**. CC writes the board's own bootloader at 0x2000, partition table at 0x8000 and OTA data at 0xe000, then the build at 0x10000, in one write. Those three files come from upstream's installer archive of release v1.21.1 (`marauder-installer-assets.zip`), which upstream built with Arduino-ESP32 3.3.4. CC holds each against the SHA-256 its profile pins and writes nothing if one differs. A full flash puts a new partition table on the board, so settings kept in flash may not survive it. The SD card is not touched.
 
 CC downloads the build from the Marauder release and never vendors the binary. A build whose own header names another chip than the board's is refused before anything is written.
 

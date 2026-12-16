@@ -164,7 +164,7 @@ KEYS_READ: dict[str, frozenset[str]] = {
     "support_files": frozenset({
         "source", "raw_base", "branches", "support_dir_by_chip", "bootloader_path",
         "partitions_path", "partitions_offset", "include_boot_app0", "boot_app0_path",
-        "boot_app0_offset", "pinned_files", "verify_sha256"}),
+        "boot_app0_offset", "pinned_files", "verify_sha256", "by_board"}),
     "default_variant": frozenset({"strategy", "prefer", "by_chip"}),
     "nrf_dfu_pkg_generate": frozenset({"hw_version", "sd_req"}),
 }

@@ -63,7 +63,7 @@ The `dev` catalog has [**53 firmware profiles** across several board families][f
 
 Check the exact board before you write. For example, the [Meshtastic profile](src/config/profiles/meshtastic.json) lists an ESP32-S3 for both Heltec LoRa boards, with 8 MB of flash on the V3 and 16 MB on the V4. The chip alone can't tell you the display or pin layout.
 
-**Marauder on ESP32-C5 and C6 needs an existing installation.** You can update the app image only. A blank board needs a bootloader and partition table first.
+**Marauder on ESP32-C5 and C6 installs in full.** Each board gets its own bootloader, partition table and OTA data from upstream's v1.21.1 installer archive, each pinned by SHA-256. Writes to real C5 and C6 boards still await hardware verification.
 
 The catalog includes `lab-only` and `illegal-tx` warnings. Use a controlled lab for authorized testing. Never operate a jammer on air.
 
@@ -89,7 +89,7 @@ Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU and dfu-util has yet to be va
 
 | Firmware | Purpose | Chips / boards | Backend |
 | --- | --- | --- | --- |
-| **ESP32 Marauder** | Wi-Fi and Bluetooth LE research | ESP32 / S2 / S3; C5 / C6 app update only | esptool |
+| **ESP32 Marauder** | Wi-Fi and Bluetooth LE research | ESP32 / S2 / S3 / C5 / C6 | esptool |
 | Bruce | Wireless and infrared tools | ESP32, S3, C5, C6 | esptool |
 | GhostESP | Wi-Fi and Bluetooth LE tools | ESP32, S2, S3, C3, C5, C6 | esptool |
 | ESP32-DIV | Wireless tools with on-board controls | ESP32 CYD or DIV v1, S3 for v2 | esptool |
