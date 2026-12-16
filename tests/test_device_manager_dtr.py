@@ -12,7 +12,7 @@ from serial.tools.list_ports_common import ListPortInfo
 
 from src.core import device_manager as dm_module
 from src.core import serial_handler
-from src.core.device_manager import DeviceManager, Origin, _guess_board_type
+from src.core.device_manager import DeviceManager, Origin, _guess_board_type, _line_driver_result
 from src.models.device import BoardType, Device
 from src.protocols import PROTOCOLS
 from tests.test_serial_dtr import RecordingSerial
@@ -156,6 +156,40 @@ def test_a_port_that_refuses_the_line_still_takes_the_firmware(monkeypatch, capl
         dm.close_connection("COM7")
 
 
+@pytest.mark.parametrize("report, requested, expected", [
+    (True, True, "accepted"),
+    (False, True, "rejected"),
+    (True, False, "rejected"),
+    (False, False, "unreadable"),
+])
+def test_line_result_separates_host_report_from_request(report, requested, expected):
+    class Adapter:
+        dtr_taken = report
+
+    assert _line_driver_result(Adapter(), requested) == expected
+
+
+def test_unreadable_line_report_is_not_board_proof():
+    class Adapter:
+        @property
+        def dtr_taken(self):
+            raise OSError("unavailable")
+
+    assert _line_driver_result(Adapter(), True) == "unreadable"
+
+
+def test_firmware_choice_records_request_driver_and_unverified_board(ports):
+    dm, _ = _live(ports, "marauder", forced=True)
+    transition = {}
+    try:
+        assert dm.set_firmware("COM7", "flipper", forced=True, transition=transition)
+        assert transition == {"from": "marauder", "to": "flipper",
+                              "line_request": "high", "line_driver": "accepted",
+                              "line_board": "unverified"}
+    finally:
+        dm.close_connection("COM7")
+
+
 class HeldBoard:
     """Block writes and record their order relative to DTR changes."""
 
@@ -165,18 +199,24 @@ class HeldBoard:
         self.events: list = []
         self.writing = threading.Event()
         self.release = threading.Event()
+        self.state_callbacks = []
 
     def on_line(self, cb):
         pass
 
     def on_state_change(self, cb):
-        pass
+        self.state_callbacks.append(cb)
+
+    def remove_state_callback(self, cb):
+        self.state_callbacks.remove(cb)
 
     def connect(self):
         self.is_connected = True
 
     def disconnect(self):
         self.is_connected = False
+        for cb in list(self.state_callbacks):
+            cb(False)
 
     def write(self, text):
         self.events.append("write starts")
@@ -276,6 +316,7 @@ def test_a_firmware_set_during_a_write_leaves_the_write_to_the_connection(monkey
         board.release.set()
         writer.join(60)
         setter.join(60)
+        dm.close_connection("COM7")
 
 
 def test_the_line_moves_at_once_during_a_run_of_lines(monkeypatch):
@@ -290,6 +331,7 @@ def test_the_line_moves_at_once_during_a_run_of_lines(monkeypatch):
     assert failed == []
     assert board.events == ["write starts", "write ends", ("dtr", True),
                             "write starts", "write ends"]
+    dm.close_connection("COM7")
 
 
 class Opening:
@@ -299,6 +341,7 @@ class Opening:
         self.line_ending, self.dtr, self.is_connected = "\n", False, False
         self.connecting = threading.Event()
         self.release = threading.Event()
+        self.state_callbacks = []
 
     def build(self, port, baud=115200, line_ending="\n", dtr=False):
         self.port, self.line_ending, self.dtr = port, line_ending, dtr
@@ -308,7 +351,10 @@ class Opening:
         pass
 
     def on_state_change(self, cb):
-        pass
+        self.state_callbacks.append(cb)
+
+    def remove_state_callback(self, cb):
+        self.state_callbacks.remove(cb)
 
     def connect(self):
         self.connecting.set()
@@ -317,6 +363,8 @@ class Opening:
 
     def disconnect(self):
         self.is_connected = False
+        for cb in list(self.state_callbacks):
+            cb(False)
 
     def set_dtr(self, value):
         self.dtr = value
@@ -344,6 +392,7 @@ def test_a_firmware_set_while_the_port_opens_is_applied_once_it_is_open(
         opener.join(60)
     assert board.dtr is (after == "flipper")
     assert board.line_ending == ("\r" if after == "flipper" else "\n")
+    dm.close_connection("COM7")
 
 
 def test_a_persons_word_given_while_the_port_opens_is_applied_once_it_is_open(monkeypatch):
@@ -361,6 +410,7 @@ def test_a_persons_word_given_while_the_port_opens_is_applied_once_it_is_open(mo
         board.release.set()
         opener.join(60)
     assert board.dtr is True
+    dm.close_connection("COM7")
 
 
 class HeldAtTheLock(WatchedLock):
@@ -406,6 +456,8 @@ def test_of_two_firmwares_set_at_once_the_last_one_set_decides_the_line(monkeypa
     assert not first.is_alive() and not second.is_alive()
     assert dm.get_device("COM7").firmware == "marauder"
     assert board.events[-1] == ("dtr", False) and board.line_ending == "\n"
+    wire.lock = wire.lock._lock
+    dm.close_connection("COM7")
 
 
 def test_a_firmware_that_did_not_change_takes_no_lock_and_tells_nothing(monkeypatch):
@@ -420,6 +472,7 @@ def test_a_firmware_that_did_not_change_takes_no_lock_and_tells_nothing(monkeypa
     dm.on_device_changed(told.append)
     assert dm.set_firmware("COM7", "marauder", forced=True) is True
     assert not asked.is_set() and told == [] and board.events == []
+    dm.close_connection("COM7")
 
 
 def test_who_chose_the_firmware_alone_is_told_and_moves_the_line_on_a_persons_word(ports):

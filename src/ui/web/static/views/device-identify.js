@@ -48,6 +48,11 @@ window.CCViews["device-identify"] = function (ctx) {
       ". It was asked what it runs and its answer did not say. It is not identified." :
       ". It was asked what it runs and did not answer. It is not identified.") + note + contested;
   }
+  function choiceLineMessage(answer) {
+    var high = answer.firmware === "flipper" && answer.firmware_forced;
+    return " DTR requested " + (high ? "high" : "low") +
+      ". The host adapter result was not included in this response. The board pin state is unverified.";
+  }
   var identifyPanel = document.getElementById("identify-panel");
   var identifyButton = /** @type {HTMLButtonElement} */ (document.getElementById("identify-run"));
   var choiceOpen = document.getElementById("firmware-choice-open");
@@ -121,7 +126,7 @@ window.CCViews["device-identify"] = function (ctx) {
     ctx.postForAnswer("/api/device/firmware", { port: port, firmware: choiceName.value })
       .then(function (res) {
         if (port !== identifyShown) return;
-        choiceStatus.textContent = res.ok ? res.data.message :
+        choiceStatus.textContent = res.ok ? res.data.message + choiceLineMessage(res.data) :
           (res.data && res.data.error) || "The firmware choice was refused.";
         if (res.ok) return ctx.refreshDevices();
       }).catch(function () {
@@ -135,7 +140,7 @@ window.CCViews["device-identify"] = function (ctx) {
     ctx.postForAnswer("/api/device/firmware", { port: port, firmware: "" })
       .then(function (res) {
         if (port !== identifyShown) return;
-        choiceStatus.textContent = res.ok ? res.data.message :
+        choiceStatus.textContent = res.ok ? res.data.message + choiceLineMessage(res.data) :
           (res.data && res.data.error) || "The firmware choice could not be removed.";
         if (res.ok) return ctx.refreshDevices();
       }).catch(function () {

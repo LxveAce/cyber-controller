@@ -451,6 +451,19 @@ def _dtr_for(dev: Device, wire: _Wire) -> bool:
         dev.firmware_forced or wire.answered_on == wire.epoch)
 
 
+def _line_driver_result(conn: Any, requested: bool) -> str:
+    """The host's last reported high setting is evidence only about the adapter."""
+    try:
+        high_taken = conn.dtr_taken
+    except Exception:
+        return "unreadable"
+    if not isinstance(high_taken, bool):
+        return "unreadable"
+    if requested:
+        return "accepted" if high_taken else "rejected"
+    return "rejected" if high_taken else "unreadable"
+
+
 def _names_a_node(firmware: str) -> bool | None:
     """How a port's gate is read by the *firmware* its record names: a node's (True), another
     firmware's (False), or no firmware named (None)."""
@@ -872,6 +885,11 @@ class DeviceManager:
                 changed = self._choose_firmware(port, dev, firmware, forced)
             if changed:
                 self._set_line(port)
+                if transition is not None and wire is not None and conn is wire.conn:
+                    requested = _dtr_for(dev, wire)
+                    transition.update({"line_request": "high" if requested else "low",
+                                       "line_driver": _line_driver_result(conn, requested),
+                                       "line_board": "unverified"})
         if changed:
             self._fire_changed(dev)
         return True
@@ -896,6 +914,11 @@ class DeviceManager:
                 changed = self._choose_firmware(port, dev, restored, False)
             if changed:
                 self._set_line(port)
+                if transition is not None and wire is not None and conn is wire.conn:
+                    requested = _dtr_for(dev, wire)
+                    transition.update({"line_request": "high" if requested else "low",
+                                       "line_driver": _line_driver_result(conn, requested),
+                                       "line_board": "unverified"})
         if changed:
             self._fire_changed(dev)
         return restored
@@ -2148,7 +2171,13 @@ class DeviceManager:
                 note = FLIPPER_SILENT_DTR_STILL_HIGH
             else:
                 note = FLIPPER_SILENT
-            return replace(result, note=note)
+            result = replace(result, note=note)
+        if ask_flipper:
+            requested = bool(getattr(conn, "dtr", False))
+            driver = _line_driver_result(conn, requested)
+            line_note = (f"DTR requested {'high' if requested else 'low'}; "
+                         f"host adapter result: {driver}; board pin state: unverified.")
+            return replace(result, note=(result.note + " " if result.note else "") + line_note)
         return result
 
     def start_hotplug(self, poll_interval: float = 2.0) -> None:
