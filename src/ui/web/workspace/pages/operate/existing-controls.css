@@ -1,0 +1,51 @@
+.existing-controls {
+  min-inline-size: 0;
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.existing-controls [hidden],
+.existing-controls p:empty {
+  display: none;
+}
+
+.existing-controls > div:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.existing-controls h2 {
+  background: var(--ws-header);
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+  border-inline-start: var(--ws-selection-width) solid currentColor;
+}
+
+.existing-controls p { margin: 0; }
+.existing-controls > p { padding: var(--ws-pane-inset); }
+
+.existing-controls :is(label, .ec-row) {
+  display: flex;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-control-height);
+}
+
+.existing-controls label input { margin: 0; }
+.existing-controls .ec-row { flex-wrap: wrap; }
+.existing-controls button { white-space: normal; }
+.existing-controls button.ws-danger { border-color: currentColor; }
+.existing-controls > div > button { min-block-size: var(--ws-command-height); }
+.existing-controls .ec-row button { flex: 1 1 auto; }
+
+.existing-controls dialog {
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+  max-inline-size: 100%;
+}
+
+.existing-controls dialog > * + * { margin-block-start: var(--ws-gap-md); }
