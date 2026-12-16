@@ -1,9 +1,11 @@
 import asyncio
 import time
 
+import pytest
+
 from src.core.netscan import Options, parse_scope
 from src.core.recon.scan_store import ScanStore
-from src.core.recon.service import ReconService
+from src.core.recon.service import ReconService, ReconStopped
 
 
 async def _finished(service, scan_id):
@@ -81,3 +83,19 @@ def test_netscan_cancel_through_recon_service_is_saved(tmp_path):
             await server.wait_closed()
 
     asyncio.run(check())
+
+
+def test_a_scan_admitted_before_stop_all_is_not_started(tmp_path):
+    started = []
+    service = ReconService(ScanStore(tmp_path / "scans"), find_nmap=lambda _path: None,
+                           start_thread=lambda run, label: started.append(label))
+    scope = asyncio.run(parse_scope("127.0.0.1"))
+    options = Options(ports=(9,), discover=False, icmp=False, profile="fast")
+    admitted = service.admit()
+    assert service.cancel_network() == []
+    with pytest.raises(ReconStopped):
+        service.start_netscan(scope, options, "Native inventory", "tester", admitted=admitted)
+    assert service.list() == [] and started == []
+    again = service.start_netscan(scope, options, "Native inventory", "tester",
+                                  admitted=service.admit())
+    assert again.state == "running" and len(started) == 1

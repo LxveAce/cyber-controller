@@ -356,3 +356,20 @@ def test_an_excluded_address_stays_out_under_another_spelling(hosts, monkeypatch
     assert reply.status_code == 403, reply.json
     assert "::1 is excluded" in reply.json["error"] and reply.json["refused"] is True
     assert hosts.wire.sent == [] and hosts.service.list() == []
+
+
+def test_stop_all_after_the_confirmation_keeps_the_scan_from_starting(hosts, monkeypatch):
+    begin, asked = hosts.service._begin, []
+
+    def stop_all_just_before_registration(*args, **kwargs):
+        asked.append(hosts.service.cancel_network())
+        return begin(*args, **kwargs)
+
+    monkeypatch.setattr(hosts.service, "_begin", stop_all_just_before_registration)
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    started = post(post().json["decision"])
+    assert started.status_code == 409, started.json
+    assert "STOP ALL was pressed" in started.json["error"] and started.json["refused"] is True
+    assert asked == [[]]
+    assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
+    assert hosts.trail.of("recon_start") == []

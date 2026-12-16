@@ -60,6 +60,15 @@ class ReconBusy(RuntimeError):
     saved, or the scan asked about is still running."""
 
 
+class ReconStopped(ReconBusy):
+    """STOP ALL was pressed after the scan was admitted (see :meth:`ReconService.admit`) and
+    before it could start. It was not started."""
+
+    def __init__(self) -> None:
+        super().__init__("STOP ALL was pressed before this scan could start. It was not started "
+                         "and sent nothing.")
+
+
 @dataclass
 class _Live:
     """A running scan: its record so far, its open output file and its cancel flag."""
@@ -142,6 +151,8 @@ class ReconService:
         self._lock = threading.RLock()
         self._live: dict[str, _Live] = {}
         self._unsaved: dict[str, _Unsaved] = {}
+        #: How many times every network scan was asked to stop (see :meth:`admit`).
+        self._network_stops = 0
 
     def nmap(self, configured: str | None) -> NmapInfo | None:
         """The Nmap this computer has, looking first at the path the user set."""
@@ -191,10 +202,19 @@ class ReconService:
         return self._launch(live, lambda **hooks: self._run_builtin(
             targets, options, scan_id=live.scan.id, **hooks))
 
+    def admit(self) -> int:
+        """Admit network work that will start later. Give what this returns to the start: once
+        STOP ALL asks the network scans to stop, the start is refused, as one already running
+        would have been stopped."""
+        with self._lock:
+            return self._network_stops
+
     def start_netscan(self, scope: netscan.Scope, options: netscan.Options, label: str,
                       started_by: str, *, authorized: bool = False,
-                      previous: Scan | None = None) -> Scan:
-        """Run a native inventory scan through the same store and lifecycle as other engines."""
+                      previous: Scan | None = None, admitted: int | None = None) -> Scan:
+        """Run a native inventory scan through the same store and lifecycle as other engines.
+        A scan *admitted* earlier (see :meth:`admit`) is refused with :class:`ReconStopped`
+        when STOP ALL came in between, checked under the lock that registers it."""
         if scope.needs_consent and not authorized:
             raise PermissionError("Confirm authorization for the network before starting.")
         command = netscan.preview(scope, options, started_by)
@@ -204,7 +224,7 @@ class ReconService:
                                      or previous.command != command):
             raise ValueError("The saved scan does not match this scope and its options.")
         live, _folder = self._begin("netscan", label or "Active inventory scan", command,
-                                    scope.targets, "native")
+                                    scope.targets, "native", admitted)
         if previous is not None:
             with self._lock:
                 try:
@@ -304,8 +324,10 @@ class ReconService:
         boards = bind(live.scan.id, count(1), consent=consent) if bind else self._boards
         return boards, board, live
 
-    def _begin(self, engine, label, command, targets, scanner):
+    def _begin(self, engine, label, command, targets, scanner, admitted=None):
         with self._lock:
+            if admitted is not None and admitted != self._network_stops:
+                raise ReconStopped()
             if len(self._live) >= self._max_running:
                 raise ReconBusy(
                     f"{self._max_running} scans are already running. Wait for one or cancel it.")
@@ -600,6 +622,7 @@ class ReconService:
 
     def cancel_all(self) -> None:
         with self._lock:
+            self._network_stops += 1
             for live in self._live.values():
                 live.cancel.set()
                 if live.cancel_hook is not None:
@@ -607,8 +630,10 @@ class ReconService:
 
     def cancel_network(self) -> list[str]:
         """Ask every running scan that probes the network to stop, as STOP ALL does. A radio
-        job is left to its board's own stop. Gives the IDs of the scans asked."""
+        job is left to its board's own stop. A scan admitted and not started yet is not started
+        (see :meth:`admit`). Gives the IDs of the scans asked."""
         with self._lock:
+            self._network_stops += 1
             asked = [scan_id for scan_id, live in self._live.items()
                      if live.scan.engine in NETWORK_ENGINES]
             for scan_id in asked:

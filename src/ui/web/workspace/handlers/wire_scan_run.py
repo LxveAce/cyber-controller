@@ -225,17 +225,19 @@ def bind(services):
         return scan, progress
 
     def run(call):
+        service = recon()
+        # The door admitted this confirmed run. A STOP ALL from now on keeps it from starting.
+        stops = service.admit()
         planned = plan(call.request)
         if call.subjects != (planned.subject,):
             _refuse("The scan changed after the review. Nothing was sent.", 409)
-        service = recon()
         with services.field.starting() as admitted:
             if not admitted:
                 _refuse("Cyber Controller is closing, so this was not started.", 503)
             try:
                 # The confirmed decision above is the person's authorization for this scope.
                 scan = service.start_netscan(planned.scope, planned.options, LABEL, call.user,
-                                             authorized=True)
+                                             authorized=True, admitted=stops)
             except ReconBusy as busy:
                 _refuse(str(busy), 409)
             except OSError:
