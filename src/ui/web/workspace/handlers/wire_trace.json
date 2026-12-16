@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "inventory", "id": "inventory.trace", "handler": "inventory.trace",
+     "classes": ["READ"], "freeText": ["capture", "term", "receipt"]}
+  ]
+}

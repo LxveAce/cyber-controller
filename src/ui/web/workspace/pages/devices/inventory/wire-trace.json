@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "extends": "inventory",
+  "name": "wire-trace",
+  "title": "Saved serial trace",
+  "commands": [{
+    "id": "inventory.trace",
+    "label": "Read serial trace",
+    "page": "inventory",
+    "menuPath": ["Tools", "Devices", "Inventory", "Read serial trace"],
+    "shortcut": null,
+    "dangerClass": ["READ"],
+    "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Open on this computer."}],
+    "roles": ["operator"],
+    "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["grid", "document"],
+    "handler": "inventory.trace",
+    "requestSchema": {"capture": "string", "term": "string", "receipt": "string", "selection": "integer"},
+    "confirmation": "none",
+    "outputs": [{"type": "document", "redact": ["capture", "term"]}]
+  }]
+}
