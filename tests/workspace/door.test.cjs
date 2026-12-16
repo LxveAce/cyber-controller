@@ -152,6 +152,21 @@ test("keyboard delivery, offline refusal and a request lost before its review", 
   assert.match(p.nodes["command-announcement"].textContent, /Not sent\. Check the connection/);
 });
 
+test("offline, a command still goes to the app on this computer and only there", async () => {
+  const p = await page();
+  p.win.navigator.onLine = false;
+  p.win.location.hostname = "203.0.113.5";
+  assert.deepEqual(await p.app.attempt("look", {}), {state: "refused"});
+  assert.equal(p.nodes["command-announcement"].textContent, "Offline. Command was not sent.");
+  assert.equal(p.requests.length, 0);
+  for (const [sent, hostname] of ["127.0.0.1", "localhost", "[::1]"].entries()) {
+    p.win.location.hostname = hostname;
+    await p.app.attempt("look", {});
+    assert.equal(p.requests.length, sent + 1, hostname);
+    assert.notEqual(p.nodes["command-announcement"].textContent, "Offline. Command was not sent.");
+  }
+});
+
 test("service conflict is not stale and offline target stop is sent", async () => {
   const p = await page();
   await p.app.invoke("busy");

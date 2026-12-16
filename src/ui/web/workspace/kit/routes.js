@@ -514,7 +514,9 @@
       if (command.id === "detach" || command.id === "redock") {
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
-      if (!win.navigator.onLine && !command.dangerClass.includes("STOP")) {
+      // A browser offline can still reach the app on this computer, which answers for itself.
+      const local = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(win.location?.hostname);
+      if (!win.navigator.onLine && !local && !command.dangerClass.includes("STOP")) {
         status.textContent = "Offline. Command was not sent.";
         return REFUSED;
       }
