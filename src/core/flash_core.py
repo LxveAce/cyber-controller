@@ -1502,7 +1502,9 @@ class MarauderProfile(FirmwareProfile):
         """Download bootloader/partitions/boot_app0 for a full flash. Returns offset->path."""
         sdir = _SUPPORT_DIR.get(chip)
         if not sdir:
-            raise RuntimeError(f"No auto support-file mapping for {chip}; use local files for a full flash.")
+            # The profile pins the C5 and C6 boot files for each board and says why a build
+            # that names no board gets none.
+            return get_profile(self.id).support_files(chip, cache, on_line)
         boot = _fetch_flashfile(f"{sdir}/{_BOOTLOADER_NAME}", os.path.join(cache, f"{chip}_bootloader.bin"), on_line)
         part = _fetch_flashfile(f"{sdir}/{_PARTITIONS_NAME}", os.path.join(cache, f"{chip}_partitions.bin"), on_line)
         bapp = _fetch_flashfile(_BOOT_APP0_PATH, os.path.join(cache, "boot_app0.bin"), on_line)
