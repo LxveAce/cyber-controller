@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "slug": "drive",
+  "page": "drive",
+  "commands": [
+    {
+      "id": "drive.inputs", "label": "Inputs", "page": "drive",
+      "menuPath": ["Go","Capture","Drive","Session","Inputs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.inputs", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "navigation", "redact": []}]
+    },
+    {
+      "id": "drive.map", "label": "View on map", "page": "drive",
+      "menuPath": ["View","Capture","Drive","Session","View on map"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.map", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type": "navigation", "redact": []}]
+    },
+    {
+      "id": "drive.start", "label": "Start drive", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Start drive · TX · WRITES"], "shortcut": "F5",
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.start", "requestSchema": {"literal":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["literal"]}]
+    },
+    {
+      "id": "drive.all", "label": "Start all", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Start all · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.all", "requestSchema": {"literal":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["literal"]}]
+    },
+    {
+      "id": "drive.single", "label": "Start wardrive", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Start wardrive · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.single", "requestSchema": {"literal":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["literal"]}]
+    },
+    {
+      "id": "drive.pause", "label": "Pause", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Pause · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.pause", "requestSchema": {"record":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.resume", "label": "Resume", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Resume · TX · WRITES"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.resume", "requestSchema": {"record":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.save", "label": "Stop and save", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Stop and save"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.save", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.stop", "label": "Stop", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.stop", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.stopAll", "label": "Stop all", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Stop all"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.stopAll", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.discard", "label": "Discard…", "page": "drive",
+      "menuPath": ["Run","Capture","Drive","Session","Discard… · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.discard", "requestSchema": {"record":"string","confirm_discard":"boolean"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.refresh", "label": "Refresh ports", "page": "drive",
+      "menuPath": ["Tools","Capture","Drive","Session","Refresh ports"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.refresh", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.browse", "label": "Browse…", "page": "drive",
+      "menuPath": ["File","Capture","Drive","Session","Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.browse", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive.upload", "label": "Upload", "page": "drive",
+      "menuPath": ["File","Capture","Drive","Session","Upload · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for serial and file controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive"], "handler": "drive.upload", "requestSchema": {"record":"string","file":"string","provider":"string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["file"]}]
+    }
+  ]
+}

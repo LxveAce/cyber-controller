@@ -1,0 +1,102 @@
+.ws-drive {
+  padding: var(--ws-pane-inset);
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+}
+
+.ws-drive :where(p, dl, dd) { margin: 0; }
+.ws-drive :where(p, div):empty { display: none; }
+.ws-drive > p:not(:empty) { margin-bottom: var(--ws-gap-sm); }
+
+.drive-body, .drive-form, .ws-drive section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-sm);
+}
+
+.drive-line, .ws-drive label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-xs) var(--ws-gap-sm);
+  min-width: 0;
+}
+
+.ws-drive label {
+  min-height: var(--ws-control-height);
+  gap: var(--ws-gap-xs);
+}
+
+.ws-drive button { white-space: normal; }
+.ws-drive textarea {
+  flex: 1 1 var(--ws-list-min);
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.drive-heading, .ws-drive section > h3 {
+  background: var(--ws-header);
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  min-height: var(--ws-header-height);
+}
+
+.drive-heading > :first-child { margin-inline-end: auto; }
+.ws-drive dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-pane-min)), 1fr));
+  gap: 0 var(--ws-gap-lg);
+}
+.ws-drive dl > div {
+  display: flex;
+  justify-content: space-between;
+  min-height: var(--ws-row-height);
+  align-items: center;
+  border-bottom: var(--ws-divider-width) solid var(--ws-row-line);
+}
+.ws-drive dt { color: var(--ws-secondary); }
+.ws-drive dd { font-weight: var(--ws-heading-weight); }
+.ws-drive table {
+  table-layout: fixed;
+  min-width: 0;
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.ws-drive tbody td:nth-child(n) {
+  height: auto;
+  width: auto;
+  white-space: normal;
+}
+.ws-drive th { text-align: inherit; }
+.ws-drive th.ws-number { text-align: right; }
+.ws-drive dialog {
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+  max-width: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+}
+.ws-drive dialog > * + * { margin-top: var(--ws-gap-md); }
+.ws-drive code { display: block; white-space: pre-wrap; }
+.ws-drive dialog .drive-line { justify-content: end; }
+
+@media (max-width: 640px) {
+  .ws-drive :where(table, tbody, tr) { display: block; }
+  .ws-drive thead { display: none; }
+  .ws-drive tr {
+    height: auto;
+    margin-bottom: var(--ws-gap-sm);
+  }
+  .ws-drive td {
+    display: grid;
+    grid-template-columns: var(--ws-packet-tree) minmax(0, 1fr);
+    gap: var(--ws-gap-xs);
+    min-height: var(--ws-row-height);
+    align-items: center;
+  }
+  .ws-drive td::before {
+    content: attr(data-label);
+    text-align: left;
+    color: var(--ws-secondary);
+  }
+}
