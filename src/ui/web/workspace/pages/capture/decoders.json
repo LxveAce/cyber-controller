@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "slug": "decoders",
+  "page": "decoders",
+  "commands": [
+    {
+      "id": "decoders.start", "label": "Start decoder", "page": "decoders",
+      "menuPath": ["Run", "Capture", "Decoders", "Start decoder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.start",
+      "requestSchema": {"receiver_id": "string", "decoder": "string", "frequency_hz": "integer", "gain_db": "string"},
+      "confirmation": "none", "outputs": [{"type": "job", "redact": []}]
+    },
+    {
+      "id": "decoders.stop", "label": "Stop decoder", "page": "decoders",
+      "menuPath": ["Run", "Capture", "Decoders", "Stop decoder"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.stop",
+      "requestSchema": {"job_id": "string"},
+      "confirmation": "none", "outputs": [{"type": "job", "redact": []}]
+    },
+    {
+      "id": "decoders.records", "label": "Records", "page": "decoders",
+      "menuPath": ["Tools", "Capture", "Decoders", "Records"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.records",
+      "requestSchema": {"job_id": "string"},
+      "confirmation": "none", "outputs": [{"type": "records", "redact": []}]
+    },
+    {
+      "id": "decoders.export", "label": "Export records", "page": "decoders",
+      "menuPath": ["File", "Capture", "Decoders", "Export records"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.export",
+      "requestSchema": {"job_id": "string", "format": "string"},
+      "confirmation": "none", "outputs": [{"type": "file", "redact": []}]
+    },
+    {
+      "id": "decoders.delete", "label": "Delete", "page": "decoders",
+      "menuPath": ["Edit", "Capture", "Decoders", "Delete"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.delete",
+      "requestSchema": {"job_id": "string"},
+      "confirmation": "required", "outputs": [{"type": "operation", "redact": []}]
+    }
+  ]
+}

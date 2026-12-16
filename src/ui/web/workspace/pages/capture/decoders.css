@@ -1,0 +1,91 @@
+.decoders {
+  min-inline-size: 0;
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.decoders .dc-line,
+.decoders .dc-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+}
+
+.decoders .dc-line,
+.decoders .dc-job,
+.decoders .dc-note {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.decoders .dc-line {
+  justify-content: space-between;
+  gap: var(--ws-gap-md);
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+  border-color: var(--ws-divider);
+}
+
+.decoders .dc-line .ws-data,
+.decoders .dc-job .ws-data {
+  color: var(--ws-secondary);
+}
+
+.decoders .dc-jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.decoders .dc-job {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(var(--ws-list-min), 1fr);
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  line-height: var(--ws-raw-line);
+}
+
+.decoders .dc-job:has([aria-pressed="true"]) {
+  background: var(--ws-selection);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+  padding-inline-start: calc(var(--ws-pane-inset) - var(--ws-selection-width));
+}
+
+.decoders .dc-actions { justify-content: end; }
+.decoders .dc-actions button { white-space: normal; }
+.decoders .dc-actions [aria-pressed="true"] { border-color: var(--ws-focus); }
+.decoders .dc-grid { block-size: var(--ws-pane-min); }
+.decoders .dc-note:empty { display: none; }
+.decoders .dc-note { white-space: pre-wrap; }
+
+.decoders .run-bar { height: auto; }
+.decoders .rb-form input { inline-size: var(--ws-dock-open); }
+.decoders .rb-form button { margin-inline-start: auto; }
+.decoders .rb-output { flex: none; block-size: var(--ws-dock-open); }
+.decoders .rb-output:empty { display: none; }
+.decoders .run-bar:has(.rb-output:empty) .rb-tools { display: none; }
+.decoders .rb-message { color: var(--ws-warning); font-weight: var(--ws-regular-weight); }
+
+.decoders dialog {
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  font-size: var(--ws-body-size);
+}
+
+.decoders dialog > * + * { margin-block-start: var(--ws-gap-md); }
+
+@media (max-width: 1120px) {
+  .decoders .dc-job { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .decoders .dc-job .dc-actions { grid-column: 1 / -1; justify-content: start; }
+}
+
+@media (max-width: 640px) {
+  .decoders .dc-job { grid-template-columns: minmax(0, 1fr); }
+  .decoders .rb-form label { inline-size: 100%; justify-content: space-between; }
+  .decoders .dc-grid { block-size: var(--ws-list-min); }
+}
