@@ -1,0 +1,56 @@
+.lora-packets {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+}
+
+.lora-packets .lp-heading,
+.lora-packets [role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-block-size: var(--ws-tabs-height);
+}
+
+.lora-packets .lp-heading {
+  gap: var(--ws-gap-sm) var(--ws-gap-md);
+  padding-inline: var(--ws-control-inset);
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.lora-packets [role="tab"] {
+  min-block-size: var(--ws-tabs-height);
+  border: 0;
+  border-radius: 0;
+}
+
+.lora-packets [role="tab"][aria-selected="true"] {
+  color: var(--ws-focus);
+  border-block-end: var(--ws-active-width) solid var(--ws-focus);
+}
+
+.lora-packets .lp-heading strong {
+  margin-inline-start: auto;
+}
+
+.lora-packets .lp-notice:not(:empty) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+}
+
+.lora-packets .lp-table {
+  block-size: max(var(--ws-list-min), calc(100dvh - var(--ws-host-index)));
+}
+
+.lora-packets .cg-bar form {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.lora-packets .cg-bar label {
+  min-inline-size: 0;
+}
+
+.lora-packets .cg-header button {
+  min-block-size: var(--ws-header-height);
+}
