@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 const { withOfflinePage, press } = require("./headless.cjs");
 const sample = require("./proof-review.json");
@@ -111,7 +112,7 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       ...event, shown: event.shown ?? event.matched,
     } };
     frame.update(initial);
-    dock.update(initial);
+    dock?.update(initial);
   }
 
   function inventory() {
@@ -155,7 +156,7 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       initial = { ...initial, devices: [devices[1], added, devices[0]], revision: initial.revision + 1 };
       await view.update(initial);
     },
-    async open({ stage, slug, component }) {
+    async open({ stage, slug, component }, docked = true) {
       view?.destroy();
       view = null;
       filter?.destroy();
@@ -172,10 +173,10 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       document.querySelector(".stage").replaceChildren(CCWorkspaceTokens.symbol(stage),
         section.label, document.getElementById("device-count"));
       frame.update(initial);
-      dock = WorkspaceRoutes.mountComponent(CCDock, document.getElementById("dock"), initial);
+      dock = docked ? WorkspaceRoutes.mountComponent(CCDock, document.getElementById("dock"), initial) : null;
       const context = contexts[slug]();
       await filter?.ready;
-      view = WorkspaceRoutes.mountComponent(window[component], host, context);
+      view = await router.mountPage(slug, window[component], host, context, dock);
       await view.ready;
       return typeof view.update;
     },
@@ -338,6 +339,93 @@ async function contactSheet(page, images) {
 }
 
 const walk = { inventory, hosts, packets, broadcast };
+
+function extensionCatalog() {
+  const guide = read("kit/contract.md").replaceAll("\r\n", "\n");
+  const connections = JSON.parse(guide.match(/```json\n([^]+?)\n```/)[1]);
+  const names = {...connections, name: "connections-pane", title: "Device names", commands: [{
+    id: "inventory.names", label: "Show device names", page: "inventory",
+    menuPath: ["View", "Device names"], shortcut: null, dangerClass: ["READ"],
+    qualifiers: [], prerequisites: [], roles: ["operator"], hosts: ["browser"],
+    context: ["document"], handler: "inventory.names", requestSchema: {},
+    confirmation: "none", outputs: []
+  }]};
+  const scripts = {
+    connections: guide.match(/```js\n([^]+?)\n```/)[1],
+    "connections-pane": `WorkspaceRoutes.registerExtension("inventory", "connections-pane", (root, context) => {
+      const ids = context.registry.commands.map(command => command.id);
+      if (!ids.includes("inventory.names") || !ids.includes("inventory.scan")) {
+        throw Error("Missing command");
+      }
+      function update(next) {
+        root.textContent = next.devices.map(d => d.name).join(", ");
+      }
+      update(context);
+      return {update, unmount() { root.textContent = ""; }};
+    });`
+  };
+  const code = `
+import json, sys
+from tests.workspace.test_routes import inventory_fixture
+print(json.dumps(inventory_fixture(*json.load(sys.stdin))))
+`;
+  return JSON.parse(execFileSync("py", ["-3.12", "-c", code], {
+    encoding: "utf8", input: JSON.stringify([[names, connections], scripts])
+  }));
+}
+
+const proof = process.env.EXTENSIONS_PROOF;
+test("Inventory mounts two discovered extensions in the dock and without a dock", {
+  skip: !proof && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core"
+}, async t => {
+  const [routes, assets, snapshot] = extensionCatalog();
+  const allowed = {...catalog, handlers: [...catalog.handlers, "inventory.names"]};
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  t.after(() => browser.close());
+  const fixture = shell();
+  fixture.html = fixture.html.replace("<head>", '<head><base href="https://workspace.invalid/">');
+  for (const theme of ["dark", "light"]) {
+    const options = {viewport: {width: 1440, height: 900}, colorScheme: theme};
+    await withOfflinePage(browser, options, fixture, async (page, harness) => {
+      const loaded = [];
+      await page.route("https://workspace.invalid/work/assets/**", route => {
+        const file = new URL(route.request().url()).pathname;
+        loaded.push(file);
+        return route.fulfill({contentType: "text/javascript", body: assets[file]});
+      });
+      await page.evaluate(join, {harness, sample, routes, catalog: allowed, snapshot, theme});
+      await page.evaluate(spec => review.open(spec), sample.pages[0]);
+      const tabs = page.locator("#dock [role=tab]");
+      const ids = await page.locator("#dock [id]").evaluateAll(nodes => nodes.map(node => node.id));
+      assert.equal(new Set(ids).size, ids.length);
+      assert.deepEqual(await tabs.allTextContents(),
+        ["Log", "Tasks", "Alerts", "Terminal", "Connections", "Device names"]);
+      await tabs.nth(4).click();
+      const panel = page.locator("#dock [role=tabpanel]:visible");
+      assert.equal(await panel.innerText(), "2 connected");
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await panel.innerText(), "Receiver, Recorder");
+      if (theme === "light") await page.keyboard.press("ArrowLeft");
+      if (proof) await page.screenshot({path: path.join(proof, theme + ".png")});
+      if (theme === "light") await page.keyboard.press("ArrowRight");
+      await page.evaluate(() => review.hotPlug());
+      assert.equal(await panel.innerText(), "Recorder, Relay, Receiver");
+      await page.evaluate(() => review.view.destroy());
+      assert.equal(await tabs.count(), 4);
+      assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
+      await page.evaluate(spec => review.open(spec, false), sample.pages[0]);
+      const sections = page.locator("#document > section:has(h2)");
+      assert.deepEqual(await sections.locator("h2").allTextContents(), ["Connections", "Device names"]);
+      assert.ok(await sections.last().isVisible());
+      await page.evaluate(() => review.view.destroy());
+      assert.equal(await sections.count(), 0);
+      assert.deepEqual(loaded, Object.keys(assets));
+    });
+  }
+});
+
 const headless = process.env.PROOF_REVIEW_PNG || process.env.PROOF_REVIEW_HEADLESS;
 test("joined offline workspace", { skip: !headless && "Set PROOF_REVIEW_HEADLESS with playwright-core" }, async t => {
   const { chromium } = require("playwright-core");

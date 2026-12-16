@@ -1,4 +1,5 @@
 import json
+import tempfile
 from functools import wraps
 from pathlib import Path
 
@@ -123,6 +124,33 @@ def module(root, name, **fields):
     write_module(root, name, {"version": 1, "slug": name.split("/")[-1], **fields})
 
 
+def inventory_fixture(panels, scripts):
+    """Serve an offline browser fixture through the same catalog and registry as a page."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base = "pages/devices/inventory"
+        inventory = registry.read_manifest(routes.ROOT / (base + ".json"))
+        write_module(root, base, inventory)
+        for panel in panels:
+            name = panel["name"]
+            write_module(root, f"{base}/{name}", panel)
+            (root / base / (name + ".js")).write_text(scripts[name], encoding="utf-8")
+        browser = client(root=root)
+        catalog = browser.get("/api/work/routes", headers=MEMBER).json
+        assets = {}
+        for script in catalog["modules"][0]["extensions"]:
+            url = "/work/assets/" + script
+            with browser.get(url, headers=MEMBER) as response:
+                assets[url] = response.get_data(as_text=True)
+        handlers = {item["handler"] for item in inventory["commands"]}
+        commands = registry.Registry(
+            registry.load_manifests({base + ".json"}, root=root),
+            pages={"inventory"}, handlers=handlers | {"inventory.names"},
+            roles={"operator", "viewer"}, contexts={"document"}, capabilities=set(),
+        )
+        return catalog, assets, commands.snapshot(ACCESS)
+
+
 def test_mount_discovers_kit_data_and_versioned_pages_together(tmp_path):
     write_module(tmp_path, "kit/tokens", {"themes": {"dark": {}, "light": {}}})
     write_module(tmp_path, "kit/frame", {"version": 1, "commands": [{"id": "show"}]})
@@ -245,6 +273,7 @@ def test_approved_page_and_extension_share_registry_and_access_checks(tmp_path):
     {"version": True}, {"version": 2}, {"extends": "inventory"}, {"name": "other"},
     {"title": ""}, {"title": "  "}, {"title": "Line\nbreak"}, {"extra": True},
     {"commands": {}}, {"commands": [{"id": "bad"}]}, {"commands": [command()]},
+    {"commands": [{k: v for k, v in command(page="inventory").items() if k != "dangerClass"}]},
     {"commands": [command(page="inventory", dangerClass=[])]},
     {"commands": [command(page="inventory", confirmation="none")]},
 ])
@@ -252,6 +281,19 @@ def test_refuse_invalid_extension_manifest(tmp_path, changes):
     module(tmp_path, HEALTH)
     write_module(tmp_path, HEALTH + "/summary", {**PANEL, **changes})
     with pytest.raises(ValueError):
+        routes.discover(tmp_path)
+
+
+def test_refuse_invalid_extension_filename_and_duplicate_json_keys(tmp_path):
+    module(tmp_path, HEALTH)
+    write_module(tmp_path, HEALTH + "/summary", PANEL)
+    path = tmp_path / HEALTH / "summary.json"
+    path.write_text('{"version":2,' + json.dumps(PANEL)[1:])
+    with pytest.raises(ValueError, match="duplicate manifest field"):
+        routes.discover(tmp_path)
+    write_module(tmp_path, HEALTH + "/summary", PANEL)
+    write_module(tmp_path, HEALTH + "/bad_name", {**PANEL, "name": "bad_name"})
+    with pytest.raises(ValueError, match="Invalid extension name"):
         routes.discover(tmp_path)
 
 
