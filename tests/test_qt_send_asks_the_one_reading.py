@@ -1340,3 +1340,76 @@ def test_plain_catalog_commands_go_through_every_door_as_the_workspace_asks(qapp
     assert {door: asked == judged for door, asked in asked_at.items()} == {
         door: True for door in ("devices", "operate", "network command", "network action",
                                 "targets action", "macro", "terminal", "quick send")}
+
+
+def test_the_workspace_terminal_and_console_ask_exactly_what_the_typed_route_asks(monkeypatch,
+                                                                                  tmp_path):
+    """The dock's terminal and Operate / Console read each line with the typed route's own
+    reading and send it with the command of that reading. With the questions on, a line is
+    reviewed exactly when the route asks; with them off, a labelled line is still reviewed.
+    The board gets exactly the line."""
+    from src.ui.web.workspace.handlers.wire_console import CONSOLE
+    from src.ui.web.workspace.handlers.wire_terminal import TERMINAL
+    from tests.workspace.test_wire_terminal import Desk
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    tick = [0.0]
+
+    def clock():
+        tick[0] += 1.0
+        return tick[0]
+
+    apps: list = []
+    judged: set = set()
+    reviewed_at: dict[str, set] = {}
+    wrong = []
+    desks = []
+    try:
+        for firmware in FIRMWARES:
+            desk = Desk(monkeypatch, apps)
+            desks.append(desk)
+            conn = desk.board("COM3", firmware)
+            desk.start(clock=clock)
+            lines = [ci.name for ci in _no_arg_names(firmware) if ci.name.strip()]
+            lines += [line for name, line in MISSED if name == firmware]
+            for line in lines:
+                for mode in ("on", "off"):
+                    _safety(monkeypatch, suppress=mode == "off")
+                    conn.wire.clear()
+                    route = desk.client.post("/api/command", headers=desk.headers,
+                                             json={"port": "COM3", "command": line})
+                    asks = route.status_code == 403 and route.get_json().get("needs_confirm") is True
+                    danger = route.get_json().get("danger", "") if asks else ""
+                    if mode == "on" and asks:
+                        judged.add((firmware, line))
+                    for door, ids in (("terminal", TERMINAL), ("console", CONSOLE)):
+                        conn.wire.clear()
+                        desk.open_page(desk.page)
+                        reading = desk.ask(ids["read"], port="COM3", command=line)().get_json()
+                        reading = reading["result"]
+                        post = desk.ask(reading["send"]["id"], port="COM3", command=line)
+                        first = post()
+                        reviewed = first.status_code == 428
+                        sent = post(first.get_json()["decision"]) if reviewed else first
+                        if reviewed and mode == "on":
+                            reviewed_at.setdefault(door, set()).add((firmware, line))
+                        expect = asks if mode == "on" else bool(reading["danger"])
+                        if (reviewed != expect or reading["asks"] != asks
+                                or (asks and reading["danger"] != danger)
+                                or sent.status_code != 200
+                                or conn.wire != [line + conn.line_ending]):
+                            wrong.append((door, mode, firmware, line, asks, reviewed,
+                                          sent.status_code, list(conn.wire)))
+    finally:
+        for desk in desks:
+            if desk.hub is not None:
+                desk.hub.close()
+        for app in apps:
+            app.extensions["cc_begin_close"]()
+        for app in apps:
+            app.extensions["cc_finish_close"]()
+    assert wrong == []
+    assert judged
+    assert reviewed_at == {"terminal": judged, "console": judged}

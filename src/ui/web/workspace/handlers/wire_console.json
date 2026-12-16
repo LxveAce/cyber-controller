@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "console", "id": "console.commands", "handler": "console.commands", "classes": ["READ"]},
+    {"scope": "console", "id": "console.reading", "handler": "console.reading", "classes": ["READ"], "freeText": ["command"]},
+    {"scope": "console", "id": "console.send", "handler": "console.send", "classes": ["READ"], "freeText": ["command"]},
+    {"scope": "console", "id": "console.sendLab", "handler": "console.send", "classes": ["TX"], "freeText": ["command"]},
+    {"scope": "console", "id": "console.sendIllegal", "handler": "console.send", "classes": ["TX"], "freeText": ["command"]}
+  ]
+}

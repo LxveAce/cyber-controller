@@ -1,0 +1,441 @@
+"""The dock's terminal, Operate / Console and Inventory's Terminal through the workspace door.
+
+Lines go through the app's own ``/api/command`` and land in the simulated board's ``wire``
+list. The serial stream the pages read is the app's own Socket.IO handler, driven with the
+Socket.IO test client. Nothing reaches a port or a radio.
+"""
+
+import json
+import secrets
+from unittest.mock import patch
+
+import pytest
+
+from src.core import safety
+from src.core.cross_comm_hub import CrossCommHub
+from src.ui.web import app as webapp
+from src.ui.web.broadcast_api import CHANGED_BOARD
+from src.ui.web.workspace.handlers import wire_console, wire_terminal
+from src.ui.web.workspace.kit import bindings, routes
+from src.ui.web.workspace.kit.providers import FieldDocuments
+from src.ui.web.workspace.kit.registry import Access
+from tests.test_web_send_gate import PROMPT_LINE
+from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
+from tests.workspace.test_wire_fleet import QUERY
+from tests.workspace.test_wire_broadcast_send import Boards
+
+UNCLASSIFIED = "Command classification missing or inconsistent."
+EXPIRED = "Decision expired or changed."
+SAFE, LAB = "scanap", "attack -t deauth"
+TERMINAL_PAGES = ("/work/devices/inventory", "/work/operate/console", "/work/operate/broadcast",
+                  "/work/scan/hosts")
+
+
+class Desk(Boards):
+    """The app with the workspace on and the hub, opened on one page."""
+
+    def open_page(self, page):
+        self.page = page
+        self.boot = bootstrap(self.client, page)[1]
+
+    def start(self, page="/work/operate/console", **kwargs):
+        with patch("src.security.win_acl._run_icacls", return_value=False):
+            self.app, self.sio = webapp.create_app(
+                self.dm, self.engine, self.bus, self.pool, audit=self.audit,
+                desktop_token="one-use", host_shell_loopback=True, field=OfflineField, **kwargs)
+        self._apps.append(self.app)
+        self.app.config["WORKSPACE_ENABLED"] = True
+        self.hub = CrossCommHub(self.dm, self.bus, self.pool, busy=self.engine.is_port_busy)
+        self.app.config["cc_hub"] = self.hub
+        self.client, self.headers = sign_in(self.app)
+        self.field = self.app.extensions["cc_field"]
+        self.open_page(page)
+
+    def ask(self, command_id, **request):
+        body = dict(id=command_id, request=request, documentId=self.boot["documentId"],
+                    revision=self.boot["revision"],
+                    registryRevision=self.client.get(COMMANDS).json["revision"])
+
+        def post(decision=None, confirm="true", **changes):
+            extra = {"X-Workspace-Decision": decision,
+                     "X-Workspace-Confirm": confirm} if decision else {}
+            return self.client.post(INVOKE, json=body | changes, headers=self.headers | extra)
+        return post
+
+    def read(self, ids, port, command):
+        reply = self.ask(ids["read"], port=port, command=command)()
+        assert reply.status_code == 200, reply.json
+        return reply.json["result"]
+
+
+@pytest.fixture
+def desk(monkeypatch, safety_settings):  # noqa: F811
+    apps = []
+    rig = Desk(monkeypatch, apps)
+    yield rig
+    if rig.hub is not None:
+        rig.hub.close()
+    for app in apps:
+        app.extensions["cc_begin_close"]()
+    for app in apps:
+        app.extensions["cc_finish_close"]()
+
+
+DOORS = [pytest.param(wire_terminal.TERMINAL, id="terminal"),
+         pytest.param(wire_console.CONSOLE, id="console")]
+
+
+def test_production_binds_every_line_by_its_reading_and_the_terminal_on_every_page():
+    access = Access("operator", "browser", {})
+    book = bindings.catalogue(routes.ROOT, required={"context.filter"})
+    live = {c["id"]: c for c in book.registry.snapshot(access)["commands"]}
+    for ids in (wire_terminal.TERMINAL, wire_console.CONSOLE):
+        assert live[ids["read"]]["dangerClass"] == ["READ"]
+        assert (live[ids[()]]["dangerClass"], live[ids[()]]["confirmation"]) == (["READ"], "none")
+        for level in (("lab-only",), ("illegal-tx",)):
+            item = live[ids[level]]
+            assert (item["dangerClass"], item["qualifiers"], item["confirmation"]) == (
+                ["TX"], list(level), "required")
+    assert live["console.commands"]["dangerClass"] == ["READ"]
+    # The fixture commands they stand in for are gone from production.
+    for fixture in ("console.catalog", "console.read", "console.lab", "console.restricted"):
+        assert fixture not in live
+    assert {book.owners[i] for i in wire_terminal.TERMINAL.values()} == {"context"}
+    assert {book.owners[i] for i in wire_console.CONSOLE.values()} == {"console"}
+
+
+def test_the_terminal_reads_and_sends_on_every_page(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    for page in TERMINAL_PAGES:
+        desk.open_page(page)
+        assert desk.read(wire_terminal.TERMINAL, "COM7", SAFE)["send"]["id"] == "terminal.line"
+    sent = desk.ask("terminal.line", port="COM7", command=SAFE)()
+    assert sent.status_code == 200, sent.json
+    assert sent.json["result"] == {"kind": "lineSent", "port": "COM7", "command": SAFE,
+                                   "danger": "", "disposition": "host_write_complete"}
+    assert com7.wire == ["scanap\n"]
+    assert "serial_command" in desk.audit.actions()
+
+
+@pytest.mark.parametrize("ids", DOORS)
+def test_a_safe_line_goes_as_the_route_sends_it_with_no_review(desk, ids):
+    com7 = desk.board("COM7")
+    desk.start()
+    reading = desk.read(ids, "COM7", SAFE)
+    assert reading["send"] == {"id": ids[()], "dangerClass": ["READ"], "qualifiers": []}
+    assert (reading["danger"], reading["asks"], reading["words"]) == ("", False, "")
+    for level in (("lab-only",), ("illegal-tx",)):
+        # No review is even offered: the reading does not match the send.
+        refused = desk.ask(ids[level], port="COM7", command=SAFE)()
+        assert (refused.status_code, refused.json["error"]) == (403, UNCLASSIFIED)
+    assert com7.wire == []
+    assert desk.ask(ids[()], port="COM7", command=SAFE)().status_code == 200
+    assert com7.wire == ["scanap\n"]
+
+
+@pytest.mark.parametrize("ids", DOORS)
+def test_a_labelled_line_shows_the_routes_words_and_goes_only_after_its_review(desk, ids):
+    com7 = desk.board("COM7")
+    desk.start()
+    reading = desk.read(ids, "COM7", LAB)
+    assert reading["send"] == {"id": ids[("lab-only",)], "dangerClass": ["TX"],
+                               "qualifiers": ["lab-only"]}
+    route = desk.client.post("/api/command", headers=desk.headers,
+                             json={"port": "COM7", "command": LAB})
+    assert route.status_code == 403 and route.json["needs_confirm"] is True
+    assert (reading["danger"], reading["asks"], reading["words"]) == (
+        route.json["danger"], True, route.json["label"])
+    assert "CONTROLLED-LAB-ONLY WARNING" in reading["words"]
+    for wrong in (ids[()], ids[("illegal-tx",)]):
+        reply = desk.ask(wrong, port="COM7", command=LAB)()
+        assert (reply.status_code, reply.json["error"]) == (403, UNCLASSIFIED)
+    assert com7.wire == []
+    post = desk.ask(ids[("lab-only",)], port="COM7", command=LAB)
+    review = post()
+    assert review.status_code == 428 and "Transmit a signal." in review.json["consequences"]
+    sent = post(review.json["decision"])
+    assert sent.status_code == 200, sent.json
+    assert sent.json["result"]["danger"] == "lab-only"
+    assert com7.wire == ["attack -t deauth\n"]
+
+
+@pytest.mark.parametrize("ids", DOORS)
+@pytest.mark.parametrize("level,line", [(("lab-only",), LAB), (("illegal-tx",), "jam all")])
+def test_a_forged_or_replayed_confirmation_is_refused(desk, ids, level, line):
+    com7 = desk.board("COM7")
+    desk.start()
+    assert safety.device_danger(line, desk.dm.get_device("COM7")) == level[0]
+    post = desk.ask(ids[level], port="COM7", command=line)
+    forged = post(secrets.token_urlsafe(32))
+    assert (forged.status_code, forged.json["error"], forged.json["refused"]) == (
+        403, EXPIRED, True)
+    decision = post().json["decision"]
+    unconfirmed = post(decision, confirm="false")
+    assert (unconfirmed.status_code, unconfirmed.json["error"]) == (403, EXPIRED)
+    decision = post().json["decision"]
+    other = post(decision, request={"port": "COM7", "command": line + " "})
+    assert other.status_code == 403
+    decision = post().json["decision"]
+    assert post(decision).status_code == 200
+    replay = post(decision)
+    assert (replay.status_code, replay.json["error"]) == (403, EXPIRED)
+    assert com7.wire == [line + "\n"]
+
+
+def test_a_board_replaced_after_the_review_gets_nothing(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    post = desk.ask("terminal.lineLab", port="COM7", command=LAB)
+    decision = post().json["decision"]
+    later = desk.relink("COM7")
+    stale = post(decision)
+    assert stale.status_code in {403, 409} and stale.json["refused"] is True
+    assert com7.wire == later.wire == []
+
+
+def test_a_board_replaced_between_the_confirmation_and_the_write_gets_nothing(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    later = []
+    desk.between_confirmation_and_send(lambda: later.append(desk.relink("COM7")))
+    post = desk.ask("terminal.lineLab", port="COM7", command=LAB)
+    sent = post(post().json["decision"])
+    assert (sent.status_code, sent.json["error"], sent.json["refused"]) == (
+        409, CHANGED_BOARD, True)
+    assert com7.wire == later[0].wire == []
+
+
+def test_the_command_route_writes_a_reviewed_line_only_on_the_connection_it_names(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    seen = desk.hub.broadcast.connection("COM7")
+
+    def post(**extra):
+        return desk.client.post("/api/command", headers=desk.headers,
+                                json={"port": "COM7", "command": SAFE, **extra})
+
+    for wrong in (seen + 1, "1", None):
+        refused = post(connection=wrong)
+        assert refused.status_code == 409
+        assert refused.json["disposition"] == "definitely_not_written"
+    assert com7.wire == []
+    assert post(connection=seen).status_code == 200
+    assert post().status_code == 200
+    assert com7.wire == ["scanap\n", "scanap\n"]
+
+
+def test_a_gated_busy_or_disconnected_board_refuses_in_one_line_and_gets_nothing(desk):
+    com7 = desk.board("COM7")
+    com8 = desk.board("COM8")
+    desk.start()
+    com7.emit(PROMPT_LINE)
+    gated = desk.ask("terminal.line", port="COM7", command=SAFE)()
+    assert gated.status_code == 409 and gated.json["refused"] is True
+    assert "Dead Man's Switch" in gated.json["error"]
+    with patch.object(desk.engine, "is_port_busy", lambda port: port == "COM8"):
+        busy = desk.ask("terminal.line", port="COM8", command=SAFE)()
+    assert busy.status_code == 409 and busy.json["refused"] is True
+    desk.dm.close_connection("COM8")
+    closed = desk.ask("terminal.line", port="COM8", command=SAFE)()
+    assert closed.status_code == 400 and "No active connection" in closed.json["error"]
+    unknown = desk.ask("terminal.line", port="COM5", command=SAFE)()
+    assert unknown.status_code == 400 and unknown.json["refused"] is True
+    empty = desk.ask("terminal.line", port="COM7", command="  ")()
+    assert (empty.status_code, empty.json["error"]) == (400, "Type a command.")
+    assert com7.wire == com8.wire == []
+
+
+def test_a_write_that_may_have_gone_is_unknown_never_refused(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+
+    def cut(text):
+        com7.wire.append(text)
+        raise OSError("cable pulled")
+
+    com7.write = cut
+    sent = desk.ask("terminal.line", port="COM7", command=SAFE)()
+    assert sent.status_code == 503
+    assert sent.json == {"error": wire_terminal.UNKNOWN, "interrupted": True}
+    unreadable = desk.app.response_class("not json", status=200)
+    with patch.object(wire_terminal, "fixed_view", return_value=unreadable):
+        post = desk.ask("terminal.lineLab", port="COM7", command=LAB)
+        lost = post(post().json["decision"])
+    assert lost.status_code == 503 and lost.json["interrupted"] is True
+
+
+def test_with_the_questions_turned_off_a_labelled_line_is_still_reviewed(desk, safety_settings):  # noqa: F811
+    com7 = desk.board("COM7")
+    desk.start()
+    safety_settings(confirm=False, acknowledged=True)
+    reading = desk.read(wire_terminal.TERMINAL, "COM7", LAB)
+    assert (reading["asks"], reading["send"]["id"]) == (False, "terminal.lineLab")
+    plain = desk.ask("terminal.line", port="COM7", command=LAB)()
+    assert (plain.status_code, plain.json["error"]) == (403, UNCLASSIFIED)
+    post = desk.ask("terminal.lineLab", port="COM7", command=LAB)
+    assert post(post().json["decision"]).status_code == 200
+    assert com7.wire == ["attack -t deauth\n"]
+
+
+def test_the_console_lists_the_boards_commands_with_the_reading_each_is_sent_with(desk):
+    desk.board("COM7")
+    desk.start()
+    reply = desk.ask("console.commands", port="COM7")()
+    assert reply.status_code == 200, reply.json
+    result = reply.json["result"]
+    assert (result["kind"], result["port"], result["firmware"]) == (
+        "consoleCatalog", "COM7", "marauder")
+    rows = {row["command"]: row for row in result["commands"]}
+    device = desk.dm.get_device("COM7")
+    for name, row in rows.items():
+        level = wire_terminal.qualifiers(safety.device_danger(name, device))
+        assert row["label"] == " · ".join(wire_terminal.label(level)), name
+    assert rows["scanall"]["label"] == "READ"
+    assert any(row["label"] == "TX · lab-only" for row in rows.values())
+    assert desk.ask("console.commands", port="COM5")().status_code == 400
+
+
+def test_inventory_opens_the_terminal_only_on_a_registered_connected_board(desk):
+    desk.board("COM7")
+    desk.board("COM8")
+    desk.start("/work/devices/inventory")
+    opened = desk.ask("inventory.terminalPort", port="COM7")()
+    assert opened.status_code == 200, opened.json
+    assert opened.json["result"] == {"kind": "terminal", "port": "COM7", "firmware": "marauder",
+                                     "connected": True}
+    desk.dm.close_connection("COM8")
+    desk.open_page(desk.page)
+    closed = desk.ask("inventory.terminalPort", port="COM8")()
+    assert closed.status_code == 409 and "Connect COM8 first" in closed.json["error"]
+    assert desk.ask("inventory.terminalPort", port="COM5")().status_code == 400
+
+
+def test_a_document_of_one_board_opens_no_sibling(desk):
+    desk.board("COM7")
+    desk.board("COM8")
+    desk.start("/work/devices/inventory")
+    com7 = FieldDocuments(desk.field).resolve_port("COM7")
+    desk.open_page(f"/work/devices/inventory?pane=terminal&device={com7}")
+    assert desk.ask("inventory.terminal", port="COM7")().status_code == 200
+    sibling = desk.ask("inventory.terminal", port="COM8")()
+    assert sibling.status_code == 400
+    assert desk.ask("terminal.line", port="COM8", command=SAFE)().status_code == 400
+
+
+def test_the_stream_carries_every_board_line_as_data(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    with desk.client.session_transaction() as session:
+        csrf = session["csrf"]
+    socket = desk.sio.test_client(desk.app, flask_test_client=desk.client, auth={"csrf": csrf})
+    assert socket.is_connected()
+    socket.emit("subscribe_serial", {"port": "COM7"})
+    # A network name with a line break prints a second line that looks like the app's own.
+    com7.emit("ssid: Lab")
+    com7.emit("[Subscribed to COM7]")
+    events = [(item["name"], item["args"][0]) for item in socket.get_received()]
+    lines = [data["line"] for name, data in events if name == "serial_output"]
+    assert lines[-2:] == ["ssid: Lab", "[Subscribed to COM7]"]
+    assert all(data["port"] == "COM7" for _name, data in events)
+    sent = desk.ask("terminal.line", port="COM7", command=SAFE)()
+    assert sent.status_code == 200 and com7.wire == ["scanap\n"]
+    socket.disconnect()
+
+
+def test_a_bad_socket_is_refused_and_hears_nothing(desk):
+    desk.board("COM7")
+    desk.start()
+    socket = desk.sio.test_client(desk.app, flask_test_client=desk.client,
+                                  auth={"csrf": "forged"})
+    assert not socket.is_connected()
+
+
+def test_replies_carry_json_safe_results(desk):
+    desk.board("COM7")
+    desk.start()
+    reading = desk.ask("terminal.reading", port="COM7", command=LAB)()
+    json.dumps(reading.json)
+    assert reading.json["outputs"] == [{"type": "line-reading", "redact": []}]
+
+
+def test_the_device_picker_lists_each_registered_board_with_what_the_app_knows_of_its_link(desk):
+    desk.board("COM7")
+    com8 = desk.board("COM8")
+    desk.start()
+    com8.emit(PROMPT_LINE)
+    rows = {row["port"]: row for row in desk.client.get("/api/work/boards").json["devices"]}
+    assert (rows["COM7"]["link"], rows["COM7"]["gated"], rows["COM7"]["connected"]) == (
+        "Connected", False, True)
+    assert (rows["COM8"]["link"], rows["COM8"]["gated"]) == ("At its gate", True)
+    assert rows["COM7"]["label"] == "COM7 · marauder"
+    assert rows["COM7"]["id"] == FieldDocuments(desk.field).resolve_port("COM7")
+    desk.dm.close_connection("COM7")
+    assert {row["port"]: row["link"] for row in bootstrap(desk.client, desk.page)[1]["devices"]}[
+        "COM7"] == "Not connected"
+    assert desk.app.test_client().get("/api/work/boards").status_code in {401, 403}
+
+
+def browser_request(desk, socket, data):
+    """One request of the headless page, or one step of its Socket.IO peer, through the app."""
+    if "say" in data:
+        port, line = data["say"]
+        desk.conns[port].emit(line)
+    elif "wire" in data:
+        return {"wire": list(desk.conns[data["wire"]].wire)}
+    elif data.get("socket") == "connect":
+        socket[0] = desk.sio.test_client(desk.app, flask_test_client=desk.client,
+                                         auth=data.get("auth"))
+        if not socket[0].is_connected():
+            socket[0] = None
+            return {"connected": False, "events": []}
+    elif data.get("socket") == "emit":
+        if socket[0] is not None:
+            socket[0].emit(data["name"], data.get("data"))
+    else:
+        path = data["path"]
+        assert path.split("?")[0] in (COMMANDS, INVOKE, QUERY, "/api/work/boards") or path.startswith(
+            ("/work/", "/static/vendor/socket.io")), path
+        if path == QUERY or data.get("body") is not None:
+            response = desk.client.post(path, headers=data["headers"], data=data["body"])
+        else:
+            response = desk.client.get(path, headers=data["headers"])
+        with response:
+            return dict(status=response.status_code, contentType=response.content_type,
+                        body=response.get_data(as_text=True))
+    events = socket[0].get_received() if socket[0] is not None else []
+    return {"connected": socket[0] is not None,
+            "events": [[item["name"], *item["args"]] for item in events]}
+
+
+if __name__ == "__main__":
+    import copy
+    import sys
+    import tempfile
+
+    from src.config import settings as app_settings
+
+    # The browser's requests arrive over stdio. The boards are simulated; nothing leaves.
+    with tempfile.TemporaryDirectory() as home, pytest.MonkeyPatch.context() as mp:
+        mp.setenv("CC_GATE_CONFIG", home + "/gate.json")
+        mp.setenv("CC_WEB_USER", "admin")
+        mp.setenv("CC_WEB_PASS", "test-pass-123")
+        state = copy.deepcopy(app_settings.DEFAULTS)
+        state["_disclaimer_ack"] = True
+        mp.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
+        apps = []
+        rig = Desk(mp, apps)
+        rig.board("COM7")
+        rig.board("COM8")
+        rig.start(sys.argv[1] if len(sys.argv) > 1 else "/work/devices/inventory")
+        peer = [None]
+        try:
+            for message in sys.stdin:
+                print(json.dumps(browser_request(rig, peer, json.loads(message))), flush=True)
+        finally:
+            rig.hub.close()
+            for app in apps:
+                app.extensions["cc_begin_close"]()
+            for app in apps:
+                app.extensions["cc_finish_close"]()

@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "extends": "console",
+  "name": "wire-console",
+  "title": "Console",
+  "replaces": {
+    "console.commands": "console.catalog",
+    "console.send": "console.read",
+    "console.sendLab": "console.lab",
+    "console.sendIllegal": "console.restricted"
+  },
+  "commands": [
+    {
+      "id": "console.commands", "label": "Load the board's commands", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Load the board's commands · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.commands",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "command-catalog", "redact": []}]
+    },
+    {
+      "id": "console.reading", "label": "Read line", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Read line · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.reading",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "line-reading", "redact": []}]
+    },
+    {
+      "id": "console.send", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send line · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
+      "id": "console.sendLab", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send line · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
+      "id": "console.sendIllegal", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send line · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    }
+  ]
+}

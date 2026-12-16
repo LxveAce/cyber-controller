@@ -3,7 +3,44 @@
   "slug": "terminal",
   "kind": "kit",
   "entry": "CCTerminal.mount",
-  "commands": [],
+  "commands": [
+    {
+      "id": "terminal.reading", "label": "Read line", "page": "context",
+      "menuPath": ["Tools", "Terminal", "Read line · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "terminal.reading",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "line-reading", "redact": []}]
+    },
+    {
+      "id": "terminal.line", "label": "Send line", "page": "context",
+      "menuPath": ["Tools", "Terminal", "Send line · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "terminal.line",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "none",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
+      "id": "terminal.lineLab", "label": "Send line", "page": "context",
+      "menuPath": ["Tools", "Terminal", "Send line · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "terminal.line",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
+      "id": "terminal.lineIllegal", "label": "Send line", "page": "context",
+      "menuPath": ["Tools", "Terminal", "Send line · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "terminal.line",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    }
+  ],
   "uses": [
     "inventory.terminal", "inventory.scan", "inventory.connect", "inventory.disconnect",
     "terminal.send", "terminal.run", "terminal.reopen", "terminal.exclude"

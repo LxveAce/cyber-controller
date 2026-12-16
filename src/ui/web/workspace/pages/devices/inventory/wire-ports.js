@@ -4,9 +4,9 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   const doc = root.ownerDocument;
   const host = root.closest("#document");
   const life = new AbortController();
-  const [scan, connect, disconnect] = initial.context === "grid"
-    ? ["inventory.scanPorts", "inventory.connectPort", "inventory.disconnectPort"]
-    : ["inventory.scan", "inventory.connect", "inventory.disconnect"];
+  const [scan, connect, disconnect, terminal] = initial.context === "grid"
+    ? ["inventory.scanPorts", "inventory.connectPort", "inventory.disconnectPort", "inventory.terminalPort"]
+    : ["inventory.scan", "inventory.connect", "inventory.disconnect", "inventory.terminal"];
   let context, grid, pending;
   let devices = new Map();
   const buttons = new Map();
@@ -23,7 +23,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   root.dataset.theme = host.closest("[data-theme]")?.dataset.theme || "dark";
   root.className = "inventory";
   const bar = add("div", "", "inv-bar");
-  for (const [id, label] of [[scan, "Scan Ports"], [connect, "Connect"], [disconnect, "Disconnect"]]) {
+  for (const [id, label] of [[scan, "Scan Ports"], [connect, "Connect"], [disconnect, "Disconnect"],
+    [terminal, "Terminal"]]) {
     const button = add("button", label, "", bar);
     button.type = "button";
     button.addEventListener("click", () => run(id), {signal: life.signal});
@@ -43,6 +44,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
         context.registry.reason(id, context) || (id === scan ? "" :
           !selected ? "Select one port." :
           id === disconnect ? (selected.connected ? "" : "Already disconnected.") :
+          id === terminal ? (selected.connected ? "" : "Connect the port first.") :
           selected.busy ? "Port busy." : selected.connected ? "Already connected." : "");
       button.disabled = !!why;
       button.title = why;
@@ -134,6 +136,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   async function run(id) {
     const request = context.requests[id];
     if (!request || pending) return;
+    if (id === terminal) return openTerminal(request);
     const current = context;
     pending = id;
     controls();
@@ -145,6 +148,26 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
           "Check the command message and scan again to verify the connection.";
         show([]);
       }
+    } finally {
+      if (current === context && !life.signal.aborted) {
+        pending = null;
+        controls();
+      }
+    }
+  }
+
+  // The shell opens the dock's terminal on the board when the app says it can.
+  async function openTerminal(request) {
+    const current = context;
+    pending = terminal;
+    controls();
+    notice.textContent = "Opening the terminal on " + request.port + "…";
+    try {
+      const reply = await current.attempt(terminal, request);
+      if (current !== context || life.signal.aborted) return;
+      notice.textContent = reply.state === "done" ? "Terminal open on " + request.port + "." :
+        ("Terminal not opened. " + (doc.getElementById("command-announcement")?.textContent || "")
+          .replace(/^Refused\.\s*/, "")).trim();
     } finally {
       if (current === context && !life.signal.aborted) {
         pending = null;

@@ -17,7 +17,9 @@ const commands = [
   ...manifest.commands,
 ];
 const catalog = {
-  pages: ["inventory"], roles: ["operator", "viewer"], contexts: ["terminal", "document"],
+  // The terminal's own line commands belong to every page.
+  pages: ["inventory", "context"], roles: ["operator", "viewer"],
+  contexts: ["terminal", "document", "global"],
   handlers: commands.map(c => c.handler), capabilities: ["serial", "hostShell", "localOnly"],
 };
 const registry = { version: 1, revision: "example", commands, disabled: {} };

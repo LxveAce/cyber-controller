@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "context", "id": "terminal.reading", "handler": "terminal.reading", "classes": ["READ"], "freeText": ["command"]},
+    {"scope": "context", "id": "terminal.line", "handler": "terminal.line", "classes": ["READ"], "freeText": ["command"]},
+    {"scope": "context", "id": "terminal.lineLab", "handler": "terminal.line", "classes": ["TX"], "freeText": ["command"]},
+    {"scope": "context", "id": "terminal.lineIllegal", "handler": "terminal.line", "classes": ["TX"], "freeText": ["command"]},
+    {"scope": "inventory", "id": "inventory.terminal", "handler": "inventory.terminal", "classes": ["READ"]},
+    {"scope": "inventory", "id": "inventory.terminalPort", "handler": "inventory.terminal", "classes": ["READ"]}
+  ]
+}

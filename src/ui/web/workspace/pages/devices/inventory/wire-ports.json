@@ -30,6 +30,15 @@
       "context": ["grid"], "handler": "inventory.disconnect",
       "requestSchema": {"port": "string"}, "confirmation": "none",
       "outputs": [{"type": "connection", "redact": []}]
+    },
+    {
+      "id": "inventory.terminalPort", "label": "Terminal", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Terminal for selected port"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "inventory.terminal",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
     }
   ]
 }
