@@ -1,0 +1,15 @@
+{
+  "slug": "filter",
+  "version": 1,
+  "script": "filter.js",
+  "style": "filter.css",
+  "entry": "CCFilter.mount",
+  "contract": "work/query",
+  "commands": [],
+  "inputs": ["schema", "expression", "cursor", "history"],
+  "events": ["apply", "clear", "restore"],
+  "context": ["documentId", "revision", "tableRef", "sort", "limit", "fetch", "csrf", "emit"],
+  "schema": ["schemaVersion", "fields"],
+  "actions": ["apply", "clear", "restore", "next", "filterByValue", "addToFilter", "focus"],
+  "shortcuts": {"/": "focus", "Enter": "apply", "Escape": "restore", "Ctrl+Space": "complete"}
+}

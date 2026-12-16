@@ -1,0 +1,87 @@
+.work-filter {
+    position: relative;
+    min-inline-size: 0;
+    background: var(--ws-chrome);
+    font-size: var(--ws-control-size);
+}
+
+.work-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-block-size: var(--ws-filter-height);
+    gap: var(--ws-gap-xs) var(--ws-gap-sm);
+    padding-inline: var(--ws-control-inset);
+}
+
+.work-filter-bar input {
+    flex: 1 1 var(--ws-pane-min);
+    font: var(--ws-data-size) var(--ws-font-data);
+}
+
+.work-filter-bar input::placeholder,
+.work-filter [role="status"] {
+    color: var(--ws-secondary);
+}
+
+.work-filter[data-status="valid"] [role="status"] {
+    color: var(--ws-valid);
+}
+
+.work-filter:is([data-status="failed"], [data-status="denied"], [data-status="invalid"]) [role="status"] {
+    color: var(--ws-danger);
+}
+
+.work-filter[data-status="stale"] [role="status"] {
+    color: var(--ws-warning);
+}
+
+.work-filter [aria-invalid="true"] {
+    border-color: var(--ws-danger);
+}
+
+.work-filter .work-query-diagnostic {
+    padding: var(--ws-unit) var(--ws-pane-inset);
+    background: var(--ws-canvas);
+    color: var(--ws-danger);
+    font: var(--ws-control-size)/var(--ws-raw-line) var(--ws-font-ui);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.work-filter .work-query-diagnostic:empty {
+    display: none;
+}
+
+.work-filter [role="listbox"] {
+    position: absolute;
+    z-index: 1;
+    inset-inline: var(--ws-control-inset);
+    max-block-size: var(--ws-dock-open);
+    overflow: auto;
+    background: var(--ws-canvas);
+    border: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.work-filter [role="option"] {
+    cursor: pointer;
+    min-block-size: var(--ws-control-height);
+    padding: var(--ws-unit) var(--ws-control-inset);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    font: var(--ws-data-size)/var(--ws-raw-line) var(--ws-font-data);
+}
+
+.work-filter [role="option"]:hover {
+    background: var(--ws-selection);
+}
+
+@media (max-width: 640px) {
+    .work-filter-bar {
+        padding-block: var(--ws-gap-xs);
+    }
+
+    .work-filter-bar input {
+        flex-basis: 100%;
+    }
+}
