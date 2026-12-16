@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "slug": "broadcast",
+  "commands": [
+    {
+      "id": "broadcast.look", "label": "Look again", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Look again"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.look",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "intent-plans", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.intent", "label": "Send intent", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Send intent"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.intent",
+      "requestSchema": {"verb": "string", "signature": "string", "ports": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.transmit", "label": "Send intent", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Send intent · TX"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.intent",
+      "requestSchema": {"verb": "string", "signature": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.stop", "label": "Stop checked devices", "page": "broadcast",
+      "menuPath": ["Run", "Stop checked devices"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.intent",
+      "requestSchema": {"ports": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "board-receipts", "redact": ["command"]}]
+    },
+    {
+      "id": "broadcast.line", "label": "Broadcast", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Broadcast · TX"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.line",
+      "requestSchema": {"command": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    }
+  ]
+}
