@@ -216,7 +216,7 @@ if __name__ == "__main__":
             message = json.loads(line)
             path = message["path"]
             if message["method"] == "POST":
-                assert path == INVOKE
+                assert path in (INVOKE, "/api/work/query")
                 reply = client.post(path, data=message["data"], headers=message["headers"])
             else:
                 assert path in (PAGE, COMMANDS) or path.startswith("/work/assets/")

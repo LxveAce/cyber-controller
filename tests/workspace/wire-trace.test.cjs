@@ -81,7 +81,7 @@ test("keyboard and form deliver once, show a lost link and refuse an expired doc
     const req = route.request();
     const {origin, pathname: path} = new URL(req.url());
     if (origin !== "http://localhost" || !(path.startsWith("/work/assets/") ||
-        [home, invoke, "/api/work/commands"].includes(path))) return route.abort();
+        [home, invoke, "/api/work/commands", "/api/work/query"].includes(path))) return route.abort();
     const headers = {};
     for (const key of ["content-type", "x-csrf-token", "x-workspace-document"]) {
       if (req.headers()[key]) headers[key] = req.headers()[key];

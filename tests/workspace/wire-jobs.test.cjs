@@ -89,6 +89,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
     return event.args[0];
   }
   await page.goto(origin + path);
+  // Replies are tables first; the raw reply is behind the Raw toggle.
+  await page.locator(".ws-raw-toggle").click();
   const raw = page.locator(".work-results pre");
   const report = page.getByRole("table", {name: "Port review"});
   const events = page.getByLabel("Raw progress");

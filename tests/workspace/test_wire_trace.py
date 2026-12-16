@@ -163,7 +163,8 @@ if __name__ == "__main__":
                 print(json.dumps({"disconnected": True}))
                 continue
             path = message["path"]
-            assert path in (HOME, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+            assert path in (HOME, COMMANDS, INVOKE, "/api/work/query") or path.startswith(
+                "/work/assets/")
             with count_decodes() as calls:
                 response = client.open(path, method=message["method"], headers=message["headers"],
                                        data=message.get("body"))

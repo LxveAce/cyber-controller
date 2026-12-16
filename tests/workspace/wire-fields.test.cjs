@@ -44,14 +44,14 @@ test("Decoded fields follow the display filter and link each field to its bytes"
     const address = url.pathname + url.search;
     const asset = url.pathname.startsWith("/work/assets/") && !url.search;
     if (url.origin !== origin ||
-        !(asset || [path, "/api/work/commands", "/api/work/invoke"].includes(address))) {
+        !(asset || [path, "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(address))) {
       errors.push(address);
       return route.abort();
     }
     const headers = request.headers();
     const body = request.postData();
     const response = await send({path: address, headers, body});
-    if (body) {
+    if (body && address === "/api/work/invoke") {
       posts.push({event: JSON.parse(body), status: response.status,
         reply: JSON.parse(response.body), csrf: Boolean(headers["x-csrf-token"])});
     }

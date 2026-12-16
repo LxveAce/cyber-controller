@@ -430,13 +430,15 @@
       });
     }
 
-    function emit(name, event) {
+    // Replies to commands sent from the menus, the palette and the toolbar show as tables here.
+    // A page draws the replies to its own commands.
+    function emit(name, event, own = true) {
       if (name?.type === "invoke") {
         if (name.command.id === "context.filter" && filterInput) {
           filterInput.value = name.command.request.expression;
           requests[name.command.id] = name.command.request;
         }
-        return deliver(name.command, true);
+        return deliver(name.command, own);
       }
       // STOP ALL and edits drop open reviews, reviews still being asked for, and READs. The
       // reply of a command that may have run is still shown.
@@ -586,7 +588,6 @@
     bar.className = "ws-filter-bar";
     const rawToggle = add(bar, "button", "Raw");
     rawToggle.className = "ws-raw-toggle";
-    rawToggle.hidden = true;
     rawToggle.title = "Show the reply as the app sent it";
     const raw = add(output, "pre");
     raw.id = "work-raw";
@@ -595,20 +596,18 @@
     rawToggle.onclick = () => {
       raw.hidden = !raw.hidden;
       rawToggle.setAttribute("aria-expanded", String(!raw.hidden));
-      if (!raw.hidden) bar.hidden = false;
     };
     raw.hidden = true;
-    raw.setAttribute("aria-label", "Raw result");
+    raw.setAttribute("aria-label", "Result");
     const results = add(output, "div");
     results.className = "ws-result-grids";
     let filterInput;
     let grid;
     const shown = {};
-    // Panels draw the replies to their own commands. The shell draws replies to commands sent
-    // from the menus, the palette, shortcuts and the toolbar, and to every command of a page
-    // without panels.
-    const panelled = catalog.modules.some(item => item.panels?.length &&
-      [route.slug, initial.scope].includes(item.slug));
+    // Whether panels wired to the app are drawn in the document.
+    const panelled = catalog.modules.some(item =>
+      [route.slug, initial.scope].includes(item.slug) &&
+      item.panels?.some(panel => panel.name.startsWith("wire-")));
     const owner = catalog.modules.find(item => item.page && item.slug === initial.scope);
 
     function showStatus(change) {
@@ -648,7 +647,15 @@
       });
       if ([401, 403].includes(response.status)) return {status: "denied"};
       if (!response.ok) return {status: response.status === 409 ? "stale" : "failed"};
-      return response.json();
+      const reply = await response.json();
+      // When the page's own table holds the display filter, the panels beside it follow the
+      // same filter through the command list, after the table has its answer.
+      const expression = typeof request.expression === "string" ? request.expression : "";
+      if (panelled && !filterInput && expression !== (requests["context.filter"]?.expression ?? "")) {
+        requests["context.filter"] = {expression};
+        invoke("context.filter", {expression});
+      }
+      return reply;
     }
 
     // The decoded fields of one row, read through the command list without redrawing the results.
@@ -677,7 +684,7 @@
         showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
           selected: event.document.selected, field: event.document.field});
       }
-      if (event?.type === "invoke" && event.command) return emit(event);
+      if (event?.type === "invoke" && event.command) return emit(event, undefined, false);
     }
 
     function gridEvent(event) {
@@ -724,7 +731,7 @@
     function tables(result, id, own) {
       for (const view of resultViews.splice(0)) view.destroy();
       results.replaceChildren();
-      if (!result || typeof result !== "object" || (panelled && !own)) return;
+      if (!result || typeof result !== "object" || !own) return;
       const title = snapshot.registry.commands.find(item => item.id === id)?.label || "Result";
       for (const [key, value] of Object.entries(result)) {
         if (!Array.isArray(value) || !value.length ||
@@ -765,6 +772,25 @@
       tables(result, id, own);
     }
 
+    // Some page views were made against test recordings and have no live source in the app.
+    // When such a view can only ask for a recording, the shell says plainly that the page is
+    // not connected yet, and its commands stay in the menus with their reasons.
+    const notice = doc.createElement("p");
+    notice.className = "ws-unconnected-notice";
+    notice.textContent = page.label + " is not connected in this build yet. Nothing on it is " +
+      "simulated. Its commands are in the menus, each with the reason it is off.";
+    function unconnected() {
+      const own = Array.from(pageHost.children).filter(node => node !== notice);
+      const usable = ":is(button, input, select, textarea):enabled, a[href]";
+      const controls = own.some(node => node.matches(usable) || node.querySelector(usable));
+      const recorded = /\b(synthetic|fixtures?|simulat\w*)\b/i.test(own.map(node =>
+        node.textContent).join(" "));
+      const simulated = !controls && recorded;
+      pageHost.classList.toggle("ws-unconnected", simulated);
+      if (simulated && !notice.isConnected) pageHost.prepend(notice);
+      else if (!simulated && notice.isConnected) notice.remove();
+    }
+
     function mountOwnPage() {
       const name = /^CC\w+\.mount$/.test(owner?.entry || "") ? owner.entry.slice(0, -6) :
         "CC" + initial.scope.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join("");
@@ -774,11 +800,31 @@
         local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
         table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
         onEvent: pageEvent, stopAll: () => invoke("stop-all", {})};
+      if (!owner) {
+        notice.textContent = page.label + " has no page in this build yet. Its commands are in " +
+          "the menus, each with the reason it is off.";
+        pageHost.append(notice);
+        doc.body.dataset.component = "none";
+        return;
+      }
       try {
         if (!win[name]) throw new Error("Page script missing.");
-        views.push(mountComponent(win[name], pageHost, context));
+        const view = mountComponent(win[name], pageHost, context);
         doc.body.dataset.component = "mounted";
-      } catch {
+        // Panels wired to the app carry a page that has them unless its own view draws a
+        // table. Both would otherwise offer the same controls twice.
+        if (panelled && !pageHost.querySelector(".cc-grid")) {
+          view.destroy();
+          pageHost.replaceChildren();
+          pageHost.dataset.view = "panels";
+          return;
+        }
+        views.push(view);
+        unconnected();
+        new win.MutationObserver(unconnected).observe(pageHost, {childList: true, subtree: true,
+          characterData: true});
+      } catch (error) {
+        win.console?.error?.(error);
         pageHost.replaceChildren();
         add(pageHost, "p", page.label + " could not open its view. STOP ALL and the rest of the " +
           "workspace still work.").className = "ws-warning";
@@ -786,9 +832,10 @@
       }
     }
 
-    // The page draws first. The app's table shows here only when the page draws none of its own.
+    // The page draws first. The app's table and its filter show here only when the page draws
+    // no table of its own.
     mountOwnPage();
-    if (initial.hasTable) {
+    if (initial.hasTable && !pageHost.querySelector(".cc-grid")) {
       const label = add(bar, "label", "Display filter");
       label.prepend(win.CCWorkspaceTokens.symbol("filter"));
       filterInput = add(label, "input");
@@ -808,17 +855,13 @@
         apply();
       };
       filterInput.onkeydown = e => { if (e.key === "Enter" && !e.repeat) apply(); };
-      if (!pageHost.querySelector(".cc-grid")) {
-        grid = win.CCGrid.mount(output, {documentId: snapshot.documentId, table: snapshot.documentId,
-          schemaVersion: 1, rowKey: initial.rowKey, fields: initial.columns, revision: initial.revision,
-          label: page.label, density: doc.body.dataset.density, post: query, emit: gridEvent});
-        output.insertBefore(grid.root || output.lastElementChild, raw);
-        snapshot.grid = {state: () => grid.state()};
-        views.push({update() {}, destroy: () => grid.destroy()});
-        views.push(win.CCContext.mount(output, snapshot));
-      } else {
-        bar.hidden = true;
-      }
+      grid = win.CCGrid.mount(output, {documentId: snapshot.documentId, table: snapshot.documentId,
+        schemaVersion: 1, rowKey: initial.rowKey, fields: initial.columns, revision: initial.revision,
+        label: page.label, density: doc.body.dataset.density, post: query, emit: gridEvent});
+      output.insertBefore(grid.root || output.lastElementChild, raw);
+      snapshot.grid = {state: () => grid.state()};
+      views.push({update() {}, destroy: () => grid.destroy()});
+      views.push(win.CCContext.mount(output, snapshot));
     }
     showStatus({});
 
@@ -829,7 +872,7 @@
     doc.querySelector(".stage").hidden = true;
     if (route.refs.pane) get("breadcrumb").textContent += " / " + route.refs.pane;
     const opened = readFiles();
-    const composed = win.WorkspaceFrame.compose(doc, {catalog, router, files: opened,
+    const composed = frame.compose({catalog, router, files: opened,
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
     views.push(composed);
@@ -850,7 +893,9 @@
     for (const slug of new Set([route.slug, initial.scope, ...(route.slug === "access" ? ["startup"] : [])])) {
       const module = catalog.modules.find(item => item.slug === slug);
       if (!module?.panels?.length) continue;
-      const view = await router.mountPage(slug, null, host, snapshot, dock);
+      // Inventory keeps its feature panels in the dock. Other pages show every panel in place.
+      const view = await router.mountPage(slug, null, host, snapshot,
+        route.slug === "inventory" ? dock : undefined);
       if (signal.aborted) view.destroy();
       else views.push(view);
     }
@@ -915,7 +960,10 @@
         win.history.replaceState({...state, documents: saved.slice(-8),
           active: match?.documentId}, "", win.location.href);
       }
-      return win.CCDocuments.mount(get("tabs"), {host: win, router, manifest: catalog,
+      // An opened capture's tab shows the file's name rather than its reference.
+      const name = (key, value) => key === "file" && readFiles().find(item =>
+        new URL(item.href, win.location.href).searchParams.get("file") === value)?.name;
+      return win.CCDocuments.mount(get("tabs"), {host: win, router, manifest: catalog, name,
         documentId: snapshot.documentId, revision: 0, emit(event) {
           try {
             win.sessionStorage.setItem("workspace.tabs", JSON.stringify(event.documents));

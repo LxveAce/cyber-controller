@@ -79,6 +79,8 @@ test("signed-in keyboard and form reads share one handler and render real eviden
     });
 
     await page.goto(origin + path);
+    // Replies are tables first; the raw reply is behind the Raw toggle.
+    await page.locator(".ws-raw-toggle").click();
     const raw = page.locator('.work-results pre[aria-label="Result"]');
     const button = page.getByRole("button", {name: "Inspect firmware", exact: true});
     const source = page.getByRole("combobox", {name: "Inspect", exact: true});

@@ -60,7 +60,7 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
     const url = new URL(request.url());
     const path = url.pathname;
     if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
-        [address, "/api/work/commands", invoke].includes(path))) {
+        [address, "/api/work/commands", invoke, "/api/work/query"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
@@ -73,6 +73,8 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
   });
 
   await page.goto(origin + address);
+  // Replies are tables first; the raw reply is behind the Raw toggle.
+  await page.locator(".ws-raw-toggle").click();
   const open = page.getByRole("button", {name: "Index local files", exact: true});
   await open.waitFor();
   const boot = await page.locator("#workspace-config").evaluate(el => JSON.parse(el.textContent)[0]);

@@ -137,9 +137,10 @@ def browser(desk, message):
     if "path" not in message:
         return dict(path=desk.path, calls=desk.evaluate.call_count + desk.decode.call_count)
     path = message["path"]
-    assert path in (desk.path, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+    assert path in (desk.path, COMMANDS, INVOKE, "/api/work/query") or path.startswith(
+        "/work/assets/")
     headers = message["headers"]
-    if path == INVOKE:
+    if path in (INVOKE, "/api/work/query"):
         response = desk.client.post(path, data=message["body"], headers=headers)
     else:
         response = desk.client.get(path, headers=headers)

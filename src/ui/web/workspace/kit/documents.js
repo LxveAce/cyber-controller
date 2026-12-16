@@ -258,7 +258,8 @@
         const name = labels.get(pageType);
         let label = number === 1 ? name : name + " (" + number + ")";
         for (const key of ["file", "run"]) {
-          if (address.searchParams.has(key)) label += " · " + key + " " + address.searchParams.get(key);
+          const value = address.searchParams.get(key);
+          if (value !== null) label += " · " + (context.name?.(key, value) || key + " " + value);
         }
         const selected = id === state.active;
         option(group, "tab:" + id, label, selected);

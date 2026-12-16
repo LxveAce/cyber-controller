@@ -22,6 +22,8 @@ from tests.workspace.test_dispatch import (
     sign_in,
 )
 
+QUERY = "/api/work/query"
+
 OWNERS = "inventory.owners"
 CAPTURE = "inventory.passiveSelection"
 
@@ -267,8 +269,8 @@ def browser_request(desk, data):
         desk.field.ingestor._notify_observers(bad, "USB-1")
         return desk.source.status()
     path = data["path"]
-    assert path in (HOME, COMMANDS, INVOKE) or path.startswith("/work/assets/")
-    if path == INVOKE:
+    assert path in (HOME, COMMANDS, INVOKE, QUERY) or path.startswith("/work/assets/")
+    if path in (INVOKE, QUERY):
         response = desk.client.post(path, headers=data["headers"], data=data["body"])
     else:
         response = desk.client.get(path, headers=data["headers"])

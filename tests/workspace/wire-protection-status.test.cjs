@@ -45,7 +45,7 @@ test("one keyboard read per selection, scoped identity, stale refusal and teardo
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
-        [home, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
+        [home, "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(url.pathname))) {
       errors.push(url.pathname);
       return route.abort();
     }

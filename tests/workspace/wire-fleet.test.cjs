@@ -67,18 +67,20 @@ test("keyboard selection, current owners and one passive handoff through Flask",
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||
-        ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke"].includes(path))) {
+        ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = request.headers();
     const body = request.postData();
     const response = await app.request({path, headers, body});
-    if (body) posts.push({event: JSON.parse(body), status: response.status});
+    if (body && path === "/api/work/invoke") posts.push({event: JSON.parse(body), status: response.status});
     await route.fulfill(response);
   });
 
   await page.goto(origin + "/work/devices/inventory");
+  // Replies are tables first; the raw reply is behind the Raw toggle.
+  await page.locator(".ws-raw-toggle").click();
   const grid = page.getByRole("grid", {name: "Registered devices"});
   const rows = grid.locator("tbody tr");
   const selected = grid.locator('[aria-selected="true"]');

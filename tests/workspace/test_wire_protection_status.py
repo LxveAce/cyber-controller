@@ -180,7 +180,7 @@ def browser_request(desk, data):
     if "reads" in data:
         return desk.reads.call_count
     path = data["path"]
-    assert path in (HOME, PANE, COMMANDS, INVOKE) or path.startswith(
+    assert path in (HOME, PANE, COMMANDS, INVOKE, "/api/work/query") or path.startswith(
         ("/work/assets/", PANE + "&device="))
     with desk.client.open(path, method=data["method"], headers=data["headers"],
                           data=data["body"]) as response:

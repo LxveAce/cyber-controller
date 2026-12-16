@@ -110,7 +110,7 @@ test("keyboard review persists each change once and restores the signed-in works
   assert.equal(posts.length, 1);
   assert.equal(posts[0].event.id, "appearance.reload");
   assert.equal(await theme.count(), 1);
-  assert.ok(await raw.evaluate(node => node.closest("#document").firstElementChild.contains(node)));
+  assert.ok(await raw.evaluate(node => node.closest("#document > .work-results")));
   await theme.selectOption("light");
   await density.selectOption("compact");
   await choose("appearance.save");

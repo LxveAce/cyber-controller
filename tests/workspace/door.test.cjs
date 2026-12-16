@@ -47,9 +47,10 @@ async function page({menus} = {}) {
     CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
     sessionStorage: {getItem: () => null, setItem() {}},
     // As the real frame does, STOP ALL first drops what is still waiting for a review.
-    WorkspaceFrame: {compose: () => ({update() {}, files() {}, destroy() {}}), mount(doc, adapters) {
+    WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
-      return frame = {updateOwed() {}, update() {}, destroy() {}, requestStop() {
+      return frame = {updateOwed() {}, update() {}, destroy() {},
+        compose: () => ({update() {}, files() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
       }};
