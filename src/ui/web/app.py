@@ -560,6 +560,7 @@ def create_app(
     recon_service.attach_boards(recon_boards.AppBoards(
         device_manager, lambda port, command: _send(port, command, False, origin=Origin.STEP),
         lambda: app.config.get("cc_hub")))
+    app.extensions["cc_recon"] = recon_service
 
     @contextlib.contextmanager
     def _starting_stoppable_work():

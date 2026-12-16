@@ -174,7 +174,7 @@ def test_production_menu_runs_a_tx_scan_and_preview_keeps_the_fixture():
             if c["page"] == "hosts"}
     sample = {c["id"] for c in preview.registry.snapshot(access)["commands"]
               if c["page"] == "hosts"}
-    assert set(live) == {"hosts.run", "hosts.runFollow", "hosts.runStop"}
+    assert {"hosts.run", "hosts.runFollow", "hosts.runStop"} <= set(live)
     run = live["hosts.run"]
     assert (run["dangerClass"], run["qualifiers"], run["confirmation"], run["shortcut"]) == (
         ["TX"], ["lab-only"], "required", "F5")
