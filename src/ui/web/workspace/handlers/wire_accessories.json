@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "accessories", "id": "accessories.flipper.status", "handler": "accessories.flipper.status", "classes": ["READ"]},
+    {"scope": "accessories", "id": "accessories.capabilities", "handler": "accessories.capabilities", "classes": ["READ"]},
+    {"scope": "accessories", "id": "accessories.saved", "handler": "accessories.saved", "classes": ["READ"],
+     "freeText": ["reports"]},
+    {"scope": "accessories", "id": "accessories.reference", "handler": "accessories.reference", "classes": ["READ"],
+     "freeText": ["board", "revision", "accessory", "accessoryRevision"]}
+  ]
+}
