@@ -1,0 +1,617 @@
+(function (root) {
+  "use strict";
+
+  const text = value => typeof value === "string" ? value.trim() : "";
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : "Unknown";
+  const list = value => Array.isArray(value) ? value : [];
+
+  function lamp(state, consent = false) {
+    const reasons = [];
+    if (consent) reasons.push("Broadcast or macro consent is active on this page.");
+    for (const rule of list(state?.armed_rules)) reasons.push("Active rule · " + rule);
+    for (const board of list(state?.armed_boards)) {
+      if (board?.state === "armed") reasons.push(board.port + " reported armed.");
+    }
+    for (const job of list(state?.still_running)) {
+      reasons.push(job?.port + " · No stop observed for " + list(job?.what).join(", "));
+    }
+    const armed = reasons.length > 0;
+    for (const item of list(state?.not_known)) {
+      reasons.push(text(item?.words) || "Missing device evidence.");
+    }
+    // The server also sets armed=true when it cannot establish certainty.
+    const complete = ["not_known", "armed_boards", "armed_rules", "still_running"]
+      .every(key => state?.[key] === undefined || Array.isArray(state[key]));
+    const safe = state?.armed === false && state.sure === true && complete && !reasons.length;
+    if (!reasons.length) reasons.push(safe ? "The app reports all clear." : "No certain reading.");
+    return { label: armed ? "ARMED" : safe ? "SAFE" : "NOT SURE", reasons };
+  }
+
+  async function readSafety(fetch) {
+    try {
+      const response = await fetch("/api/safety-state", {
+        credentials: "same-origin", cache: "no-store",
+      });
+      return response.status === 200 ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function jobCounts(jobs) {
+    if (!Array.isArray(jobs) || jobs.some(job => typeof job?.active !== "boolean")) {
+      return { running: null, tx: null };
+    }
+    const active = jobs.filter(job => job.active);
+    const known = active.every(job => job.tx === false || (job.tx === true && text(job.deviceId)));
+    const devices = new Set(active.filter(job => job.tx).map(job => job.deviceId));
+    return { running: active.length, tx: known ? devices.size : null };
+  }
+
+  const outcomes = new Map([
+    ["sent", "Sent"], ["owed", "Owed"], ["sending", "Sending"], ["withdrawn", "Withdrawn"],
+    ["already_stopping", "Already sending"], ["held", "Held"], ["skipped", "Skipped"],
+    ["busy", "Busy"], ["broken_link", "Broken link"], ["partly", "Partly written"],
+  ]);
+
+  function boardRow(board, status = board.status) {
+    let outcome = outcomes.get(status) || "Unknown";
+    if (status === "failed" || status === "not_sent") {
+      if (Number.isInteger(board.written) && board.written > 0) outcome = "Partly written";
+      else if (board.kind === "busy") outcome = "Busy";
+      else if (board.kind === "not_connected" || board.kind === "broken_link") outcome = "Broken link";
+      else outcome = "Failed";
+    }
+    const notes = [];
+    if (outcome === "Partly written") {
+      notes.push(count(board.written) + " of " + count(board.of) + " lines written.");
+    }
+    if (board.firmware_chosen === true) notes.push("Firmware chosen manually.");
+    if (board.firmware_unproven === true) notes.push("Firmware unverified.");
+    const detail = text(board.detail) || text(board.reason) || text(board.kind).replaceAll("_", " ");
+    if (detail) notes.push(detail);
+    else if (outcome === "Skipped") notes.push("Reason unknown.");
+    if (text(board.said)) notes.push("Device reply · " + board.said);
+    return {
+      port: board.port, firmware: text(board.firmware) || "Unknown",
+      outcome, details: notes.join(" "), confirmed: status === "sent" && board.stop_confirmed === true,
+      owedId: board.owed_id,
+    };
+  }
+
+  function receipt(status, body, devices = []) {
+    const skipped = status === 409 ? body?.skipped : body?.skipped_boards;
+    const valid = row => text(row?.port);
+    const results = status === 409 ? [] : body?.results;
+    if ((status === 200 || status === 409) && Array.isArray(results) && results.every(valid)
+        && (skipped === undefined || (Array.isArray(skipped) && skipped.every(valid)))
+        && (results.length || Array.isArray(skipped))) {
+      const rows = results.map(result => boardRow(result))
+        .concat(list(skipped).map(board => boardRow(board, "skipped")));
+      return { rows, note: text(body.error) || (rows.length ? "" : "No boards reported.") };
+    }
+    if ([400, 401, 403, 503].includes(status)) {
+      return { rows: [], note: "Request refused (" + status + "). " + text(body?.error) };
+    }
+    return {
+      rows: devices.map(device => boardRow(device, "unknown")),
+      note: "Delivery unknown. No readable receipt. Check the connection.",
+    };
+  }
+
+  function stopLog({ fetch, csrf = () => "", now = () => new Date() }, changed = () => {}) {
+    const presses = [];
+    const pending = new Set();
+    const latest = new Map();
+    const byId = new Map();
+    let withdrawal = "";
+
+    async function post(path, payload) {
+      let status = 0;
+      try {
+        const response = await fetch(path, {
+          method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf() },
+          body: JSON.stringify(payload),
+        });
+        status = response.status;
+        return { status, body: await response.json() };
+      } catch {
+        return { status, body: null };
+      }
+    }
+
+    // A port may have another stop queued before an older receipt arrives.
+    const rank = state => state === "owed" ? 0 : state === "sending" ? 1 : 2;
+    function updateOwed(stops) {
+      for (const stop of list(stops)) {
+        if (!text(stop?.port) || !Number.isSafeInteger(stop.owed_id) || stop.owed_id <= 0) continue;
+        const old = byId.get(stop.owed_id);
+        if (old && (old.port !== stop.port || rank(old.state) >= rank(stop.state))) continue;
+        byId.set(stop.owed_id, stop);
+        if ((latest.get(stop.port)?.owed_id ?? 0) <= stop.owed_id) latest.set(stop.port, stop);
+      }
+      for (const press of presses) {
+        press.rows = press.rows.map(row => {
+          const stop = byId.get(row.owedId);
+          if (stop?.port !== row.port || !["Owed", "Sending"].includes(row.outcome)
+              || stop.state === "owed") return row;
+          return boardRow(stop, stop.state);
+        });
+      }
+      changed();
+    }
+
+    async function press(devices = []) {
+      const entry = {
+        number: presses.length + 1, time: now().toLocaleTimeString(), note: "Sending",
+        rows: devices.map(device => boardRow(device, "sending")),
+      };
+      presses.unshift(entry);
+      const request = post("/api/broadcast/intent", { verb: "stop_all" });
+      changed();
+      const { status, body } = await request;
+      Object.assign(entry, receipt(status, body, devices));
+      if (status === 200 || status === 409) updateOwed(body?.owed_stops);
+      else changed();
+    }
+
+    async function withdraw({ port, owed_id }) {
+      const stop = latest.get(port);
+      if (stop?.state !== "owed" || stop.owed_id !== owed_id || pending.has(owed_id)) return;
+      pending.add(owed_id);
+      withdrawal = "Withdrawal pending for " + port + ".";
+      changed();
+      const { status, body } = await post("/api/broadcast/owed/withdraw", { port, owed_id });
+      pending.delete(owed_id);
+      const ended = body?.stop;
+      const withdrawn = status === 200 && ended?.port === port && ended.owed_id === owed_id
+        && ended.state === "withdrawn";
+      withdrawal = withdrawn ? "Withdrawn for " + port + "." :
+        text(body?.error) || "Withdrawal unknown. Check the latest receipt.";
+      if (status === 200 || status === 409) {
+        updateOwed([...(withdrawn ? [ended] : []), ...list(body?.owed_stops)]);
+      } else changed();
+    }
+
+    return { presses, latest, pending, press, withdraw, updateOwed, get withdrawal() { return withdrawal; } };
+  }
+
+  const icons = {
+    devices: "M2 4h16v11H2ZM6 8h2m4 0h2M6 15v2m8-2v2",
+    open: "M2 16V4h6l2 2h7v3M2 16l3-7h13l-3 7Z",
+    save: "M3 3h11l3 3v11H3ZM7 3v5h6V3M6 17v-6h8v6",
+    start: "M5 3l12 7-12 7Z",
+    stop: "M4 4h12v12H4Z",
+    restart: "M16 7a7 7 0 1 0 0 6M16 3v5h-5",
+    find: "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-2 4 6 6",
+    export: "M2 12v5h16v-5M10 13V2M6 6l4-4 4 4",
+    detach: "M9 4H3v13h13v-6M8 12l9-9M11 3h6v6",
+    emergency: "M7 2h6l5 5v6l-5 5H7l-5-5V7ZM7 7h6v6H7Z",
+    settings: "M2 6h4m4 0h8M6 4h4v4H6ZM2 14h8m4 0h4m-8-2h4v4h-4Z",
+  };
+
+  function mount(doc, adapters = {}) {
+    const get = id => doc.getElementById(id);
+    const config = JSON.parse(get("frame-config").textContent);
+    const dialog = get("details");
+    const popup = get("popup");
+    const picker = get("device");
+    const emergency = get("stop-all");
+    const now = adapters.now || (() => new Date());
+    const log = stopLog(adapters, renderResults);
+    let snapshot = { documentId: "inventory", revision: -1 };
+    let online = false;
+    let safety = null;
+    let readAt;
+    let readId = 0;
+    let review = null;
+    let menu = null;
+    let returnTo;
+
+    function make(tag, words, className) {
+      const node = doc.createElement(tag);
+      if (words !== undefined) node.textContent = words;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function icon(name) {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = doc.createElementNS(ns, "svg");
+      const path = doc.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 20 20");
+      svg.setAttribute("aria-hidden", "true");
+      path.setAttribute("d", icons[name]);
+      svg.append(path);
+      return svg;
+    }
+
+    function emit(name, detail = {}) {
+      const { documentId, revision } = snapshot;
+      doc.dispatchEvent(new CustomEvent(name, { detail: { documentId, revision, ...detail } }));
+    }
+
+    function drawLamp() {
+      const reading = lamp(safety, snapshot.consent === true
+        || doc.querySelector("#bc-consent:checked, #macro-consent:checked") !== null);
+      const button = get("lamp");
+      button.textContent = reading.label;
+      button.dataset.state = reading.label;
+      button.title = reading.reasons.join(" ");
+      if (!dialog.open || review) return;
+      const evidence = get("evidence");
+      evidence.replaceChildren(make("p", reading.label + " · " + (readAt || "Time unknown")));
+      for (const reason of reading.reasons) evidence.append(make("p", reason));
+      for (const device of list(snapshot.devices)) {
+        const board = list(safety?.armed_boards).find(item => item?.port === device.port);
+        evidence.append(make("p", [device.label || device.id, device.link || "Unknown",
+          board?.state, device.battery, device.sd, device.gps].filter(Boolean).join(" · ")));
+      }
+    }
+
+    async function refreshSafety() {
+      const id = ++readId;
+      const state = await readSafety(adapters.fetch);
+      if (readId === id && online) {
+        safety = state;
+        readAt = now().toLocaleString();
+        drawLamp();
+      }
+    }
+
+    function closeDialog() {
+      review = null;
+      dialog.close();
+      (returnTo?.isConnected ? returnTo : emergency).focus();
+    }
+
+    function openDialog(stop) {
+      returnTo = doc.activeElement;
+      review = stop;
+      get("dialog-title").textContent = stop ? "Withdraw owed stop · WRITES" : "Safety evidence";
+      get("withdraw").hidden = !stop;
+      get("refresh").hidden = !!stop || !online || !adapters.fetch;
+      get("cancel").textContent = stop ? "Cancel" : "Close";
+      if (stop) {
+        get("evidence").textContent = "Withdraw stop " + stop.owed_id + " for " + stop.port
+          + "? This removes the pending request. The board may keep transmitting.";
+      }
+      dialog.showModal();
+      get("cancel").focus();
+      drawLamp();
+    }
+
+    function renderResults() {
+      const active = doc.activeElement.dataset.owed;
+      const owed = get("owed");
+      owed.replaceChildren();
+      for (const stop of log.latest.values()) {
+        if (stop.state !== "owed") continue;
+        if (!owed.childElementCount) owed.append(make("h3", "Owed STOP ALL"));
+        const line = make("div", stop.port + " · Waiting for the port", "owed-line");
+        const button = make("button", "Withdraw · WRITES");
+        button.dataset.owed = stop.owed_id;
+        button.disabled = log.pending.has(stop.owed_id);
+        if (button.disabled) button.textContent = "Withdrawal pending";
+        button.addEventListener("click", () => openDialog(stop));
+        line.append(button);
+        owed.append(line);
+        if (active === button.dataset.owed) button.focus();
+      }
+      if (review && log.latest.get(review.port) !== review) closeDialog();
+      get("withdrawal").textContent = log.withdrawal;
+      const presses = get("presses");
+      presses.replaceChildren();
+      for (const entry of log.presses) {
+        const title = "Press " + entry.number + " · " + entry.time;
+        const total = entry.rows.length;
+        const summary = title + " · " + total + (total === 1 ? " board" : " boards");
+        if (entry === log.presses[0]) {
+          const sent = entry.rows.filter(row => row.outcome === "Sent").length;
+          const confirmed = entry.rows.filter(row => row.confirmed).length;
+          const progress = entry.note || (sent + " of " + total
+            + " reported sent in full · " + confirmed + " confirmed stops");
+          get("stop-status").textContent = "Latest request · " + progress;
+        }
+        if (!entry.rows.length) {
+          presses.append(make("h3", title), make("p", entry.note));
+          continue;
+        }
+        const table = make("table");
+        table.createCaption().textContent = summary + " " + entry.note;
+        table.setAttribute("aria-rowcount", total + 1);
+        const head = table.createTHead().insertRow();
+        for (const { label } of config.receipts.fields) {
+          const th = make("th", label);
+          th.scope = "col";
+          head.append(th);
+        }
+        const body = table.createTBody();
+        for (const row of entry.rows) {
+          const tr = body.insertRow();
+          tr.dataset.key = row[config.receipts.rowKey];
+          const name = make("th", row.port);
+          name.scope = "row";
+          tr.append(name);
+          tr.insertCell().textContent = row.firmware;
+          tr.insertCell().textContent = row.outcome;
+          const evidence = tr.insertCell();
+          evidence.textContent = row.confirmed ? "Confirmed" : "Unconfirmed";
+          evidence.className = row.confirmed ? "valid" : "warning";
+          tr.insertCell().textContent = row.details;
+        }
+        const container = make("div", undefined, "table-scroll");
+        container.tabIndex = 0;
+        container.append(table);
+        presses.append(container);
+      }
+    }
+
+    function requestStop() {
+      if (dialog.open) closeDialog();
+      closeMenu();
+      emit("cancelConfirmation");
+      get("receipts").hidden = false;
+      get("history").hidden = true;
+      doc.querySelector("main").scrollTop = 0;
+      const sent = log.press(list(snapshot.devices).filter(device => device.port));
+      emit("stopRequested", { press: log.presses[0].number });
+      return sent;
+    }
+
+    function choose(deviceId) {
+      if (online) emit("deviceChanged", { deviceId });
+      picker.value = snapshot.currentDevice || "";
+    }
+
+    function update(next) {
+      if (next.documentId === snapshot.documentId && next.revision <= snapshot.revision) return;
+      if (review) closeDialog();
+      const connected = next.connected === true;
+      online = connected;
+      if (online || snapshot.revision < 0) snapshot = next;
+      else snapshot = { ...snapshot, revision: next.revision };
+      get("connection").textContent = online ? "Connected" : "Offline · Snapshot frozen";
+      get("connection").className = online ? "" : "warning";
+      get("reconnect").hidden = online;
+      get("session").textContent = [snapshot.session, snapshot.host].filter(Boolean).join(" · ");
+      get("breadcrumb").textContent = snapshot.breadcrumb || "Devices / Inventory";
+      get("page-name").textContent = snapshot.page || "Inventory";
+      const devices = list(snapshot.devices);
+      const device = devices.find(item => item.id === snapshot.currentDevice);
+      const deviceCount = Array.isArray(snapshot.devices) ? devices.length : "Unknown";
+      get("device-count").textContent = deviceCount;
+      const empty = snapshot.currentDevice && !device ? "Device unavailable"
+        : devices.length ? "Choose device" : "No device";
+      const placeholder = make("option", empty);
+      placeholder.value = "";
+      placeholder.disabled = true;
+      picker.replaceChildren(placeholder);
+      picker.disabled = !online || !devices.length;
+      get("device-list").replaceChildren();
+      for (const item of devices) {
+        const label = item.label || item.id;
+        const option = make("option", label + (item.owner ? " · " + item.owner : ""));
+        option.value = item.id;
+        picker.append(option);
+        const button = make("button", label);
+        button.title = option.textContent;
+        button.disabled = !online;
+        button.setAttribute("aria-pressed", item === device);
+        button.addEventListener("click", () => choose(item.id));
+        get("device-list").append(button);
+      }
+      picker.value = device?.id || "";
+      const { running, tx } = jobCounts(online ? snapshot.jobs : null);
+      const txLabel = "TX " + count(tx);
+      get("tx").textContent = txLabel;
+      const data = snapshot.document || {};
+      get("document-status").textContent = [
+        data.file || data.run || snapshot.page || "Inventory",
+        count(data.shown) + "/" + count(data.total) + " shown",
+        count(data.selected) + " selected", count(data.dropped) + " dropped", data.field,
+      ].filter(Boolean).join(" · ");
+      const link = online ? device?.link || "Link unknown" : "Disconnected";
+      get("activity").textContent = [
+        "Live", count(online ? snapshot.recordings : null) + " recording",
+        count(running) + " running", txLabel, device ? (device.label || device.id) + " " + link : link,
+        online && count(snapshot.age) !== "Unknown" ? snapshot.age + " s ago" : "Age unknown",
+      ].join(" · ");
+      get("warnings").textContent = count(snapshot.warnings) + " warnings";
+      get("warnings").className = snapshot.warnings === 0 ? "" : "warning";
+      const drive = get("drive");
+      drive.hidden = !snapshot.drive;
+      if (snapshot.drive) {
+        drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
+          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
+        drive.className = snapshot.drive.storageWarning ? "warning" : "";
+      }
+      get("field-banner-root").textContent = snapshot.alert || "";
+      get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
+      get("command-announcement").textContent = snapshot.notice || "";
+      ++readId;
+      safety = online ? next.safety : null;
+      readAt = safety ? next.readAt : null;
+      if (online && !Object.hasOwn(next, "safety") && adapters.fetch) refreshSafety();
+      drawLamp();
+      if (online && next.owed_stops) log.updateOwed(next.owed_stops);
+    }
+
+    function disabled(button, reason) {
+      button.setAttribute("aria-disabled", "true");
+      button.title = reason;
+      button.setAttribute("aria-description", reason);
+    }
+
+    function closeMenu(restore = false) {
+      if (!menu) return;
+      menu.setAttribute("aria-expanded", "false");
+      if (restore) menu.focus();
+      menu = null;
+      popup.hidden = true;
+    }
+
+    function openMenu(button) {
+      closeMenu();
+      menu = button;
+      menu.setAttribute("aria-expanded", "true");
+      popup.replaceChildren();
+      popup.setAttribute("aria-label", button.textContent);
+      const actions = [
+        ...config.stubs.filter(item => item.menu === button.textContent),
+        ...config.commands.filter(item => item.menuPath[0] === button.textContent),
+      ];
+      for (const action of actions) {
+        const item = make("button", action.label);
+        item.setAttribute("role", "menuitem");
+        item.tabIndex = -1;
+        if (action.reason) {
+          disabled(item, action.reason);
+          item.append(make("span", action.reason));
+        } else if (action.id === "stop-all") {
+          item.className = "danger";
+          item.append(make("span", action.shortcut));
+          item.addEventListener("click", requestStop);
+        } else if (action.id === "withdraw") {
+          item.append(" · WRITES");
+          const target = get("owed").querySelector("button:enabled");
+          if (!target) disabled(item, "No waiting stop");
+          else item.addEventListener("click", () => {
+            closeMenu();
+            get("receipts").hidden = false;
+            get("history").hidden = true;
+            target.focus();
+          });
+        } else disabled(item, "Unavailable");
+        popup.append(item);
+      }
+      popup.hidden = false;
+      popup.style.left = Math.max(0, Math.min(button.getBoundingClientRect().left,
+        doc.documentElement.clientWidth - popup.offsetWidth)) + "px";
+      popup.firstElementChild.focus();
+    }
+
+    const menus = get("menus");
+    for (const name of config.menus) {
+      const button = make("button", name);
+      button.setAttribute("role", "menuitem");
+      button.setAttribute("aria-haspopup", "menu");
+      button.setAttribute("aria-expanded", "false");
+      button.tabIndex = menus.childElementCount ? -1 : 0;
+      button.addEventListener("focus", () => {
+        for (const other of menus.children) other.tabIndex = other === button ? 0 : -1;
+      });
+      button.addEventListener("click", () => menu === button ? closeMenu(true) : openMenu(button));
+      menus.append(button);
+    }
+    for (const id of config.toolbar) {
+      const action = config.stubs.find(item => item.id === id);
+      const button = make("button", action.label);
+      button.prepend(icon(id));
+      disabled(button, action.reason);
+      get("tools").append(button);
+    }
+    doc.querySelector(".stage").prepend(icon("devices"));
+    get("settings").prepend(icon("settings"));
+    disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
+    for (const button of doc.querySelectorAll(".emergency")) {
+      button.prepend(icon("emergency"));
+      button.addEventListener("click", requestStop);
+    }
+
+    function move(parent, current, step) {
+      const items = Array.from(parent.children);
+      return items[(items.indexOf(current) + step + items.length) % items.length];
+    }
+
+    doc.addEventListener("keydown", event => {
+      const { key, ctrlKey, shiftKey, altKey, metaKey } = event;
+      const target = doc.activeElement;
+      if (altKey || metaKey) return;
+      if (ctrlKey && shiftKey && key === "F12") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) requestStop();
+        return;
+      }
+      if (ctrlKey || dialog.open) return;
+      if (key === "F6") {
+        closeMenu();
+        const regions = [menus.querySelector('[tabindex="0"]'), emergency, get("rail").querySelector(
+          "button:enabled"), doc.querySelector("main"), get("warnings")].filter(el => el?.getClientRects().length);
+        const index = regions.findIndex(el => el.closest("nav, #toolbar, aside, main, footer").contains(target));
+        regions[(index + (shiftKey ? -1 : 1) + regions.length) % regions.length].focus();
+      } else if (key === "F10" && !shiftKey) {
+        closeMenu();
+        menus.firstElementChild.focus();
+      } else if (key === "Escape" && menu) {
+        closeMenu(true);
+      } else if (key === "Escape" && get("rail").classList.contains("open")) {
+        get("drawer").click();
+        get("drawer").focus();
+      } else if (menu || menus.contains(target)) {
+        if (key === "ArrowLeft" || key === "ArrowRight") {
+          const button = move(menus, menu || target, key === "ArrowLeft" ? -1 : 1);
+          button.focus();
+          if (menu) openMenu(button);
+        } else if (key === "ArrowUp" || key === "ArrowDown") {
+          if (menu) move(popup, target, key === "ArrowUp" ? -1 : 1).focus();
+          else openMenu(target);
+        } else if (key === "Tab" && menu) {
+          closeMenu(true);
+          return;
+        } else return;
+      } else return;
+      event.preventDefault();
+    }, true);
+
+    doc.addEventListener("pointerdown", event => {
+      if (!popup.contains(event.target) && !menus.contains(event.target)) closeMenu();
+    });
+    doc.addEventListener("change", event => {
+      if (event.target.matches("#bc-consent, #macro-consent")) drawLamp();
+    });
+    picker.addEventListener("change", () => choose(picker.value));
+    get("reconnect").addEventListener("click", () => emit("reconnect"));
+    get("warnings").addEventListener("click", () => emit("openDock", { pane: "alerts" }));
+    get("drive").addEventListener("click", () => emit("navigate", { page: "drive", pane: "session" }));
+    get("drawer").addEventListener("click", () => {
+      const open = get("rail").classList.toggle("open");
+      get("drawer").setAttribute("aria-expanded", open);
+      if (open) get("rail").querySelector("button:enabled").focus();
+    });
+    get("history").addEventListener("click", () => {
+      get("receipts").hidden = false;
+      get("history").hidden = true;
+      get("hide-results").focus();
+    });
+    get("hide-results").addEventListener("click", () => {
+      get("receipts").hidden = true;
+      get("history").hidden = false;
+      get("history").focus();
+    });
+    get("lamp").addEventListener("click", () => openDialog(null));
+    get("refresh").addEventListener("click", refreshSafety);
+    get("cancel").addEventListener("click", closeDialog);
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      closeDialog();
+    });
+    get("withdraw").addEventListener("click", () => {
+      const stop = review;
+      closeDialog();
+      if (stop) log.withdraw(stop);
+    });
+
+    update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
+    return { update, refreshSafety, requestStop, updateOwed: log.updateOwed };
+  }
+
+  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount };
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else {
+    root.WorkspaceFrame = api;
+    if (root.document.body.hasAttribute("data-standalone")) mount(root.document);
+  }
+})(globalThis);

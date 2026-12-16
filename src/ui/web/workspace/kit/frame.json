@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "menus": ["File", "Edit", "View", "Go", "Run", "Statistics", "Tools", "Help"],
+  "toolbar": ["open", "save", "start", "stop", "restart", "find", "export", "detach"],
+  "commands": [
+    {
+      "id": "stop-all", "label": "STOP ALL", "page": "broadcast",
+      "menuPath": ["Run", "STOP ALL"], "shortcut": "Ctrl+Shift+F12",
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["authenticated"], "hosts": ["browser", "webview", "qt"],
+      "context": ["global"], "handler": "stopRequested",
+      "requestSchema": {"type": "object", "additionalProperties": false},
+      "confirmation": "none", "outputs": ["board-receipts"]
+    },
+    {
+      "id": "withdraw", "label": "Withdraw owed stop", "page": "broadcast",
+      "menuPath": ["Run", "Withdraw owed stop"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"state": "owed"}],
+      "roles": ["authenticated"], "hosts": ["browser", "webview", "qt"],
+      "context": ["owed"], "handler": "withdraw",
+      "requestSchema": {
+        "type": "object", "required": ["port", "owed_id"], "additionalProperties": false,
+        "properties": {"port": {"type": "string", "minLength": 1},
+                       "owed_id": {"type": "integer", "minimum": 1}}
+      },
+      "confirmation": "required", "outputs": ["board-receipts"]
+    }
+  ],
+  "receipts": {
+    "rowKey": "port", "cursor": null, "sort": "request",
+    "fields": [
+      {"id":"port", "label":"Device", "type":"string", "unit":null, "cardinality":"one", "nullable":false},
+      {"id":"firmware", "label":"Firmware", "type":"string", "unit":null, "cardinality":"one", "nullable":true},
+      {"id":"outcome", "label":"Delivery", "type":"string", "unit":null, "cardinality":"one", "nullable":false},
+      {"id":"confirmed", "label":"Stop", "type":"boolean", "unit":null, "cardinality":"one", "nullable":false},
+      {"id":"details", "label":"Details", "type":"string", "unit":null, "cardinality":"one", "nullable":true}
+    ]
+  },
+  "stubs": [
+    {"id":"open", "menu":"File", "label":"Open", "reason":"File picker unavailable"},
+    {"id":"save", "menu":"File", "label":"Save", "reason":"No document to save"},
+    {"id":"export", "menu":"File", "label":"Export", "reason":"No document to export"},
+    {"id":"find", "menu":"Edit", "label":"Find", "reason":"No document to search"},
+    {"id":"detach", "menu":"View", "label":"Detach", "reason":"No document to detach"},
+    {"id":"palette", "menu":"Go", "label":"Command or search", "reason":"Command palette unavailable"},
+    {"id":"start", "menu":"Run", "label":"Start", "reason":"No runnable document"},
+    {"id":"stop", "menu":"Run", "label":"Stop", "reason":"No selected run"},
+    {"id":"restart", "menu":"Run", "label":"Restart", "reason":"No selected run"},
+    {"id":"statistics", "menu":"Statistics", "label":"Document statistics", "reason":"No document selected"},
+    {"id":"settings", "menu":"Tools", "label":"Settings", "reason":"Settings unavailable"},
+    {"id":"guide", "menu":"Help", "label":"Guide", "reason":"Guide unavailable"}
+  ]
+}

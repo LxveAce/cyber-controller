@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyber Controller</title>
+  <link rel="stylesheet" href="{{ asset_root }}/frame.css">
+  <script id="frame-config" type="application/json" nonce="{{ csp_nonce }}">{{ frame | tojson }}</script>
+  <script defer nonce="{{ csp_nonce }}" src="{{ asset_root }}/frame.js"></script>
+</head>
+<body id="workspace"{% if standalone %} data-standalone{% endif %}>
+  <header>
+    <div class="menu-line">
+      <nav id="menus" role="menubar" aria-label="Application"></nav>
+      <span id="session"></span>
+      <span id="connection" role="status">Offline</span>
+      <button id="reconnect">Reconnect</button>
+    </div>
+    <div id="popup" role="menu" hidden></div>
+    <div id="toolbar" role="toolbar" aria-label="Document and devices">
+      <button class="emergency" id="stop-all" aria-keyshortcuts="Control+Shift+F12"
+              title="Request a stop on all boards (Ctrl+Shift+F12)">STOP ALL</button>
+      <div id="tools"></div>
+      <div class="instruments">
+        <select id="device" aria-label="Device"><option>No device</option></select>
+        <button id="lamp" aria-haspopup="dialog">NOT SURE</button>
+        <span id="tx">TX Unknown</span>
+      </div>
+    </div>
+  </header>
+  <div class="work-area">
+    <aside id="rail" aria-label="Workspace">
+      <h2>Workspace</h2>
+      <div class="stage">Devices <span id="device-count">Unknown</span></div>
+      <div id="page-name">Inventory</div>
+      <div id="navigation"></div>
+      <h2>Session</h2>
+      <div id="device-list"></div>
+      <button id="settings">Settings</button>
+    </aside>
+    <main tabindex="-1">
+      <div class="caption">
+        <button id="drawer" aria-controls="rail" aria-expanded="false">Navigation</button>
+        <h1 id="breadcrumb">Devices / Inventory</h1>
+        <button id="history" hidden>Stop results</button>
+      </div>
+      <div id="announcements" aria-live="polite">
+        <div id="command-announcement"></div>
+        <div id="firmware-announcement"></div>
+        <div id="field-banner-root"></div>
+      </div>
+      <section id="receipts" aria-labelledby="results-title" hidden>
+        <div class="caption">
+          <h2 id="results-title">STOP ALL</h2>
+          <button id="hide-results">Hide</button>
+        </div>
+        <p id="stop-status" role="status"></p>
+        <p class="warning">Boards may still be transmitting. A write does not confirm a stop.</p>
+        <div id="owed"></div>
+        <div id="withdrawal" role="status"></div>
+        <div id="presses"></div>
+      </section>
+      <div id="document"></div>
+      <div id="dock"></div>
+    </main>
+  </div>
+  <footer aria-label="Status">
+    <div id="document-status" aria-label="Document"></div>
+    <div id="live-status" aria-label="Live activity">
+      <span id="activity"></span>
+      <button id="drive" hidden></button>
+      <button id="warnings">Unknown warnings</button>
+    </div>
+  </footer>
+  <dialog id="details" aria-labelledby="dialog-title">
+    <div class="caption">
+      <h2 id="dialog-title"></h2>
+      <button class="emergency">STOP ALL</button>
+    </div>
+    <div id="evidence"></div>
+    <div class="actions">
+      <button id="cancel" autofocus>Close</button>
+      <button id="refresh">Refresh</button>
+      <button id="withdraw">Withdraw stop · WRITES</button>
+    </div>
+  </dialog>
+</body>
+</html>
