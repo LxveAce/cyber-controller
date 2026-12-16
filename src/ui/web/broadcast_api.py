@@ -47,6 +47,9 @@ VERB = "verb must be one of: " + ", ".join(INTENTS)
 SIGNATURE = "signature is required: the one the list of intents gave"
 CHANGED = ("What would be sent changed since you looked: a board came or went, or its firmware "
            "changed. Nothing was sent. Look again.")
+#: A board whose connection is not the one a review saw: it is left out of the send.
+CHANGED_KIND = "changed_since_review"
+CHANGED_BOARD = "This board changed after the review. Nothing was sent to it."
 NONE_READY = "No connected board can do this. Nothing was sent."
 ASK = "This intent transmits. Confirm authorized use to send it."
 ALREADY_STOPPING = "STOP ALL is already being sent to {port}."

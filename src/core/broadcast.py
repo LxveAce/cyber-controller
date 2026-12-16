@@ -497,6 +497,16 @@ class BroadcastEngine:
                 seen = self._numbered[port] = (binding, next(self._numbers))
         return seen
 
+    def connection(self, port: str) -> int:
+        """The number of the live connection on *port*, 0 when it has none."""
+        return self._bound(port)[1]
+
+    def binding(self, port: str, connection: int) -> ConnectionBinding | None:
+        """The live connection on *port* while it is still the one numbered *connection*, else
+        ``None``. A send given it as ``bound`` is refused once the port has another."""
+        binding, number = self._bound(port)
+        return binding if connection and number == connection else None
+
     def available_verbs(self) -> dict[BroadcastVerb, int]:
         """verb -> count of connected devices that support it (for live button enable)."""
         return {v: len(self.plan(v).concrete) for v in self._actions}

@@ -25,8 +25,8 @@ INTENT = {(): "broadcast.transmit", ("lab-only",): "broadcast.transmitLab",
           ("illegal-tx",): "broadcast.transmitIllegal"}
 LINE = {(): "broadcast.line", ("lab-only",): "broadcast.lineLab",
         ("illegal-tx",): "broadcast.lineIllegal"}
-CHANGED_KIND = "changed_since_review"
-CHANGED_BOARD = "This board changed after the review. Nothing was sent to it."
+CHANGED_KIND = broadcast_api.CHANGED_KIND
+CHANGED_BOARD = broadcast_api.CHANGED_BOARD
 STOP = "STOP ALL has its own button. Use it, or Stop checked devices."
 
 
@@ -125,6 +125,7 @@ def bind(services):
             else:
                 _, firmware, reason = raw.skipped[0]
                 boards[port] = _identity(port=port, firmware=firmware, danger=danger,
+                                         connection=hub().broadcast.connection(port),
                                          excluded=raw.kinds.get(port) or reason)
         return boards
 
@@ -201,7 +202,9 @@ def bind(services):
         gated = any(devices().gate(port) is not None for port in ports)
         changed = [] if gated else [port for port in ports if now[port] != reviewed.get(port)]
         rest = [port for port in ports if port not in changed]
-        body = {"command": command, "ports": rest, "consent": call.request["consent"]}
+        # The route writes each line on the connection the review saw, or on none.
+        body = {"command": command, "ports": rest, "consent": call.request["consent"],
+                "connections": {port: json.loads(now[port][6:])["connection"] for port in rest}}
         if rest:
             result = _post("api_broadcast", "/api/broadcast", body)
         else:

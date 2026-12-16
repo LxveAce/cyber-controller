@@ -278,6 +278,45 @@ def test_a_typed_line_skips_only_the_board_that_changed_after_the_confirmation(w
     assert (com7.wire, com9.wire, later[0].wire) == (["scanall\n"], [], [])
 
 
+def test_a_typed_line_never_reaches_a_board_that_replaced_a_reviewed_one_mid_send(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    later = []
+
+    def swap_com9_while_com7_is_written(port, _command):
+        if port == "COM7" and not later:
+            later.append(ws.relink("COM9"))
+
+    ws.dm.on_command_sent(swap_com9_while_com7_is_written)
+    _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
+                          consent=False)
+    assert sent.status_code == 200, sent.json
+    result = sent.json["result"]
+    assert [(r["port"], r["status"], r.get("kind")) for r in result["results"]] == [
+        ("COM7", "sent", None), ("COM9", "skipped", send.CHANGED_KIND)]
+    assert result["results"][1]["error"] == send.CHANGED_BOARD
+    assert (result["sent"], result["failed"]) == (1, 1)
+    assert (com7.wire, com9.wire, later[0].wire) == (["scanall\n"], [], [])
+
+
+def test_the_broadcast_route_writes_a_line_only_on_the_connection_it_is_given(ws):
+    com7 = ws.board("COM7")
+    ws.start()
+    seen = ws.hub.broadcast.connection("COM7")
+
+    def post(connections):
+        return ws.client.post("/api/broadcast", headers=ws.headers, json={
+            "command": "scanall", "ports": ["COM7"], "connections": connections})
+
+    assert post({}).status_code == 400
+    other = post({"COM7": seen + 1})
+    assert other.json["results"] == [{"port": "COM7", "status": "skipped",
+                                      "kind": send.CHANGED_KIND, "error": send.CHANGED_BOARD}]
+    assert com7.wire == []
+    assert post({"COM7": seen}).json["results"] == [{"port": "COM7", "status": "sent"}]
+    assert com7.wire == ["scanall\n"]
+
+
 @pytest.mark.parametrize("request_, words", [
     ({"verb": "stop_all", "signature": "", "ports": '["COM7"]'}, "STOP ALL has its own button"),
     ({"verb": "jam", "signature": "", "ports": '["COM7"]'}, "verb must be one of"),

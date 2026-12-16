@@ -56,7 +56,12 @@ from src.core.channel_survey import survey_channels
 from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
-from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
+from src.core.device_manager import (
+    ConnectionBinding,
+    DeviceManager,
+    UnlockMayHaveCounted,
+    UnlockNotKnown,
+)
 from src.core.device_readiness import DeviceStatusFacts, explain_readiness
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.health_monitor import AccessoryHealth
@@ -3443,14 +3448,15 @@ def create_app(
         status, body = answer
         return status, {**body, "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
 
-    def _send(port: str, command: str, confirmed: bool, *,
-              origin: Origin = Origin.PERSON) -> tuple[int, dict]:
+    def _send(port: str, command: str, confirmed: bool, *, origin: Origin = Origin.PERSON,
+              bound: ConnectionBinding | None = None) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         Every body says under ``disposition`` how much of the line went to the port, as a
         ``WriteDisposition``: none of it, maybe some, or all of it. A sent command's body has a
         ``note`` when the board's command line was not open for it: a Flipper whose DTR line is
         low. A survey's line is sent as a step of the run a person started, and a broadcast's as
-        a line to several boards (*origin*)."""
+        a line to several boards (*origin*). A line *bound* to a connection is written on that
+        connection or not at all."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
@@ -3459,7 +3465,7 @@ def create_app(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))
         try:
             # Every path through here starts at a person's own request.
-            heard = device_manager.send_text(port, command, origin=origin)
+            heard = device_manager.send_text(port, command, origin=origin, bound=bound)
         except Exception as failure:
             end = failed_write(failure)
             # Report a gate refusal only if no bytes went out. Otherwise the write may
@@ -3657,7 +3663,11 @@ def create_app(
         same gate and send as a single command. The danger is the worst the command has on any
         selected board, and a dangerous command needs consent:true (or confirm:true) unless the
         Safety settings turn asking off. One board at its Dead Man's Switch prompt stops the whole
-        batch. A busy, disconnected or text-less board is skipped on its own and reported."""
+        batch. A busy, disconnected or text-less board is skipped on its own and reported.
+
+        ``connections`` may give, for every port, the number of the connection a review saw
+        (``BroadcastEngine.connection``). A board on another connection is then skipped, and
+        each line is written on its board's reviewed connection or not at all."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3673,6 +3683,11 @@ def create_app(
         ports = [str(p) for p in ports]
         if len(ports) > 64:
             return jsonify({"error": "too many ports"}), 400
+        connections = data.get("connections")
+        if connections is not None and not (
+                isinstance(connections, dict) and all(
+                    type(connections.get(p)) is int for p in ports)):
+            return jsonify({"error": "connections must number the connection of every port"}), 400
 
         gated = [p for p in ports if device_manager.gate(p) is not None]
         if gated:
@@ -3703,8 +3718,17 @@ def create_app(
             if not conn or not conn.is_connected:
                 results.append({"port": port, "error": "no active connection"})
                 continue
+            bound = None
+            if connections is not None:
+                hub = app.config.get("cc_hub")
+                bound = hub.broadcast.binding(port, connections[port]) if hub else None
+                if bound is None:
+                    results.append({"port": port, "status": "skipped",
+                                    "kind": broadcast_api.CHANGED_KIND,
+                                    "error": broadcast_api.CHANGED_BOARD})
+                    continue
             # The batch was gated above on its worst danger, so each board's send is confirmed.
-            status, body = _send(port, command, True, origin=Origin.BROADCAST)
+            status, body = _send(port, command, True, origin=Origin.BROADCAST, bound=bound)
             if status == 200:
                 _audit_command("serial_broadcast", command, user=session.get("user"),
                                port=port, offensive=offensive)
