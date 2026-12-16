@@ -394,7 +394,14 @@
     }
 
     function emit(name, event) {
-      if (name?.type === "invoke") return deliver(name.command);
+      if (name?.type === "invoke") {
+        if (name.command.id === "context.filter") {
+          const input = output.querySelector("input");
+          input.value = name.command.request.expression;
+          requests[name.command.id] = name.command.request;
+        }
+        return deliver(name.command);
+      }
       if (name === "invoke") return deliver(event);
       if (name === "openDock") dock?.open(event.pane, doc.activeElement);
       if (name === "reconnect") win.location.reload();
@@ -472,6 +479,15 @@
     const raw = add(output, "pre");
     raw.setAttribute("aria-label", "Result");
     const rows = add(output, "div");
+    if (initial.hasTable) {
+      rows.className = "cc-grid";
+      snapshot.grid = {state: () => ({
+        start: 0, status: "ready", revision: snapshot.revision,
+        page: model.result?.page || [], columns: snapshot.columns,
+        expression: requests["context.filter"].expression
+      })};
+      views.push(win.CCContext.mount(output, snapshot));
+    }
 
     function render(result) {
       raw.textContent = JSON.stringify(result, null, 2);
@@ -485,19 +501,26 @@
       host.dispatchEvent(new win.CustomEvent("result", {detail: result}));
       if (!Array.isArray(result?.page) || !result.page.length) return;
       const table = add(rows, "table");
+      table.setAttribute("role", "grid");
       const head = add(table, "tr");
-      const fields = Object.keys(result.page[0]);
+      const fields = snapshot.columns.length ? snapshot.columns.map(field => field.id) :
+        Object.keys(result.page[0]);
       for (const field of fields) add(head, "th", field);
-      for (const row of result.page) {
+      for (const [index, row] of result.page.entries()) {
         const tr = add(table, "tr");
-        const key = JSON.stringify(row);
+        tr.setAttribute("aria-rowindex", index + 2);
+        const key = snapshot.rowKey ? row[snapshot.rowKey] : JSON.stringify(row);
         tr.setAttribute("aria-selected", key === selected);
         tr.onclick = () => {
           table.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", false);
           selected = key;
           tr.setAttribute("aria-selected", true);
         };
-        for (const field of fields) add(tr, "td", row[field] ?? "");
+        for (const field of fields) {
+          const cell = add(tr, "td", row[field] ?? "");
+          cell.setAttribute("role", "gridcell");
+          cell.tabIndex = 0;
+        }
       }
     }
 

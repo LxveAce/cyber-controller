@@ -32,7 +32,7 @@ class Document:
 class Services:
     field: object
     document: Callable[[str, str, dict], Document] = lambda user, page, refs: Document()
-    role: Callable = lambda: "operator"
+    role: Callable = lambda: "viewer"
     host: Callable = lambda: "browser"
     recovery: Callable = lambda user: ()
     storage: Path | None = None
@@ -69,6 +69,15 @@ def _stop_all(app):
         return app.make_response(app.view_functions["api_broadcast_intent"]())
 
 
+def _redact(value, withheld):
+    if isinstance(value, dict):
+        return {key: "[withheld]" if key in withheld else _redact(item, withheld)
+                for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact(item, withheld) for item in value]
+    return value
+
+
 def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
     csrf = services.field.requires_csrf_header
@@ -91,6 +100,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         document = services.document(owner, page, refs)
         if document is None:
             abort(403)
+        if document.table and document.table.revision != document.revision:
+            abort(409)
         scope = PAGES[page][1].get("panes", {}).get(refs.get("pane")) or page
         local = made_here(services.field.behind_proxy)
         capabilities = {**document.capabilities, "madeHere": local,
@@ -118,13 +129,17 @@ def register(app, bp, book, services, requires_auth, authorize):
     def open_document(route):
         key = secrets.token_urlsafe(18)
         active = session.get("workspace", {})
+        while len(active) >= 4:
+            active.pop(next(iter(active)))
         active[key] = (user(), route["slug"], route["refs"])
-        session["workspace"] = dict(list(active.items())[-4:])
+        session["workspace"] = active
         session["workspace_last"] = key
         _, document, scope, access = current(key)
         return dict(documentId=key, revision=document.revision, scope=scope,
                     context=document.context, role=access.role, host=access.host,
                     capabilities=access.capabilities, hasTable=document.table is not None,
+                    columns=document.table.fields if document.table else [],
+                    rowKey=document.table.row_key if document.table else None,
                     readOnly="file" in route["refs"], names=book.names, route=route,
                     csrf=session["csrf"])
 
@@ -184,9 +199,10 @@ def register(app, bp, book, services, requires_auth, authorize):
             result = handler(call)
             if event["id"] == "stop-all":
                 return result
+            withheld = {key for output in call.command["outputs"] for key in output["redact"]}
             return jsonify(id=event["id"], documentId=call.document_id,
                            revision=call.document.revision, outputs=call.command["outputs"],
-                           result=result)
+                           result=_redact(result, withheld))
         except HTTPException:
             raise
         except Exception:

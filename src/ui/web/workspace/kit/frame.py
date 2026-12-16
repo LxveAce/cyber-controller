@@ -14,9 +14,11 @@ _TEMPLATES = Environment(
 def render_shell(*, csp_nonce: str, asset_root: str = "kit", standalone: bool = True,
                  boot=None, catalog=None) -> str:
     """Set standalone=False when the host supplies the frame's adapters."""
+    frame = json.loads((_KIT / "frame.json").read_text(encoding="utf-8"))
     scripts = []
     styles = []
     if boot:
+        frame = {"menus": frame["menus"]}
         for item in catalog["modules"]:
             if item["page"] and item["slug"] not in {boot["route"]["slug"], boot["scope"]}:
                 continue
@@ -24,7 +26,7 @@ def render_shell(*, csp_nonce: str, asset_root: str = "kit", standalone: bool = 
             if item["style"]:
                 styles.append(item["style"])
     return _TEMPLATES.get_template("shell.html").render(
-        frame=json.loads((_KIT / "frame.json").read_text(encoding="utf-8")),
+        frame=frame,
         csp_nonce=csp_nonce,
         asset_root=asset_root.rstrip("/"),
         standalone=standalone,

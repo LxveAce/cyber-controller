@@ -236,3 +236,9 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
 #workspace .work-results :is(td, th) { padding: 4px 8px; border-bottom: 1px solid var(--divider); text-align: left; }
 #workspace .work-results [aria-selected=true] { background: var(--selection); }
 #workspace .work-results input { min-width: 16em; margin: 0 8px; }
+#workspace .work-results .cc-grid {
+  height: auto;
+  color: var(--text);
+  background: var(--canvas);
+  color-scheme: inherit;
+}

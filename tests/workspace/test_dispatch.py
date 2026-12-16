@@ -2,7 +2,7 @@ import json
 import re
 from contextlib import contextmanager
 from dataclasses import replace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -26,8 +26,9 @@ class OfflineField(FieldContext):
 
 @contextmanager
 def factory():
-    app, _ = create_app(*(MagicMock() for _ in range(4)), desktop_token="one-use",
-                        host_shell_loopback=True, field=OfflineField)
+    with patch("src.security.win_acl._run_icacls", return_value=False):
+        app, _ = create_app(*(MagicMock() for _ in range(4)), desktop_token="one-use",
+                            host_shell_loopback=True, field=OfflineField)
     try:
         yield app
     finally:
@@ -46,7 +47,8 @@ def sign_in(app):
 def connect(app, tmp_path, *, root=routes.ROOT, enabled=True, decisions=None):
     field = app.extensions["cc_field"]
     state = [dispatch.Document(TABLE.revision, "grid", ("row-1",), TABLE)]
-    services = dispatch.Services(field, storage=tmp_path, decisions=decisions,
+    services = dispatch.Services(field, role=lambda: "operator", storage=tmp_path,
+                                 decisions=decisions,
                                  document=lambda *_: state[0])
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  enabled=lambda: enabled, authorize=lambda *_: True, resolve_port=None, root=root)
@@ -97,10 +99,12 @@ def test_real_session_display_and_access_changes(tmp_path):
         assert client.post(INVOKE, json=event).status_code == 403
         result = submit().json["result"]
         assert result["page"] == [{"value": 2}, {"value": 3}]
-        assert submit(request={"expression": "value < 1"}).json["result"]["page"] == [{"value": 0}]
+        smaller = submit(request={"expression": "value < 1"})
+        assert smaller.json["result"]["page"] == [{"value": 0}]
         assert "Not available in this build" in submit(id="help.guide", request={}).json["error"]
         for changes in [dict(module="other"), dict(request={"path": "other"}),
-                        dict(documentId="unknown"), dict(revision=True), dict(registryRevision="old")]:
+                        dict(documentId="unknown"), dict(revision=True),
+                        dict(registryRevision="old")]:
             assert submit(**changes).status_code == 409
         original = state[0]
         for change in (dict(revision=8), dict(objects=("row-2",)), dict(context="tree")):
