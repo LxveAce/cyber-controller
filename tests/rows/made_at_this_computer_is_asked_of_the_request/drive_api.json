@@ -1,0 +1,4 @@
+[
+  {"table": "SWEPT", "route": "drive_state", "method": "GET", "path": "/api/drive/state?boards=1", "body": null},
+  {"table": "SWEPT", "route": "drive_resume", "method": "POST", "path": "/api/drive/sessions/sample/resume?boards=1", "body": {}}
+]

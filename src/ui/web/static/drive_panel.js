@@ -165,10 +165,63 @@
       inputs.appendChild(wrap);
       options.set(key, box);
     }
+    const boardInputs = el("div", null, "field-row"), boardBoxes = new Map();
+    const boardResults = el("div");
+    const boards = options.get("boards");
+    let canSelectPorts = false;
+    boardInputs.hidden = true;
+    boards.addEventListener("change", () => {
+      boardInputs.hidden = !boards.checked || !canSelectPorts;
+      if (!boardInputs.hidden) syncVisibility(true);
+    });
+
+    function showPorts(ports) {
+      if (!ports) return;
+      for (const [port, box] of boardBoxes) {
+        if (!ports.includes(port)) {
+          box.parentNode.remove();
+          boardBoxes.delete(port);
+        }
+      }
+      if (!ports.length) {
+        boardInputs.textContent = "No connected boards with a reader.";
+        return;
+      }
+      if (!boardBoxes.size) boardInputs.textContent = "";
+      for (const port of ports) {
+        if (boardBoxes.has(port)) continue;
+        const box = el("input"), label = el("label");
+        box.type = "checkbox";
+        label.append(box, el("span", port));
+        boardInputs.appendChild(label);
+        boardBoxes.set(port, box);
+      }
+    }
+
+    function showBoards(parent, rows, saved = false) {
+      for (const row of rows || []) {
+        let state = "Started";
+        if (!row.started) state = "Start failed";
+        else if (row.stale) state = "Silent for " + row.silent_s + " s";
+        else if (!saved) state = row.first_at == null ? "Waiting for sightings" :
+          "Last sighting " + row.silent_s + " s ago";
+        const fields = [row.port, state, "Wi-Fi " + row.wifi, "BLE " + row.ble,
+          "First sightings " + row.firsts];
+        if (row.bt) fields.push("Classic BT " + row.bt);
+        if (row.first_at != null) fields.push("First at " + new Date(row.first_at * 1000).toLocaleString());
+        parent.appendChild(el("div", fields.join(" · "), !row.started || row.stale ? "field-warn" : "field-state"));
+      }
+    }
+
     const start = button("Start drive", () => action(start, result, async () => {
       const selected = [...options.keys()].filter(key => options.get(key).checked);
       if (!selected.length) throw new Error("Choose at least one source.");
       const body = { name: name.value.trim(), sources: selected };
+      if (boards.checked && canSelectPorts) {
+        const ports = [...boardBoxes.keys()].filter(port => boardBoxes.get(port).checked);
+        if (!ports.length) throw new Error("Choose at least one connected board.");
+        body.boards = { ports };
+      }
       const path = "preflight?sources=" + selected.join(",") + "&name=" + encodeURIComponent(body.name);
       const { signal } = reads;
       const check = await request(path, { signal });
@@ -186,13 +239,13 @@
       stoppedParts.replaceChildren();
       afterChange();
     }), "btn green");
-    setup.append(inputs, el("p", scanNote, "field-note"), start);
+    setup.append(inputs, boardInputs, el("p", scanNote, "field-note"), start);
     const controls = el("div", null, "field-actions");
     const stop = button("Stop and save", () => finish(true));
     const discard = button("Discard…", () => finish(false));
     controls.append(stop, discard);
     const counts = el("div", null, "drive-counts");
-    overview.append(setup, controls, counts);
+    overview.append(setup, controls, counts, boardResults);
     setup.hidden = controls.hidden = true;
 
     function afterChange() {
@@ -211,6 +264,7 @@
         result.textContent = ["Drive " + saved.id, saved.state,
           ...(saved.warnings || []).map(w => w.text)].join(" · ");
         stoppedParts.replaceChildren();
+        showBoards(stoppedParts, saved.boards, true);
         const parts = saved.parts || [];
         const outcome = saved.state === "stopped" ? "Kept" :
           saved.state === "discarded" ? "Discarded" : "Storage uncertain";
@@ -298,16 +352,26 @@
     function showState(data) {
       const current = data.active ? data.session : null;
       status.textContent = statusText(data);
-      const refs = current ? current.sources.map(ref => hardware[ref.family] || ref.family.replaceAll("_", " ")) : [];
+      const refs = current ? current.sources.map(ref => ref.via === "boards" ? ref.id :
+        hardware[ref.family] || ref.family.replaceAll("_", " ")) : [];
       chosen.textContent = current ? [current.name || current.id, ...refs].join(" · ") : "";
       const priority = ["storage", "position", "source", "time"];
       warnings.textContent = (data.warnings || []).slice()
         .sort((a, b) => priority.indexOf(a.code) - priority.indexOf(b.code))
         .map(w => w.text).join(" · ");
       setup.hidden = !!current;
+      stoppedParts.hidden = !!current;
       controls.hidden = !current || data.state === "stopping";
       feed.hidden = !current;
       counts.replaceChildren();
+      boardResults.replaceChildren();
+      if (!current) {
+        const available = data.can_select_boards || Array.isArray(data.board_ports);
+        if (canSelectPorts !== available) boards.checked = false;
+        canSelectPorts = available;
+        boardInputs.hidden = !boards.checked || !canSelectPorts;
+        showPorts(data.board_ports);
+      } else showBoards(boardResults, data.boards);
       if (current) {
         for (const [key, label] of Object.entries(counters)) {
           const cell = el("div", label);
@@ -463,9 +527,20 @@
       const path = "sessions/" + encodeURIComponent(item.id);
       const tools = row.appendChild(el("div", null, "field-actions"));
       const message = notice(row);
+      const selectedBoards = item.sources?.some(ref => ref.family === "board" && ref.via === "boards");
+      if (finished && selectedBoards) {
+        const results = row.appendChild(el("div"));
+        const view = button("Board results", () => action(view, message, async () => {
+          const saved = await request(path, { signal: reads.signal });
+          results.replaceChildren();
+          if (!saved.boards?.length) throw new Error("Board results unavailable.");
+          showBoards(results, saved.boards, true);
+        }));
+        tools.appendChild(view);
+      }
       if (item.origin !== "import") {
         const resume = button("Resume", () => action(resume, message, async () => {
-          await change(path + "/resume", {});
+          await change(path + "/resume" + (selectedBoards ? "?boards=1" : ""), {});
           win.CCFieldStatus?.refresh();
           byId("subtab-drive-session").click();
         }));
@@ -521,7 +596,7 @@
       reads = new AbortController();
       if (tab === "session") {
         controls.hidden = setup.hidden = feed.hidden = true;
-        watch("state", showState, stateError, 2000);
+        watch(() => boards.checked && canSelectPorts ? "state?boards=1" : "state", showState, stateError, 2000);
       } else if (tab === "sources") {
         watch("hardware", showHardware, hardwareError, 2000);
         watch("prefs", showPrefs, prefError);

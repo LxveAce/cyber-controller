@@ -10,7 +10,7 @@ from hashlib import sha256
 from threading import RLock
 
 from src.core.aircraft.files import write_drive_files
-from src.core.field.codec import Page, boolean, integer, text
+from src.core.field.codec import Page, boolean, epoch, identifier, integer, optional, sequence, structure, text
 from src.core.field.drive import DriveSession, DriveWarning
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
@@ -20,7 +20,8 @@ from src.core.wardrive import (
     WIGLE_HEADER, WIGLE_NUMERIC, csv_line, to_wigle_row_full, wigle_preamble,
 )
 
-from .recorder import DriveRecorder, IgnoreList, recover
+from .board_feed import BoardsUnavailable, selected_ports, session_ports
+from .recorder import DriveRecorder, IgnoreList, _journal, recover
 
 
 SOURCE_NAMES = ("hostradio", "boards", "scanners", "aircraft", "lora")
@@ -36,6 +37,108 @@ _PREFS = {
     "aircraft": ("source", "max_range_km"),
     "lora": ("country", "networks", "lorawan"),
 }
+
+
+_board_rows = sequence(structure(
+    port=identifier, started=boolean, silent_s=optional(integer), stale=boolean,
+    wifi=integer, ble=integer, bt=integer, firsts=integer, first_at=optional(epoch),
+), 64)
+
+
+def saved_boards(store, session):
+    ports = session_ports(session)
+    if not ports:
+        return []
+    path = _journal(store, session.id)
+    if not path.exists():
+        return []
+    try:
+        checkpoint = json.loads(path.read_bytes())
+        rows = _board_rows(checkpoint["boards"])
+        if (checkpoint["session"]["id"] == session.id
+                and tuple(row["port"] for row in rows) == ports):
+            return list(rows)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+    return []
+
+
+class _BoardRecorder(DriveRecorder):
+    """Count accepted sightings before representative rows lose their source."""
+
+    def __init__(self, store, session, position, prefs, health):
+        self._board_lock = RLock()
+        self._boards = {port: dict(port=port, wifi=0, ble=0, bt=0, firsts=0, first_at=None)
+                        for port in session_ports(session)}
+        self.started_ports = None
+        self._started_at = time.time()
+        self._seen = set()
+        self._counted = 0
+        for row in saved_boards(store, session):
+            self._boards[row["port"]].update(row)
+        cursor = 0
+        while True:
+            page = store.read(session.id, "observations", cursor, 4096)
+            for row in page.rows:
+                obs = Observation.from_json(row)
+                if obs.source.family == "board":
+                    self._seen.add((obs.kind, obs.key))
+            if len(page.rows) < 4096:
+                break
+            cursor = page.next_cursor
+        super().__init__(store, session, position, prefs, health)
+
+    def on_observation(self, obs):
+        if obs.source.family == "board":
+            # The feed can publish a session-bound sighting before start returns.
+            allowed = self.started_ports
+            if allowed is None:
+                allowed = self._boards if obs.session_id == self.session.id else ()
+            if obs.source.id not in allowed:
+                return
+        super().on_observation(obs)
+
+    def _count_boards(self, observations):
+        for obs in observations:
+            if obs.source.family != "board":
+                continue
+            row = self._boards[obs.source.id]
+            row[obs.kind] += 1
+            row["last"] = obs.received_at
+            if row["first_at"] is None:
+                row["first_at"] = obs.heard_at
+            key = (obs.kind, obs.key)
+            if key not in self._seen:
+                self._seen.add(key)
+                row["firsts"] += 1
+
+    def _results(self):
+        now = time.time()
+        for port, row in self._boards.items():
+            started = port in (self.started_ports or ())
+            silent = max(0, int(now - row.get("last", self._started_at))) if started else None
+            yield dict(port=port, started=started, silent_s=silent, stale=started and silent >= 20,
+                       wifi=row["wifi"], ble=row["ble"], bt=row["bt"],
+                       firsts=row["firsts"], first_at=row["first_at"])
+
+    def boards(self):
+        with self._board_lock:
+            with self._lock:
+                pending = self._pending["observations"][self._counted:]
+            self._count_boards(pending)
+            self._counted += len(pending)
+            return list(self._results())
+
+    def _prepare(self, state):
+        # The recorder swaps the pending lists under its lock. Keep the raw list
+        # until its totals join the same atomic journal as the compacted rows.
+        with self._board_lock:
+            pending = self._pending["observations"]
+            prepared = super()._prepare(state)
+            self._count_boards(pending[self._counted:])
+            self._counted = 0
+            prepared[0]["boards"] = list(self._results())
+            return prepared
 
 
 @dataclass
@@ -227,6 +330,10 @@ class DriveService:
 
     def _recording(self, request, selected):
         settings = self.preferences()
+        if "boards" in selected:
+            ports = selected_ports(request.get("boards", {}))
+            if ports:
+                settings["boards"] = {"ports": ports}
         for name in selected:
             if name in _PREFS:
                 settings[name].update({key: value for key, value in request.get(name, {}).items()
@@ -309,8 +416,11 @@ class DriveService:
             session = store.load(id)
             if session.origin == "import" or session.state == "discarded":
                 raise ValueError("This session cannot be resumed.")
-            names = [source.id for source in session.sources]
+            ports = session_ports(session)
+            names = ["boards" if source.family == "board" else source.id for source in session.sources]
             request = dict(sources=names, row_policy=session.row_policy)
+            if ports:
+                request["boards"] = {"ports": ports}
             if "hostradio" in names:
                 families = {source.family for source in session.sources}
                 request["hostradio"] = {key: family in families for key, family in _HOST_INPUTS.items()}
@@ -319,6 +429,10 @@ class DriveService:
     @staticmethod
     def _sources(names, preferences):
         for name in names:
+            if name == "boards" and name in preferences:
+                for port in preferences[name]["ports"]:
+                    yield SourceRef("board", port, "boards", None, False)
+                continue
             if name != "hostradio":
                 yield SourceRef(_FAMILIES[name], name, "", None, False)
                 continue
@@ -333,6 +447,9 @@ class DriveService:
         service = self._ctx.service
         store = service("drive_store")
         names = check["selected"]
+        ports = check["preferences"].get("boards", {}).get("ports")
+        if ports and set(ports).isdisjoint(service("boards").connected()):
+            raise BoardsUnavailable("Start failed. None of the selected boards is available.")
         if session is None:
             for unfinished in store.open_incomplete():
                 recover(store, unfinished)
@@ -342,7 +459,8 @@ class DriveService:
         else:
             session = recover(store, session.id)
         uploads = _DriveUploads(service("uploads"), store, session)
-        recorder = DriveRecorder(store, session, service("position"), check["preferences"]["drive"],
+        recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
+        recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
                                  self._ctx.health)
         drive = _Drive(recorder, ExitStack())
         with ExitStack() as rollback:
@@ -362,6 +480,8 @@ class DriveService:
                     if result.get("session_id", session.id) != session.id:
                         raise ValueError(f"{name} is already in use.")
                 drive.inputs.callback(_stop_input, name, source)
+                if name == "boards" and isinstance(recorder, _BoardRecorder):
+                    recorder.started_ports = result["ports"]
             self._uploads = uploads
             self._active = drive
             rollback.pop_all()
@@ -400,6 +520,7 @@ class DriveService:
         state = "running" if gps.get("usable") or counts["placed"] else "waiting"
         return dict(active=True, state="stopping" if drive.stopping else state,
                     session=recorder.session.to_json(), position=gps, counts=counts, uploads=uploads,
+                    boards=recorder.boards() if isinstance(recorder, _BoardRecorder) else [],
                     warnings=[warning.to_json() for warning in recorder.warnings()])
 
     def live(self, cursor, limit) -> dict:

@@ -11,8 +11,9 @@ from flask import Response, request
 
 from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
+from src.core.drive.board_feed import BoardsUnavailable, session_ports
 from src.core.drive.recorder import IgnoreList
-from src.core.drive.service import SOURCE_NAMES
+from src.core.drive.service import SOURCE_NAMES, saved_boards
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.lora.files import write_mesh_files
 
@@ -41,6 +42,8 @@ def _respond(view):
             return view(*args, **kwargs)
         except FileNotFoundError:
             return {"error": "Session or recording not found."}, 404
+        except BoardsUnavailable as error:
+            return {"error": str(error)}, 400
         except ValueError:
             return {"error": "Invalid drive request or session data."}, 400
         except (OSError, RuntimeError):
@@ -173,9 +176,19 @@ def register(app, ctx):
 
     @app.route("/api/drive/state")
     @ctx.requires_auth
+    @gate_api.refusals
     @_respond
     def drive_state():
-        return service("drive").state()
+        include_boards = request.args.get("boards") == "1"
+        if include_boards:
+            gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Connected boards are listed")
+        state = service("drive").state()
+        if not state["active"] and include_boards:
+            boards = ctx.service("boards")
+            state["board_ports"] = boards.connected() if boards else []
+        elif not state["active"]:
+            state["can_select_boards"] = ctx.local_only and gate_api.made_here(ctx.behind_proxy)
+        return state
 
     @app.route("/api/drive/preflight")
     @ctx.requires_auth
@@ -203,9 +216,15 @@ def register(app, ctx):
     @app.route("/api/drive/sessions/<id>/resume", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     @_respond
     def drive_resume(id):
+        use_boards = request.args.get("boards") == "1"
+        if use_boards:
+            gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Drive devices are selected")
         with session_lifecycle_lock:
+            if not use_boards and session_ports(service("drive_store").load(id)):
+                return {"error": "Resume this drive with its selected boards at this computer."}, 403
             return service("drive").resume(id).to_json()
 
     @app.route("/api/drive/sessions/<id>/stop", methods=["POST"])
@@ -219,7 +238,11 @@ def register(app, ctx):
         if not keep and not confirm:
             return {"error": "Confirm discard before stopping without saving."}, 400
         with session_lifecycle_lock:
-            return service("drive").stop(id, keep=keep, confirm_discard=confirm).to_json()
+            saved = service("drive").stop(id, keep=keep, confirm_discard=confirm)
+            data = saved.to_json()
+            if keep and session_ports(saved):
+                data["boards"] = saved_boards(service("drive_store"), saved)
+            return data
 
     @app.route("/api/drive/live")
     @ctx.requires_auth
@@ -241,7 +264,12 @@ def register(app, ctx):
     @ctx.requires_auth
     @_respond
     def drive_session(id):
-        return _details(service("drive_store").load(id), ctx.service("uploads"))
+        store = service("drive_store")
+        session = store.load(id)
+        data = _details(session, ctx.service("uploads"))
+        if session_ports(session):
+            data["boards"] = saved_boards(store, session)
+        return data
 
     @app.route("/api/drive/sessions/<id>/report")
     @ctx.requires_auth

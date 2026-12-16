@@ -13,6 +13,7 @@ from src.core.wardrive import (
 )
 
 from . import summary_csv
+from .board_feed import session_ports
 from .store import SessionStore
 
 
@@ -27,8 +28,22 @@ def _records(store, session_id, stream, record):
         cursor = page.next_cursor
 
 
+def _combined(placed):
+    strongest = {}
+    for obs in placed:
+        if obs.source.family != "board" or not obs.address:
+            yield obs
+            continue
+        key = (obs.kind, obs.key)
+        if key not in strongest or obs.rssi > strongest[key].rssi:
+            strongest[key] = obs
+    yield from strongest.values()
+
+
 def _wigle(session: DriveSession, observations, part: int | None) -> str:
     placed = (obs for obs in observations if obs.lat is not None and obs.rssi is not None)
+    if part is None and len(session_ports(session)) > 1:
+        placed = _combined(placed)
     if part is not None:
         start = 0
         for entry in session.parts:
