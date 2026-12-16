@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "inventory", "id": "inventory.owners", "handler": "inventory.owners", "classes": ["READ"]},
+    {"scope": "inventory", "id": "inventory.passive", "handler": "inventory.passive",
+     "classes": ["READ"], "freeText": ["port", "mode"]},
+    {"scope": "inventory", "id": "inventory.passiveSelection", "handler": "inventory.passive",
+     "classes": ["READ"], "freeText": ["device"]}
+  ]
+}
