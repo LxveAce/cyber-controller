@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "remote",
+  "name": "wire-remote",
+  "title": "Remote device status"
+}

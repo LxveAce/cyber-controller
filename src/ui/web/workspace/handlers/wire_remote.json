@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "remote", "id": "remote.view", "handler": "remote.view", "classes": ["READ"]}
+  ]
+}
