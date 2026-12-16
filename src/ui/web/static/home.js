@@ -78,6 +78,12 @@
     byId("home-heading").focus();
   });
   byId("home-files").addEventListener("click", () => openPage("drive", "files"));
+  const recovery = byId("home-recovery-panel");
+  const recoveryTitle = byId("home-recovery-title");
+  byId("home-dismiss").addEventListener("click", () => {
+    recovery.open = false;
+    recoveryTitle.focus();
+  });
 
   function jobTile(view, sub) {
     const button = document.createElement("button");
@@ -94,21 +100,46 @@
   const updateTile = jobTile("settings"), decoderTile = jobTile("radio", "decoders");
   const spectrumTile = jobTile("radio", "spectrum"), receiverTile = jobTile("radio", "receivers");
 
-  function driveSummary(rows) {
-    const states = ["waiting", "running", "stopping", "stopped", "incomplete", "discarded"];
-    const valid = Array.isArray(rows) && rows.every(row => states.includes(row?.state));
-    if (!valid || !rows.length) {
-      driveTile("");
-      return valid ? "No saved drives." : "Saved drive history unavailable.";
+  const openStates = ["waiting", "running", "stopping"];
+  let lastOffer = "";
+
+  async function showDrives(page, signal) {
+    const rows = page?.rows;
+    const states = [...openStates, "stopped", "incomplete", "discarded"];
+    const summary = byId("home-recovery");
+    const interrupted = byId("home-interrupted");
+    interrupted.textContent = "";
+    recoveryTitle.textContent = "Startup recovery";
+    driveTile("");
+    if (!Array.isArray(rows) || !rows.every(row => states.includes(row?.state))) {
+      summary.textContent = "Saved drive history unavailable. Use Refresh to try again.";
+      return false;
     }
     const recent = rows.slice(0, 20);
     const recovered = recent.filter(row => row.origin === "recovered").length;
     const incomplete = recent.filter(row => row.state === "incomplete").length;
-    const open = recent.filter(row => ["waiting", "running", "stopping"].includes(row.state)).length;
-    driveTile(open && "Check drive status");
+    const open = recent.some(row => openStates.includes(row.state));
+    const live = open ? await readStatus("/api/drive/state", signal) : null;
+    if (signal.aborted) return;
+    const activeId = live?.active === true ? live.session?.id : null;
+    const known = !open || live?.active === false || (typeof activeId === "string" && activeId.length > 0);
+    driveTile(open && live?.active !== false && "Check drive status");
     const scope = rows.length > 20 ? "Latest 20 drives" : "Saved drives";
-    return scope + " · " + recovered + " recovered · " + incomplete + " incomplete" +
-      (open ? " · " + open + " still open. Check Drive for live status." : ".");
+    summary.textContent = rows.length ? scope + " · " + recovered + " recovered · " + incomplete + " incomplete." :
+      "No saved drives.";
+    if (!known) summary.textContent += " Live drive status unavailable. Check Drive before resuming.";
+    const candidates = recent.filter(row =>
+      ["live", "recovered"].includes(row.origin) && typeof row.id === "string" && row.id &&
+      row.id !== activeId && (row.state === "incomplete" || (openStates.includes(row.state) && known)));
+    if (candidates.length) {
+      const ids = candidates.map(row => row.id).join(", ");
+      recoveryTitle.textContent = "Startup recovery · " + candidates.length + " interrupted";
+      interrupted.textContent = "Interrupted drives · " + ids +
+        ". In Files, find the drive ID in the session library to review it or choose Resume.";
+      if (ids !== lastOffer) recovery.open = true;
+      lastOffer = ids;
+    }
+    return known;
   }
 
   async function readStatus(url, signal) {
@@ -249,6 +280,51 @@
     showHostRadios(host);
   }
 
+  function showRadio(radio) {
+    const operations = Array.isArray(radio?.operations) ? radio.operations : [];
+    const decoders = radio?.available === true && Number.isSafeInteger(radio.active) && radio.active >= 0;
+    decoderTile(decoders && radio.active && "Active decoders · " + radio.active);
+    spectrumTile(operations.some(op => op?.kind === "spectrum") && "Spectrum sweep");
+    receiverTile(operations.some(op => ["check", "calibrate"].includes(op?.kind)) && "Receiver check");
+    return decoders && Array.isArray(radio.operations);
+  }
+
+  function showUpdates(update) {
+    const known = ["idle", "downloading", "staged", "handed_over", "going_back", "failed"].includes(update?.phase);
+    updateTile("");
+    if (!known || !window.CCUpdatesCard) return false;
+    updateTile(window.CCUpdatesCard.updateNotice(update));
+    return true;
+  }
+
+  async function checkStage(name, response, render, signal) {
+    const row = document.createElement("div");
+    row.textContent = name + " · Checking…";
+    byId("home-checks").appendChild(row);
+    const data = await response;
+    if (signal.aborted) return;
+    let ready;
+    try {
+      ready = await render(data, signal);
+    } catch {
+      ready = false;
+    }
+    if (signal.aborted) return;
+    row.textContent = name + (ready ? " · Ready" : " · Unavailable ");
+    if (!ready) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Open recovery";
+      button.setAttribute("aria-controls", "home-recovery-panel");
+      button.addEventListener("click", () => {
+        recovery.open = true;
+        recoveryTitle.focus();
+      });
+      row.appendChild(button);
+    }
+    return ready;
+  }
+
   let request;
   async function refreshHome() {
     request?.abort();
@@ -258,27 +334,18 @@
     const { signal } = request;
     const status = byId("home-status");
     status.textContent = "Checking jobs…";
+    byId("home-checks").textContent = "";
     const radioStatus = readStatus("/api/sdr/state", signal);
     refreshAccessories(radioStatus);
-    const [page, radio, update] = await Promise.all([
-      readStatus("/api/drive/sessions?cursor=0&limit=21", signal),
-      radioStatus, readStatus("/api/updates/install", signal)
+    const checks = await Promise.all([
+      checkStage("Drive", readStatus("/api/drive/sessions?cursor=0&limit=21", signal), showDrives, signal),
+      checkStage("Radio", radioStatus, showRadio, signal),
+      checkStage("Updates", readStatus("/api/updates/install", signal), showUpdates, signal)
     ]);
     if (signal.aborted) return;
-    const unavailable = [];
-    byId("home-recovery").textContent = driveSummary(page?.rows);
-    const operations = Array.isArray(radio?.operations) ? radio.operations : [];
-    const decoders = radio?.available === true && Number.isSafeInteger(radio.active) && radio.active >= 0;
-    if (!decoders || !Array.isArray(radio?.operations)) unavailable.push("radio");
-    decoderTile(decoders && radio.active && "Active decoders · " + radio.active);
-    spectrumTile(operations.some(op => op?.kind === "spectrum") && "Spectrum sweep");
-    receiverTile(operations.some(op => ["check", "calibrate"].includes(op?.kind)) && "Receiver check");
-    const knownUpdate = ["idle", "downloading", "staged", "handed_over", "failed"].includes(update?.phase);
-    if (!knownUpdate || !window.CCUpdatesCard) unavailable.push("updates");
-    updateTile(knownUpdate && window.CCUpdatesCard?.updateNotice(update));
     osTile(byId("os-rescan")?.disabled && (!byId("os-retry").hidden ? "Check OS status" :
       !byId("os-preview").hidden ? "Review OS image" : "OS work in progress"));
-    status.textContent = unavailable.length ? "Status unavailable for " + unavailable.join(", ") + "." :
+    status.textContent = checks.includes(false) ? "Some jobs could not be checked." :
       byId("home-work").querySelector("button:not([hidden])") ? "" : "No active jobs reported.";
   }
 
@@ -295,6 +362,7 @@
   });
 
   document.addEventListener("DOMContentLoaded", () => {
+    byId("home-stage").textContent = "Home ready";
     showFaults(byId("home-tab-faults"), tabFaults, tabStages);
     const observer = new MutationObserver(refreshHome);
     for (const node of [device, dash]) observer.observe(node, { attributeFilter: ["class"] });

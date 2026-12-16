@@ -3,9 +3,18 @@
             <h3 id="home-heading" tabindex="-1">Home</h3>
             <button type="button" id="home-refresh">Refresh</button>
           </div>
-          <strong>Startup recovery</strong>
-          <p class="field-note" role="status" id="home-recovery">Checking saved drives…</p>
-          <button type="button" id="home-files">Review drive files</button>
+          <strong>{% if ui == "desktop" %}Desktop startup{% else %}Workspace startup{% endif %}</strong>
+          <div class="field-note" role="status">
+            <span id="home-stage">Opening Home…</span>
+            <div id="home-checks"></div>
+          </div>
+          <details id="home-recovery-panel">
+            <summary id="home-recovery-title">Startup recovery</summary>
+            <p class="field-note" role="status" id="home-recovery">Checking saved drives…</p>
+            <div id="home-interrupted"></div>
+            <button type="button" id="home-files">Review drive files</button>
+            <button type="button" id="home-dismiss">Dismiss</button>
+          </details>
           <h4>Active work</h4>
           <div class="field-row" id="home-work"></div>
           <p class="field-state" role="status" id="home-status">Checking jobs…</p>
