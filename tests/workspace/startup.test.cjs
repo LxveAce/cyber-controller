@@ -40,9 +40,13 @@ test("the chooser, unlock, recovery and startup diagnostics stay with their loca
       assert.ok(prompt.includes(label), file + " " + label);
     }
   }
-  assert.equal(read("qt/access_gate_dialog.py").match(/returnPressed\.connect\(self\._attempt\)/g).length, 2);
+  const qt = read("qt/access_gate_dialog.py");
+  assert.equal(qt.match(/returnPressed\.connect\(self\._attempt\)/g).length, 2);
   assert.match(dialogs, /recovery_input_native\(words\)/);
-  assert.match(dialogs, /answer if ok else None/);
+  assert.match(dialogs, /from src\.ui\.qt\.access_gate_dialog import recovery_input as recovery_input_qt\s+return recovery_input_qt\(words\)/);
+  const recovery = qt.split("def recovery_input(words: str)")[1].split("\ndef ")[0];
+  assert.match(recovery, /answer, ok = QInputDialog\.getText\(/);
+  assert.match(recovery, /words, QLineEdit\.Password\)\s+return answer if ok else None/);
   const app = read("../app.py");
   assert.match(app, /args\.ui = select_ui\(\)[\s\S]+_gate\.enforce\([\s\S]+_offer_recovery\(_gate, args\.ui\)[\s\S]+ = _bootstrap\(\)/);
   assert.match(app, /_launch_notice\(args\.ui, f"Cyber Controller could not start/);
