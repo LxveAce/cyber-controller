@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from src.core import legal
+from src.core import legal, resources
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -59,12 +59,17 @@ def test_terms_uses_the_live_canonical_function(monkeypatch):
     assert answer.mimetype == "text/plain"
 
 
+def _bundle_documents(monkeypatch, root):
+    # Only the documents have a bundle layout. Workspace handlers still run from source.
+    monkeypatch.setattr(resources, "sys", SimpleNamespace(frozen=True, _MEIPASS=str(root)))
+    assert resources.is_frozen()
+
+
 def test_bundled_markup_is_returned_as_text(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     docs.mkdir()
     (docs / "WORKSPACE_GUIDE.md").write_text("<script>alert(1)</script>", encoding="utf-8")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    _bundle_documents(monkeypatch, tmp_path)
     _, client = _app_and_client()
     answer = client.get("/api/help/guide")
     assert answer.get_data(as_text=True) == "<script>alert(1)</script>"
@@ -76,8 +81,7 @@ def test_frozen_layout_reads_only_its_bundled_documents(tmp_path, monkeypatch):
     docs.mkdir()
     (docs / "WORKSPACE_GUIDE.md").write_text("frozen guide", encoding="utf-8")
     (docs / "HOWTO.md").write_text("frozen how-to", encoding="utf-8")
-    monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    _bundle_documents(monkeypatch, tmp_path)
     _, client = _app_and_client()
     assert client.get("/api/help/guide").get_data(as_text=True) == "frozen guide"
     assert client.get("/api/help/howto").get_data(as_text=True) == "frozen how-to"
