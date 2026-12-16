@@ -1,0 +1,166 @@
+#workspace .caption,
+.layout-settings,
+.layout-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+}
+
+.layout-settings,
+.layout-sizes {
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+  font-size: var(--ws-control-size);
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+#workspace .layout-gamepad {
+  margin-inline-start: auto;
+}
+
+#workspace :is(.layout-gamepad, .layout-sizes button)[aria-pressed=true] {
+  border-color: var(--ws-focus);
+  background: var(--ws-selection);
+  font-weight: var(--ws-heading-weight);
+}
+
+#workspace[data-density=touch] {
+  --layout-target: var(--ws-control-height);
+}
+
+#workspace[data-density=touch] #navigation a,
+#workspace[data-density=touch] :is(#document, #dock) :is(button, select, input, summary, [role=tab]) {
+  min-block-size: var(--layout-target);
+  min-inline-size: var(--layout-target);
+}
+
+#workspace[data-density=touch] #navigation a {
+  display: flex;
+  align-items: center;
+}
+
+#workspace[data-density=touch] :is(#document, #dock) tr {
+  height: var(--layout-target);
+}
+
+#workspace #document :is(.ws-split, .packet-details) {
+  --ws-packet-tree: var(--layout-fields, 43%);
+}
+
+#workspace #document .inv-split {
+  --ws-inventory-details: clamp(var(--ws-pane-min), var(--layout-details, 32%),
+    100% - var(--ws-list-min));
+}
+
+.layout-split {
+  min-inline-size: 0;
+}
+
+.layout-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ws-splitter-target) var(--layout-width);
+}
+
+.layout-resize {
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--ws-divider);
+  border-inline-start: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.layout-resize:is(:hover, :focus-visible) {
+  background: var(--ws-focus);
+}
+
+.layout-split > :is(pre, .cc-grid) {
+  min-inline-size: 0;
+  overflow: auto;
+}
+
+.layout-split > pre {
+  margin: 0;
+  padding-inline: var(--ws-control-inset);
+}
+
+#workspace .layout-inactive {
+  display: none;
+}
+
+.layout-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-xs);
+  padding-block: var(--ws-gap-xs);
+}
+
+.layout-preview {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.layout-stage {
+  max-inline-size: 1120px;
+  margin-inline: auto;
+}
+
+.layout-stage.layout-narrow {
+  max-inline-size: 640px;
+}
+
+.layout-preview .kit-page {
+  min-block-size: 0;
+}
+
+.layout-preview .kit-toolbar {
+  position: static;
+}
+
+.layout-preview button {
+  white-space: normal;
+}
+
+.layout-preview table {
+  min-inline-size: 0;
+}
+
+.layout-preview tbody td {
+  white-space: normal;
+  width: auto;
+  height: var(--ws-row-height);
+  border-color: var(--ws-row-line);
+}
+
+.layout-preview thead th {
+  color: var(--ws-secondary);
+  border-color: var(--ws-divider);
+}
+
+.layout-preview .kit-page dialog {
+  overflow: auto;
+}
+
+@container (max-width: 980px) {
+  .layout-preview .kit-sample {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  #workspace .work-results label {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ws-gap-xs);
+  }
+  #workspace .work-results input {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    margin: 0;
+  }
+  #workspace .caption {
+    gap: var(--ws-gap-xs);
+  }
+  .layout-stage .kit-page {
+    padding: var(--ws-gap-xs);
+  }
+}
