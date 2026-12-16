@@ -4,6 +4,7 @@ import ctypes as c
 import hashlib
 import os
 import re
+import socket
 import sys
 from collections import deque
 from contextlib import ExitStack, contextmanager
@@ -104,6 +105,11 @@ def _library():
 class Pcap:
     def interfaces(self):
         lib = _library()
+        if sys.platform != "win32":
+            try:
+                local = {os.fsencode(name) for _, name in socket.if_nameindex()}
+            except OSError:
+                raise Unavailable("Cannot list local network interfaces.") from None
         head, error = c.POINTER(_Device)(), c.create_string_buffer(256)
         if lib.pcap_findalldevs(c.byref(head), error):
             raise Unavailable("Cannot list interfaces. Check local capture permissions.")
@@ -114,9 +120,12 @@ class Pcap:
                 device = item.contents
                 item = device.next
                 name = device.name
-                if not name or name in (b"any", b"nflog", b"nfqueue") or b"://" in name:
+                if not name or b"://" in name:
                     continue
-                if sys.platform == "win32" and not name.startswith(b"\\Device\\NPF_"):
+                if sys.platform == "win32":
+                    if not name.startswith(b"\\Device\\NPF_"):
+                        continue
+                elif name not in local:
                     continue
                 label = (device.description or name).decode(errors="replace")
                 result.append(Interface(name, label))
@@ -165,6 +174,8 @@ class _Reader:
             if code == 0:
                 break
             if code != 1:
+                if records:
+                    break
                 raise Unavailable("The interface stopped supplying frames.")
             h = header.contents
             if h.size > min(SNAPLEN, h.wire) or not payload.value:
@@ -259,6 +270,7 @@ class Run:
         service = self.service
         pending = 0
         reason = ""
+        ring = None
         try:
             with ExitStack() as stack:
                 self.folder.mkdir(mode=0o700, parents=True)
@@ -296,9 +308,10 @@ class Run:
                 self.dropped += pending
                 self.message = reason
                 self.state = "failed" if reason else "stopped"
-                if not reason:
-                    self.files = {name: digest.digest() for name, (_, _, digest)
-                                  in ring.files.items()}
+                if ring:
+                    self.expired = ring.expired
+                    self.files = {name: digest.digest() for name, (_, frames, digest)
+                                  in ring.files.items() if frames}
 
 
 class Captures:

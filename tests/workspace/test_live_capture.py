@@ -94,6 +94,30 @@ def test_app_drop_is_distinct_from_unknown_kernel_loss(tmp_path):
     assert not status["files"]
 
 
+def test_lost_interface_keeps_complete_frames(tmp_path):
+    source = Source()
+    source.read = Mock(side_effect=[(source.frames, 8), live.Unavailable("Interface lost.")])
+    service = live.Captures(tmp_path, source)
+    run = service.start("operator", source.adapter, "")
+    run.thread.join()
+    status = run.status()
+    assert status["state"] == "failed" and status["message"] == "Interface lost."
+    file, = status["files"]
+    data = service.file("operator", run.id, file)
+    assert len(list(ClassicFile(BytesIO(data)))) == 5
+
+
+def test_unwritable_folder_never_opens_driver(tmp_path):
+    source = Source()
+    path = tmp_path / "occupied"
+    path.write_bytes(b"unrelated")
+    service = live.Captures(path, source)
+    run = service.start("operator", source.adapter, "")
+    run.thread.join()
+    assert run.status()["state"] == "failed" and not source.opened
+    assert path.read_bytes() == b"unrelated"
+
+
 def test_optional_library_and_receive_only_driver(monkeypatch):
     load = Mock(side_effect=OSError)
     monkeypatch.setattr(c, "CDLL", load)
@@ -105,6 +129,8 @@ def test_optional_library_and_receive_only_driver(monkeypatch):
     load.side_effect = None
     load.return_value = lib
     device = live._Device(name=b"\\Device\\NPF_test", description=b"Fixture")
+    monkeypatch.setattr(live.socket, "if_nameindex", lambda: [(1, device.name.decode())],
+                        raising=False)
 
     def interfaces(head, error):
         c.cast(head, c.POINTER(c.POINTER(live._Device)))[0] = c.pointer(device)
