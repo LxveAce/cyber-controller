@@ -179,7 +179,7 @@ class Esp32DivSerialProtocol(BaseProtocol):
             CommandInfo("nrf scan", "2.4GHz", "NRF24 device scan"),
             CommandInfo("nrf sniff", "2.4GHz", "NRF24 packet sniffing"),
             CommandInfo("nrf stop", "2.4GHz", "Stop NRF24 operations"),
-            CommandInfo("nrf jam", "Offensive", "NRF24 channel jamming (fork: inert stub — jam-fire is owner/Mythos-completed)", danger="illegal-tx"),
+            CommandInfo("nrf jam", "Offensive", "NRF24 channel jamming (inactive in this fork)", danger="illegal-tx"),
             # Selection alone is passive.
             CommandInfo("select ap <n>", "Target", "Select an AP by index", "n"),
             CommandInfo("select sta <n>", "Target", "Select a station by index", "n"),

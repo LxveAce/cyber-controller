@@ -1,4 +1,4 @@
-"""Windows NTFS ACL hardening for the per-user config dir and secret files (audit L-1).
+"""Restrict access to the user's configuration directory and secret files on NTFS.
 
 On POSIX the app already creates these paths ``0600``/``0700``. On Windows those mode bits are
 silently ignored, so ``~/.cyber-controller`` (the Flask secret key, the encrypted vault, and
@@ -39,7 +39,7 @@ def _token_user_sid_ctypes() -> str | None:
     # Declare the Win32 signatures. Without argtypes/restype, ctypes assumes 32-bit ints, so on 64-bit
     # Windows the process HANDLE and SID pointers get truncated and every call below fails (SID=None) —
     # which made restrict_to_current_user() silently no-op and leave the secret on its inherited ACL in
-    # frozen builds (pywin32 isn't bundled, so the ctypes fallback is the only path). See ledger W-1.
+    # frozen builds (pywin32 isn't bundled, so the ctypes fallback is the only path).
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
     kernel32.GetCurrentProcess.argtypes = []
     advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]

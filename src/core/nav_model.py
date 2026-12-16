@@ -1,4 +1,4 @@
-"""Shared navigation tree for Spade renderers. No Qt dependency or side effects.
+"""Shared navigation surfaces and views. No Qt dependency or side effects.
 
 The rail holds at most five surfaces in order (Rig, Hunt, Operate, Crack, Map) plus pinned
 Settings. Each surface has one level of views. Labels can change independently of stable

@@ -326,7 +326,7 @@ class SecureStorage:
     def save(self, data: dict[str, Any], path: str | Path) -> None:
         """Encrypt and write *data* to *path* with owner-only (0600) permissions."""
         path = Path(path)
-        # L-1: owner-only NTFS ACL on Windows (the 0600 below is a no-op there) so the
+        # Windows ignores mode 0600. Restrict the directory so the
         # encrypted vault isn't left readable by other local accounts.
         secure_dir(path.parent)
         blob = self.encrypt(data)

@@ -11,7 +11,7 @@ const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 const read = file => fs.readFileSync(path.join(workspace, file), "utf8");
 
 function fixture() {
-    const hosts = ["atlas", "printer", "archive", "clock", "studio", "spare"].map((name, i) => ({
+    const hosts = ["office", "printer", "archive", "clock", "studio", "spare"].map((name, i) => ({
         id: "host-" + i, address: "192.0.2." + (10 + i), name, state: i === 5 ? "down" : "up",
         vendor: null, route: i === 0 ? ["example.test", name + ".test"] : null
     }));

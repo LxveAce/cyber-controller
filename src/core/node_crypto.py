@@ -1,10 +1,10 @@
-r"""Node crypto — the authenticated wire frame for the wireless NodeLink transport (W1.0).
+r"""Authenticated frames for the wireless NodeLink transport.
 
 This is the *host-side*, hardware-free foundation of wireless control: an AEAD (authenticated
 encryption) frame plus anti-replay, so a controller and a remote CC node can exchange serial
 traffic over an untrusted link (a USB gateway dongle now, ESP-NOW/BLE later) with confidentiality,
 integrity, and replay protection. It is a pure library — no I/O, no UI, no key storage. NodeLink
-(W1.0, later) will `seal()` on `write()` and `unseal()` incoming frames, riding the exact same
+will `seal()` on `write()` and `unseal()` incoming frames, riding the exact same
 transport seam as ``SerialConnection`` (``write_bytes`` / ``on_line``).
 
 Wire format (big-endian), matching the roadmap spec
@@ -22,9 +22,8 @@ Crypto choices (deliberate, not hand-rolled):
     with a monotonic counter that rotates the epoch on overflow, so a nonce is never repeated under
     a key. The 96 bits are fully spent on epoch‖counter, so ``node_id`` is authenticated but *not*
     part of the nonce — which means **each node MUST hold its own key**. Sharing one key across two
-    nodes would reuse nonces and break GCM; per-node provisioning (W1.1) is what makes it safe. Keys
-    are provisioned host-side and never travel on air — this module only *uses* a key you hand it; it
-    neither generates, derives, nor stores secrets.
+    nodes would reuse nonces and break GCM. The host provisions each key locally. Keys never
+    travel over the air. This module uses the supplied key without generating or storing it.
   * The **whole 15-byte header is authenticated** as GCM associated data, so version/node_id/epoch/
     counter cannot be tampered without failing the tag. Callers may bind extra context via ``aad``.
   * **Anti-replay** (:class:`ReplayWindow`) is an IPsec/DTLS-style sliding bitmap window, checked

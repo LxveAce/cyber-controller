@@ -59,8 +59,7 @@ class ContainerKeyUnavailable(StorageUnavailable):
 def enabled() -> bool:
     """True if the secure-container setting is ON.
 
-    A genuine error reading the setting is NOT swallowed into False (SEC-B1) — that would silently
-    downgrade encryption-at-rest to plaintext on a transient glitch. It is logged and re-raised so
+    Treating a read error as False would silently switch to plaintext. Log and re-raise it so
     callers fail CLOSED (refuse to write plaintext) rather than leak. load_settings() is itself
     robust (absent/corrupt file → documented defaults, no raise), so this only fires on a truly
     unexpected fault, never on a merely-missing or off setting (which returns False normally)."""

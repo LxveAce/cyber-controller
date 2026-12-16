@@ -101,7 +101,7 @@ def _bounded_result_json(result: object) -> str:
         if not ok:
             return _RESULT_DROPPED_INVALID
         s = json.dumps(envelope, allow_nan=False)
-    except Exception:  # noqa: BLE001 — normalization must NEVER raise into the terminal path (J7)
+    except Exception:  # noqa: BLE001 — normalization must not interrupt cleanup
         return _RESULT_DROPPED_INVALID
     return s if len(s) <= MAX_RESULT_BYTES else _RESULT_DROPPED_TOO_LARGE
 
@@ -274,7 +274,7 @@ class JobRegistry:
         try:
             threading.Thread(target=self._run, args=(job.job_id, worker),
                              name=f"tool-job-{tool}", daemon=True).start()
-        except BaseException as exc:  # noqa: BLE001 — control exceptions too (R-DL2): must not strand
+        except BaseException as exc:  # noqa: BLE001 — release the job even on interruption
             with self._lock:
                 already_terminal = job.state in _TERMINAL
                 entered = job._entered
@@ -285,9 +285,8 @@ class JobRegistry:
                     job.state = FAILED
                     try:
                         job.error = _safe_error_text(exc, "could not start the install thread")
-                    except BaseException as fmt_control:  # noqa: BLE001 — R-DL7: format itself interrupted by a
-                        # control signal. Use a fixed diagnostic and preserve the interruption
-                        # if cleanup also raises.
+                    except BaseException as fmt_control:  # noqa: BLE001
+                        # Preserve the interruption if cleanup also raises.
                         job.error = _UNRENDERABLE_ERROR
                         self._finish_preserving(job, fmt_control)
                         raise
@@ -363,7 +362,7 @@ class JobRegistry:
                 job.state = CANCELLED          # Only JobCancelled means cancellation.
                 self._finish_locked(job)
             return
-        except Exception as exc:  # noqa: BLE001 — J2: any other error is a FAILURE, even if cancel was set
+        except Exception as exc:  # noqa: BLE001 — cancellation must not mask a failure
             # An interruption in __str__ must not strand the job in RUNNING.
             try:
                 error = _safe_error_text(exc)
@@ -381,7 +380,7 @@ class JobRegistry:
                     job.error = error
                     self._finish_locked(job)
             return
-        except BaseException as exc:  # noqa: BLE001 — R-DL3: a control interruption (KeyboardInterrupt/
+        except BaseException as exc:  # noqa: BLE001 — a control interruption (KeyboardInterrupt/
             # SystemExit) must still release the job. Chain any cleanup failure under the
             # original interruption.
             try:
@@ -418,7 +417,7 @@ class JobRegistry:
         """
         try:
             self._finish_locked(job)
-        except BaseException as cleanup_error:  # noqa: BLE001 — R-DL9: keep the primary; chain cleanup as cause
+        except BaseException as cleanup_error:  # noqa: BLE001 — preserve the original exception
             raise primary from cleanup_error
 
     def _finish_locked(self, job: _Job) -> None:
@@ -444,7 +443,7 @@ class JobRegistry:
                 # The destination may remain reserved. Report that without exposing callback
                 # text or changing the completed result.
                 job.log.append(_FINALIZER_FAILED_NOTE)
-            except BaseException:  # noqa: BLE001 — R-DL9: a CONTROL signal (KeyboardInterrupt/SystemExit) from
+            except BaseException:  # noqa: BLE001 — a control signal (KeyboardInterrupt/SystemExit) from
                 # the finalizer must propagate. The caller can chain it under an earlier
                 # interruption. The registry has already released the destination and recorded
                 # the outcome.

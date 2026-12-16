@@ -46,7 +46,7 @@ def load_or_create_secret_key() -> bytes:
     """Return a stable 32-byte Flask secret key, persisted 0600 so signed sessions
     survive process restarts (the old code regenerated it every start, silently
     invalidating every session)."""
-    # L-1: owner-only NTFS ACL on Windows (the 0600 below is a no-op there). A local user who
+    # Mode 0600 has no effect on Windows. A local user who
     # can read this key can forge authenticated session cookies for the web remote.
     secure_dir(_CONFIG_DIR)
     if _SECRET_KEY_FILE.exists():
@@ -66,7 +66,7 @@ def load_or_create_secret_key() -> bytes:
             os.chmod(_SECRET_KEY_FILE, 0o600)
         except OSError:
             pass
-    restrict_to_current_user(_SECRET_KEY_FILE)  # L-1: explicit owner-only ACL on Windows
+    restrict_to_current_user(_SECRET_KEY_FILE)
     return key
 
 

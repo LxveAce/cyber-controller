@@ -5,8 +5,8 @@ naive partial edit that doesn't recompute the downstream hashes. It is NOT tampe
 determined LOCAL writer — the chain is an UNKEYED, public SHA-256 over public content, so anyone
 who can edit the file can recompute every following entry_hash and forge a fully-consistent chain.
 Real tamper-EVIDENCE would need a keyed HMAC (a secret the writer can't read) plus an off-box
-anchor of the head hash; that redesign is owner-gated (SEC-C1). So a passing verify_integrity()
-means "not corrupted/truncated", not "authentic".
+anchor of the head hash. A passing verify_integrity() checks consistency only. It cannot
+establish authenticity.
 
 Nothing of the file is kept in memory. A record is appended under a lock that other processes
 share, after the last hash has been read from the end of the file. So the app, a gate command in

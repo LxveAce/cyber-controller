@@ -127,8 +127,7 @@ def test_non_cyd_result_leaves_picker_on_auto(flash_tab_widget):
 
 
 def test_detect_keeps_display_profile_instead_of_hijacking_to_marauder(flash_tab_widget):
-    # P-13: a LxveOS user who runs Detect on their 3.5" CYD must STAY on LxveOS, not get silently
-    # switched to Marauder (which dropped the panel choice). LxveOS declares an st7796 display board.
+    # LxveOS supports the ST7796. Switching profiles would discard the panel choice.
     ft = flash_tab_widget
     lxveos = _name_with_id(ft, "lxveos")
     ft._profile_combo.setCurrentText(lxveos)

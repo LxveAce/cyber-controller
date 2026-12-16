@@ -8,7 +8,7 @@ const workspace = path.resolve(__dirname, '../../src/ui/web/workspace');
 const images = require(path.join(workspace, 'pages/devices/os-images.js'));
 const manifest = require(path.join(workspace, 'pages/devices/os-images.json'));
 const drive = {
-  device: 'Disk 4', name: 'Atlas Reader', identity: 'MEDIA-A17', medium_id: 'sample-a',
+  device: 'Disk 4', name: 'Card Reader', identity: 'MEDIA-A17', medium_id: 'sample-a',
   bus: 'USB', size: 32000000000, removable: true, system: false, boot: false, fixed: false,
   labels_known: true, labels: ['FIELD', 'BOOT'], selection: 'sample-selection'
 };

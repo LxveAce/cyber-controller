@@ -296,7 +296,7 @@ def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
     place; if it returns False the write is skipped (nothing changed). Returns mutate's value.
 
     *skip_if_corrupt* is set by the attempt-COUNTER writers (record_failed_attempt / record_successful_
-    unlock). When the on-disk config is present but unreadable — the SEC-C2 ``__corrupt__`` fail-closed
+    unlock). When the on-disk config is present but unreadable — the ``__corrupt__`` fail-closed
     sentinel — those writers must NOT rewrite it: save_config() strips ``__corrupt__``, so a counter
     write would launder the corrupt file into a clean NO-FACTOR default and silently destroy the
     fail-closed state (a configured gate becomes a no-op, or a vault-present gate becomes a permanent
@@ -399,7 +399,7 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
     irreversible wipe of the vault + gate config.
 
     The wipe is armed by a SEPARATE 'wipe_failures' counter that only local (allow_wipe) failures advance —
-    the shared 'failed_attempts' lockout counter stays shared across all surfaces (SEC-A1), but a network
+    the shared 'failed_attempts' lockout counter stays shared across all surfaces, but a network
     actor must not be able to pre-load the wipe counter so a later local slip trips it early."""
     def _inc(cfg):
         cfg["failed_attempts"] = min(int(cfg.get("failed_attempts", 0) or 0) + 1, _MAX_COUNTER)
@@ -1240,7 +1240,7 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     _restart_a_lockout_from_the_future()
     cfg = load_config()
     if cfg.get("__corrupt__"):
-        # Present-but-unreadable config: fail closed rather than grant as "unconfigured" (SEC-C2).
+        # Present-but-unreadable config: fail closed rather than grant as "unconfigured".
         return False, "access denied — gate configuration is unreadable/corrupt (restore it or reset the gate)"
     if cfg.get("wiped"):
         # No factor is left to check anything against, and that is not a gate that asks nothing.

@@ -281,8 +281,8 @@ class LxveNodeProtocol(BaseProtocol):
             C("peers", "Node", "List paired peers / repeater hops"),
             C("pair", "Node", "Manage node pairing (out-of-band key provisioning)", args="open|status|clear"),
             C("stats", "Node", "Dump link queue depths + honest drop counters (conout/evt/cmd, airtime)"),
-            # Target-link control over the relay (scoped to J3). reset/boot are tiny CTRL commands that work
-            # on any tier incl. LoRa; flash is Wi-Fi-only BULK and is refused on LoRa by the transport.
+            # The relay can reset a target or enter its bootloader over LoRa.
+            # The transport requires Wi-Fi for firmware transfers.
             C("target", "Node", "Target-link control over the relay: reset/enter-bootloader/status",
               args="reset|boot|status"),
             C("target flash", "Node",
