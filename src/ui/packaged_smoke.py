@@ -265,15 +265,14 @@ def run() -> int:
             if not ok:
                 finish(False, "Reform document failed to load")
                 return
-            # This attribute and navigation handler are installed by the actual packaged reform.js.
-            # A missing/broken script or stylesheet must not pass as a generic visible Qt window.
             view.page().runJavaScript("""(function () {
-                var rail = document.getElementById('rail');
+                var tabs = document.getElementById('rail-tabs');
                 var settings = document.querySelector('.navitem[data-view="settings"]');
                 if (!window.__ccSmokeErrors || window.__ccSmokeErrors.length) return false;
-                if (!rail || rail.getAttribute('role') !== 'tablist' || !settings) return false;
+                if (!tabs || tabs.getAttribute('role') !== 'tablist' || !settings) return false;
                 settings.click();
-                return !!document.querySelector('.view.on[data-view="settings"]') &&
+                return !window.__ccSmokeErrors.length &&
+                    !!document.querySelector('.view.on[data-view="settings"]') &&
                     getComputedStyle(document.documentElement)
                         .getPropertyValue('--acc').trim() !== '';
             })()""", checked)

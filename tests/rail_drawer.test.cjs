@@ -76,12 +76,11 @@ test("the frozen startup probe follows the workspace tabs into Settings", () => 
   const { document, ids } = setup(false);
   const settings = ids["railtab-settings"];
   settings.click = () => ids.rail.fire("click", { target: settings });
+  const query = document.querySelector;
   document.querySelector = selector => {
     if (selector === '.navitem[data-view="settings"]') return settings;
-    if (selector === '.view.on[data-view="settings"]') {
-      return ids["view-settings"].classList.contains("on") ? ids["view-settings"] : null;
-    }
-    return null;
+    const view = query(selector);
+    return selector.includes(".view.on") && !view.classList.contains("on") ? null : view;
   };
   const window = { __ccSmokeErrors: [] };
   const getComputedStyle = () => ({ getPropertyValue: name => name === "--acc" ? "#8257e6" : "" });
