@@ -531,7 +531,7 @@ def test_a_token_alone_in_a_ruview_address_s_query_is_taken_out_where_it_is_quot
         rig, ring):
     made = rig()
     made.settings["ruview"]["url"] = "http://192.168.1.40:8080/?a7f3k9tok"
-    logged(ring, "bad token a7f3k9tok")
+    logged(ring, "bad value a7f3k9tok")
     got = made.make(note="it broke").get_json()
     assert "a7f3k9tok" not in got["text"] and got["removed"] == {"computer": 1}
 
@@ -539,8 +539,8 @@ def test_a_token_alone_in_a_ruview_address_s_query_is_taken_out_where_it_is_quot
 def test_a_value_whose_key_names_a_secret_is_taken_out_whatever_its_shape(rig, ring):
     made = rig()
     made.settings["ruview"]["url"] = "http://192.168.1.40:8080/x?token=4815162342"
-    got = made.make(note="token 4815162342 refused", logs="none").get_json()
-    assert "\ntoken <secret> refused\n" in got["text"]
+    got = made.make(note="value 4815162342 refused", logs="none").get_json()
+    assert "\nvalue <secret> refused\n" in got["text"]
     assert got["removed"] == {"secret": 1}
 
 

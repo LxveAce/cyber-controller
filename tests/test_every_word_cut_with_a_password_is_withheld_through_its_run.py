@@ -134,9 +134,9 @@ def test_a_limit_the_value_of_any_joined_flag_is_held_against_a_password_of_the_
 
 
 @pytest.mark.parametrize("word", ["my=Guest", "-1=Guest"])
-def test_a_word_with_an_equals_sign_that_is_no_flag_is_held_whole(word):
+def test_a_word_containing_the_password_after_an_equals_sign_is_hidden_whole(word):
     assert lines_without_secrets(["join -a 0 -p Guest", f"ssid -a -n {word}"]) == (
-        ["join -a 0 -p [removed]", f"ssid -a -n {word}"], True)
+        ["join -a 0 -p [removed]", "ssid -a -n [removed]"], True)
 
 
 @pytest.mark.parametrize("lines, shown", [

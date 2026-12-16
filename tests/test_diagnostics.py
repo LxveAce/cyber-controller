@@ -51,8 +51,9 @@ def test_install_ring_handler_attaches_again_after_removal():
 def test_redact_tokens_and_secrets():
     out = redact("token gho_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 and Authorization: Bearer abc.def-123")
     assert "gho_ABCDEF" not in out
-    assert "<github-token>" in out
-    assert "Authorization: <secret>" in out
+    assert out == "token <secret>"
+    both = redact("saw gho_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 and Authorization: Bearer abc.def-123")
+    assert both == "saw <github-token> and Authorization: <secret>"
     assert redact("password = hunter2").endswith("<secret>")
 
 

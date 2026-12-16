@@ -137,10 +137,10 @@ def test_a_word_of_a_run_that_is_the_same_as_its_password_is_taken_out(lines, sh
     assert lines_without_secrets(lines) == (shown, True)
 
 
-def test_a_limit_a_word_that_holds_the_password_among_other_letters_is_kept():
+def test_a_word_containing_the_password_is_hidden_whole():
     # Taking a part of a word would show by what is missing what it was.
     assert without_secrets("apcred hunter2-guest hunter2") == (
-        "apcred hunter2-guest [removed]", True)
+        "apcred [removed] [removed]", True)
 
 
 def test_a_later_word_of_a_password_with_a_space_is_taken_out_too():

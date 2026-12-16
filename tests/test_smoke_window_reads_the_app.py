@@ -203,4 +203,5 @@ def test_an_error_the_app_writes_is_one_entry_the_window_check_counts(app_log):
     bad = [line for line in smoke_window.smoke_web.log_entries(log())
            if smoke_window.smoke_web.BAD_LOG.search(line)]
     assert len(bad) == 1 and "a thing went wrong" in bad[0]
-    assert bad[0].endswith("KeyError: 'A_SETTING'"), "the traceback is in the same entry"
+    assert "A_SETTING" not in bad[0]
+    assert bad[0].endswith("KeyError: '<redacted>'"), "the traceback is in the same entry"
