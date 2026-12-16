@@ -78,9 +78,12 @@ def test_enroll_empty_sensor_and_exchange_authenticated_frames(vault, caplog):
     reply = peer.reply(b"19 C\n")
     assert peer.receive(reply) is None
     gateway.deliver(reply)
-    gateway.deliver(reply)
     assert received == ["19 C"]
     assert host.authenticated_at is not None
+    gateway.deliver(reply)
+    assert received == ["19 C"]
+    assert host.authenticated_at is None
+    assert not host.verified
     nodes.persist_rx_state(vault, 7, host)
     host.close()
     reopened = nodes.open_node_link(vault, 7, gateway)
