@@ -54,7 +54,8 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
     client.stdin.write(JSON.stringify({path, headers, method: req.method(), data: req.postData()}) + "\n");
     const response = JSON.parse((await replies.next()).value);
     if (path === commands) snapshot = JSON.parse(response.body);
-    if (path === invoke) posts.push({event: req.postDataJSON(), headers, response});
+    // Other panels on the Firmware page send their own reads; count only this panel's.
+    if (path === invoke && String(req.postDataJSON().id || "").startsWith("firmware-files.")) posts.push({event: req.postDataJSON(), headers, response});
     await route.fulfill(response);
   });
 

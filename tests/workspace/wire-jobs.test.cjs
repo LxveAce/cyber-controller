@@ -66,7 +66,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
     const body = req.postData();
     const headers = req.headers();
     const response = await app.request({path: pagePath, headers, body});
-    if (body) posts.push({event: JSON.parse(body), headers, reply: JSON.parse(response.body)});
+    // Other panels on the Firmware page send their own reads; count only this panel's.
+    if (body && String(JSON.parse(body).id || "").startsWith("firmware-jobs.")) posts.push({event: JSON.parse(body), headers, reply: JSON.parse(response.body)});
     await route.fulfill(response);
   });
 
