@@ -77,6 +77,14 @@ test("A scrollbar jump shows the frame at that position", async t => {
     Number(await row.getAttribute("aria-rowindex")) - 1);
 });
 
+test("The selected frame distinguishes captured bytes from bytes shown", async t => {
+  const {page, origin, path} = await viewer(t, "large");
+  await page.goto(origin + path);
+  await page.getByRole("gridcell", {name: "1", exact: true}).first().click();
+  await page.locator(".packet-dump").getByText("0ff0", {exact: true}).waitFor();
+  assert.match(await page.locator(".packet-details h2").last().innerText(), /904 bytes not shown/);
+});
+
 test("Decoded fields follow the display filter and link each field to its bytes", async t => {
   const {page, origin, path, posts, send, errors} = await viewer(t);
   const show = page.getByRole("button", {name: "Show frames", exact: true});

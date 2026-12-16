@@ -324,7 +324,7 @@
         });
         switchTab(0);
         const frame = make(left.heading, 'span', 'ws-status');
-        make(right.heading, 'span', 'ws-status', 'Hex / ASCII');
+        const byteStatus = make(right.heading, 'span', 'ws-status', 'Hex / ASCII');
         const tree = make(left.pane, 'div', 'packet-tree ws-data');
         tree.setAttribute('role', 'tree');
         tree.setAttribute('aria-label', 'Packet fields');
@@ -353,6 +353,7 @@
         function reset(message) {
             selection = field = undefined;
             frame.textContent = range.textContent = '';
+            byteStatus.textContent = 'Hex / ASCII';
             tree.textContent = message;
             dump.replaceChildren();
         }
@@ -370,6 +371,11 @@
                     reset('Stale details. Select the frame again.');
                     return;
                 }
+                const missing = record.original - record.captured;
+                const notes = [];
+                if (missing > 0) notes.push(missing + ' bytes not captured');
+                if (record.bytesWithheld) notes.push(record.bytesWithheld + ' bytes not shown');
+                if (notes.length) byteStatus.textContent = notes.join(' · ');
                 inspect(tree, dump, range, record, (id, span) => {
                     field = id;
                     status();

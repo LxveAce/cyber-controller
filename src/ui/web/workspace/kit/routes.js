@@ -985,6 +985,7 @@
         (nodes.get(item.path.slice(0, -1).join("."))?.children || fields).push(node);
       }
       return {documentId: request.documentId, revision: request.revision, key: request.key, fields,
+        captured: reply.captured, original: reply.original, bytesWithheld: reply.bytesWithheld,
         bytes: Array.from(reply.bytesHex.match(/../g) || [], pair => Number.parseInt(pair, 16))};
     }
 
