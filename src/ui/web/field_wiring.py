@@ -27,6 +27,7 @@ SERVICE_MODULES = {
     "sdr": "src.core.sdr.service",
     "listen": "src.core.sdr.audio",
     "capture_library": "src.core.aircraft.captures",
+    "live_capture": "src.core.live_capture",
     "aircraft": "src.core.aircraft.service",
     "lora": "src.core.lora.session",
     "lora_sender": "src.core.lora.sender",

@@ -1,0 +1,360 @@
+"""Receive from a single local adapter. Only the reader thread owns the pcap handle."""
+
+import ctypes as c
+import hashlib
+import os
+import re
+import sys
+from collections import deque
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from secrets import token_hex
+from threading import Event, Lock, Thread
+
+from . import install
+from .toolkit.classic_file import ClassicFile, ClassicHeader, ClassicRecord
+
+FILE_SIZE = 2 * 1024 * 1024
+FILE_COUNT = 4
+SNAPLEN = 65535
+MISSING = "Install Npcap on Windows or libpcap on this computer to list capture interfaces."
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Busy(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Interface:
+    name: bytes
+    label: str
+
+    @property
+    def id(self):
+        return hashlib.sha256(self.name + b"\0" + self.label.encode()).hexdigest()
+
+
+def capture_filter(text):
+    # Keep libpcap's compiler away from host name and service lookups.
+    text = " ".join(text.lower().split())
+    if not text or text in ("ip", "ip6", "arp", "tcp", "udp", "icmp", "icmp6"):
+        return text
+    match = re.fullmatch(r"(?:(tcp|udp) )?(?:(src|dst) )?port ([1-9][0-9]{0,4})", text)
+    if match and int(match[3]) <= 65535:
+        return text
+    raise Unavailable("Choose a protocol or a numeric port filter such as tcp port 443.")
+
+
+class _Device(c.Structure):
+    pass
+
+
+_Device._fields_ = [("next", c.POINTER(_Device)), ("name", c.c_char_p),
+                    ("description", c.c_char_p), ("addresses", c.c_void_p), ("flags", c.c_uint)]
+
+
+class _Header(c.Structure):
+    _fields_ = [("sec", c.c_long), ("usec", c.c_long), ("size", c.c_uint), ("wire", c.c_uint)]
+
+
+class _Program(c.Structure):
+    _fields_ = [("length", c.c_uint), ("instructions", c.c_void_p)]
+
+
+def _library():
+    if sys.platform == "win32":
+        name = Path(os.environ["SystemRoot"]) / "System32/Npcap/wpcap.dll"
+    elif sys.platform == "darwin":
+        name = "/usr/lib/libpcap.A.dylib"
+    else:
+        name = "libpcap.so.0.8"
+    try:
+        try:
+            lib = c.CDLL(str(name))
+        except OSError:
+            if sys.platform != "linux":
+                raise
+            lib = c.CDLL("libpcap.so.1")
+        ptr, integer, string = c.c_void_p, c.c_int, c.c_char_p
+        for entry, result, args in (
+            ("findalldevs", integer, [c.POINTER(c.POINTER(_Device)), string]),
+            ("freealldevs", None, [c.POINTER(_Device)]),
+            ("open_live", ptr, [string, integer, integer, integer, string]),
+            ("close", None, [ptr]), ("datalink", integer, [ptr]),
+            ("setnonblock", integer, [ptr, integer, string]),
+            ("compile", integer, [ptr, c.POINTER(_Program), string, integer, c.c_uint]),
+            ("setfilter", integer, [ptr, c.POINTER(_Program)]),
+            ("freecode", None, [c.POINTER(_Program)]),
+            ("next_ex", integer, [ptr, c.POINTER(c.POINTER(_Header)), c.POINTER(ptr)]),
+            ("stats", integer, [ptr, ptr]),
+        ):
+            function = getattr(lib, "pcap_" + entry)
+            function.argtypes, function.restype = args, result
+        return lib
+    except (OSError, AttributeError):
+        raise Unavailable(MISSING) from None
+
+
+class Pcap:
+    def interfaces(self):
+        lib = _library()
+        head, error = c.POINTER(_Device)(), c.create_string_buffer(256)
+        if lib.pcap_findalldevs(c.byref(head), error):
+            raise Unavailable("Cannot list interfaces. Check local capture permissions.")
+        result = []
+        try:
+            item = head
+            while item:
+                device = item.contents
+                item = device.next
+                name = device.name
+                if not name or name in (b"any", b"nflog", b"nfqueue") or b"://" in name:
+                    continue
+                if sys.platform == "win32" and not name.startswith(b"\\Device\\NPF_"):
+                    continue
+                label = (device.description or name).decode(errors="replace")
+                result.append(Interface(name, label))
+        finally:
+            if head:
+                lib.pcap_freealldevs(head)
+        return result
+
+    @contextmanager
+    def open(self, interface, expression):
+        lib = _library()
+        error = c.create_string_buffer(256)
+        handle = lib.pcap_open_live(interface.name, SNAPLEN, 0, 50, error)
+        if not handle:
+            raise Unavailable("Cannot open this interface. Check capture permissions.")
+        try:
+            link = lib.pcap_datalink(handle)
+            if link < 0 or lib.pcap_setnonblock(handle, 1, error):
+                raise Unavailable("This interface cannot provide nonblocking capture.")
+            if expression:
+                program = _Program()
+                if lib.pcap_compile(handle, c.byref(program), expression.encode(), 1, 0xffffffff):
+                    raise Unavailable("The capture filter is invalid on this interface.")
+                try:
+                    if lib.pcap_setfilter(handle, c.byref(program)):
+                        raise Unavailable("The interface refused the capture filter.")
+                finally:
+                    lib.pcap_freecode(c.byref(program))
+            # DLT_RAW differs from the on-disk LINKTYPE_RAW on Linux and Windows.
+            yield _Reader(lib, handle, 101 if link == 12 else link)
+        finally:
+            lib.pcap_close(handle)
+
+
+@dataclass
+class _Reader:
+    lib: object
+    handle: int
+    link: int
+
+    def read(self):
+        header, payload = c.POINTER(_Header)(), c.c_void_p()
+        records = []
+        for _ in range(64):
+            code = self.lib.pcap_next_ex(self.handle, c.byref(header), c.byref(payload))
+            if code == 0:
+                break
+            if code != 1:
+                raise Unavailable("The interface stopped supplying frames.")
+            h = header.contents
+            if h.size > min(SNAPLEN, h.wire) or not payload.value:
+                raise Unavailable("The capture driver returned an invalid frame.")
+            records.append(ClassicRecord((h.sec * 1_000_000 + h.usec) * 1000,
+                                         c.string_at(payload, h.size), h.wire, self.link))
+        # pcap_stat has extra platform fields after ps_recv, ps_drop and ps_ifdrop.
+        stats = (c.c_uint * 16)()
+        dropped = None if self.lib.pcap_stats(self.handle, stats) else stats[1]
+        return records, dropped
+
+
+class _Ring:
+    """Only reuse slots created exclusively for this run, through their original handles."""
+
+    def __init__(self, folder, size, count, stack):
+        self.folder, self.size, self.count = folder, size, count
+        self.stack = stack
+        self.files = {}
+        self.frames = 0
+        self.expired = 0
+        self.current = None
+
+    def rotate(self):
+        if len(self.files) == self.count:
+            name = next(iter(self.files))
+            stream, frames, _ = self.files.pop(name)
+            self.expired += frames
+            stream.seek(0)
+            stream.truncate()
+        else:
+            name = f"frames-{len(self.files) + 1}.pcap"
+            stream = self.stack.enter_context((self.folder / name).open("xb"))
+        self.current = stream
+        self.frames = 0
+        self.digest = hashlib.sha256()
+        self.files[name] = (stream, 0, self.digest)
+
+    def write(self, records):
+        start = 0
+        while start < len(records):
+            if (not self.current or self.frames == 32768
+                    or self.current.tell() + 16 + len(records[start].data) > self.size):
+                self.rotate()
+            size = self.current.tell() or 24
+            end = start
+            while end < len(records) and self.frames + end - start < 32768:
+                size += 16 + len(records[end].data)
+                if size > self.size:
+                    break
+                end += 1
+            batch = BytesIO()
+            header = ClassicHeader("little", "ns", SNAPLEN, records[start].link_type)
+            ClassicFile.write(batch, header, records[start:end])
+            data = batch.getbuffer()[24 if self.frames else 0:]
+            self.current.write(data)
+            self.current.flush()
+            self.digest.update(data)
+            self.frames += end - start
+            self.files[Path(self.current.name).name] = (self.current, self.frames, self.digest)
+            yield records[start:end]
+            start = end
+
+
+class Run:
+    def __init__(self, owner, adapter, expression, service):
+        self.id = token_hex(16)
+        self.owner, self.adapter, self.expression = owner, adapter, expression
+        self.service = service
+        self.folder = service.root / self.id
+        self.stop = Event()
+        self.lock = Lock()
+        self.thread = Thread(target=self.record, name="local-capture", daemon=True)
+        self.state = "starting"
+        self.message = ""
+        self.preview = deque(maxlen=service.preview)
+        self.packets = self.bytes = self.dropped = self.expired = 0
+        self.kernel = None
+        self.files = {}
+
+    def status(self):
+        with self.lock:
+            active = self.state in ("starting", "running")
+            return dict(runId=self.id, interface=self.adapter.label, filter=self.expression,
+                        state="stopping" if active and self.stop.is_set() else self.state,
+                        packets=self.packets, bytes=self.bytes, kernelDrops=self.kernel,
+                        appDrops=self.dropped, expired=self.expired, message=self.message,
+                        hidden=self.packets - len(self.preview), preview=list(self.preview),
+                        files=list(self.files))
+
+    def record(self):
+        service = self.service
+        pending = 0
+        reason = ""
+        try:
+            with ExitStack() as stack:
+                self.folder.mkdir(mode=0o700, parents=True)
+                ring = _Ring(self.folder, service.size, service.count, stack)
+                if self.stop.is_set():
+                    return
+                source = stack.enter_context(service.source.open(self.adapter, self.expression))
+                with self.lock:
+                    self.state = "running"
+                while not self.stop.is_set():
+                    records, kernel = source.read()
+                    good = [r for r in records if 40 + len(r.data) <= service.size]
+                    pending = len(good)
+                    with self.lock:
+                        self.kernel = kernel
+                        self.dropped += len(records) - pending
+                    for batch in ring.write(good):
+                        with self.lock:
+                            self.expired = ring.expired
+                            for frame in batch:
+                                self.packets += 1
+                                self.bytes += len(frame.data)
+                                self.preview.append((self.packets, frame))
+                            pending -= len(batch)
+                    if not records:
+                        self.stop.wait(0.025)
+        except Unavailable as error:
+            reason = str(error)
+        except OSError:
+            reason = "Cannot save this capture. Check the capture folder and free space."
+        except Exception:
+            reason = "Capture interrupted. The last file may be incomplete."
+        finally:
+            with self.lock:
+                self.dropped += pending
+                self.message = reason
+                self.state = "failed" if reason else "stopped"
+                if not reason:
+                    self.files = {name: digest.digest() for name, (_, _, digest)
+                                  in ring.files.items()}
+
+
+class Captures:
+    def __init__(self, root, source, *, size=FILE_SIZE, count=FILE_COUNT, preview=128):
+        self.root, self.source = root, source
+        self.size, self.count, self.preview = size, count, preview
+        self.lock = Lock()
+        self.latest = None
+        self.closed = False
+
+    def start(self, owner, adapter, expression):
+        with self.lock:
+            if self.closed or self.latest and self.latest.thread.is_alive():
+                raise Busy("Capture is busy or closing. Stop the current capture first.")
+            run = Run(owner, adapter, capture_filter(expression), self)
+            run.thread.start()
+            self.latest = run
+            return run
+
+    def status(self, owner):
+        with self.lock:
+            run = self.latest
+        return run.status() if run and run.owner == owner else None
+
+    def file(self, owner, run_id, name):
+        with self.lock:
+            run = self.latest
+            if (not run or run.owner != owner or run.id != run_id or name not in run.files):
+                raise Unavailable("Choose a saved file from your latest stopped capture.")
+        with (run.folder / name).open("rb") as stream:
+            data = stream.read(self.size + 1)
+        if hashlib.sha256(data).digest() != run.files[name]:
+            raise Unavailable("The saved capture changed. Open a local copy instead.")
+        return data
+
+    def stop(self, owner, run_id):
+        with self.lock:
+            run = self.latest
+            if not run or run.owner != owner or run.id != run_id:
+                raise Unavailable("Choose your current capture.")
+            run.stop.set()
+        return run.status()
+
+    def cancel_all(self):
+        with self.lock:
+            if self.latest:
+                self.latest.stop.set()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            run = self.latest
+        if run:
+            run.stop.set()
+            run.thread.join()
+
+
+def build(ctx):
+    return Captures(install.captures_dir() / "live", Pcap())
