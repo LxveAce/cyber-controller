@@ -1,0 +1,115 @@
+{
+  "slug": "health",
+  "page": "inventory",
+  "version": 1,
+  "commands": [
+    {
+      "id": "health.refresh", "label": "Refresh", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "health", "redact": ["serial_number"]}]
+    },
+    {
+      "id": "health.files", "label": "Review drive files", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Review drive files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.files",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.drive", "label": "Check drive status", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Check drive status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.drive",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.decoders", "label": "Active decoders", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Active decoders"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.decoders",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.spectrum", "label": "Spectrum sweep", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Spectrum sweep"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.spectrum",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.receiver", "label": "Receiver check", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Receiver check"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.receiver",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.updates", "label": "Update notice", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Update notice"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.updates",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.os", "label": "Check OS status", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Check OS status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.os",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.hardware", "label": "View Drive hardware", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "View Drive hardware"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.hardware",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.home", "label": "Return to Home", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Return to Home"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.home",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.dismiss", "label": "Dismiss", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Dismiss"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.dismiss",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "health.recovery", "label": "Open recovery", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Open recovery"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.recovery",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}
