@@ -84,6 +84,16 @@ def test_route_says_when_the_profiles_boards_accept_no_release_build(monkeypatch
                                  "release. Nothing is offered for flashing.")
 
 
+def test_marauder_lists_newest_per_board_and_counts_older_builds(monkeypatch):
+    from tests.test_marauder_release import FILES, release
+
+    release(monkeypatch, FILES)
+    answer = _client().get("/api/variants?profile=ESP32%20Marauder").get_json()
+    assert len(answer["variants"]) == 30
+    assert answer["fetched"] and not answer["problem"]
+    assert answer["note"] == "Showing the newest build for each board. 27 older builds hidden."
+
+
 def test_variants_missing_profile_is_400():
     resp = _client().get("/api/variants")
     assert resp.status_code == 400

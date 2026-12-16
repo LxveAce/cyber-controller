@@ -105,7 +105,7 @@
             showBuilds(data.variants);
             const choice = data.variants.length ? 'Choose the build for your board.'
                 : data.problem ? '' : 'This firmware lists no builds to choose from.';
-            hint.textContent = [choice, data.problem,
+            hint.textContent = [choice, data.note, data.problem,
                 data.asked && 'List from ' + data.asked + '.', releaseDetails(data)].filter(Boolean).join(' ');
         } catch {
             if (seq === variantReqSeq) hint.textContent = 'Could not list the builds.';

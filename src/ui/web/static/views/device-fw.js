@@ -149,6 +149,7 @@ window.CCViews["device-fw"] = function (ctx) {
         notes.push((cached ? "Cached list from " : "List from ") + data.asked + ".");
       }
       if (data.not_asked) notes.push("Release lookup unavailable (" + data.not_asked + ").");
+      if (data.note) notes.push(data.note);
       if (data.problem) notes.push(data.problem);
       if (data.wait_until) notes.push("Retry after " + data.wait_until + ".");
       status.textContent = notes.join(" ");

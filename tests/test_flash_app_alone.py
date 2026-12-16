@@ -437,14 +437,13 @@ def test_a_whole_image_asked_for_alone_with_the_erase_is_refused_for_the_erase(b
 
 
 def test_a_build_for_another_chip_is_not_flashed_in_full(bench):
-    """A name no rule of the profile places is taken for a classic ESP32's. The build's own
-    header says it was made for an ESP32-C5, and nothing is fetched or written for it."""
-    b = bench(board=("esp32", 4), builds={"next_board": build(C5, 0x1000)})
+    """A known ESP32 filename cannot override a header identifying a different chip."""
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(C5, 0x1000)})
 
-    outcome = b.flash(flash_mode="full", variant="next_board")
+    outcome = b.flash(flash_mode="full", variant="old_hardware")
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
-        f"Nothing was written. {RELEASE}next_board.bin was built for an ESP32-C5, and the board "
+        f"Nothing was written. {RELEASE}old_hardware.bin was built for an ESP32-C5, and the board "
         f"on {PORT} is an ESP32."))
     assert b.ran == [] and b.boot_files == [], "no boot chain is fetched for it"
     assert b.said[-1] == (0, outcome.message)

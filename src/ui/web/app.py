@@ -3018,9 +3018,14 @@ def create_app(
         ]
         # An empty list can mean no choices or a failed lookup. For a cached list,
         # keep the original fetch time and explain why GitHub wasn't asked.
-        return jsonify({"variants": variants, "fetched": listed.fetched,
-                        "problem": listed.problem, "asked": listed.asked,
-                        "not_asked": listed.not_asked, "wait_until": listed.wait_until})
+        reply = {"variants": variants, "fetched": listed.fetched,
+                 "problem": listed.problem, "asked": listed.asked,
+                 "not_asked": listed.not_asked, "wait_until": listed.wait_until}
+        hidden = sum(build.get("older_builds", 0) for build in listed.builds)
+        if hidden:
+            noun = "build" if hidden == 1 else "builds"
+            reply["note"] = f"Showing the newest build for each board. {hidden} older {noun} hidden."
+        return jsonify(reply)
 
     # One tracker combines serial updates by port so the map can follow live GPS.
     from src.core.gps_tracker import GpsTracker

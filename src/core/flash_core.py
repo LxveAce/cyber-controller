@@ -379,44 +379,6 @@ _BOOT_APP0_PATH = "FlipperZeroMultiBoardS3/boot_app0.bin"
 _BOOTLOADER_NAME = "esp32_marauder.ino.bootloader.bin"
 _PARTITIONS_NAME = "esp32_marauder.ino.partitions.bin"
 
-_VARIANT_LABELS = {
-    "old_hardware": "Generic ESP32 / original v4 hardware (ILI9341)",
-    "lddb": "Generic ESP32 dev board, no display (LDDB/NodeMCU/Wemos)",
-    "v6": "Official Marauder v6", "v6_1": "Official Marauder v6.1",
-    "v7": "Official Marauder v7", "v8": "Official Marauder v8",
-    "kit": "Marauder Kit (Huzzah32)", "mini": "Marauder Mini",
-    "mini_v3": "Marauder Mini v3 (ESP32-C5)",
-    "marauder_dev_board_pro": "Marauder Dev Board Pro (BFFB)",
-    "multiboardS3": "Flipper MultiBoard / ESP32-S3",
-    "flipper": "Flipper Zero WiFi Dev Board (ESP32-S2)",
-    "rev_feather": "Rev Feather (ESP32-S2)",
-    "m5cardputer": "M5Cardputer (ESP32-S3)", "m5cardputer_adv": "M5Cardputer Adv (ESP32-S3)",
-    "m5stickc_plus": "M5StickC Plus", "m5stickc_plus2": "M5StickC Plus 2",
-    "cyd_2432S028": "CYD 2.8\"", "cyd_2432S028_2usb": "CYD 2.8\" (2-USB)",
-    "cyd_2432S024_guition": "CYD 2.4\" Guition", "cyd_3_5_inch": "CYD 3.5\"",
-    "esp32c5devkitc1": "ESP32-C5-DevKitC-1 (BFFB v2)",
-}
-
-
-def _chip_of_variant(name: str) -> str:
-    n = name.lower()
-    if "multiboards3" in n or "m5cardputer" in n:
-        return "esp32s3"
-    if "_flipper" in n or "rev_feather" in n:
-        return "esp32s2"
-    if "mini_v3" in n or "esp32c5devkitc1" in n:
-        return "esp32c5"
-    return "esp32"  # everything else (old_hardware, v6/7/8, kit, mini, lddb, cyd_*, m5stick...)
-
-
-def _variant_label(name: str) -> str:
-    # Try longer suffixes first so "kit" doesn't win over "esp32c5devkitc1".
-    best = ""
-    for suffix in _VARIANT_LABELS:
-        if suffix in name and len(suffix) > len(best):
-            best = suffix
-    return _VARIANT_LABELS[best] if best else name
-
 
 #: esptool 4.7 requires underscores. Version 5 accepts them with a warning for each deprecated
 #: name (esptool/cli_util.py, Group.get_command, DEPRECATED_OPTIONS and ResetModeType).
@@ -1531,30 +1493,10 @@ class MarauderProfile(FirmwareProfile):
     image_model = IMAGE_MULTI
 
     def latest_release(self) -> Tuple[str, List[Dict]]:
-        """Return (tag, [ {name, url, chip, label} ... ]) for app .bin assets."""
-        tag, raw = _github_latest(LATEST_API)
-        assets = []
-        for a in raw:
-            name = a.get("name", "")
-            if not name.endswith(".bin"):
-                continue
-            assets.append({
-                "name": name,
-                "url": a.get("browser_download_url"),
-                "chip": _chip_of_variant(name),
-                "label": _variant_label(name),
-            })
-        return tag, assets
+        return get_profile(self.id).latest_release()
 
     def default_variant(self, assets: List[Dict], chip: str) -> Optional[Dict]:
-        pref = {"esp32": "old_hardware", "esp32s3": "multiboardS3",
-                "esp32s2": "flipper", "esp32c5": "esp32c5devkitc1"}.get(chip)
-        cands = self.variants_for_chip(assets, chip)
-        if pref:
-            for a in cands:
-                if pref in a["name"]:
-                    return a
-        return cands[0] if cands else None
+        return get_profile(self.id).default_variant(assets, chip)
 
     def support_files(self, chip: str, cache: str, on_line: Line) -> Optional[Dict[str, str]]:
         """Download bootloader/partitions/boot_app0 for a full flash. Returns offset->path."""
@@ -2689,6 +2631,33 @@ def _emit_label(emit: Dict, name: str, match: Optional["re.Match"]) -> str:
     return label
 
 
+def _dated_board_builds(boards: List[Dict], assets: List[Dict]) -> List[Dict]:
+    """Match the complete board suffix. A new Mini variant cannot inherit Mini's chip."""
+    chips = {board["asset"]: board["chip"] for board in boards if "asset" in board}
+    newest = {}
+    undated = []
+    for asset in assets:
+        match = re.fullmatch(
+            r"esp32_marauder_v[0-9]+_[0-9]+_[0-9]+_([0-9]{8})_(.+)\.bin", asset["name"]
+        )
+        if not match:
+            undated.append(asset)
+            continue
+        date, board = match.groups()
+        if board not in chips:
+            continue
+        asset["chip"] = chips[board]
+        rank = date, asset.get("updated_at", "")
+        if board in newest:
+            best, winner = newest[board]
+            count = winner.get("older_builds", 0) + 1
+            if best >= rank:
+                rank, asset = best, winner
+            asset["older_builds"] = count
+        newest[board] = rank, asset
+    return undated + [asset for _, asset in newest.values()]
+
+
 def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
     """Fetch the latest GitHub release as per-chip assets."""
     p = cfg["resolver_params"]
@@ -2758,6 +2727,8 @@ def _resolve_github(cfg: Dict) -> Tuple[str, List[Dict]]:
             build = f"{stem}-{word}"
             assets.append({**asset, "name": build, "label": _emit_label(emit, build, match),
                            "zip_name": name, "zip_member": member})
+    if am.get("expand") == "dated_boards":
+        assets = _dated_board_builds(cfg["boards"], assets)
     return tag, assets
 
 

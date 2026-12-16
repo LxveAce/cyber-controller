@@ -489,7 +489,7 @@
           !builds.length ? 'No matching build. Try another firmware or retry lookup.' : '';
         note.textContent = [form.problem, failed && builds.length && 'Showing previous builds.',
           lost && 'Previous build no longer listed.', data?.asked && 'List from ' + data.asked + '.',
-          data?.not_asked, data?.error, data?.problem, data?.wait_until && 'Retry after ' + data.wait_until + '.']
+          data?.note, data?.not_asked, data?.error, data?.problem, data?.wait_until && 'Retry after ' + data.wait_until + '.']
           .filter(Boolean).join(' ');
         disable(retry, reason('variants'));
         disable(variant, form.problem);

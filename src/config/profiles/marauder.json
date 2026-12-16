@@ -6,6 +6,7 @@
   "protocol": "marauder",
   "boards": [
     {
+      "asset": "old_hardware",
       "name": "Lonely Binary ESP32 Gold",
       "chip": "esp32",
       "flash_size": "4MB",
@@ -19,6 +20,7 @@
       }
     },
     {
+      "asset": "cyd_2432S028",
       "name": "ESP32 CYD 2.8\" Touchscreen",
       "chip": "esp32",
       "flash_size": "4MB",
@@ -29,6 +31,7 @@
       "display_type": "ili9341"
     },
     {
+      "asset": "cyd_2432S024_guition",
       "name": "ESP32 CYD 2.4\" Guition",
       "chip": "esp32",
       "flash_size": "4MB",
@@ -38,6 +41,7 @@
       "display_type": "st7789"
     },
     {
+      "asset": "cyd_3_5_inch",
       "name": "ESP32 CYD 3.5\" Touchscreen",
       "chip": "esp32",
       "flash_size": "4MB",
@@ -47,6 +51,7 @@
       "display_type": "st7796"
     },
     {
+      "asset": "ws_c5_35",
       "name": "Waveshare ESP32-C5",
       "chip": "esp32c5",
       "flash_size": "4MB",
@@ -57,16 +62,19 @@
       "dual_band": true
     },
     {
+      "asset": "marauder_dev_board_pro",
       "name": "Marauder Dev Board Pro (BFFB)",
       "chip": "esp32"
     },
     {
+      "asset": "esp32c5devkitc1",
       "name": "BFFB v2 (ESP32-C5-DevKitC-1)",
       "chip": "esp32c5",
       "dual_band": true,
       "external_modules": ["CC1101 400MHz", "CC1101 900MHz", "NRF24 (Ebyte)", "GPS"]
     },
     {
+      "asset": "m5stickc_plus2",
       "name": "M5StickC Plus2",
       "chip": "esp32",
       "flash_size": "8MB",
@@ -75,6 +83,7 @@
       "has_display": true
     },
     {
+      "asset": "m5cardputer",
       "name": "M5Cardputer",
       "chip": "esp32s3",
       "flash_size": "8MB",
@@ -84,6 +93,7 @@
       "has_display": true
     },
     {
+      "asset": "m5cardputer_adv",
       "name": "M5Cardputer ADV",
       "chip": "esp32s3",
       "flash_size": "8MB",
@@ -93,6 +103,7 @@
       "has_display": true
     },
     {
+      "asset": "mini",
       "name": "Marauder Mini",
       "chip": "esp32",
       "flash_size": "4MB",
@@ -100,6 +111,7 @@
       "flash_freq": "80m"
     },
     {
+      "asset": "mini_v3",
       "name": "Marauder Mini v3 (C5 Edition)",
       "chip": "esp32c5",
       "flash_size": "4MB",
@@ -108,6 +120,7 @@
       "dual_band": true
     },
     {
+      "asset": "flipper",
       "name": "Flipper Zero WiFi Dev Board",
       "chip": "esp32s2",
       "flash_size": "4MB",
@@ -115,6 +128,7 @@
       "flash_freq": "80m"
     },
     {
+      "asset": "multiboardS3",
       "name": "Flipper MultiBoard S3",
       "chip": "esp32s3",
       "flash_size": "8MB",
@@ -122,6 +136,7 @@
       "flash_freq": "80m"
     },
     {
+      "asset": "v8",
       "name": "Marauder v8",
       "chip": "esp32c5",
       "flash_size": "4MB",
@@ -129,8 +144,79 @@
       "flash_freq": "80m"
     },
     {
+      "asset": "m5nanoc6",
       "name": "M5 Nano C6",
       "chip": "esp32c6"
+    },
+    {
+      "asset": "v6",
+      "name": "Marauder v6",
+      "chip": "esp32"
+    },
+    {
+      "asset": "v6_1",
+      "name": "Marauder v6.1",
+      "chip": "esp32"
+    },
+    {
+      "asset": "kit",
+      "name": "Marauder Kit",
+      "chip": "esp32"
+    },
+    {
+      "asset": "esp32_lddb",
+      "name": "ESP32 LDDB",
+      "chip": "esp32"
+    },
+    {
+      "asset": "m5stickc_plus",
+      "name": "M5StickC Plus",
+      "chip": "esp32"
+    },
+    {
+      "asset": "m5stack_core2_aws",
+      "name": "M5Stack Core2 for AWS",
+      "chip": "esp32"
+    },
+    {
+      "asset": "rev_feather",
+      "name": "ESP32-S2 Reverse Feather",
+      "chip": "esp32s2"
+    },
+    {
+      "asset": "marauder_v7",
+      "name": "Marauder v7",
+      "chip": "esp32"
+    },
+    {
+      "asset": "cyd_2432S028_2usb",
+      "name": "Marauder CYD 2432S028 2 USB",
+      "chip": "esp32"
+    },
+    {
+      "asset": "xiao_esp32c5",
+      "name": "Seeed XIAO ESP32-C5",
+      "chip": "esp32c5"
+    },
+    {
+      "asset": "t_dongle_c5",
+      "name": "LilyGo T-Dongle C5",
+      "chip": "esp32c5"
+    },
+    {
+      "asset": "pancake",
+      "name": "Marauder Pancake",
+      "chip": "esp32c5"
+    },
+    {
+      "asset": "poom",
+      "name": "POOM",
+      "chip": "esp32c5"
+    },
+    {
+      "asset": "dual_mini_c5",
+      "name": "Dual Mini C5",
+      "chip": "esp32c5"
     }
   ],
   "default_baud": 115200,
@@ -138,7 +224,7 @@
     "repo": "https://github.com/justcallmekoko/ESP32Marauder",
     "latest": "https://github.com/justcallmekoko/ESP32Marauder/releases/latest"
   },
-  "note": "justcallmekoko/ESP32Marauder. Release ships app .bin only; bootloader/partitions/boot_app0 pulled from the repo FlashFiles/ tree per chip family. On Cardputer support files: upstream FlashFiles/ has only FlipperZeroDevBoard, FlipperZeroMultiBoardS3, MarauderV4 (NO Cardputer-specific dir), so M5Cardputer/ADV correctly use the esp32s3 FlipperZeroMultiBoardS3 support set — the known Marauder-on-Cardputer roughness is upstream (generic S3 support files), not a profile bug. Real-hardware flash pending hardware validation. v1.13.0 added a dual_mini_c5 asset (dual-band ESP32-C5 Mini) with no chip_map rule that defaulted to chip esp32, so chip_map + label_map entries were added to resolve it to esp32c5; all 24 v1.13.0 assets now map to the correct chip + a human label.",
+  "note": "Board suffixes and chip families follow the v1.21.1 installer target list. A listed board does not establish boot file availability, flash geometry or hardware verification. The support files for the S3 are shared with the MultiBoard.",
   "repo": "justcallmekoko/ESP32Marauder",
   "core_id": "marauder",
   "supports_suicide": true,
@@ -174,7 +260,7 @@
   },
   "resolver_params": {
     "api_url": "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest",
-    "asset_match": {"include_suffixes": [".bin"]},
+    "asset_match": {"expand": "dated_boards", "include_suffixes": [".bin"]},
     "chip_map": {
       "strategy": "fragments",
       "source": "name",
