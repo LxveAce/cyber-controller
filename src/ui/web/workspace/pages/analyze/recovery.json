@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "slug": "recovery",
+  "page": "recovery",
+  "commands": [
+    {
+      "id": "recovery.view", "label": "View recovery", "page": "recovery",
+      "menuPath": ["View","Analyze","Recovery","View recovery"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.view",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.browse", "label": "Browse…", "page": "recovery",
+      "menuPath": ["File","Analyze","Recovery","Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."},
+        {"capability":"picker","equals":true,"reason":"File picker unavailable."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.browse",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.tools", "label": "Get tools…", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Get tools…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.tools",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.check", "label": "Re-check", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Re-check"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.check",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.install", "label": "Install", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Install"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.install",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.copy", "label": "Copy", "page": "recovery",
+      "menuPath": ["Edit","Analyze","Recovery","Copy"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.copy",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.exclusion", "label": "Add exclusion (admin)", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Add exclusion (admin)"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.exclusion",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.enable", "label": "Enable", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Enable"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.enable",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.catalog", "label": "Catalog…", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Wordlists","Catalog…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.catalog",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.more", "label": "Get more…", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Wordlists","Get more…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.more",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.own", "label": "Bring your own…", "page": "recovery",
+      "menuPath": ["File","Analyze","Recovery","Wordlists","Bring your own…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.own",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.listFile", "label": "Browse…", "page": "recovery",
+      "menuPath": ["File","Analyze","Recovery","Wordlists","Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."},
+        {"capability":"picker","equals":true,"reason":"File picker unavailable."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.listFile",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.refresh", "label": "Refresh", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Wordlists","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.add", "label": "Add", "page": "recovery",
+      "menuPath": ["File","Analyze","Recovery","Wordlists","Add"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.add",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.removeList", "label": "Remove selected", "page": "recovery",
+      "menuPath": ["Edit","Analyze","Recovery","Wordlists","Remove selected"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.removeList",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.download", "label": "Download 128 bytes", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Wordlists","Download 128 bytes"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.download",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.recover", "label": "Recover key…", "page": "recovery",
+      "menuPath": ["Run","Analyze","Recovery","Recover key…"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": ["lab-only"],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.recover",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.stop", "label": "Stop", "page": "recovery",
+      "menuPath": ["Run","Analyze","Recovery","Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.stop",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.export", "label": "Export CSV", "page": "recovery",
+      "menuPath": ["File","Analyze","Recovery","Export CSV"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.export",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.removeCapture", "label": "Remove", "page": "recovery",
+      "menuPath": ["Edit","Analyze","Recovery","Remove"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.removeCapture",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.jobs", "label": "Refresh", "page": "recovery",
+      "menuPath": ["Tools","Analyze","Recovery","Tool jobs","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.jobs",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.cancel", "label": "Request cancel", "page": "recovery",
+      "menuPath": ["Run","Analyze","Recovery","Tool jobs","Request cancel"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.cancel",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    },
+    {
+      "id": "recovery.forget", "label": "Forget local tracking", "page": "recovery",
+      "menuPath": ["Edit","Analyze","Recovery","Tool jobs","Forget local tracking"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a synthetic fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer for local actions."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["recovery"], "handler": "recovery.forget",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","key","bssid"]}]
+    }
+  ]
+}
