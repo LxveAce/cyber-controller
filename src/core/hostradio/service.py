@@ -376,6 +376,10 @@ class HostRadioService:
             self._owned = []
             return self.status()
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._options is not None or bool(self._manual)
+
     def cancel_all(self) -> None:
         self.stop()
 

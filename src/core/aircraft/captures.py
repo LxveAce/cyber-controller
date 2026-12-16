@@ -325,6 +325,10 @@ class CaptureLibrary:
             if errors:
                 raise OSError("Could not remove all capture files") from errors[0]
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._active is not None
+
     def cancel_all(self):
         self.stop()
 

@@ -60,6 +60,17 @@
   const named = (value, before) => (said(value) ? (before || " ") + said(value) : "");
   const bracketed = value => (said(value) ? " (" + said(value) + ")" : "");
 
+  // What STOP ALL asked to stop in the app, by the name the app gives it.
+  const APP_WORK = new Map([
+    ["macro", "the macro being played"], ["drive", "the Drive session"],
+    ["boards", "the boards' feed to Drive"], ["sdr", "the SDR jobs"], ["listen", "Listen"],
+    ["aircraft", "the aircraft receiver"], ["capture_library", "the aircraft recording"],
+    ["lora", "LoRa listening"], ["lora_sender", "the LoRa message being sent"],
+    ["hostradio", "this computer's radios"], ["host_ble", "this computer's Bluetooth LE scan"],
+    ["deepscan", "the deep scan"], ["scanners", "the scanner nodes"],
+    ["alert_watch", "the Drive alert watch"], ["recon", "the field survey"],
+    ["finder", "the signal finder"], ["uploads", "the upload queue"]]);
+
   const PASSED_WITH = {
     "password": "with the password", "key": "with the USB key",
     "password and key": "with the password and the USB key", "recovery code": "with the recovery code" };
@@ -314,6 +325,8 @@
       (count(d.already_stopping) ? " An earlier STOP ALL was still being sent to " +
         many(d.already_stopping, "board") + "." : "") +
       (count(d.boards) ? " A board may still be transmitting." : ""),
+    stop_all_work: d => "STOP ALL asked " + (APP_WORK.get(said(d.work)) || "work running in the app") +
+      " to stop.",
     stop_all_owed: d => "STOP ALL is owed for " + said(d.port) +
       ". Another action holds the port. Nothing was sent yet.",
     stop_all_owed_sent: d => "The owed STOP ALL was written to " + said(d.port) +

@@ -154,6 +154,10 @@ class SdrService:
         with self._lock:
             return self._stop(job_id)
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return bool(self._claims)
+
     def cancel_all(self) -> None:
         with self._lock:
             for job_id in self._claims:

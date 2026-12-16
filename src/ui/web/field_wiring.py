@@ -74,6 +74,8 @@ class FieldContext:
     _services: dict[str, object] = field(init=False, default_factory=dict)
     _attempted: set[str] = field(init=False, default_factory=set)
     _lock: threading.RLock = field(init=False, default_factory=threading.RLock)
+    _stopping: dict[str, threading.Thread] = field(init=False, default_factory=dict)
+    _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
     def service(self, name: str) -> object | None:
         module = SERVICE_MODULES.get(name)
@@ -100,6 +102,53 @@ class FieldContext:
         with self._lock:
             services = list(self._services.values())
         self._call_all(services, "cancel_all")
+
+    def ask_to_stop(self) -> list[str] | None:
+        """Tell every field service to stop its running work, as STOP ALL does, and give the
+        names of those that said they had work running, or ``None`` when a service could not
+        be told.
+
+        Each ``cancel_all`` runs on a thread of its own: some wait for a worker to end, and
+        neither the caller nor another service waits on that. A service still being told by
+        an earlier STOP ALL is not told again. A stop that fails is logged and the others go
+        on. Nothing here takes the context's lock, which a service being built holds.
+
+        A service is named when its ``running()`` said so before it was told. One without
+        ``running()`` is told all the same and not named."""
+        services = self._services.copy()
+        named, told = [], True
+        for name, service in services.items():
+            cancel = getattr(service, "cancel_all", None)
+            if cancel is None:
+                continue
+            try:
+                running = getattr(service, "running", None)
+                busy = bool(running()) if running is not None else False
+            except Exception:  # noqa: BLE001 - it is told to stop all the same
+                log.exception("A field service could not say whether it was running")
+                busy = False
+            with self._stop_lock:
+                earlier = self._stopping.get(name)
+                if earlier is None or not earlier.is_alive():
+                    thread = threading.Thread(target=self._cancel_one, args=(name, cancel),
+                                              name=f"stop-{name}", daemon=True)
+                    try:
+                        thread.start()
+                    except RuntimeError:
+                        log.exception("A field service could not be told to stop")
+                        told = False
+                        continue
+                    self._stopping[name] = thread
+            if busy:
+                named.append(name)
+        return named if told else None
+
+    @staticmethod
+    def _cancel_one(name: str, cancel: Callable[[], object]) -> None:
+        try:
+            cancel()
+        except Exception:  # noqa: BLE001 - a thread of its own; the others are not touched
+            log.exception("The field service %s could not stop", name)
 
     def close_all(self) -> None:
         with self._lock:

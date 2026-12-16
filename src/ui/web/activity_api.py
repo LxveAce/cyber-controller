@@ -74,6 +74,7 @@ restore
 rule_add rule_remove rule_toggle ruview_config ruview_recording_start ruview_recording_stop
 sdr_correction sdr_delete sdr_program_path sdr_start sdr_sweep serial_broadcast serial_command
 stop_all_not_sent stop_all_owed stop_all_owed_sent stop_all_owed_withdrawn stop_all_owed_not_sent
+stop_all_work
 app_work_put_aside
 serial_command_ws target_action target_removed targets_clear update_go_back_handed_over
 update_handed_over

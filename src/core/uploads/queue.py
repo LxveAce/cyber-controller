@@ -316,6 +316,10 @@ class UploadQueue:
         thread.join(timeout)
         return not thread.is_alive()
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._thread is not None
+
     def cancel_all(self) -> None:
         """Stop after the file being sent now. What is waiting stays waiting."""
         with self._lock:

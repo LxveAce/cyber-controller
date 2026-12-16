@@ -597,6 +597,10 @@ class LoraService:
                 self._feed = _Feed(sent=self._sent)
                 return {"ok": True, "reason": self._reason}
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._turn is not None and not self._stop.is_set()
+
     def cancel_all(self):
         self.stop()
 

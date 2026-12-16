@@ -808,6 +808,15 @@ test('a STOP ALL that sent nothing says how many boards it was for, and that one
   assert.equal(says('stop_all_not_sent', {}), 'STOP ALL was asked for and sent nothing.');
 });
 
+test('the work STOP ALL asked to stop in the app is named in plain words', () => {
+  assert.equal(says('stop_all_work', { work: 'drive' }), 'STOP ALL asked the Drive session to stop.');
+  assert.equal(says('stop_all_work', { work: 'macro' }), 'STOP ALL asked the macro being played to stop.');
+  assert.equal(says('stop_all_work', { work: 'uploads' }), 'STOP ALL asked the upload queue to stop.');
+  for (const work of ['a_new_source', 'constructor', '__proto__', 7, undefined]) {
+    assert.equal(says('stop_all_work', { work }), 'STOP ALL asked work running in the app to stop.');
+  }
+});
+
 test('a diagnostics report that was downloaded has its words, with its size and nothing of it', () => {
   assert.equal(says('diagnostics_given', { size: 2048, sha256: 'ab'.repeat(32) }),
     'A diagnostics report was downloaded (2 KB).');

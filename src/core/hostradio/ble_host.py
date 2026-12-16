@@ -263,6 +263,11 @@ class BleHostScanner:
             self._stopping = True
             return self._thread
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        thread = self._thread
+        return thread is not None and thread.is_alive() and not self._stopping
+
     def cancel_all(self) -> None:
         self._request_stop()
 

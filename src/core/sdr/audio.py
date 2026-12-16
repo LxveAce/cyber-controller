@@ -367,6 +367,10 @@ class ListenService:
         if session.stuck:
             raise RuntimeError(session.stream.failure)
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return bool(self._sessions)
+
     def cancel_all(self):
         with self._lock:
             sessions = list(self._sessions.values())

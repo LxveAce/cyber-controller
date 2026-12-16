@@ -1,0 +1,328 @@
+"""STOP ALL stops this app's own work that sends, listens or records, and never makes a board
+wait for it. The boards are stand-in ports; the field services are the fakes the services' own
+tests use, or fakes of the test's own. Nothing reaches a radio or the network."""
+from __future__ import annotations
+
+import threading
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.ui.web import field_wiring
+from src.ui.web.field_wiring import FieldContext
+from tests.test_drive_service import field  # noqa: F401
+from tests.test_lora_send import setup as lora_setup
+from tests.test_sdr_listen import STICK, radio  # noqa: F401
+from tests.test_uploads_core import CSV, OTHER_CSV, queue_for, survey
+from tests.test_web_broadcast_intents import marauder_and_flipper, send, ws  # noqa: F401
+from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+
+WAIT = 5
+
+
+class Running:
+    """A field service with work running until it is told to stop."""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.told = 0
+
+    def running(self):
+        return not self.stopped.is_set()
+
+    def cancel_all(self):
+        self.told += 1
+        self.stopped.set()
+
+
+class Blocks(Running):
+    """A field service whose stop waits for a worker, here until the test lets it go."""
+
+    def __init__(self):
+        super().__init__()
+        self.entered, self.go = threading.Event(), threading.Event()
+
+    def cancel_all(self):
+        self.told += 1
+        self.entered.set()
+        self.go.wait(WAIT)
+        self.stopped.set()
+
+
+class Raises(Running):
+    def cancel_all(self):
+        self.told += 1
+        raise RuntimeError("this stop failed")
+
+
+def context(**services) -> FieldContext:
+    ctx = FieldContext(
+        requires_auth=Mock(), requires_csrf=Mock(), requires_csrf_header=Mock(),
+        audit=Mock(), limited=Mock(), starting=Mock(), local_only=True, behind_proxy=False,
+        load_settings=Mock(), patch_settings=Mock(), device_manager=None, event_bus=None,
+        ingestor=None, gps_tracker=None, health=Mock(), vault=Mock(), work_dispatch=Mock(),
+        app_version="test")
+    ctx._services.update(services)
+    return ctx
+
+
+def settle(ctx: FieldContext) -> None:
+    """Wait for every stop STOP ALL started on its own thread."""
+    for thread in list(ctx._stopping.values()):
+        thread.join(WAIT)
+        assert not thread.is_alive()
+
+
+def stop_all(client, **fields):
+    return send(client, "stop_all", **fields)
+
+
+def macro_playing(recorder: MacroRecorder):
+    """A macro that sends its first line, then waits a minute before its second."""
+    sent, ended = [], []
+    done = threading.Event()
+
+    def complete(success, message):
+        ended.append((success, message))
+        done.set()
+
+    macro = Macro("two lines", steps=[MacroStep("help"), MacroStep("info", delay_ms=60_000)])
+    assert recorder.play(macro, sent.append, complete_callback=complete)
+    deadline = time.monotonic() + WAIT
+    while sent != ["help"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    return sent, ended, done
+
+
+@pytest.fixture
+def mine(ws):  # noqa: F811
+    """The app's field services, with the test's own put in. They are taken out again before
+    the app closes, which tells every field service to stop and would wait on them."""
+    added = {}
+
+    def put(**services):
+        ctx = ws.app.extensions["cc_field"]
+        ctx._services.update(services)
+        added.update(services)
+        return ctx
+    yield put
+    if added:
+        ctx = ws.app.extensions["cc_field"]
+        for name, service in added.items():
+            getattr(service, "go", threading.Event()).set()
+            ctx._services.pop(name, None)
+        settle(ctx)
+
+
+def test_stop_all_with_no_device_layer_stops_the_field_work_and_the_macro(ws, mine):  # noqa: F811
+    recorder = MacroRecorder()
+    ws.start(hub=False, macro_recorder=recorder)
+    survey_ = Running()
+    ctx = mine(survey_=survey_)
+    sent, ended, done = macro_playing(recorder)
+
+    answer = stop_all(ws)
+
+    assert answer.status_code == 503
+    assert answer.get_json() == {"error": "The device layer is not running in this window.",
+                                 "macro_stopped": True, "field_stopped": ["survey_"]}
+    assert survey_.stopped.wait(WAIT) and done.wait(WAIT)
+    assert sent == ["help"] and ended[0][0] is False and "Stopped" in ended[0][1]
+    assert [details["work"] for action, details in ws.audit.records
+            if action == "stop_all_work"] == ["macro", "survey_"]
+    settle(ctx)
+    # Nothing was running the second time, so the receipt names nothing.
+    assert stop_all(ws).get_json() == {"error": "The device layer is not running in this window."}
+
+
+def test_the_macro_plays_again_after_stop_all(ws):  # noqa: F811
+    recorder = MacroRecorder()
+    ws.start(hub=False, macro_recorder=recorder)
+    first = macro_playing(recorder)
+    stop_all(ws)
+    assert first[2].wait(WAIT)
+
+    again, _ended, _done = macro_playing(recorder)
+
+    assert again == ["help"] and recorder.is_playing
+    recorder.stop_playback()
+
+
+def test_a_board_is_sent_stop_all_while_a_field_stop_waits_and_another_fails(
+        ws, mine, monkeypatch):  # noqa: F811
+    marauder, flipper = marauder_and_flipper(ws)
+    blocks, raises, after = Blocks(), Raises(), Running()
+    ctx = mine(blocks=blocks, raises=raises, after=after)
+    dispatch = ws.hub.broadcast.dispatch
+
+    def once_the_stop_waits(plan, confirmed=False, *, origin):
+        # The board send begins only while a field service is still inside its stop.
+        assert blocks.entered.wait(WAIT)
+        return dispatch(plan, confirmed, origin=origin)
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch", once_the_stop_waits)
+
+    answer = stop_all(ws)
+
+    assert answer.status_code == 200
+    said = answer.get_json()
+    assert (said["sent"], said["field_stopped"]) == (2, ["blocks", "raises", "after"])
+    assert (marauder.wire, flipper.wire) == (["stopscan\n"], [b"\x03\x03\x03"])
+    assert after.stopped.wait(WAIT) and raises.told == 1
+    # The boards were reached while the stop is still waiting.
+    assert not blocks.go.is_set() and not blocks.stopped.is_set()
+    # A second STOP ALL reaches the boards again and does not tell the waiting stop twice.
+    assert stop_all(ws).get_json()["sent"] == 2
+    assert blocks.told == 1
+    blocks.go.set()
+    settle(ctx)
+    assert blocks.stopped.is_set()
+
+
+def test_a_stop_of_checked_boards_leaves_the_field_work_and_the_macro(ws, mine):  # noqa: F811
+    recorder = Mock(is_playing=True)
+    ws.board("COM7", "marauder"), ws.board("COM8", "flipper")
+    ws.start(macro_recorder=recorder)
+    survey_ = Running()
+    mine(survey_=survey_)
+
+    answer = stop_all(ws, ports=["COM7"])
+
+    assert answer.status_code == 200
+    assert "field_stopped" not in answer.get_json() and "macro_stopped" not in answer.get_json()
+    assert survey_.told == 0 and survey_.running()
+    recorder.stop_playback.assert_not_called()
+    assert "stop_all_work" not in ws.audit.actions()
+
+
+def test_what_could_not_be_asked_is_said_as_not_known(ws, monkeypatch):  # noqa: F811
+    # It fails for STOP ALL only, not again when the app closes.
+    recorder = Mock(is_playing=True,
+                    stop_playback=Mock(side_effect=[RuntimeError("no")] + [None] * 4))
+    ws.start(hub=False, macro_recorder=recorder)
+    monkeypatch.setattr(ws.app.extensions["cc_field"], "ask_to_stop",
+                        Mock(side_effect=RuntimeError("no")))
+
+    said = stop_all(ws).get_json()
+
+    assert (said["macro_stopped"], said["field_stopped"]) == (None, None)
+
+
+def test_a_service_that_could_not_be_told_makes_the_field_not_known(monkeypatch):
+    class NoThread(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(field_wiring, "threading",
+                        SimpleNamespace(Thread=NoThread, Lock=threading.Lock,
+                                        RLock=threading.RLock))
+    ctx = context(survey_=Running())
+
+    assert ctx.ask_to_stop() is None
+
+
+def test_a_service_without_running_is_told_and_not_named():
+    quiet = SimpleNamespace(told=threading.Event())
+    quiet.cancel_all = quiet.told.set
+    ctx = context(quiet=quiet, survey_=Running())
+
+    assert ctx.ask_to_stop() == ["survey_"]
+    assert quiet.told.wait(WAIT)
+
+
+def test_the_dragon_link_stays_open_after_stop_all():
+    from src.core.alerts.dragon import DragonLink
+    manager = Mock()
+    link = DragonLink(None, manager, Mock())
+
+    ctx = context(dragon=link)
+    ctx.ask_to_stop()
+    settle(ctx)
+
+    assert not link._closed
+    manager.remove_connection_opened_callback.assert_not_called()
+
+
+# Each service STOP ALL reaches starts again afterwards, with no restart of the app.
+
+def test_a_new_drive_starts_after_stop_all(field):  # noqa: F811
+    drive = field.drive
+    first = drive.start({"sources": ["hostradio"]})
+    ctx = context(drive=drive)
+
+    assert ctx.ask_to_stop() == ["drive"]
+    settle(ctx)
+
+    assert field.service("drive_store").load(first.id).state == "stopped"
+    second = drive.start({"sources": ["hostradio"]})
+    assert second.id != first.id and drive.running()
+    assert drive.state()["state"] == "waiting"
+
+
+def test_listen_starts_again_after_stop_all(radio):  # noqa: F811
+    listen, calls, owner = radio
+    listen.start(STICK, 100_000_000, "fm", 0, 12)
+    calls.get(timeout=WAIT)
+    ctx = context(listen=listen)
+
+    assert ctx.ask_to_stop() == ["listen"]
+    settle(ctx)
+
+    assert owner.owner_of(STICK) is None and not listen.running()
+    listen.start(STICK, 100_000_000, "am", 0, 12)
+    calls.get(timeout=WAIT)
+    assert listen.running()
+
+
+def test_the_upload_queue_sends_again_after_stop_all(tmp_path):
+    gate, asked = threading.Event(), []
+
+    def network(method, url, headers, body, timeout):
+        asked.append(body)
+        if len(asked) == 1:
+            gate.wait(WAIT)
+        return 200, '{"success": true, "results": {"transids": [{"transId": "t"}]}}'
+    queue = queue_for(tmp_path, network)
+    try:
+        first, second = survey(tmp_path, "a.wigle.csv", CSV), survey(tmp_path, "b.wigle.csv",
+                                                                          OTHER_CSV)
+        queue.enqueue([first, second], ["wigle"], user="ace", confirmed=True)
+        deadline = time.monotonic() + WAIT
+        while not asked:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        ctx = context(uploads=queue)
+
+        assert ctx.ask_to_stop() == ["uploads"]
+        settle(ctx)
+        gate.set()
+        assert queue.wait_idle(WAIT)
+        # The file being sent was finished; the one waiting stayed waiting.
+        assert len(asked) == 1 and queue.state()["waiting"] == 1
+
+        third = survey(tmp_path, "c.wigle.csv", CSV + b"66:77:88:99:aa:cc,third\n")
+        queue.enqueue([third], ["wigle"], user="ace", confirmed=True)
+        assert queue.wait_idle(WAIT)
+        assert len(asked) == 3 and queue.state()["waiting"] == 0
+    finally:
+        gate.set()
+        queue.close()
+
+
+def test_the_lora_sender_sends_again_after_stop_all(tmp_path, monkeypatch):
+    outgoing, service, _, _ = lora_setup(tmp_path, monkeypatch)
+    outgoing.submit("meshtastic", "hello", user="person", confirmed=True)
+    ctx = context(lora_sender=outgoing)
+
+    assert ctx.ask_to_stop() == ["lora_sender"]
+    settle(ctx)
+    service.offer()
+
+    assert not service.device.frames and outgoing.messages()[0].detail == "stopped"
+    outgoing.submit("meshtastic", "again", user="person", confirmed=True)
+    service.offer()
+    assert outgoing.messages()[1].state == "sent" and service.device.frames

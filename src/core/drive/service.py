@@ -585,6 +585,10 @@ class DriveService:
             row["key"] = Observation.from_json(row).key
         return page
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._active is not None
+
     def cancel_all(self) -> None:
         with self._lock:
             if self._active:

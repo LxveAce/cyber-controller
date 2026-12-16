@@ -671,6 +671,44 @@ def create_app(
             _audit("recon_cancel", user=session.get("user"), scan=scan_id)
         return asked
 
+    def _stop_app_work() -> dict:
+        """STOP ALL also stops this app's own work that sends, listens or records: every field
+        service (Drive, SDR jobs, Listen, aircraft, LoRa listen, chat and sender, host radio,
+        deep scan, scanner nodes, alert watches, the upload queue) and a macro being played.
+        A new live source joins by being a field service in ``field_wiring.SERVICE_MODULES``
+        with ``cancel_all`` and ``close``: STOP ALL and shutdown then reach it with no other
+        change. The crack, the tool installs and anything that writes a board (flash, erase,
+        restore) are left alone: none of them sends, listens or records.
+
+        The field services are told on threads of their own, so nothing here waits for one to
+        end. What is said is what was asked, not what has stopped: ``macro_stopped`` when a
+        macro was playing and ``field_stopped`` with the services that had work running, each
+        ``None`` when it could not be asked."""
+        said: dict = {}
+        user = session.get("user")
+        try:
+            playing = macro_recorder.is_playing
+            macro_recorder.stop_playback()
+        except Exception:  # noqa: BLE001 - the field services and the boards are still stopped
+            log.exception("STOP ALL could not ask the macro to stop")
+            said["macro_stopped"] = None
+        else:
+            if playing:
+                said["macro_stopped"] = True
+                _audit("stop_all_work", user=user, work="macro")
+        try:
+            field_work = field_ctx.ask_to_stop()
+        except Exception:  # noqa: BLE001 - the boards are still stopped whatever this did
+            log.exception("STOP ALL could not ask the field services to stop")
+            field_work = None
+        if field_work is None:
+            said["field_stopped"] = None
+        elif field_work:
+            said["field_stopped"] = field_work
+            for name in field_work:
+                _audit("stop_all_work", user=user, work=name)
+        return said
+
     from src.ui.web import broadcast_api
     broadcast_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
@@ -680,7 +718,8 @@ def create_app(
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
-        gate_body=lambda port: _gate_body(port), stop_scans=_stop_network_scans)
+        gate_body=lambda port: _gate_body(port), stop_scans=_stop_network_scans,
+        stop_work=_stop_app_work)
 
     # The SAFE lamp and send confirmations share the board's reported arm state.
     from src.core import arm_gate

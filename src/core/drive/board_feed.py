@@ -148,6 +148,10 @@ class BoardSource:
                 self._session_id = None
             return self.status()
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._observer is not None
+
     def cancel_all(self) -> None:
         self.stop()
 

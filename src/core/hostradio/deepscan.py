@@ -515,6 +515,10 @@ class DeepScan:
             self._requested = False
             return self.status()
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return bool(self._listeners)
+
     def cancel_all(self) -> None:
         self.stop()
 

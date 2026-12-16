@@ -126,6 +126,7 @@ CARD_WORDS = {
     "stop_all_owed_not_sent": "The app could not confirm a full send of the pending STOP ALL.",
     "stop_all_owed_sent": "The pending STOP ALL was written to the port.",
     "stop_all_owed_withdrawn": "The pending STOP ALL was withdrawn before it was sent.",
+    "stop_all_work": "STOP ALL asked work running in the app to stop.",
     "target_action": "The app attempted an action on a target.",
     "target_removed": "Removed the target from the list.",
     "targets_clear": "The target list was cleared.",

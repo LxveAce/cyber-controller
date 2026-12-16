@@ -138,6 +138,10 @@ class DriveWatch:
             if worker.is_alive():
                 return {"ok": False, "reason": "Alert watch is still saving evidence."}
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._session is not None and not self._stop.is_set()
+
     def cancel_all(self):
         self.stop()
 

@@ -302,6 +302,10 @@ class ReconMode:
             "places": row["places"].items(),
         }
 
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._running
+
     def cancel_all(self):
         self.stop()
 
