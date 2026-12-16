@@ -6,7 +6,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev) after the [v2.1.0-beta.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1). Some have no controls in the app yet.
 
-Nothing in this beta has been tried on hardware. Many of the new workspace pages run on offline or sample data until they are wired to devices.
+Nothing in this beta has been tried on hardware. Most of the new workspace pages are not wired to the app yet and show a one-line placeholder. To connect, flash or scan with a board, open the existing pages from Settings / Appearance.
 
 ### Added
 
@@ -14,9 +14,9 @@ Nothing in this beta has been tried on hardware. Many of the new workspace pages
 - Packet records preserve exact timestamps. Readers and writers handle both PCAP and PCAPNG files. Display filters can test whether a field exists, compare values and match ranges.
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
-- Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
-- The workspace has new preview pages. Scan has BLE, LoRa packets, aircraft, spectrum and sensing. Capture has Packets, Listen, decoders and Drive sessions. Analyze has the map with trails, evidence, offline data, packet statistics, Recovery and a device and target graph. Followers and an Operate console are new too.
-- These preview pages run on offline, synthetic or sample data. Their target actions are simulated reviews, and they send nothing to a device yet.
+- Work has started on a new workspace. The command bar remembers previous commands. Tables with sorting, column choice and paging are built, but most pages do not show them yet.
+- The workspace lists pages for Scan (BLE, LoRa packets, aircraft, spectrum, sensing), Capture (Packets, Listen, decoders, Drive sessions), Analyze (the map, evidence, offline data, packet statistics, Recovery, a device and target graph), Followers and an Operate console.
+- In this beta, Hosts & services runs a host scan and Broadcast sends messages, each after a review. Packets opens a capture file and shows its frames and decoded fields. Inventory, Appearance and a few other pages show saved state or settings. The other pages show the placeholder until they are wired.
 - Running the source now opens the new workspace after sign-in. Settings / Appearance links to the existing pages and can make them the default again, and the activity log records that choice. `CC_WORKSPACE=0` keeps the existing pages and `CC_WORKSPACE=1` opens the workspace in any build. A final release still opens the existing pages.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
@@ -30,6 +30,11 @@ Nothing in this beta has been tried on hardware. Many of the new workspace pages
 
 ### Fixed
 
+- STOP ALL also stops network scans started from this app, and its receipt says how many it asked to stop.
+- A send, scan or stop whose answer arrives after another command was pressed is shown as it came back. When the app cannot know the outcome, the page says so and points to the log instead of saying nothing was sent.
+- Stopping or cancelling a job is never refused by the request limit.
+- A workspace page closed by newer pages says so and offers to reopen it.
+- Workspace pages open with their saved theme, density and pane sizes.
 - The Marauder build list shows the newest dated file for each board and counts the older builds it hides.
 - Firmware pages explain when a profile lacks boot files or an image targets a different chip.
 - Marauder no longer offers bare list commands as shortcuts for saving or loading settings.
