@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-__version__ = "2.1.0-beta.1"
+__version__ = "2.1.0-beta.2"
 
 _FORM = re.compile(r"(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)\.(\d+))?")
 _BARE_STAGE = re.compile(r"\d+\.\d+\.\d+-(?:alpha|beta|rc)")

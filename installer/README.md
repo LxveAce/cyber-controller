@@ -48,10 +48,10 @@ directories and avoid importing USB support at startup.
 python build.py --onedir
 
 :: 2) compile the installer and write its receipt (needs Inno Setup 6)
-python scripts\build_installer.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --version 2.1.0-beta.1
+python scripts\build_installer.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" --version 2.1.0-beta.2
 ```
 
-The build writes `installer\Output\cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe`.
+The build writes `installer\Output\cyber-controller-v2.1.0-beta.2-windows-x64-setup.exe`.
 The adjacent `.exe.receipt.json` records the setup file's SHA-256, AppId, app name, folder name
 and version. The build refuses to reuse an existing setup file or receipt.
 
@@ -66,8 +66,8 @@ on a computer with no installation you need to keep. Close Cyber Controller firs
 Use an empty or absent folder and an app identity that is not already installed.
 
 ```bat
-python scripts\check_installer.py installer\Output\cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe ^
-    --expect-version 2.1.0-beta.1 --dir %TEMP%\cc-installer-check
+python scripts\check_installer.py installer\Output\cyber-controller-v2.1.0-beta.2-windows-x64-setup.exe ^
+    --expect-version 2.1.0-beta.2 --dir %TEMP%\cc-installer-check
 ```
 
 The check first verifies the receipt and setup hash. It refuses a missing or mismatched receipt before
@@ -88,9 +88,9 @@ or absent folder before running the command.
 
 ```bat
 python scripts\build_installer.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" ^
-    --version 2.1.0-beta.1 --app-id "{11111111-2222-3333-4444-555555555555}" ^
+    --version 2.1.0-beta.2 --app-id "{11111111-2222-3333-4444-555555555555}" ^
     --app-name "Cyber Controller Test" --dir-name CyberControllerTest
-python scripts\check_installer.py <the installer> --expect-version 2.1.0-beta.1 --dir <a folder> ^
+python scripts\check_installer.py <the installer> --expect-version 2.1.0-beta.2 --dir <a folder> ^
     --app-id "{11111111-2222-3333-4444-555555555555}"
 ```
 

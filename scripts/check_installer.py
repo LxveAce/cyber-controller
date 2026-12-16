@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install a built Windows installer, start what it installed, upgrade it and uninstall it.
 
-    python scripts/check_installer.py installer/Output/<setup>.exe --expect-version 2.1.0-beta.1
+    python scripts/check_installer.py installer/Output/<setup>.exe --expect-version 2.1.0-beta.2
         --dir <an empty or absent folder> [--source .] [--app-id "{GUID}"] [--with-shortcuts]
 
 In order, and each step is in the report:
