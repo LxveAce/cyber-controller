@@ -50,6 +50,14 @@
         return best;
     }
 
+    // A capture's own table names every decoded field. The frame columns and addresses show first.
+    const shown = /^(frame\.(number|time|protocols|len)|(ipv4|ipv6)\.(src|dst)|(udp|tcp)\.(src|dst)_?port)$/;
+    function columns(options) {
+        if (!options.columns?.length) return schema.fields;
+        return options.columns.map(field => ({ width: 144, ...field, pinned: field.id === options.rowKey,
+            hidden: !shown.test(field.id) }));
+    }
+
     function make(parent, tag, className, text) {
         const el = document.createElement(tag);
         if (className) el.className = className;
@@ -215,11 +223,13 @@
             return registry.resolve({ id: 'packets.' + id, registryRevision: registry.revision,
                 documentId, revision: current.revision, request }, current);
         }
+        // The app supplies the open capture's table. Tests supply a fixture.
+        const opened = () => current.fixture === true || typeof current.table === 'string';
         function unavailable() {
             const denied = current.denied || reason('view');
-            if (!denied && current.fixture === true) return false;
+            if (!denied && opened()) return false;
             page.textContent = denied ? 'Access denied. Check permissions.' :
-                'Packet index unavailable. Open a synthetic fixture.';
+                'No capture open. Choose a capture file under Capture frames.';
             return true;
         }
         if (unavailable()) {
@@ -239,7 +249,8 @@
         const picker = make(filter, 'select');
         picker.setAttribute('aria-label', 'Insert field');
         make(picker, 'option', '', 'Fields').value = '';
-        for (const field of schema.fields) {
+        const fields = columns(options);
+        for (const field of fields) {
             make(picker, 'option', '', field.id);
             make(suggestions, 'option', '', field.label).value = field.id;
         }
@@ -276,7 +287,8 @@
         const evidence = make(filter, 'span', 'packet-evidence ws-status');
         function showEvidence() {
             const { file, dropped } = current;
-            evidence.textContent = 'Synthetic · Read only · ' + file + ' · ';
+            evidence.textContent = (current.fixture === true ? 'Synthetic · ' : '') + 'Read only · ' +
+                (file ?? 'Capture') + ' · ';
             make(evidence, 'span', dropped === 0 ? '' : 'ws-warning', (dropped ?? 'Unknown') + ' dropped');
         }
         showEvidence();
@@ -381,7 +393,7 @@
         function receive(event) {
             if (closed) return;
             if (event.type === 'filterByValue' || event.type === 'addToFilter') {
-                const column = schema.fields.find(f => f.id === event.id);
+                const column = fields.find(f => f.id === event.id);
                 input.value = event.type === 'filterByValue' ? root.CCQuery.filterByValue(column, event.value)
                     : root.CCQuery.addToFilter(input.value, column, event.value);
                 draft();
@@ -459,7 +471,8 @@
             grid.destroy();
         }
         reset('Select one frame.');
-        grid = root.CCGrid.mount(table, { ...schema, documentId, revision: current.revision, table: options.table,
+        grid = root.CCGrid.mount(table, { ...schema, fields, rowKey: options.rowKey || schema.rowKey,
+            documentId, revision: current.revision, table: options.table,
             expression: options.expression, keys: options.keys, density: options.density,
             post: options.post, emit: receive });
         return {
