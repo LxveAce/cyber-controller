@@ -141,7 +141,8 @@
       if (view && (result?.query ?? result)?.valid === false) return;
       display();
     }
-    host.addEventListener('result', onResult);
+    const results = host.closest('#document') || host;
+    results.addEventListener('result', onResult);
     display();
     return {
       update(next) {
@@ -153,7 +154,7 @@
       },
       destroy() {
         closed = true;
-        host.removeEventListener('result', onResult);
+        results.removeEventListener('result', onResult);
         split?.destroy();
         panel.remove();
       }

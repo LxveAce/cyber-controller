@@ -85,6 +85,21 @@ test("The selected frame distinguishes captured bytes from bytes shown", async t
   assert.match(await page.locator(".packet-details h2").last().innerText(), /904 bytes not shown/);
 });
 
+test("Protocols shows a selected frame of the authorized capture", async t => {
+  const {page, origin, path, posts, errors} = await viewer(t);
+  const response = await page.goto(origin + path + "&pane=protocols");
+  assert.equal(response.status(), 200);
+  await page.getByRole("button", {name: "Show frames", exact: true}).click();
+  await page.getByRole("button", {name: "Frame 2", exact: true}).click();
+  const pane = page.getByRole("region", {name: "Protocols", exact: true});
+  await pane.getByText(/Frame 2 .* bytes captured/).waitFor();
+  await pane.getByRole("treeitem", {name: /ipv4\.src/}).click();
+  assert.equal(await pane.getByRole("gridcell", {selected: true}).count(), 4);
+  assert.match(await pane.locator(".protocols-selection").innerText(), /10\.0\.0\.3/);
+  assert.ok(posts.every(post => post.csrf && post.status === 200));
+  assert.deepEqual(errors, []);
+});
+
 test("Decoded fields follow the display filter and link each field to its bytes", async t => {
   const {page, origin, path, posts, send, errors} = await viewer(t);
   const show = page.getByRole("button", {name: "Show frames", exact: true});

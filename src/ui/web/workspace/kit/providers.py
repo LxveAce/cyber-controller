@@ -115,7 +115,9 @@ class FieldDocuments:
             return self.role() in REMOTE_ROLES and refs.keys() <= {"device"} and (
                 "device" not in refs or any(d["id"] == refs["device"] for d in self._devices()))
         if page == "packets" and "file" in refs:
-            return refs.keys() == {"file"} and self._capture(refs["file"]) is not None
+            if refs.keys() - {"file", "pane"} or refs.get("pane", "protocols") != "protocols":
+                return False
+            return self._capture(refs["file"]) is not None
         if page in {"inventory", "firmware"} and refs.keys() <= {"device", "pane"}:
             return "device" not in refs or any(d["id"] == refs["device"] for d in self._devices())
         if page in {"drive", "library"} and refs.keys() <= {"run", "pane"}:

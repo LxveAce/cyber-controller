@@ -126,6 +126,8 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   await check(4, "02 ab");
   const decoded = page.getByRole("link", {name: "Open decoded fields of this capture"});
   const accepted = await decoded.getAttribute("href");
+  const protocols = page.getByRole("link", {name: "Open protocols", exact: true});
+  assert.equal(await protocols.getAttribute("href"), accepted + "&pane=protocols");
   assert.equal(await page.locator('[aria-selected="true"] button').textContent(), "3");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   if (process.env.WIRE_FRAMES_PROOF) {
@@ -138,6 +140,7 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   assert.equal(await page.getByLabel("Frame bytes").count(), 0);
   assert.ok(JSON.parse(await raw.textContent()).error);
   assert.equal(await decoded.count(), 0);
+  assert.equal(await protocols.count(), 0);
   await page.getByText("View", {exact: true}).first().click();
   await page.locator('[role=menu]:visible').getByText("Packets", {exact: true}).click();
   await page.locator('[role=menu]:visible').getByText("View packets").click();

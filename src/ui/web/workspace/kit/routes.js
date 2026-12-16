@@ -1124,7 +1124,8 @@
         doc.body.dataset.component = "mounted";
         // Panels wired to the app carry a page that has them unless its own view draws a
         // table. Both would otherwise offer the same controls twice.
-        if (panelled && !pageHost.querySelector(".cc-grid")) {
+        const protocols = initial.scope === "protocols" && initial.hasTable;
+        if (panelled && !protocols && !pageHost.querySelector(".cc-grid")) {
           view.destroy();
           pageHost.replaceChildren();
           pageHost.dataset.view = "panels";

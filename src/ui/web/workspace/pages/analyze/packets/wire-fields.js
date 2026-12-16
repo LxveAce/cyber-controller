@@ -159,8 +159,12 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
       return;
     }
     const link = add(fields, "a", "Open decoded fields of this capture");
-    link.href = context.router.resolve("/work/analyze/packets").href + "?file=" +
+    const href = context.router.resolve("/work/analyze/packets").href + "?file=" +
       encodeURIComponent(result.fileRef);
+    link.href = href;
+    fields.append(" · ");
+    const protocols = add(fields, "a", "Open protocols");
+    protocols.href = href + "&pane=protocols";
     status.textContent = "Read-only capture.";
   }, {signal: life.signal});
 
@@ -187,7 +191,7 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
     if (!capture()) return;
     if (result.kind === "fields") {
       if (result.query) showPage(result.query, result.expression, result.cursor);
-      else if (Number.isSafeInteger(result.frame)) inspect(result);
+      else if (context.scope !== "protocols" && Number.isSafeInteger(result.frame)) inspect(result);
     } else if (typeof result.valid === "boolean" && Array.isArray(result.page)) {
       showPage(result, context.requests["context.filter"]?.expression ?? "", "");
     }

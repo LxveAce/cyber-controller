@@ -107,7 +107,12 @@ def test_capture_view_needs_the_operator_its_document_and_the_same_devices(desk)
     client, headers, ref = desk
     path = f"{PAGE}?file={ref}"
     _, document, _ = bootstrap(client, path)
-    for denied in ("A" * 24, ref + "&pane=protocols", ref + "&device=" + "B" * 8):
+    protocols = path + "&pane=protocols"
+    _, pane, _ = bootstrap(client, protocols)
+    assert pane["scope"] == "protocols" and pane["hasTable"]
+    assert client.get(protocols, headers=VIEWER).status_code == 404
+    for denied in ("A" * 24, ref + "&pane=statistics", ref + "&device=" + "B" * 8,
+                   ref + "&pane=protocols&device=" + "B" * 8):
         assert client.get(f"{PAGE}?file={denied}").status_code == 404
     assert client.get(path, headers=VIEWER).status_code == 404
     assert query(client, headers | VIEWER, document).status_code == 403
@@ -124,6 +129,7 @@ def test_capture_view_needs_the_operator_its_document_and_the_same_devices(desk)
                                 if key != opener}
     assert query(client, headers, document).status_code == 403
     assert client.get(path).status_code == 404
+    assert client.get(protocols).status_code == 404
 
 
 def test_refused_reopen_does_not_extend_capture_lifetime(desk):
