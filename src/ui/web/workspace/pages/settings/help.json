@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "slug": "help",
+  "entry": "CCHelp.mount",
+  "commands": [
+    {
+      "id": "help.howto", "label": "How-to", "page": "help",
+      "menuPath": ["Help", "Reference", "How-to"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.howto",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.recon", "label": "Recon guide", "page": "help",
+      "menuPath": ["Help", "Reference", "Recon guide"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.recon",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.parity", "label": "Recon parity table", "page": "help",
+      "menuPath": ["Help", "Reference", "Recon parity table"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.parity",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.terms", "label": "Terms of service and use", "page": "help",
+      "menuPath": ["Help", "Reference", "Terms of service and use"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.terms",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.user", "label": "User Guide", "page": "help",
+      "menuPath": ["Help", "Reference", "User Guide"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.user",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.shortcuts", "label": "Keyboard shortcuts", "page": "help",
+      "menuPath": ["Help", "Reference", "Keyboard shortcuts"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.shortcuts",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.launch", "label": "Launch mode", "page": "help",
+      "menuPath": ["Help", "Reference", "Launch mode"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.launch",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.preview", "label": "Preview", "page": "help",
+      "menuPath": ["Help", "Reference", "Preview"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.preview",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.credits", "label": "Offline credits", "page": "help",
+      "menuPath": ["Help", "Reference", "Offline credits"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.credits",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.about", "label": "About Cyber Controller", "page": "help",
+      "menuPath": ["Help", "Reference", "About Cyber Controller"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.about",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.support", "label": "Report a Bug", "page": "help",
+      "menuPath": ["Help", "Reference", "Report a Bug"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.support",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "help.report", "label": "Preview report", "page": "help",
+      "menuPath": ["Help", "Support", "Preview report"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.report",
+      "requestSchema": {"logs":"string","note":"string"}, "confirmation": "none",
+      "outputs": [{"type":"report","redact":["id","note","text"]}]
+    },
+    {
+      "id": "help.save", "label": "Save to File…", "page": "help",
+      "menuPath": ["Help", "Support", "Save to File… · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.save",
+      "requestSchema": {"id":"string"}, "confirmation": "required",
+      "outputs": [{"type":"report","redact":["id","note","text"]}]
+    },
+    {
+      "id": "help.copy", "label": "Copy to Clipboard", "page": "help",
+      "menuPath": ["Help", "Support", "Copy to Clipboard"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.copy",
+      "requestSchema": {"id":"string"}, "confirmation": "none",
+      "outputs": [{"type":"report","redact":["id","note","text"]}]
+    },
+    {
+      "id": "help.issue", "label": "Open GitHub Issue", "page": "help",
+      "menuPath": ["Help", "Support", "Open GitHub Issue · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "help"], "handler": "help.issue",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"report","redact":["id","note","text"]}]
+    }
+  ]
+}

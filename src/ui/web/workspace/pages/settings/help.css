@@ -1,0 +1,158 @@
+.ws-help {
+  display: grid;
+  grid-template-columns: var(--ws-pane-min) minmax(0, 1fr);
+  align-items: start;
+  overflow-wrap: anywhere;
+  line-height: var(--ws-raw-line);
+}
+
+.ws-help nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block-end: var(--ws-pane-inset);
+  border-inline-end: var(--ws-divider-width) solid var(--ws-divider);
+  background: var(--ws-chrome);
+}
+
+.ws-help .ws-caption {
+  padding: var(--ws-pane-inset) var(--ws-pane-inset) var(--ws-gap-xs);
+}
+
+.ws-help button {
+  white-space: normal;
+  text-align: start;
+}
+
+.ws-help nav button {
+  justify-content: start;
+  padding-inline: var(--ws-pane-inset);
+  border: 0;
+  border-inline-start: var(--ws-selection-width) solid transparent;
+  border-radius: 0;
+  min-block-size: var(--ws-tabs-height);
+}
+
+.ws-help nav button[aria-current="page"] {
+  border-inline-start-color: var(--ws-focus);
+  background: var(--ws-selection);
+}
+
+.ws-help nav p {
+  padding-inline: var(--ws-pane-inset);
+}
+
+.ws-help .help-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+}
+
+.ws-help .help-heading {
+  justify-content: space-between;
+  min-block-size: var(--ws-form-height);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  background: var(--ws-header);
+}
+
+.ws-help article > [role="status"]:not(:empty) {
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.ws-help .help-content,
+.ws-help dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-md);
+  padding: var(--ws-pane-inset);
+}
+
+.ws-help .help-content > button {
+  justify-self: start;
+}
+
+.ws-help .help-text {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-block-size: var(--ws-list-min);
+  padding: var(--ws-gap-sm);
+  background: var(--ws-canvas);
+}
+
+.ws-help table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  min-width: 0;
+  text-align: start;
+  font-size: var(--ws-control-size);
+}
+
+.ws-help :is(th, td) {
+  text-align: start;
+  vertical-align: top;
+  padding-block: var(--ws-gap-xs);
+}
+
+.ws-help tbody {
+  font-family: var(--ws-font-ui);
+}
+
+.ws-help tbody td {
+  white-space: normal;
+}
+
+.ws-help table[aria-label="Keyboard shortcuts"] td:nth-child(2) {
+  font-family: var(--ws-font-data);
+}
+
+.ws-help th {
+  font-weight: var(--ws-heading-weight);
+}
+
+.ws-help tbody th {
+  color: var(--ws-secondary);
+  background: var(--ws-chrome);
+}
+
+.ws-help table[aria-label="Keyboard shortcuts"] thead th:last-child {
+  width: var(--ws-packet-tree);
+}
+
+.ws-help :is(a, code) {
+  color: var(--ws-focus);
+}
+
+.ws-help a {
+  min-block-size: var(--ws-control-height);
+}
+
+.ws-help textarea {
+  resize: vertical;
+  padding-block: var(--ws-gap-sm);
+}
+
+.ws-help dialog[open] {
+  max-inline-size: min(100%, 640px);
+  padding: var(--ws-dialog-inset);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.ws-help dialog > .help-line:first-child {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--ws-chrome);
+}
+
+@media (max-width: 980px) {
+  .ws-help { grid-template-columns: minmax(0, 1fr); }
+  .ws-help nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-rail-width)), 1fr)); }
+  .ws-help .ws-caption { grid-column: 1 / -1; }
+}
+
+@media (max-width: 640px) {
+  .ws-help :is(th, td) { padding-inline: var(--ws-gap-xs); }
+}
