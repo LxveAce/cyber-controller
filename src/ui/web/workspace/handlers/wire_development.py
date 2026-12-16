@@ -1,12 +1,12 @@
 """Choose from Settings / Appearance which GUI this computer opens by default."""
 
-from flask import abort, current_app, make_response, session
+from flask import abort, current_app, session
 
 from ..kit import development
 
 
 def _refuse(status, reason):
-    abort(make_response({"error": reason}, status))
+    abort(status, description=reason)
 
 
 def _gui(call):

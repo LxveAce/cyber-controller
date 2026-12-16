@@ -135,6 +135,8 @@ def test_stale_edit_replay_depth_and_unrelated_state(desktop):
     initial = client.put(STATE, headers=headers, json=dict(version=1, revision=0, state=state)).json
     refused = send(client, headers, doc, "save", LIGHT, draft)
     assert refused.status_code == 409 and "Reload appearance" in refused.json["error"]
+    # The page reads only a marked refusal as "not saved". Any other failure is unknown.
+    assert refused.json["refused"] is True
     stale = dict(page="packets", setting="fields", value=0.78, revision=0)
     assert send(client, headers, doc, "layout", stale).status_code == 409
     assert client.get(STATE).json == initial

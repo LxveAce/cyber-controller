@@ -256,6 +256,7 @@ def test_rollback_refuses_unknown_choices_viewers_and_a_switch_that_decides():
     with signed_in("development", WORKSPACE_ENABLED=True) as (_, client, headers):
         refused = choose(client, headers, "existing")
         assert refused.status_code == 409 and "CC_WORKSPACE" in refused.json["error"]
+        assert refused.json["refused"] is True
         assert not app_settings.SETTINGS_PATH.exists()
 
 

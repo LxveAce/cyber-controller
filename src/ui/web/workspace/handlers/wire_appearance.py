@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 from io import BytesIO
 
-from flask import abort, current_app, make_response, request, session
+from flask import abort, current_app, request, session
 from werkzeug.exceptions import Conflict, Forbidden
 
 from ..kit import persistence
@@ -19,7 +19,7 @@ def _refuse(status):
         403: "Some workspace settings are unavailable. Check access before saving.",
         409: "Your workspace changed. Reload appearance before saving.",
     }
-    abort(make_response({"error": reason[status]}, status))
+    abort(status, description=reason[status])
 
 
 def _appearance(snapshot):
