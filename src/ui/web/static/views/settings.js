@@ -146,19 +146,6 @@ window.CCViews["settings"] = function (ctx) {
       });
     }
 
-    // The rail's roving focus uses the original tab list. Skip gaps before its handler runs.
-    rail.addEventListener("keydown", function (event) {
-      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
-      const index = tabs.indexOf(document.activeElement);
-      if (!step || index < 0 || !omitted.size) return;
-      let next = (index + step + tabs.length) % tabs.length;
-      if (!tabs[next].hidden) return;
-      while (tabs[next].hidden) next = (next + step + tabs.length) % tabs.length;
-      event.preventDefault();
-      event.stopPropagation();
-      ctx.activateNav(tabs[next], true);
-    });
-
     function fill(value) {
       for (const box of boxes) {
         box.checked = value ? value[box.name].includes(box.value) : box.hasAttribute("data-default");

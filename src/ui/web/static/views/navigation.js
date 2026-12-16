@@ -169,19 +169,23 @@ window.CCViews["navigation"] = function (ctx) {
     var it = e.target.closest(".navitem");
     if (it) chooseNav(it);
   });
+  function moveRail(key) {
+    var visible = navitems.filter(item => !item.hidden);
+    var idx = visible.indexOf(document.activeElement);
+    if (idx < 0) return false;
+    if (key === "ArrowDown" || key === "ArrowRight") idx = (idx + 1) % visible.length;
+    else if (key === "ArrowUp" || key === "ArrowLeft") idx = (idx - 1 + visible.length) % visible.length;
+    else if (key === "Home") idx = 0;
+    else if (key === "End") idx = visible.length - 1;
+    else if (key === "Enter" || key === " ") {
+      chooseNav(visible[idx]);
+      return true;
+    } else return false;
+    activateNav(visible[idx], true);
+    return true;
+  }
   rail.addEventListener("keydown", function (e) {
-    var cur = document.activeElement && document.activeElement.closest ? document.activeElement.closest(".navitem") : null;
-    var idx = navitems.indexOf(cur);
-    if (idx < 0) return;
-    var next = -1;
-    if (e.key === "ArrowDown" || e.key === "ArrowRight") next = (idx + 1) % navitems.length;
-    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") next = (idx - 1 + navitems.length) % navitems.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = navitems.length - 1;
-    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseNav(navitems[idx]); return; }
-    else return;
-    e.preventDefault();
-    activateNav(navitems[next], true);
+    if (moveRail(e.key)) e.preventDefault();
   });
 
   document.querySelectorAll(".subtabs").forEach(function (bar) {
@@ -225,6 +229,7 @@ window.CCViews["navigation"] = function (ctx) {
     // Check on each key press because the user can change modes
     // after the tab handlers are installed.
     function subVisible(btn) {
+      if (btn.hidden || btn.disabled) return false;
       if (!btn.classList.contains("pro-tab")) return true;
       var app = document.getElementById("app");
       return !(app && app.classList && app.classList.contains("pro-hidden"));
@@ -266,17 +271,22 @@ window.CCViews["navigation"] = function (ctx) {
 
   updateFwMode();   // reflect whatever sub-tab the page loaded with (e.g. a #view deep-link)
 
+  function availableControl(el) {
+    return el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]') &&
+      !el.closest('[inert],[aria-hidden="true"]') && el.getClientRects().length &&
+      getComputedStyle(el).visibility === "visible";
+  }
+
   function compactControls(scope) {
     return Array.from(scope.querySelectorAll("button,input,select,textarea,summary,a[href],[tabindex]"))
-      .filter(function (el) {
-        return el.tabIndex >= 0 && !el.matches(':disabled,[aria-disabled="true"]') &&
-          el.getClientRects().length && getComputedStyle(el).visibility === "visible";
-      });
+      .filter(availableControl);
   }
 
   function stepControl(scope, step) {
     var stops = compactControls(scope);
+    if (!stops.length) return;
     var index = stops.indexOf(document.activeElement);
+    if (index < 0 && step < 0) index = 0;
     stops[(index + step + stops.length) % stops.length].focus();
   }
 
@@ -284,6 +294,7 @@ window.CCViews["navigation"] = function (ctx) {
   if (padHint) {
     var main = document.getElementById("main");
     var fieldSelector = "input:not([type=checkbox]),select,textarea,[contenteditable=true]";
+    var modalSelector = 'dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)';
     function hidePadHint() { padHint.hidden = true; }
     main.addEventListener("focusout", hidePadHint);
     main.addEventListener("pointerdown", hidePadHint);
@@ -303,6 +314,11 @@ window.CCViews["navigation"] = function (ctx) {
         return;
       }
       if (padHint.hidden || !e.target.matches(fieldSelector)) return;
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+          !(e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
@@ -316,7 +332,7 @@ window.CCViews["navigation"] = function (ctx) {
       if (!narrowRail.matches || drawerOpen || e.defaultPrevented || e.isComposing ||
           e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
           !["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Escape", "Enter"].includes(e.key)) return;
-      if (document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
+      if (document.querySelector(modalSelector)) return;
       var active = document.activeElement;
       var topbar = active.closest(".topbar");
       if (active !== document.body && !topbar && !main.contains(active)) return;
@@ -346,13 +362,128 @@ window.CCViews["navigation"] = function (ctx) {
         railMenu.focus();
         return;
       }
+      stepPage(active, e.key === "ArrowDown");
+    }
+    document.addEventListener("keydown", moveCompact);
+
+    function stepPage(active, down) {
       var controls = compactControls(main.querySelector(".view.on"));
       var index = controls.indexOf(active);
-      var next = e.key === "ArrowDown" ? controls[index + 1] : controls[index < 0 ? controls.length - 1 : index - 1];
+      var next = down ? controls[index + 1] : controls[index < 0 ? controls.length - 1 : index - 1];
       (next || railMenu).focus();
       padHint.hidden = !next || !next.matches(fieldSelector);
     }
-    document.addEventListener("keydown", moveCompact);
+
+    function padKey(key) {
+      var active = document.activeElement;
+      var modal = document.querySelector(modalSelector);
+      var vertical = key === "ArrowUp" || key === "ArrowDown";
+      if (modal) {
+        if (!modal.contains(active)) return;
+        if (key === "Escape" && modal.matches("dialog")) {
+          if (modal.requestClose) modal.requestClose();
+          else if (modal.dispatchEvent(new Event("cancel", { cancelable: true })) && modal.open) modal.close();
+          return;
+        }
+        if (key === "Escape" || (modal.id === "command-palette" && active.id === "command-search" && vertical)) {
+          active.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+          return;
+        }
+        if (key !== "Enter") {
+          stepControl(modal, key === "ArrowDown" || key === "ArrowRight" ? 1 : -1);
+          return;
+        }
+      } else if (drawerOpen) {
+        if (key === "Escape") setDrawer(false, railMenu);
+        else if (active === railMenu) {
+          if (key === "Enter") railMenu.click();
+          else rail.querySelector(".navitem.on").focus();
+        } else moveRail(key);
+        return;
+      } else {
+        var topbar = active.closest(".topbar");
+        if (active === document.body) {
+          railMenu.focus();
+          return;
+        }
+        if (!topbar && !main.contains(active)) return;
+        if (key === "Escape") {
+          if (active.matches(fieldSelector) && padHint.hidden) padHint.hidden = false;
+          else railMenu.focus();
+          return;
+        }
+        if (vertical) {
+          stepPage(active, key === "ArrowDown");
+          return;
+        }
+        if (key !== "Enter") {
+          if (topbar) stepControl(topbar, key === "ArrowRight" ? 1 : -1);
+          else if (active.closest(".subtabs")) {
+            active.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+          }
+          return;
+        }
+      }
+      if (!availableControl(active)) return;
+      if (active.matches('button,summary,a[href],input[type="checkbox"],input[type="radio"],[role="button"],[role="switch"]')) {
+        active.click();
+      } else if (active.matches(fieldSelector)) hidePadHint();
+    }
+
+    function addGamepadOption(display) {
+      var label = document.createElement("label");
+      label.className = "display-touch";
+      var enabled = document.createElement("input");
+      enabled.type = "checkbox";
+      enabled.id = "display-gamepad";
+      var help = document.createElement("span");
+      help.textContent = "Use a standard gamepad in narrow windows until reload. " +
+        "Move with the D-pad, select with A and go back with B. Edit with the keyboard.";
+      label.append(enabled, help);
+      display.append(label);
+
+      var buttons = { 0: "Enter", 1: "Escape", 12: "ArrowUp", 13: "ArrowDown", 14: "ArrowLeft", 15: "ArrowRight" };
+      var frame = null;
+      var ready = false;
+      function canReadPad() {
+        return enabled.checked && narrowRail.matches && !document.hidden && document.hasFocus();
+      }
+      function readPad() {
+        frame = null;
+        if (!canReadPad()) return;
+        var pad;
+        try {
+          pad = Array.from(window.navigator.getGamepads()).find(p => p && p.connected && p.mapping === "standard");
+        } catch {
+          enabled.checked = false;
+          help.textContent = "Gamepad access is unavailable. Use the keyboard in this window.";
+          enabled.disabled = true;
+          document.documentElement.classList.remove("pad-navigation");
+          return;
+        }
+        if (!pad) return;
+        frame = window.requestAnimationFrame(readPad);
+        // A held button must not carry over into a dialog it just opened.
+        var pressed = pad.buttons.map((b, i) => b.pressed ? i : -1).filter(i => i >= 0);
+        var key = ready && pressed.length === 1 && buttons[pressed[0]];
+        ready = pressed.length === 0;
+        if (key) padKey(key);
+      }
+      function syncPad() {
+        if (frame !== null) window.cancelAnimationFrame(frame);
+        ready = false;
+        document.documentElement.classList.toggle("pad-navigation", enabled.checked && narrowRail.matches);
+        frame = canReadPad() ? window.requestAnimationFrame(readPad) : null;
+      }
+      enabled.addEventListener("change", syncPad);
+      narrowRail.addEventListener("change", syncPad);
+      document.addEventListener("visibilitychange", syncPad);
+      ["focus", "blur", "gamepadconnected", "gamepaddisconnected"].forEach(function (type) {
+        window.addEventListener(type, syncPad);
+      });
+    }
+    var display = document.querySelector("#display-options");
+    if (display && typeof window.navigator.getGamepads === "function") addGamepadOption(display);
   }
 
   var options = document.querySelector("#display-options");
@@ -416,7 +547,9 @@ window.CCViews["navigation"] = function (ctx) {
   ctx.pickFolder = pickFolder;
   if (folderPicker && vault && vaultEdit) {
     folderPicker.addEventListener("keydown", function (e) {
-      if (!narrowRail.matches || e.isComposing || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      if (!narrowRail.matches || e.isComposing) return;
+      if (e.key === "Enter" && e.repeat) e.preventDefault();
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
       e.preventDefault();
       stepControl(folderPicker, e.key === "ArrowDown" ? 1 : -1);
     });

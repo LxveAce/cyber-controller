@@ -352,11 +352,11 @@ td.mono,th.r,td.r{font-family:var(--mono)} .r{text-align:right}
 .hunt-local-draft ul{max-height:180px;overflow:auto;padding-left:20px;margin:8px 0}
 
 /* Keep the ring inside controls clipped by scrolling panels and segmented buttons. */
-:focus-visible,.hunt-target-menu button:focus{outline:2px solid var(--tx2);outline-offset:-2px}
+:focus-visible,.pad-navigation :focus,.hunt-target-menu button:focus{outline:2px solid var(--tx2);outline-offset:-2px}
 a:focus-visible,.linkbtn:focus-visible,input[type="checkbox"]:focus-visible,input[type="radio"]:focus-visible,
 .pool-disclosure summary:focus-visible,.pool-scroll:focus-visible{outline-offset:2px}
 @media(forced-colors:active){
- :focus-visible,.hunt-target-menu button:focus{outline-color:Highlight!important}
+ :focus-visible,.pad-navigation :focus,.hunt-target-menu button:focus{outline-color:Highlight!important}
  .navitem.on{border-left-color:Highlight}
  .subtabs button.on{border-bottom-color:Highlight}
  [aria-selected="true"],[aria-pressed="true"],[aria-checked="true"],.pill-row button.on,tr.target-selected td{text-decoration:underline;text-underline-offset:2px}
