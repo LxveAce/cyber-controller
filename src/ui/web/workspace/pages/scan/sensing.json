@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "slug": "sensing",
+  "commands": [
+    {
+      "id": "sensing.view", "label": "Sense", "page": "sensing",
+      "menuPath": ["View", "Scan", "Sensing", "Sense"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.view", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "sensing.use", "label": "Use profile", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Use profile · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.use", "requestSchema": {"name":"string"},
+      "confirmation": "required", "outputs": [{"type":"status","redact":["url","token"]}]
+    },
+    {
+      "id": "sensing.save", "label": "Save", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Save · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.save", "requestSchema": {"name":"string","url":"string"},
+      "confirmation": "required", "outputs": [{"type":"status","redact":["url","token"]}]
+    },
+    {
+      "id": "sensing.operations", "label": "Check server operations", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Check server operations"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.operations", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.catalog", "label": "Refresh catalog", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Refresh catalog"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.catalog", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.begin", "label": "Start calibration", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Start calibration · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.begin", "requestSchema": {"node_id":"integer"},
+      "confirmation": "required", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.finish", "label": "Finish calibration", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Finish calibration · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.finish", "requestSchema": {"capture":"string"},
+      "confirmation": "required", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.check", "label": "Check calibration", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Check calibration"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.check", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.ending", "label": "New ending", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "New ending"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.ending", "requestSchema": {"id":"string"},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.start", "label": "Start", "page": "sensing",
+      "menuPath": ["Run", "Scan", "Sensing", "Start · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.start", "requestSchema": {"name":"string","exact":"boolean"},
+      "confirmation": "required", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.stop", "label": "Stop recording", "page": "sensing",
+      "menuPath": ["Run", "Scan", "Sensing", "Stop recording · STOP"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.stop", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.list", "label": "Refresh list", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Refresh list"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.list", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "sensing.history", "label": "Refresh local history", "page": "sensing",
+      "menuPath": ["Tools", "Scan", "Sensing", "Refresh local history"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic sensing fixture."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["sensing"], "handler": "sensing.history", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"status","redact":[]}]
+    }
+  ]
+}
