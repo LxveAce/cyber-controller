@@ -1,0 +1,102 @@
+.macro-history {
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+}
+
+.macro-history :is(p, dl, dd) { margin: 0; }
+
+.macro-history .mh-layout {
+  display: grid;
+  grid-template-columns: var(--ws-host-index) minmax(0, 1fr);
+}
+
+.macro-history :is(.mh-editor, .mh-record, .mh-detail, dialog[open]) {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-md);
+  min-width: 0;
+}
+
+.macro-history :is(.mh-editor, .mh-record, .mh-notice:not(:empty)) {
+  padding: var(--ws-pane-inset);
+}
+
+.macro-history .mh-editor {
+  background: var(--ws-chrome);
+  border-inline-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.macro-history .mh-heading {
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  background: var(--ws-header);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.macro-history label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  color: var(--ws-secondary);
+}
+
+.macro-history :is(.mh-editor, dialog) label {
+  display: grid;
+  grid-template-columns: minmax(0, var(--ws-dock-open)) minmax(0, 1fr);
+}
+
+.macro-history .mh-editor label:has(select):first-of-type,
+.macro-history dialog label {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.macro-history :is(input, select) {
+  min-width: 0;
+  flex: 1;
+  background: var(--ws-canvas);
+  color: var(--ws-text);
+}
+
+.macro-history .mh-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+}
+
+.macro-history .mh-line button { white-space: normal; }
+
+.macro-history .mh-outcome {
+  justify-content: space-between;
+  padding: var(--ws-control-inset) var(--ws-cell-inset);
+  background: var(--ws-selection);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+}
+
+.macro-history .mh-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ws-gap-md);
+  padding-inline: var(--ws-cell-inset);
+}
+
+.macro-history dt { margin-bottom: var(--ws-gap-xs); }
+.macro-history .mh-grid { height: var(--ws-host-index); }
+.macro-history .cg-bar button { white-space: normal; }
+.macro-history dialog { background: var(--ws-chrome); color: var(--ws-text); }
+.macro-history dialog .mh-line:first-child { justify-content: space-between; }
+.macro-history dialog .mh-line:last-child { justify-content: end; }
+
+@media (max-width: 980px) {
+  .macro-history .mh-layout { grid-template-columns: minmax(0, 1fr); }
+  .macro-history .mh-editor { border-inline-end: 0; }
+}
+
+@media (max-width: 640px) {
+  .macro-history .mh-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .macro-history .mh-line input { flex-basis: 100%; }
+  .macro-history .mh-grid { height: var(--ws-list-min); }
+}

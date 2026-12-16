@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "slug": "macro-history",
+  "page": "macros",
+  "commands": [
+    {
+      "id": "macro-history.load", "label": "Load File...", "page": "macros",
+      "menuPath": ["File", "Operate", "Macros", "History", "Load File..."], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.load",
+      "requestSchema": {"file":"string"}, "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.delete", "label": "Delete", "page": "macros",
+      "menuPath": ["Edit", "Operate", "Macros", "History", "Delete · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.delete",
+      "requestSchema": {"macro":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.list", "label": "Refresh List", "page": "macros",
+      "menuPath": ["Tools", "Operate", "Macros", "History", "Refresh List"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.list",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.refresh", "label": "Refresh", "page": "macros",
+      "menuPath": ["Tools", "Operate", "Macros", "History", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.record", "label": "Record", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "History", "Record · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.record",
+      "requestSchema": {"port":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.stop", "label": "Stop", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "History", "Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.stop",
+      "requestSchema": {"target":"string"}, "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.play", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "History", "Play · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.play",
+      "requestSchema": {"macro":"string","port":"string","speed":"number","inputs":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.lab", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "History", "Play · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.lab",
+      "requestSchema": {"macro":"string","port":"string","speed":"number","inputs":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.restricted", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "History", "Play · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.restricted",
+      "requestSchema": {"macro":"string","port":"string","speed":"number","inputs":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    },
+    {
+      "id": "macro-history.save", "label": "Save", "page": "macros",
+      "menuPath": ["File", "Operate", "Macros", "History", "Save · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic macro session."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macro-history.save",
+      "requestSchema": {"macro":"string"}, "confirmation": "required",
+      "outputs": [{"type": "fixture", "redact": ["command", "expected_response", "variables", "message"]}]
+    }
+  ]
+}
