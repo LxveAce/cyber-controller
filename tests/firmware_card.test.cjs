@@ -320,6 +320,37 @@ test('a board written after a read is no longer said to run the version read', a
   assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
 });
 
+test('a flash whose write is not known clears the version read without saying the board was written', async () => {
+  for (const [ending, said] of [
+    [{ success: false, wrote: null, verified: false }, 'The board may have been written.'],
+    [{ success: false, wrote: true, verified: false }, 'The board may have been written.'],
+    [{ success: true, wrote: null, verified: false }, 'The board may have been written.'],
+    [{ success: false, wrote: false, verified: false }, null]]) {
+    const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    p.picker.fire('focus');
+    await settle();
+    p.picker.value = 'fw_multiboardS3.bin';
+    p.byId['fw-version'].fire('click');
+    await settle();
+    p.byId['fw-update'].fire('click');
+    await settle();
+
+    p.ends({ port: 'COM9', profile: 'Marauder', flash: 'f1', percent: 0, done: true,
+      chip: 'esp32s3', mode: 'app', choose_from: [], message: 'The board contents are not known.',
+      ...ending });
+
+    const running = p.byId['fw-running'].textContent;
+    if (said) {
+      assert.equal(running, said + ' Connect and read the running version again.',
+        JSON.stringify(ending));
+      assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
+    } else {
+      assert.match(running, /^Running v1\.20\.0, older than the listed release/,
+        'nothing written leaves the version read');
+    }
+  }
+});
+
 test('the picker is filled with every build once, when it is first opened', async () => {
   const p = page();
 

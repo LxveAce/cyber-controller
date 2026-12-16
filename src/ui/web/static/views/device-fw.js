@@ -757,9 +757,12 @@ window.CCViews["device-fw"] = function (ctx) {
     }
 
     function finishFlash(job, d) {
+      // Any flash that may have written leaves the version read before it stale. Only one
+      // that ended well and wrote says that the board was written.
       if (reading && reading.port === job.port && job.profile === readVersion?.dataset.profile &&
           d.wrote !== false) {
-        forgetReading("The board was written. Connect and read the running version again.");
+        forgetReading((d.success === true && d.wrote === true ? "The board was written." :
+          "The board may have been written.") + " Connect and read the running version again.");
       }
       var ending = flashEnding(d);
       var message = d.message;
