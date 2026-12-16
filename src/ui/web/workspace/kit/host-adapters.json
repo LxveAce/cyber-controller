@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "slug": "host-adapters",
+  "entry": "CCHostAdapters.mount",
+  "inputs": ["documentId", "revision", "host", "connected", "role", "registry", "tray", "picker"],
+  "picker": {
+    "mode": ["file", "folder", "save"],
+    "kind": "Native dialog filter. Unknown kinds use the generic dialog.",
+    "current": "The owning field's draft path.",
+    "suggested": "Suggested file name for the save dialog.",
+    "onSelect": "The owner reviews the private path with its document ID and revision before use."
+  },
+  "commands": [
+    {
+      "id": "host.pick", "label": "Select file", "page": "inventory",
+      "menuPath": ["File", "Select file"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["qtwebengine"], "context": ["filePath"],
+      "handler": "host.pick", "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "selection", "redact": ["path"]}]
+    },
+    {
+      "id": "host.pickFolder", "label": "Select folder", "page": "inventory",
+      "menuPath": ["File", "Select folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["qtwebengine"], "context": ["folderPath"],
+      "handler": "host.pickFolder", "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "selection", "redact": ["path"]}]
+    },
+    {
+      "id": "host.pickSave", "label": "Save file", "page": "inventory",
+      "menuPath": ["File", "Save file"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["qtwebengine"], "context": ["savePath"],
+      "handler": "host.pickSave", "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "selection", "redact": ["path"]}]
+    },
+    {
+      "id": "host.show", "label": "Show", "page": "inventory",
+      "menuPath": ["View", "System tray", "Show"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["qtwebengine"], "context": ["tray"],
+      "handler": "host.show", "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "view", "redact": []}]
+    }
+  ]
+}

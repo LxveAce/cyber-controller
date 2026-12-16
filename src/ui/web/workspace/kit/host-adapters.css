@@ -1,0 +1,89 @@
+.ws-host {
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.ws-host [hidden] { display: none; }
+
+.ws-host-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-form-height);
+}
+
+.ws-host > .ws-host-line {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-host-line .ws-status { margin-inline-end: auto; }
+.ws-host-line button { white-space: normal; }
+
+.ws-host-picker {
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-host-picker input {
+  flex: 1 1 var(--ws-pane-min);
+  font-family: var(--ws-font-data);
+}
+
+.ws-host-picker .ws-status {
+  display: flex;
+  align-items: center;
+  color: var(--ws-secondary);
+  min-block-size: var(--ws-status-height);
+}
+
+.ws-host-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-list-min)), 1fr));
+}
+
+.ws-host-details section + section {
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-host-details h3 {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--ws-header-height);
+  padding-inline: var(--ws-pane-inset);
+  background: var(--ws-header);
+  font-size: var(--ws-control-size);
+}
+
+.ws-host-details dl, .ws-host-details dd { margin: 0; }
+
+.ws-host-details dl > div {
+  display: grid;
+  grid-template-columns: var(--ws-inventory-details) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-row-height);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.ws-host-details dt { color: var(--ws-secondary); }
+
+.ws-host-details dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+}
+
+.ws-host-details kbd {
+  font: var(--ws-data-size) var(--ws-font-data);
+  color: var(--ws-focus);
+}
+
+@media (max-width: 640px) {
+  .ws-host-picker label { flex-basis: 100%; }
+}
