@@ -1,0 +1,178 @@
+{
+  "slug": "firmware",
+  "page": "firmware",
+  "version": 1,
+  "commands": [
+    {
+      "id": "firmware.catalog", "label": "Firmware", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Firmware"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.catalog",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-catalog", "redact": []}]
+    },
+    {
+      "id": "firmware.collapse", "label": "Collapse all", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Collapse all"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.collapse",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-collapse", "redact": []}]
+    },
+    {
+      "id": "firmware.expand", "label": "Expand all", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Expand all"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.expand",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-expand", "redact": []}]
+    },
+    {
+      "id": "firmware.variants", "label": "Retry lookup", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Retry lookup"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.variants",
+      "requestSchema": {"profile": "string"},
+      "confirmation": "none", "outputs": [{"type": "firmware-variants", "redact": []}]
+    },
+    {
+      "id": "firmware.choose", "label": "Choose", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Choose"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.choose",
+      "requestSchema": {"variant": "string"},
+      "confirmation": "none", "outputs": [{"type": "firmware-choose", "redact": []}]
+    },
+    {
+      "id": "firmware.capabilities", "label": "Capabilities", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Capabilities"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.capabilities",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-capabilities", "redact": []}]
+    },
+    {
+      "id": "firmware.tools", "label": "Tools", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Tools"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.tools",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-tools", "redact": []}]
+    },
+    {
+      "id": "firmware.recon", "label": "Recon tools", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Recon tools"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.recon",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-recon", "redact": []}]
+    },
+    {
+      "id": "firmware.check", "label": "Run local version check", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Run local version check"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access with remote access off is required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.check",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-check", "redact": []}]
+    },
+    {
+      "id": "firmware.check-recon", "label": "Check Recon tools", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Check Recon tools"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access with remote access off is required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.check-recon",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-check-recon", "redact": []}]
+    },
+    {
+      "id": "firmware.drives", "label": "Find UF2 drives", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Find UF2 drives"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access with remote access off is required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.drives",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-drives", "redact": []}]
+    },
+    {
+      "id": "firmware.flash", "label": "Flash", "page": "firmware",
+      "menuPath": ["Run", "Devices", "Firmware", "Flash"], "shortcut": null,
+      "dangerClass": ["WRITES", "ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.flash",
+      "requestSchema": {"profile_id": "string", "port": "string", "variant": "string", "mode": "string", "pre_backup": "boolean", "unproven": "boolean", "uf2_drive": "string"},
+      "confirmation": "required", "outputs": [{"type": "firmware-flash", "redact": []}]
+    },
+    {
+      "id": "firmware.cancel", "label": "Cancel", "page": "firmware",
+      "menuPath": ["Run", "Devices", "Firmware", "Cancel"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.cancel",
+      "requestSchema": {"port": "string", "work": "string"},
+      "confirmation": "required", "outputs": [{"type": "firmware-cancel", "redact": []}]
+    },
+    {
+      "id": "firmware.dismiss", "label": "Dismiss", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Dismiss"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.dismiss",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "firmware-dismiss", "redact": []}]
+    }
+  ]
+}
