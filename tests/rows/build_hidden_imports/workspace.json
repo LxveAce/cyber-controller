@@ -1,0 +1,7 @@
+[
+  {
+    "table": "known",
+    "file": "src/ui/web/workspace/kit/bindings.py",
+    "why": "The build lists each validated workspace handler as a hidden import."
+  }
+]

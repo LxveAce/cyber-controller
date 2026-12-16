@@ -32,13 +32,16 @@ ROOT = Path(__file__).resolve().parents[1]
 RADIO = ["--exclude-module", "bleak", "--add-data", "site-packages/bleak;bleak"]
 FIELD_SERVICES = tuple(name for name in SERVICE_MODULES.values()
                        if ROOT.joinpath(*name.split(".")).with_suffix(".py").is_file())
+WORKSPACE = ROOT / "src/ui/web/workspace"
+HANDLERS = tuple(".".join(path.relative_to(ROOT).with_suffix("").parts).removesuffix(".__init__")
+                 for path in (WORKSPACE / "handlers").glob("*.py"))
 QT_WEB = ("PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore")
 MANDATORY_QT = ("PyQt5", "PyQt5.sip", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets",
                 "PyQt5.QtSvg", "PyQt5.QtWebChannel", "PyQt5.QtNetwork", "PyQt5.QtPrintSupport")
 HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs", *MANDATORY_QT, *QT_WEB,
-          "src.ui.launcher", *FIELD_SERVICES)
+          "src.ui.launcher", *FIELD_SERVICES, *HANDLERS)
 WINDOWS_HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs",
-                  "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog", *FIELD_SERVICES)
+                  "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog", *FIELD_SERVICES, *HANDLERS)
 ROWS = Rows(__file__, known="file why", HIDDEN="name", WINDOWS_HIDDEN="name", config="name",
             packs="manifest platform")
 
@@ -456,3 +459,23 @@ def test_build_hands_the_assembled_command_to_pyinstaller(build_script, monkeypa
     assert build_script._build() == 0
     assert seen["onedir"] is True
     assert seen["cmd"] == ["fake-pyinstaller"]
+
+
+@pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
+def test_workspace_assets_keep_their_package_paths(build_script, monkeypatch, system):
+    cmd = assemble(build_script, monkeypatch, system)
+    sep = ";" if system == "Windows" else ":"
+    found = [item.rsplit(sep, 1) for item in values_after(cmd, "--add-data")
+             if "src/ui/web/workspace" in item.replace(chr(92), "/")]
+    expected = [[str(path), path.parent.relative_to(ROOT).as_posix()]
+                for path in WORKSPACE.rglob("*")
+                if path.suffix in {".html", ".css", ".json", ".js"}
+                and path.name != "display-query.corpus.json"]
+    assert sorted(found) == sorted(expected)
+
+
+def test_missing_workspace_shell_fails_assembly(build_script, monkeypatch):
+    exists = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda p: p != WORKSPACE / "shell.html" and exists(p))
+    with pytest.raises(ValueError, match="shell.html"):
+        build_script._workspace_files()

@@ -184,6 +184,32 @@ def _qt_left_in(folder: Path) -> list[Path]:
                   if path.name == "PyQt5" or path.name.startswith("PyQt5-"))
 
 
+def _workspace_files():
+    from src.ui.web.workspace.kit.bindings import PACKAGE, catalogue
+    from src.ui.web.workspace.kit.dispatch import Services
+    from src.ui.web.workspace.kit.routes import ROOT, _local
+
+    book = catalogue(ROOT)
+    book.bind(Services(None))
+    files = {"shell.html", "kit/routes.json", "kit/frame.json", "kit/persistence.json"}
+    for module in book.modules:
+        script = module["script"]
+        if script:
+            files.update((script, script[:-3] + ".json"))
+        if module["style"]:
+            files.add(module["style"])
+        files.update(module["extensions"])
+        for panel in module.get("panels", []):
+            folder = script[:-3] if script else module["extensions"][0].rsplit("/", 1)[0]
+            files.add(f"{folder}/{panel['name']}.json")
+    files.update(f"handlers/{stem}.json" for stem in book.declarations)
+    paths = [_local(ROOT, name) for name in sorted(files)]
+    for path in paths:
+        if not path.is_file():
+            raise ValueError(f"Missing workspace asset: {path.name}")
+    return paths, [PACKAGE, *(f"{PACKAGE}.{stem}" for stem in book.declarations)]
+
+
 def _assemble_command(onedir: bool, *, available=_module_available,
                       version_file: Path | None = None) -> list[str]:
     """The PyInstaller argv for this checkout; optional inputs are decided through *available*.
@@ -378,6 +404,13 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     for module in SERVICE_MODULES.values():
         if _ROOT.joinpath(*module.split(".")).with_suffix(".py").is_file():
             cmd.extend(["--hidden-import", module])
+
+    workspace, handlers = _workspace_files()
+    for path in workspace:
+        destination = path.parent.relative_to(_ROOT).as_posix()
+        cmd.extend(["--add-data", f"{path}{sep}{destination}"])
+    for module in handlers:
+        cmd.extend(["--hidden-import", module])
 
     # The installer can omit optional radio libraries only if each has its own folder outside
     # the executable.
