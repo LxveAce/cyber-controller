@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "os-images", "id": "os-images.choices", "handler": "os-images.choices",
+     "classes": ["READ"]},
+    {"scope": "os-images", "id": "os-images.inspect", "handler": "os-images.inspect",
+     "classes": ["READ"], "freeText": ["image", "target"]},
+    {"scope": "os-images", "id": "os-images.work-status", "handler": "os-images.work-status",
+     "classes": ["READ"], "freeText": ["work"]}
+  ]
+}
