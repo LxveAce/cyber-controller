@@ -36,6 +36,9 @@ from tests.test_device_manager_dtr import WatchedLock
 from tests.test_port_identity import FROM_RADIO, Board
 from tests.test_serial_dtr import RecordingSerial
 
+HIGH_ACCEPTED = "DTR requested high; host adapter result: accepted; board pin state: unverified."
+LOW_UNREADABLE = "DTR requested low; host adapter result: unreadable; board pin state: unverified."
+LOW_REJECTED = "DTR requested low; host adapter result: rejected; board pin state: unverified."
 SILENT = ("This port has a Flipper Zero's USB identity, but its command line did not answer. It "
           "may be in USB-UART bridge mode, or in use by qFlipper.")
 SILENT_AFTER_AN_ANSWER = (
@@ -43,10 +46,10 @@ SILENT_AFTER_AN_ANSWER = (
     "now. It may be busy with a command, in USB-UART bridge mode, or in use by another program. "
     "The app treats it as an unknown board again and has set its DTR line low, so a command it "
     "was running may have ended. It takes lines from the app again once it answers Identify, or "
-    "once you mark it as a Flipper Zero.")
+    "once you mark it as a Flipper Zero. " + LOW_UNREADABLE)
 SILENT_DTR_STILL_HIGH = (
     SILENT + " The app asked the port to set its DTR line low, but the port reports its last "
-    "accepted DTR setting as high. A command may still be running.")
+    "accepted DTR setting as high. A command may still be running. " + LOW_REJECTED)
 OVERTAKEN = "Another identify of this port started after this one and took its place."
 
 DRAWING = [
@@ -509,7 +512,7 @@ def test_a_flipper_that_answers_the_word_is_identified_and_keeps_dtr_high(
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=60, settle=0)
 
-    assert result.identified and result.firmware == "flipper" and result.note == ""
+    assert result.identified and result.firmware == "flipper" and result.note == HIGH_ACCEPTED
     assert dm.get_device("COM7").firmware == "flipper"
     assert port.events[:2] == [("dtr", True), ("write", WORD.encode() + b"\r")]
     assert port.changes == [("dtr", True)]
@@ -556,7 +559,7 @@ def test_a_port_that_answers_nothing_has_dtr_low_again_when_identify_answers(
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
     assert port.dtr is False and port.rts is False
     assert dm.get_device("COM7").firmware == ""
@@ -598,7 +601,7 @@ def test_a_refused_high_set_does_not_report_a_fall(monkeypatch, unplug):
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert dm.port_state("COM7") is PortState.UNKNOWN
     assert not port.dtr and not conn.dtr_taken
 
@@ -619,7 +622,7 @@ def test_a_stand_in_without_accepted_line_state_proves_no_fall(monkeypatch, unpl
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert dm.port_state("COM7") is PortState.UNKNOWN
 
 
@@ -661,7 +664,7 @@ def test_a_name_read_by_the_ingestor_does_not_prove_dtr_fell(monkeypatch, unplug
     try:
         result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
         assert lines_of(name) <= set(parser.lines)
-        assert not result.identified and result.note == SILENT
+        assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
         assert dm.port_state("COM7") is PortState.UNKNOWN and not conn.dtr_taken
     finally:
         ingestor.close()
@@ -717,7 +720,7 @@ def test_what_a_board_prints_from_the_air_does_not_make_a_flippers_port_a_flippe
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0.2, settle=0)
 
     assert lines_of(text) <= set(result.lines)
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert dm.get_device("COM7").firmware == ""
     assert port.events == [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)]
     assert port.dtr is False and port.rts is False
@@ -755,9 +758,10 @@ def test_a_board_a_person_marked_a_flipper_is_asked_the_word(monkeypatch, unplug
     assert port.dtr is True
 
 
-@pytest.mark.parametrize("board_type, note", [(BoardType.FLIPPER_ZERO, SILENT),
-                                              (BoardType.UNKNOWN, "")],
-                         ids=["a Flipper's identity", "another"])
+@pytest.mark.parametrize("board_type, note", [
+    (BoardType.FLIPPER_ZERO, SILENT + " " + HIGH_ACCEPTED),
+    (BoardType.UNKNOWN, HIGH_ACCEPTED),
+], ids=["a Flipper's identity", "another"])
 def test_a_board_a_person_marked_a_flipper_keeps_dtr_high_when_it_is_silent(
         monkeypatch, unplug, board_type, note):
     port = SilentPort()
@@ -854,7 +858,7 @@ def test_its_bridge_on_the_next_connection_is_asked_and_left_low(monkeypatch):
 
     result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
 
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert opened.boards[1].wire == [WORD] and opened.boards[1].dtr is False
     assert dm.get_device("COM7").firmware == "flipper"
 
@@ -997,7 +1001,7 @@ def test_the_line_falls_when_the_probe_ends_whatever_run_took_the_port(monkeypat
     try:
         result = dm.identify("COM7", origin=Origin.PERSON, timeout=1, settle=0)
         assert not let_go.is_set() and run_holds.is_set()
-        assert not result.identified and result.note == SILENT
+        assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
         assert port.events[-1] == ("dtr", False) and port.dtr is False
     finally:
         let_go.set()
@@ -1085,7 +1089,7 @@ def test_a_probe_that_no_longer_counts_leaves_the_line_to_the_newer_one(monkeypa
     finally:
         later.set()
         newer.join(60)
-    assert second["result"].identified and second["result"].note == ""
+    assert second["result"].identified and second["result"].note == HIGH_ACCEPTED
     assert port.dtr is True and port.events.count(("dtr", True)) == 1
 
 
@@ -1471,7 +1475,8 @@ def test_one_ports_line_waits_for_no_other_ports(monkeypatch):
 
 
 def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypatch):
-    # The user's choice races with cleanup after an unanswered probe. The last change wins.
+    # Hold the user's last adapter change until Identify has reported its own request.
+    reported = threading.Event()
     dm, port = plug_noted(monkeypatch)
     asking, told = threading.current_thread(), threading.Event()
     other: list[threading.Thread] = []
@@ -1483,7 +1488,9 @@ def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypat
             told.set()
 
     def on_set(value):
-        if threading.current_thread() is asking and not value and not other:
+        if threading.current_thread() is not asking:
+            assert reported.wait(60)
+        elif not value and not other:
             other.append(threading.Thread(target=mark, daemon=True))
             other[0].start()
             assert told.wait(60)
@@ -1495,11 +1502,12 @@ def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypat
     try:
         result = dm.identify("COM7", origin=Origin.PERSON, timeout=0, settle=0)
     finally:
+        reported.set()
         told.set()
         for thread in other:
             thread.join(60)
         wire.line_lock = lock
-    assert not result.identified and result.note == SILENT
+    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
     assert port.events[-1] == ("dtr", True) and port.dtr is True
 
 
@@ -1747,7 +1755,8 @@ def test_another_board_is_asked_as_before(monkeypatch, unplug):
 
 @pytest.mark.parametrize("board_type, events, note", [
     (BoardType.FLIPPER_ZERO,
-     [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)], SILENT),
+     [("dtr", True), ("write", WORD.encode() + b"\r"), ("dtr", False)],
+     SILENT + " " + LOW_UNREADABLE),
     (BoardType.ESP32, [("write", b"help\n")], ""),
     (BoardType.UNKNOWN, [("write", b"help\n")], ""),
 ], ids=["a Flipper's identity", "ESP32", "unknown"])
