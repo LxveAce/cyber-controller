@@ -29,7 +29,8 @@ def _isolate(monkeypatch, tmp_path):
 
 
 def _client(authed=True):
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
     client = app.test_client()
     if authed:
         with client.session_transaction() as sess:

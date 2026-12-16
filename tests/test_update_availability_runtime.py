@@ -142,7 +142,7 @@ def environment(isolated):
     owner.checker = checker
     adapter = UpdateAvailability(checker)
     app, _ = webapp.create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
-                              lifecycle=scope, availability=adapter)
+                              lifecycle=scope, availability=adapter, host_shell_loopback=True)
     owner.attach_app(app)
     yield SimpleNamespace(app=app, fetch=fetch, checker=checker, adapter=adapter,
                           owner=owner, hub=hub, scope=scope)

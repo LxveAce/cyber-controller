@@ -32,7 +32,8 @@ def path(monkeypatch, tmp_path):
 
 @pytest.fixture
 def client():
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
     c = app.test_client()
     with c.session_transaction() as sess:
         sess["authenticated"] = True

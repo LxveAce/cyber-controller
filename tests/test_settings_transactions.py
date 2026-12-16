@@ -30,7 +30,8 @@ def store(monkeypatch, tmp_path):
 
 @pytest.fixture
 def app(store):
-    application, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    application, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                                host_shell_loopback=True)
     yield application
     application.extensions["cc_begin_close"]()
     application.extensions["cc_finish_close"]()
@@ -119,7 +120,8 @@ def updates_app(store):
     owner = WebRuntimeCleanup(scope, _Hub())
     owner.checker = checker
     application, _ = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
-                                lifecycle=scope, availability=UpdateAvailability(checker))
+                                lifecycle=scope, availability=UpdateAvailability(checker),
+                                host_shell_loopback=True)
     owner.attach_app(application)
     try:
         yield SimpleNamespace(app=application, fetch=fetch, checker=checker, owner=owner)

@@ -477,7 +477,7 @@ class _Captures:
 def client():
     bus = EventBus()
     app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                                       capture_store=_Captures())
+                                       capture_store=_Captures(), host_shell_loopback=True)
     made = app.test_client()
     with made.session_transaction() as sess:
         sess["authenticated"] = True

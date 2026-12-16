@@ -56,21 +56,17 @@ class _Seen(list_api._Engine):
         return FlashEngine.is_port_busy(self, port)
 
 
-@pytest.fixture
-def rig(monkeypatch):
-    monkeypatch.setattr(list_api, "_Engine", _Seen)
-    made = _Rig(monkeypatch, _all_tools)
-    yield made
-    made.close()
-
-
-@pytest.fixture
-def local_rig(monkeypatch):
+def _local_rig(monkeypatch):
     monkeypatch.setattr(list_api, "_Engine", _Seen)
     create = list_api.create_app
     monkeypatch.setattr(list_api, "create_app", lambda *args, **kwargs: create(
         *args, host_shell_loopback=True, **kwargs))
-    made = _Rig(monkeypatch, _all_tools)
+    return _Rig(monkeypatch, _all_tools)
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    made = _local_rig(monkeypatch)
     yield made
     made.close()
 
@@ -106,10 +102,9 @@ def test_a_meshtastic_uf2_build_with_the_word_is_flashed_with_the_chip_of_its_bo
     assert rig.devices.closed == [] and rig.devices.scans == 0
 
 
-def test_a_uf2_drive_choice_is_private_to_one_flash(local_rig, monkeypatch):
+def test_a_uf2_drive_choice_is_private_to_one_flash(rig, monkeypatch):
     from src.core import flash_badges
 
-    rig = local_rig
     profile = rig.engine.load_profile(flash_badges.profiles()[MESHTASTIC])
     monkeypatch.setattr(rig.engine, "load_profile", lambda path: profile)
     chosen = _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True,
@@ -126,8 +121,7 @@ def test_a_uf2_drive_choice_is_private_to_one_flash(local_rig, monkeypatch):
     assert "uf2_selected_drive" not in profile.raw
 
 
-def test_a_named_uf2_drive_requires_a_request_made_here(local_rig):
-    rig = local_rig
+def test_a_named_uf2_drive_requires_a_request_made_here(rig):
     answer = rig.client.post("/api/flash", json={
         "profile_id": MESHTASTIC, "variant": "rak4631", "unproven": True,
         "uf2_drive": "an-identified-drive"}, headers={
@@ -137,14 +131,15 @@ def test_a_named_uf2_drive_requires_a_request_made_here(local_rig):
     assert rig.nothing_left()
 
 
-def test_a_flash_without_a_drive_keeps_its_network_request_behavior(rig):
+def test_an_implicit_uf2_drive_also_requires_a_request_made_here(rig):
     answer = rig.client.post("/api/flash", json={
         "profile_id": MESHTASTIC, "variant": "rak4631", "unproven": True}, headers={
             "X-CSRF-Token": "tok", "X-Forwarded-For": "198.51.100.9"})
-    rig.close()
 
-    assert answer.status_code == 200
-    assert rig.engine.drives == [None]
+    assert answer.status_code == 403
+    assert answer.get_json()["error"] == "not_here"
+    assert rig.engine.drives == []
+    assert rig.nothing_left()
 
 
 @pytest.mark.parametrize("build, chip", [("meshtastic-pico-2.5.0", "rp2040"),
@@ -450,8 +445,7 @@ def test_every_tool_offered_one_day_is_handed_the_port_or_leaves_it_alone_by_its
     (tmp_path / "fw.json").write_text(
         f'{{"id": "fw", "name": "A Firmware", "backend": "{backend}"}}', encoding="utf-8")
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
-    monkeypatch.setattr(list_api, "_Engine", _Seen)
-    made = _Rig(monkeypatch, _all_tools)
+    made = _local_rig(monkeypatch)
     try:
         answer = _post(made, port=PORT, profile_id="A Firmware")
     finally:

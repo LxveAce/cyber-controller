@@ -694,8 +694,16 @@ def test_os_drives_removable_only_shape(monkeypatch):
     monkeypatch.setattr(sd_backend, "detect_sd_cards",
                         lambda _l: [{"device": "\\\\.\\PhysicalDrive9", "name": "USB", "size": 8e9,
                                      "bus": "USB", "removable": True}])
-    c = _client(DeviceManager())
-    data = c.get("/api/os/drives").get_json()
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           desktop_token="desktop-only-token", host_shell_loopback=True)
+    c = app.test_client()
+    assert c.get("/desktop-auth?token=desktop-only-token").status_code == 302
+    page = c.get("/reform")
+    assert page.status_code == 200
+    csrf = re.search(r'window\.CSRF_TOKEN = "([^"]+)";', page.get_data(as_text=True)).group(1)
+    response = c.get("/api/os/drives", headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 200
+    data = response.get_json()
     assert data and data[0]["device"] == "\\\\.\\PhysicalDrive9"
     assert set(data[0]) == {"device", "name", "size", "bus"}
 

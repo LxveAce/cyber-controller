@@ -1,4 +1,4 @@
-"""Remote requests may upload only WiGLE CSVs. A fake network call records the body without
+"""Only local requests may upload files. A fake network call records the body without
 sending it."""
 from __future__ import annotations
 
@@ -18,8 +18,11 @@ from src.core.flash_engine import FlashEngine
 from src.ui.web import app as webapp
 
 TOKEN = "dGVzdDp0b2tlbg=="
-NOT_SENT_ELSEWHERE = ("A file of another format is sent from the app's own window, "
-                      "or from a browser on this computer.")
+NOT_HERE = {
+    "error": "not_here",
+    "message": "A file is sent to WiGLE only at this computer: in the app's own window, "
+               "or in a browser on it while the app is open to this computer alone.",
+}
 HERE = {"REMOTE_ADDR": "127.0.0.1"}
 WIGLE_ROW = "aa:bb:cc:dd:ee:ff,lab,[WPA2],2026-01-01 00:00:00,6,2437,-50,1.0,1.0,0,5,,,WIFI\n"
 
@@ -73,7 +76,7 @@ def apps():
     def make(proxies=None):
         bus = EventBus()
         app, _socketio = webapp.create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                                           trusted_proxies=proxies)
+                                           host_shell_loopback=True, trusted_proxies=proxies)
         made.append(app)
         client = app.test_client()
         with client.session_transaction() as sess:
@@ -125,17 +128,15 @@ def test_a_file_that_is_not_a_wigle_csv_is_not_sent_for_a_request_from_elsewhere
         apps, sent, private, proxies, peer, headers):
     answer = upload(apps(proxies), private, peer, headers)
     assert sent == [], "the bytes of a file that is not a WiGLE CSV left the computer"
-    assert (answer.status_code, answer.get_json()) == (400, {
-        "ok": False, "error": not_a_wigle_csv("private-notes.txt") + " " + NOT_SENT_ELSEWHERE})
+    assert (answer.status_code, answer.get_json()) == (403, NOT_HERE)
 
 
 @pytest.mark.parametrize("proxies, peer, headers", FROM_ELSEWHERE)
-def test_a_wigle_csv_is_sent_for_a_request_from_elsewhere(apps, sent, survey, proxies, peer,
-                                                          headers):
+def test_a_wigle_csv_is_not_sent_for_a_request_from_elsewhere(
+        apps, sent, survey, proxies, peer, headers):
     answer = upload(apps(proxies), survey, peer, headers)
-    assert answer.status_code == 200
-    assert answer.get_json()["format"] == "WiGLE CSV"
-    assert len(sent) == 1 and survey.read_bytes() in sent[0]
+    assert (answer.status_code, answer.get_json()) == (403, NOT_HERE)
+    assert sent == []
 
 
 def test_a_file_of_any_format_is_sent_from_this_computer_and_said_so(apps, sent, private,
@@ -146,7 +147,10 @@ def test_a_file_of_any_format_is_sent_from_this_computer_and_said_so(apps, sent,
     assert answer.get_json() == {"ok": True, "transid": "stand-in", "message": "uploaded",
                                  "format": "not a WiGLE CSV, sent as it is"}
     assert len(sent) == 1 and private.read_bytes() in sent[0]
-    assert upload(client, survey).get_json()["format"] == "WiGLE CSV"
+    answer = upload(client, survey)
+    assert answer.status_code == 200
+    assert answer.get_json()["format"] == "WiGLE CSV"
+    assert len(sent) == 2 and survey.read_bytes() in sent[1]
 
 
 def test_any_format_is_sent_only_when_the_caller_says_so(sent, private):
