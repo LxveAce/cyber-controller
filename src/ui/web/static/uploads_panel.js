@@ -26,6 +26,21 @@
     });
   }
 
+  function previewFiles(files, services) {
+    var query = new URLSearchParams();
+    files.forEach(function (file) { query.append("file", file); });
+    services.forEach(function (name) { query.append("service", name); });
+    return request("/api/uploads/preview?" + query.toString());
+  }
+
+  function ageText(seconds) {
+    if (seconds == null) return "age unknown";
+    if (seconds < 60) return "less than a minute ago";
+    var unit = seconds < 3600 ? "minute" : seconds < 86400 ? "hour" : "day";
+    var count = Math.floor(seconds / { minute: 60, hour: 3600, day: 86400 }[unit]);
+    return count + " " + unit + (count === 1 ? "" : "s") + " ago";
+  }
+
   function mount(root, uploads = global.CCFieldStatus.uploads) {
     var timer = null;
     var status = element("p", "field-state", "Loading share status");
@@ -59,9 +74,15 @@
       SERVICES.forEach(function (name) {
         var row = value.services && value.services[name] || {};
         var card = element("section", "field-card");
-        card.appendChild(element("h4", "", names[name] + (row.account ? " · " + row.account : "")));
+        card.setAttribute("aria-label", names[name] + " statistics");
+        var title = element("h4");
+        var initials = element("span", "", row.initials);
+        initials.setAttribute("aria-hidden", "true");
+        title.appendChild(initials);
+        title.appendChild(element("span", "", " " + names[name] + (row.account ? " · " + row.account : "")));
+        card.appendChild(title);
         card.appendChild(element("p", "field-note", "State: " + (row.state || "unavailable") +
-          (row.age_seconds == null ? "" : " · Cached " + Math.floor(row.age_seconds / 60) + " minutes ago")));
+          (row.age_seconds == null ? "" : " · Cached " + ageText(row.age_seconds))));
         if (row.detail) card.appendChild(element("p", "field-note", row.detail));
         var numbers = row.numbers || {};
         Object.keys(numbers).forEach(function (key) {
@@ -74,7 +95,7 @@
           card.appendChild(element("h5", "", "Saved totals"));
           history.forEach(function (point) {
             card.appendChild(element("p", "field-note",
-              new Date(point.time * 1000).toLocaleString() + ": " + point.total));
+              new Date(point.time * 1000).toLocaleString() + " · " + ageText(point.age_seconds) + " · " + point.total));
           });
         }
         stats.appendChild(card);
@@ -193,25 +214,31 @@
     root.appendChild(path);
     root.appendChild(selection);
     selection.appendChild(button("Preview", function () {
-      var query = new URLSearchParams();
-      files().forEach(function (file) { query.append("file", file); });
-      chosen().forEach(function (name) { query.append("service", name); });
-      return request("/api/uploads/preview?" + query.toString()).then(function (value) { show(preview, value); });
+      return previewFiles(files(), chosen()).then(function (value) { show(preview, value); });
     }));
-    selection.appendChild(button("Queue selected", function () {
+    selection.appendChild(button("Queue selected", async function () {
       var payload = { files: files(), services: chosen(), confirm: false };
-      return request("/api/uploads/queue", "POST", payload).then(function (value) {
-        if (value.error === "confirm_required") {
-          show(preview, value);
-          if (global.confirm("Share these files with the selected services?")) {
-            payload.confirm = true;
-            return request("/api/uploads/queue", "POST", payload).then(function (answer) { show(preview, answer); return refresh(); });
-          }
-        } else {
-          show(preview, value);
-          return refresh();
+      var value = await request("/api/uploads/queue", "POST", payload);
+      if (value.error === "confirm_required") {
+        var lines = (value.reasons || []).concat(value.notes || []);
+        var aircraft = payload.files.filter(function (file) { return /aircraft\.json\.gz$/i.test(file); });
+        if (payload.services.includes("wardrift") && aircraft.length) {
+          var report = await previewFiles(aircraft, ["wardrift"]);
+          if (report.files.length !== aircraft.length) throw new Error("Incomplete aircraft preview");
+          report.files.forEach(function (file) {
+            if (file.kind === "aircraft_gz") {
+              if (!file.services.wardrift.reason) throw new Error("Aircraft age unavailable");
+              lines.push(file.name + " (Wardrift)\n" + file.services.wardrift.reason);
+            }
+          });
         }
-      });
+        preview.textContent = lines.join("\n");
+        if (!global.confirm(preview.textContent + "\n\nShare these files with the selected services?")) return;
+        payload.confirm = true;
+        value = await request("/api/uploads/queue", "POST", payload);
+      }
+      show(preview, value);
+      return refresh();
     }));
     selection.appendChild(button("Retry refusals", function () {
       return request("/api/uploads/retry", "POST", {}).then(refresh);

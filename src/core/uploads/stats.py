@@ -132,6 +132,14 @@ class StatsReader:
         key = key.strip()
         return key, sha256(key.encode("utf-8")).hexdigest()
 
+    def _account(self, service, credential, reported):
+        secret = self._session["token"] if service == "wardrift" else credential
+        if isinstance(reported, str) and reported.strip() and secret not in reported:
+            return reported[:80]
+        if service == "wardrift" and secret not in credential:
+            return credential[:80]
+        return "Saved account"
+
     def _public(self, service, now):
         credential, stamp = self._identity(service)
         row = self._services.get(service)
@@ -148,14 +156,15 @@ class StatsReader:
             state = "saved"
         history = self._history.get(service)
         history = history if isinstance(history, list) and numbers else []
-        dated = [{"time": int(item[0]), "total": _number(item[1])}
+        dated = [{"time": int(item[0]), "total": _number(item[1]),
+                  "age_seconds": max(0, int(now - item[0]))}
                  for item in history if isinstance(item, list) and len(item) == 2
                  and isinstance(item[0], (int, float)) and math.isfinite(item[0])
                  and _number(item[1]) is not None]
-        growth = self._growth(history, now)
+        growth = self._growth(dated, now)
         return {"state": state, "detail": str(row.get("detail", ""))[:160],
                 "numbers": numbers, "age_seconds": age, "growth": growth,
-                "account": str(row.get("owner", ""))[:80] if numbers else "",
+                "account": self._account(service, credential, row.get("owner")) if numbers else "",
                 "history": dated,
                 "wait_until": _number(row.get("wait_until")) or 0,
                 "initials": {"wigle": "WI", "wdgwars": "WD", "wardrift": "WR"}[service],
@@ -163,9 +172,7 @@ class StatsReader:
 
     @staticmethod
     def _growth(history, now):
-        points = [(item[0], item[1]) for item in history
-                  if isinstance(item, list) and len(item) == 2 and
-                  isinstance(item[0], (int, float)) and math.isfinite(item[0]) and _number(item[1]) is not None]
+        points = [(item["time"], item["total"]) for item in history]
         if len(points) < 2 or now - points[-1][0] > 7 * DAY:
             return None
         latest = points[-1]
@@ -220,9 +227,7 @@ class StatsReader:
                 if not isinstance(answer, dict) or answer.get("success") is False:
                     raise ValueError("unreadable reply")
                 numbers = _numbers(service, answer)
-                reported = answer.get("user")
-                owner = (reported if isinstance(reported, str) and reported.strip()
-                         else self._session.get("username") or "Saved account")[:80]
+                owner = self._account(service, credential, answer.get("user"))
                 if row.get("owner") and row["owner"] not in (owner, stamp):
                     self._history[service] = []
                 result.update(state="live", detail="", numbers=numbers, time=now,

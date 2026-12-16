@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+import zlib
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -18,6 +19,7 @@ from src.core.uploads.ledger import AUTH, DONE, DUPLICATE, NOTHING, REJECTED, RE
 
 _BASE = "https://wardrift.net/v1/ingest/"
 _MAX_FILE = 64 * 1024 * 1024
+_AIRCRAFT_WINDOW = 3 * 86400
 _IDS = {"meshtastic": re.compile(r"[0-9a-f]{8}\Z"), "meshcore": re.compile(r"[0-9a-f]{16}\Z")}
 _KEY = re.compile(r"[0-9a-f]{64}\Z")
 _MC_ROLES = {"COMPANION", "REPEATER", "ROOM_SERVER", "SENSOR"}
@@ -33,11 +35,55 @@ def _answer(state, detail, ref="", sent=None):
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) else None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
 
 
-def _stamp(value):
-    return datetime.fromtimestamp(value, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def _stamp(value, timespec="milliseconds"):
+    return datetime.fromtimestamp(value, UTC).isoformat(timespec=timespec).replace("+00:00", "Z")
+
+
+def _aircraft_document(path):
+    try:
+        with gzip.open(path, "rb") as stream:
+            plain = stream.read(_MAX_FILE + 1)
+        if len(plain) > _MAX_FILE:
+            raise ValueError
+        doc = json.loads(plain)
+        if not isinstance(doc, dict) or not isinstance(doc.get("aircraft"), list):
+            raise ValueError
+        return doc
+    except (OSError, ValueError, EOFError, zlib.error, RecursionError) as exc:
+        raise ValueError("The aircraft file cannot be read") from exc
+
+
+def _aircraft_age(doc, now):
+    snapshot = _number(doc.get("now"))
+    cutoff = now - _AIRCRAFT_WINDOW
+    newest = None
+    current = old = undated = 0
+    for row in doc["aircraft"]:
+        seen = _number(row.get("seen")) if isinstance(row, dict) else None
+        if snapshot is None or seen is None or seen < 0 or not 0 < snapshot - seen <= now:
+            undated += 1
+            continue
+        observed = snapshot - seen
+        if newest is None or observed > newest:
+            newest = observed
+        if observed < cutoff:
+            old += 1
+        else:
+            current += 1
+    summary = (f"{current} current, {old} old, {undated} undated. "
+               f"Only observations before {_stamp(cutoff, 'auto')} are over 3 days old.")
+    if newest is None:
+        return f"{summary} No dated observations."
+    warning = "Warning. The newest observation is over 3 days old. " if newest < cutoff else ""
+    return (f"{warning}{summary} Newest observation at {_stamp(newest, 'auto')}. "
+            f"It reaches 72 hours at {_stamp(newest + _AIRCRAFT_WINDOW, 'auto')}.")
 
 
 def _mesh_row(row, now):
@@ -123,6 +169,12 @@ class WardriftProvider:
         limit = 10 * 1024 * 1024 if file.kind == "wigle" else _MAX_FILE
         if file.path.stat().st_size > limit:
             return {"eligible": False, "reason": "The file is too large"}
+        if file.kind == "aircraft_gz":
+            try:
+                doc = _aircraft_document(file.path)
+            except ValueError as exc:
+                return {"eligible": False, "reason": str(exc)}
+            return {"eligible": True, "reason": _aircraft_age(doc, time.time())}
         return {"eligible": True, "reason": ""}
 
     def _post(self, endpoint, body, content_type, name="", timeout=180):
@@ -246,16 +298,10 @@ class WardriftProvider:
             return _answer(NOTHING, "The file has no rows")
         if file.kind == "aircraft_gz":
             try:
-                with gzip.open(file.path, "rb") as stream:
-                    plain = stream.read(_MAX_FILE + 1)
-                if len(plain) > _MAX_FILE:
-                    raise ValueError
-                doc = json.loads(plain)
-                if not isinstance(doc, dict) or not isinstance(doc.get("aircraft"), list):
-                    raise ValueError
-                aircraft = doc["aircraft"]
-            except (OSError, ValueError, TypeError, EOFError):
-                return _answer(REJECTED, "The aircraft file cannot be read")
+                doc = _aircraft_document(file.path)
+            except ValueError as exc:
+                return _answer(REJECTED, str(exc))
+            aircraft = doc["aircraft"]
             if not aircraft:
                 return _answer(NOTHING, "No aircraft to send")
             sent = min(max(file.sent, 0), len(aircraft))
