@@ -381,11 +381,16 @@ def register(app, *, requires_auth, requires_csrf, resolve_table: Callable[[str]
             abort(403)
         if table.schema_version != body["schemaVersion"]:
             abort(409)
-        try:
-            parser = _Parser(body["expression"], table.fields)
-            test = parser.parse()
-        except QueryError as error:
-            diagnostic = dict(message=str(error), start=error.start, end=error.end)
-            return jsonify(revision=body["revision"], valid=False, diagnostic=diagnostic,
-                           matched=None, total=None, page=[], nextCursor=None)
-        return _page(body, table, parser, test)
+        return evaluate(body, table)
+
+
+def evaluate(body, table):
+    """Run a validated display request against an authorized snapshot."""
+    try:
+        parser = _Parser(body["expression"], table.fields)
+        test = parser.parse()
+    except QueryError as error:
+        diagnostic = dict(message=str(error), start=error.start, end=error.end)
+        return jsonify(revision=body["revision"], valid=False, diagnostic=diagnostic,
+                       matched=None, total=None, page=[], nextCursor=None)
+    return _page(body, table, parser, test)

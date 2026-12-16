@@ -7,23 +7,19 @@
       "id": "stop-all", "label": "STOP ALL", "page": "broadcast",
       "menuPath": ["Run", "STOP ALL"], "shortcut": "Ctrl+Shift+F12",
       "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
-      "roles": ["authenticated"], "hosts": ["browser", "webview", "qt"],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["global"], "handler": "stopRequested",
-      "requestSchema": {"type": "object", "additionalProperties": false},
-      "confirmation": "none", "outputs": ["board-receipts"]
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "board-receipts", "redact": []}]
     },
     {
       "id": "withdraw", "label": "Withdraw owed stop", "page": "broadcast",
       "menuPath": ["Run", "Withdraw owed stop"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"state": "owed"}],
-      "roles": ["authenticated"], "hosts": ["browser", "webview", "qt"],
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"capability": "owed", "equals": true, "reason": "No waiting stop."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["owed"], "handler": "withdraw",
-      "requestSchema": {
-        "type": "object", "required": ["port", "owed_id"], "additionalProperties": false,
-        "properties": {"port": {"type": "string", "minLength": 1},
-                       "owed_id": {"type": "integer", "minimum": 1}}
-      },
-      "confirmation": "required", "outputs": ["board-receipts"]
+      "requestSchema": {"port": "string", "owed_id": "integer"},
+      "confirmation": "required", "outputs": [{"type": "board-receipts", "redact": []}]
     }
   ],
   "receipts": {

@@ -34,7 +34,7 @@ def _local(root, relative):
     for part in relative.split("/"):
         path = path / part
         if path.is_symlink() or path.is_junction():
-            raise ValueError("Linked workspace asset")
+            raise ValueError(f"Linked workspace asset: {path.name}")
     return path
 
 
@@ -75,7 +75,7 @@ def _extensions(root, base, slug, page, listed, commands):
     names = set(listed)
     panels = []
     folder = _local(root, base)
-    if page and folder.is_dir():
+    if (page or slug == "startup") and folder.is_dir():
         for path in sorted(folder.iterdir(), key=lambda p: p.stem):
             if path.suffix.lower() != ".json":
                 continue
@@ -97,9 +97,12 @@ def _extensions(root, base, slug, page, listed, commands):
                     or not isinstance(data.get("commands", []), list)):
                 raise ValueError(f"Invalid extension manifest: {path.name}")
             for item in data.get("commands", []):
-                validate_command(item)
-                if item["page"] != page:
-                    raise ValueError("Invalid extension command page")
+                try:
+                    validate_command(item)
+                except ValueError as error:
+                    raise ValueError(f"{path.name}: {error}") from error
+                if item["page"] != (page or "access"):
+                    raise ValueError(f"Invalid extension command page: {path.name}")
                 commands.append(item)
             names.add(name)
             panels.append({"name": name, "title": data["title"]})
@@ -115,21 +118,36 @@ def module_bundles(root, approved=None):
             continue
         path = _local(root, base + ".json")
         if not path.is_file():
-            continue
-        data = _read_manifest(path, slug, page)
+            if not ((page or slug == "startup") and _local(root, base).is_dir()):
+                continue
+            data = {"version": 1, "slug": slug}
+        else:
+            try:
+                data = _read_manifest(path, slug, page)
+            except ValueError as error:
+                raise ValueError(f"{path.name}: {error}") from error
+            if page and data.keys() - {"slug", "page", "version", "entry", "extensions", "commands"}:
+                raise ValueError(f"{path.name}: unexpected page fields")
 
         declared = data.get("commands", [])
         if not isinstance(declared, list):
             raise ValueError("Invalid command list")
-        extensions, panels = _extensions(root, base, slug, page, data.get("extensions", []), declared)
+        try:
+            extensions, panels = _extensions(root, base, slug, page, data.get("extensions", []), declared)
+        except ValueError as error:
+            raise ValueError(f"{base}: {error}") from error
         for command in declared:
             key = command.get("id") if isinstance(command, dict) else None
             if not isinstance(key, str) or not key.strip() or key in commands:
-                raise ValueError("Missing or duplicate command")
+                raise ValueError(f"Missing or duplicate command: {base} {key}")
             commands.add(key)
 
         script, style = base + ".js", base + ".css"
-        for item in [script, *extensions]:
+        if not path.is_file():
+            if not panels:
+                continue
+            script = None
+        for item in extensions + ([script] if script else []):
             if not _local(root, item).is_file():
                 raise ValueError(f"Missing workspace script: {item}")
         module = {

@@ -5,7 +5,7 @@ import json
 import math
 import re
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from flask import jsonify
@@ -40,6 +40,8 @@ class Access:
     role: str
     host: str
     capabilities: dict[str, bool]
+    unavailable: dict[str, str] = field(default_factory=dict)
+    audience: str = ""
 
 
 def _require(condition, field):
@@ -54,7 +56,10 @@ def _unique_keys(pairs):
 
 
 def read_manifest(path):
-    return json.loads(path.read_text("utf-8"), object_pairs_hook=_unique_keys)
+    try:
+        return json.loads(path.read_text("utf-8"), object_pairs_hook=_unique_keys)
+    except (ValueError, OSError, RecursionError) as error:
+        raise ValueError(f"{path.name}: {error}") from error
 
 
 def load_manifests(approved: set[str], *, root=Path(__file__).resolve().parents[1]):
@@ -154,7 +159,8 @@ class Registry:
                     _require(rule["capability"] in capabilities, "capability")
                 _require(item["id"] not in self._commands, "duplicate id")
                 path = tuple(" ".join(part.lower().split()) for part in item["menuPath"])
-                _require(path not in paths, "duplicate menuPath")
+                _require(not any(path[:len(other)] == other or other[:len(path)] == path
+                                 for other in paths), "duplicate menuPath")
                 paths.add(path)
                 if item["shortcut"]:
                     used = shortcuts.setdefault(item["shortcut"], set())
@@ -172,12 +178,15 @@ class Registry:
             if access.role not in item["roles"] or access.host not in item["hosts"]:
                 continue
             commands.append(item)
+            if item["id"] in access.unavailable:
+                disabled[item["id"]] = access.unavailable[item["id"]]
+                continue
             for rule in item["prerequisites"]:
                 if access.capabilities.get(rule["capability"]) is not rule["equals"]:
                     disabled[item["id"]] = rule["reason"]
                     break
         view = {"version": VERSION, "commands": commands, "disabled": disabled}
-        content = json.dumps([access.role, access.host, view], sort_keys=True).encode()
+        content = json.dumps([access.role, access.host, access.audience, access.capabilities, view], sort_keys=True).encode()
         view["revision"] = hashlib.sha256(content).hexdigest()
         return view
 
