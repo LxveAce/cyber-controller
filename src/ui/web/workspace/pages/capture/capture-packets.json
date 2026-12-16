@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "slug": "capture-packets",
+  "page": "capture-packets",
+  "commands": [
+    {
+      "id": "capture-packets.start", "label": "Start", "page": "capture-packets",
+      "menuPath": ["Run", "Capture", "Packets", "Start"], "shortcut": "F5",
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic capture fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["capture-packets"], "handler": "capture-packets.start",
+      "requestSchema": {"interface": "string", "max_frames": "integer", "max_bytes": "integer"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "capture-packets.stop", "label": "Stop", "page": "capture-packets",
+      "menuPath": ["Run", "Capture", "Packets", "Stop"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic capture fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["capture-packets"], "handler": "capture-packets.stop",
+      "requestSchema": {"runId": "string"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    }
+  ]
+}

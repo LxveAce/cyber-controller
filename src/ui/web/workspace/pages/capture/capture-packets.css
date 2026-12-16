@@ -1,0 +1,96 @@
+.capture-packets {
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.capture-packets .cp-line,
+.capture-packets h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-xs) var(--ws-gap-lg);
+  min-block-size: var(--ws-form-height);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  margin: 0;
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.capture-packets .run-bar {
+  block-size: auto;
+}
+
+.capture-packets .rb-form input {
+  inline-size: var(--ws-dock-open);
+}
+
+.capture-packets .rb-output {
+  flex: none;
+  block-size: var(--ws-dock-open);
+}
+
+.capture-packets .cp-summary {
+  border-block: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.capture-packets .cp-summary strong:not(.ws-warning) {
+  color: var(--ws-focus);
+}
+
+.capture-packets .cp-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-list-min)), 1fr));
+  gap: var(--ws-divider-width);
+  background: var(--ws-divider);
+}
+
+.capture-packets .cp-sources section {
+  background: var(--ws-canvas);
+}
+
+.capture-packets h3 {
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+  font-size: var(--ws-control-size);
+  justify-content: space-between;
+}
+
+.capture-packets h3 span {
+  font-weight: var(--ws-regular-weight);
+}
+
+.capture-packets dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-pane-min)), 1fr));
+  margin: 0;
+}
+
+.capture-packets .cp-sources dl {
+  grid-template-columns: auto;
+}
+
+.capture-packets dl div,
+.capture-packets .cp-sources p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: var(--ws-pane-inset);
+  min-block-size: var(--ws-row-height);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+  margin: 0;
+}
+
+.capture-packets dt {
+  color: var(--ws-secondary);
+}
+
+.capture-packets dd {
+  margin: 0;
+  margin-inline-start: auto;
+  font-family: var(--ws-font-data);
+  text-align: end;
+}
