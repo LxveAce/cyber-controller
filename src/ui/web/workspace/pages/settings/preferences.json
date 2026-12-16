@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "slug": "preferences",
+  "commands": [
+    {
+      "id": "preferences.load", "label": "Retry loading", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Retry loading"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.load",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.ports", "label": "Refresh ports", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Refresh ports"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.ports",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.restore", "label": "Restore full layout", "page": "preferences",
+      "menuPath": ["View", "Preferences", "Restore full layout"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.restore",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.discard", "label": "Discard Changes", "page": "preferences",
+      "menuPath": ["Edit", "Preferences", "Discard Changes"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.discard",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.browse", "label": "Browse…", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."},
+        {"capability":"picker","equals":true,"reason":"Type a folder or use the desktop folder picker."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.browse",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.save", "label": "Save Settings", "page": "preferences",
+      "menuPath": ["File", "Preferences", "Save Settings · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.save",
+      "requestSchema": {"changes":"string"}, "confirmation": "required",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    },
+    {
+      "id": "preferences.reset", "label": "Reset to Defaults", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Reset to Defaults · ERASES · ADMIN"], "shortcut": null,
+      "dangerClass": ["ERASES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
+        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.reset",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
+    }
+  ]
+}

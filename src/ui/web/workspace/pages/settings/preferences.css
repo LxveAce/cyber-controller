@@ -1,0 +1,129 @@
+.preferences {
+  padding: var(--ws-pane-inset);
+  overflow-wrap: anywhere;
+}
+
+.preferences[data-size="large"] { --ws-control-size: var(--ws-body-size); --ws-status-size: var(--ws-body-size); }
+.preferences[data-size="largest"] { --ws-control-size: var(--ws-heading-size); --ws-status-size: var(--ws-heading-size); }
+
+.preferences,
+.preferences .pref-column,
+.preferences .pref-columns {
+  display: grid;
+  align-items: start;
+  gap: var(--ws-gap-md);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.preferences .pref-columns {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-inline-size: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 980px) {
+  .preferences .pref-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+.preferences .pref-columns > section { grid-column: 1 / -1; }
+.preferences section {
+  border: var(--ws-divider-width) solid var(--ws-divider);
+  min-inline-size: 0;
+}
+
+.preferences h2 {
+  background: var(--ws-header);
+  min-block-size: var(--ws-header-height);
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+}
+
+.preferences .pref-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-cell-inset);
+}
+
+.preferences .pref-row,
+.preferences .pref-actions {
+  display: flex;
+  gap: var(--ws-gap-sm);
+  flex-wrap: wrap;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: var(--ws-control-height);
+}
+
+.preferences .pref-row:has(input[type=checkbox]) {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+
+.preferences input[type=checkbox] {
+  flex: none;
+  margin: 0;
+}
+
+.preferences .pref-row > label:first-child { flex: 1 1 auto; }
+.preferences a { color: var(--ws-focus); }
+.preferences input[type=checkbox] + label {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--ws-control-height);
+  cursor: pointer;
+}
+.preferences .pref-row :is(select, input:not([type=checkbox])) {
+  flex: 1 1 var(--ws-pane-min);
+  inline-size: 100%;
+}
+
+.preferences p { margin: 0; }
+.preferences button { white-space: normal; }
+.preferences button[hidden] { display: none; }
+.preferences .pref-actions > [role=status] { flex: 1 1 var(--ws-pane-min); }
+
+.preferences .pref-grid {
+  display: grid;
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-host-index)), 1fr));
+  gap: var(--ws-gap-xs);
+}
+
+.preferences details { inline-size: 100%; }
+.preferences summary {
+  cursor: pointer;
+  min-block-size: var(--ws-control-height);
+  font-weight: var(--ws-heading-weight);
+}
+
+.preferences details h3 { margin-block: var(--ws-gap-sm); }
+
+.preferences dialog {
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+  max-block-size: 100%;
+  font-size: var(--ws-body-size);
+}
+
+.preferences dialog[open] {
+  display: grid;
+  grid-template-rows: auto min-content;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-md);
+}
+
+.preferences dialog h2 { padding: 0; background: inherit; }
+.preferences dialog .pref-actions:first-child {
+  position: sticky;
+  top: 0;
+  background: var(--ws-chrome);
+  justify-content: space-between;
+}
+.preferences dialog .pref-actions:last-child { justify-content: end; }
+.preferences dialog ul { margin: 0; padding-inline-start: var(--ws-list-indent); }
