@@ -1,13 +1,17 @@
 """At a Dead Man's Switch prompt, any line can cost a password attempt. Check for serial writes
 outside DeviceManager.send_text and require a reason for each exception. This name-based check
 can miss a connection named like a file in NOT_A_BOARD. Serial-specific writer names are
-always checked.
+always checked. List additional sites in tests/rows/serial_writer_inventory/*.json with
+table ALLOWED (one call) or TWO_WRITES (two), file relative to src, function, receiver,
+writer and why.
 """
 from __future__ import annotations
 
 import ast
 from collections import Counter
 from pathlib import Path
+
+from tests.rows_loader import Rows
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -87,6 +91,14 @@ TWO_WRITES = {
     ("core/toolkit/classic_file.py", "ClassicFile.write", "staged", "write"):
         "stage a record header and payload in a temporary file",
 }
+
+
+_FIELDS = "file function receiver writer why"
+_rows = Rows(__file__, ALLOWED=_FIELDS, TWO_WRITES=_FIELDS)
+for _name, _table in (("ALLOWED", ALLOWED), ("TWO_WRITES", TWO_WRITES)):
+    _extra = _rows.additions(_name, ALLOWED.keys() | TWO_WRITES.keys(),
+                             "file", "function", "receiver", "writer")
+    _table.update({site: row["why"] for site, row in _extra.items()})
 
 
 def _sites():

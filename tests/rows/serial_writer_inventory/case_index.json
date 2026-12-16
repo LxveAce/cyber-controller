@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "core/toolkit/case_index.py",
+    "function": "CaseIndex.create",
+    "receiver": "output",
+    "writer": "write",
+    "why": "Write the case index to a new local JSON file."
+  }
+]

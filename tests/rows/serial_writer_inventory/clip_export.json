@@ -1,0 +1,10 @@
+[
+  {
+    "table": "TWO_WRITES",
+    "file": "core/toolkit/clip_export.py",
+    "function": "export_clip",
+    "receiver": "target",
+    "writer": "write",
+    "why": "Write sample blocks and metadata to two new local clip files."
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "table": "TWO_WRITES",
+    "file": "core/toolkit/case_report.py",
+    "function": "CaseReport.save",
+    "receiver": "output",
+    "writer": "write",
+    "why": "Write report files and their manifest in the local export directory."
+  }
+]
