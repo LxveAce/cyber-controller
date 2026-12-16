@@ -1,0 +1,66 @@
+.protocols {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+}
+
+.protocols-heading,
+.protocols-notice,
+.protocols-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-xs) var(--ws-gap-md);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+  background: var(--ws-chrome);
+}
+
+.protocols-heading {
+  min-block-size: var(--ws-toolbar-height);
+}
+
+.protocols-source {
+  margin-inline-start: auto;
+}
+
+.protocols-notice {
+  min-block-size: var(--ws-status-height);
+  font-size: var(--ws-status-size);
+}
+
+.protocols-notice:empty {
+  display: none;
+}
+
+.protocols-body {
+  block-size: clamp(var(--ws-pane-min), calc(100dvh - var(--ws-pane-min)),
+    calc(var(--ws-list-min) + var(--ws-dock-open)));
+}
+
+.protocols .ts-field[aria-expanded] .ts-label {
+  font-weight: var(--ws-heading-weight);
+}
+
+.protocols .ts-label {
+  min-inline-size: 0;
+}
+
+.protocols .ts-value {
+  color: var(--ws-secondary);
+}
+
+.protocols .ts-value.ws-warning {
+  color: var(--ws-warning);
+}
+
+.protocols-selection {
+  min-block-size: var(--ws-command-height);
+  border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.protocols-selection > :first-child {
+  color: var(--ws-focus);
+}
