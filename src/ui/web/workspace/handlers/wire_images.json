@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "firmware-files", "id": "firmware-files.inspect", "handler": "firmware-files.inspect", "classes": ["READ"], "freeText": ["ref"]},
+    {"scope": "firmware-files", "id": "firmware-files.backups", "handler": "firmware-files.backups", "classes": ["READ"]},
+    {"scope": "firmware-files", "id": "firmware-files.compare", "handler": "firmware-files.compare", "classes": ["READ"], "freeText": ["name", "ref"]}
+  ]
+}

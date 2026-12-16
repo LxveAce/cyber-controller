@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "firmware",
+  "name": "wire-images",
+  "title": "Images and backups"
+}
