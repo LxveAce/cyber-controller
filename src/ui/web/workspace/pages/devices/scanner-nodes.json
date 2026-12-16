@@ -1,0 +1,232 @@
+{
+  "slug": "scanner-nodes",
+  "page": "scanner-nodes",
+  "version": 1,
+  "extensions": [],
+  "commands": [
+    {
+      "id": "scanners.open", "label": "Open", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Open"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.open",
+      "requestSchema": {"port": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.close", "label": "Close", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Close"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.close",
+      "requestSchema": {"port": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.save", "label": "Save", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Save"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.save",
+      "requestSchema": {"id": "string", "kind": "string", "gpio": "string", "active_low": "boolean", "name": "string", "ble": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.remove", "label": "Remove", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Remove"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.remove",
+      "requestSchema": {"id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.identify", "label": "Identify", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Identify"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.identify",
+      "requestSchema": {"id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.light", "label": "Set light", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Set light"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.light",
+      "requestSchema": {"id": "string", "kind": "string", "gpio": "string", "active_low": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.stop", "label": "Stop", "page": "scanner-nodes",
+      "menuPath": ["Run", "Devices", "Scanner nodes", "Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.stop",
+      "requestSchema": {"id": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.restart", "label": "Restart", "page": "scanner-nodes",
+      "menuPath": ["Run", "Devices", "Scanner nodes", "Restart"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.restart",
+      "requestSchema": {"id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.pair", "label": "Pair for 60 seconds", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Pair for 60 seconds"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.pair",
+      "requestSchema": {"hub": "string", "seconds": "integer"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.close-pairing", "label": "Close pairing", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Close pairing"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.close-pairing",
+      "requestSchema": {"hub": "string", "seconds": "integer"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.make", "label": "Make hub", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Make hub"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.make",
+      "requestSchema": {"id": "string", "port": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.unpair", "label": "Unpair board", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Unpair board"], "shortcut": null,
+      "dangerClass": ["TX","ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.unpair",
+      "requestSchema": {"id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.admit", "label": "Admit", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Admit"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.admit",
+      "requestSchema": {"hub": "string", "id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.check", "label": "Check board", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Check board"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.check",
+      "requestSchema": {"hub": "string", "id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.forget", "label": "Forget", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Forget"], "shortcut": null,
+      "dangerClass": ["TX","ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.forget",
+      "requestSchema": {"hub": "string", "id": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "scanners.flash", "label": "Open flash list", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Open flash list"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.flash",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "scanners.folder", "label": "Check folder", "page": "scanner-nodes",
+      "menuPath": ["Tools", "Devices", "Scanner nodes", "Check folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a scanner fixture."},
+        {"capability": "local", "equals": true, "reason": "Local access required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "scanners.folder",
+      "requestSchema": {"folder": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "firmware", "redact": ["folder"]}]
+    }
+  ]
+}
