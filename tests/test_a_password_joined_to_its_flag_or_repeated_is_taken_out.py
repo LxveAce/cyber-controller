@@ -137,10 +137,22 @@ def test_a_word_of_a_run_that_is_the_same_as_its_password_is_taken_out(lines, sh
     assert lines_without_secrets(lines) == (shown, True)
 
 
-def test_a_word_containing_the_password_is_hidden_whole():
-    # Taking a part of a word would show by what is missing what it was.
+def test_a_limit_a_word_that_holds_the_password_among_other_letters_is_kept():
     assert without_secrets("apcred hunter2-guest hunter2") == (
-        "apcred [removed] [removed]", True)
+        "apcred hunter2-guest [removed]", True)
+
+
+def test_a_longer_name_survives_while_joined_and_repeated_values_are_masked():
+    lines = ["ssid -a -n prefixHunter2suffix", "join -p=hunter2", "ssid -a -n HUNTER2",
+             "ssid -a -n hunter2-guest", "echo prefixHunter2suffix"]
+    assert lines_without_secrets(lines) == ([
+        "ssid -a -n prefixHunter2suffix", "join -p=[removed]", "ssid -a -n [removed]",
+        "ssid -a -n hunter2-guest", "echo [removed]"], True)
+
+
+@pytest.mark.parametrize("field", ["hunter2;other", "other&hunter2", "Hunter2,Hunter2"])
+def test_separated_values_are_not_part_of_a_longer_name(field):
+    assert without_secrets(f"apcred {field} hunter2") == ("apcred [removed] [removed]", True)
 
 
 def test_a_later_word_of_a_password_with_a_space_is_taken_out_too():

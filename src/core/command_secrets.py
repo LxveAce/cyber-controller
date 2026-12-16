@@ -15,8 +15,9 @@ where its password is due takes the next line with it. A word that is the same a
 out, or as one of its words, in its command or in another line of the run, goes too, its case
 and the quotes and white space around it aside: a network name typed as its own password would
 show it, and so would the second word of a password with a space. The words a table knows a
-command by stay at the start of its line. A value of four or more characters also takes out
-a field that contains it, including an echo with extra letters on either side.
+command by stay at the start of its line. A longer name that merely contains a password stays.
+Explicit echoes still hide embedded values of four or more characters. A node key is hidden
+even inside a longer field.
 
 ``lines_without_secrets`` masks the lines of a run it is given at once. A caller that meets the
 lines of a run one at a time keeps one ``Run`` for the run's life: a line is then masked by what
@@ -95,6 +96,7 @@ _LETTER_OR_DIGIT = re.compile(r"\w")
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
 _PART = re.compile(r"[^\s,=:]+")
 _ECHO_PREFIX = re.compile(r"^\s*(?:sent|wrote|echo|cmd|rx|tx)[\s:=]+", re.IGNORECASE)
+_NAME_CHAR = re.compile(r"[\w-]")
 _ECHO_FIELD = re.compile(r"""[^\s,=:"'()\[\]<>*]+""")
 # A node can echo a misspelled command or lose the name of a relayed command.
 _NODE_KEY = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", re.IGNORECASE)
@@ -469,12 +471,26 @@ class Run:
         return _Kept(line[:at], [(start, text) for start, text in fields
                                  if start + len(text) <= at], True)
 
+    def _hide_field(self, field: str, *, echo: bool) -> bool:
+        for start, end in self._echoes.spans(field):
+            if echo or (end - start == 32 and _NODE_KEY.fullmatch(field[start:end])):
+                return True
+            # Keep longer names intact. A value in quotes, brackets or after '=' is
+            # still a separate word, even when it shares a field with other text.
+            if start and _NAME_CHAR.fullmatch(field[start - 1]):
+                continue
+            if end < len(field) and _NAME_CHAR.fullmatch(field[end]):
+                continue
+            return True
+        return False
+
     def _shown(self, kept: _Kept) -> tuple[str, bool]:
         """*kept* as it may be recorded, every field the same as a password held now taken out,
         and whether it lost anything."""
         pieces, after = [], 0
+        echo = _ECHO_PREFIX.match(kept.text) is not None
         for start, field in kept.fields:
-            if next(self._echoes.spans(field), None) is not None:
+            if self._hide_field(field, echo=echo):
                 pieces += [kept.text[after:start], REMOVED]
                 after = start + len(field)
         shown = "".join([*pieces, kept.text[after:], REMOVED if kept.ended else ""])
