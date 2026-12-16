@@ -7,6 +7,8 @@ from urllib.parse import urlencode
 
 from flask import Blueprint, abort, make_response, redirect, request, send_file
 
+from .registry import read_manifest, validate_command
+
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((ROOT / "kit/routes.json").read_text(encoding="utf-8"))
 PAGES = {
@@ -37,7 +39,7 @@ def _local(root, relative):
 
 
 def _read_manifest(path, slug, page):
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = read_manifest(path)
     if not isinstance(data, dict):
         raise ValueError("Invalid workspace manifest")
 
@@ -61,12 +63,56 @@ def _read_manifest(path, slug, page):
     return data
 
 
-def discover(root=ROOT):
-    """Discover approved local modules in navigation order without importing code."""
-    modules = []
+def _valid_name(name):
+    return (isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9-]*", name)
+            and not PureWindowsPath(name).is_reserved())
+
+
+def _extensions(root, base, slug, page, listed, commands):
+    if (not isinstance(listed, list) or not all(map(_valid_name, listed))
+            or len(set(listed)) != len(listed)):
+        raise ValueError("Invalid extension list")
+    names = set(listed)
+    panels = []
+    folder = _local(root, base)
+    if page and folder.is_dir():
+        for path in sorted(folder.iterdir(), key=lambda p: p.stem):
+            if path.suffix.lower() != ".json":
+                continue
+            name = path.stem
+            if not _valid_name(name) or path.suffix != ".json":
+                raise ValueError(f"Invalid extension name: {path.name}")
+            if name in names:
+                raise ValueError(f"Duplicate extension: {name}")
+            path = _local(folder, path.name)
+            if not path.is_file():
+                raise ValueError(f"Invalid extension manifest: {path.name}")
+            data = read_manifest(path)
+            fields = {"version", "extends", "name", "title"}
+            if (not isinstance(data, dict) or data.keys() - {"commands"} != fields
+                    or type(data["version"]) is not int or data["version"] != 1
+                    or data["extends"] != slug or data["name"] != name
+                    or not isinstance(data["title"], str) or not data["title"].isprintable()
+                    or not data["title"] or data["title"] != data["title"].strip()
+                    or not isinstance(data.get("commands", []), list)):
+                raise ValueError(f"Invalid extension manifest: {path.name}")
+            for item in data.get("commands", []):
+                validate_command(item)
+                if item["page"] != page:
+                    raise ValueError("Invalid extension command page")
+                commands.append(item)
+            names.add(name)
+            panels.append({"name": name, "title": data["title"]})
+    return [f"{base}/{name}.js" for name in sorted(names)], panels
+
+
+def module_bundles(root, approved=None):
+    """Pair public module metadata with private command bundles in navigation order."""
     commands = set()
     for folder, slug, page in _approved_modules():
         base = f"{folder}/{slug}"
+        if approved is not None and base + ".json" not in approved:
+            continue
         path = _local(root, base + ".json")
         if not path.is_file():
             continue
@@ -75,27 +121,29 @@ def discover(root=ROOT):
         declared = data.get("commands", [])
         if not isinstance(declared, list):
             raise ValueError("Invalid command list")
+        extensions, panels = _extensions(root, base, slug, page, data.get("extensions", []), declared)
         for command in declared:
             key = command.get("id") if isinstance(command, dict) else None
             if not isinstance(key, str) or not key.strip() or key in commands:
                 raise ValueError("Missing or duplicate command")
             commands.add(key)
 
-        names = data.get("extensions", [])
-        if not isinstance(names, list) or any(
-            not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name)
-            or PureWindowsPath(name).is_reserved() for name in names
-        ) or len(set(names)) != len(names):
-            raise ValueError("Invalid extension list")
-        extensions = [f"{base}/{name}.js" for name in sorted(names)]
         script, style = base + ".js", base + ".css"
-        if not all(_local(root, item).is_file() for item in [script, *extensions]):
-            raise ValueError("Missing workspace script")
-        modules.append({
+        for item in [script, *extensions]:
+            if not _local(root, item).is_file():
+                raise ValueError(f"Missing workspace script: {item}")
+        module = {
             "slug": slug, "page": page, "script": script, "extensions": extensions,
             "style": style if _local(root, style).is_file() else None,
-        })
-    return modules
+        }
+        if panels:
+            module["panels"] = panels
+        yield module, {"version": 1, "commands": declared}
+
+
+def discover(root=ROOT):
+    """Discover approved local modules in navigation order without importing code."""
+    return [module for module, _ in module_bundles(root)]
 
 
 def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda: False, root=ROOT):
@@ -104,7 +152,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
     modules = discover(root)
     catalog = {**MANIFEST, "modules": modules}
     assets = {
-        name: root / name
+        name
         for item in modules
         for name in [item["script"], item["style"], *item["extensions"]]
         if name
@@ -157,7 +205,11 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
     def asset(name):
         if name not in assets:
             abort(404)
-        return private(send_file(assets[name]))
+        try:
+            path = _local(root, name)
+        except ValueError:
+            abort(404)
+        return private(send_file(path))
 
     @bp.get("/work/<stage>/<slug>")
     @requires_auth

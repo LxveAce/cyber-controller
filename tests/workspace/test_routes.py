@@ -1,10 +1,12 @@
 import json
 from functools import wraps
+from pathlib import Path
 
 import pytest
 from flask import Flask, abort, request
 
-from src.ui.web.workspace.kit import routes
+from src.ui.web.workspace.kit import registry, routes
+from tests.workspace.test_registry import ACCESS, command
 
 HOME = "/work/devices/inventory"
 
@@ -190,3 +192,107 @@ def test_discovery_rejects_invalid_manifest_or_duplicate_command(tmp_path, inval
     module(tmp_path, "pages/devices/health", **invalid)
     with pytest.raises(ValueError):
         routes.discover(tmp_path)
+
+
+HEALTH = "pages/devices/health"
+PANEL = {"version": 1, "extends": "health", "name": "summary", "title": "Summary"}
+
+
+def test_extension_catalog_serves_only_declared_scripts_and_keeps_commands_private(tmp_path):
+    module(tmp_path, HEALTH, extensions=["prior"])
+    item = command(page="inventory")
+    write_module(tmp_path, HEALTH + "/summary", {**PANEL, "commands": [item]})
+    write_module(tmp_path, HEALTH + "/age", {**PANEL, "name": "age", "title": "Age"})
+    folder = tmp_path / HEALTH
+    (folder / "prior.js").write_text("page owned")
+    (folder / "other.js").write_text("unlisted")
+    (folder / "summary.js").write_bytes(b"\xff")
+    browser = client(root=tmp_path)
+    catalog = browser.get("/api/work/routes", headers=MEMBER).json
+    [health] = catalog["modules"]
+    assert health["extensions"] == [f"{HEALTH}/{n}.js" for n in ("age", "prior", "summary")]
+    assert health["panels"] == [
+        {"name": "age", "title": "Age"}, {"name": "summary", "title": "Summary"},
+    ]
+    assert item["id"] not in json.dumps(catalog)
+    prefix = "/work/assets/" + HEALTH + "/"
+    assert browser.get(prefix + "summary.js").status_code == 401
+    with browser.get(prefix + "summary.js", headers=MEMBER) as response:
+        assert response.data == b"\xff"
+    for name in ("other.js", "summary.json"):
+        assert browser.get(prefix + name, headers=MEMBER).status_code == 404
+
+
+def test_approved_page_and_extension_share_registry_and_access_checks(tmp_path):
+    page = command(page="inventory", id="file.view", menuPath=["File", "View"], shortcut=None)
+    item = command(page="inventory")
+    module(tmp_path, HEALTH, commands=[page])
+    write_module(tmp_path, HEALTH + "/summary", {**PANEL, "commands": [item]})
+    bundles = registry.load_manifests({HEALTH + ".json"}, root=tmp_path)
+    allowed = dict(pages={"inventory"}, roles={"operator"}, contexts={"document"},
+                   capabilities={"selected", "saved"})
+    with pytest.raises(ValueError, match="handler"):
+        registry.Registry(bundles, handlers=set(), **allowed)
+    commands = registry.Registry(bundles, handlers={"report.share"}, **allowed)
+    assert commands.snapshot(ACCESS)["commands"] == [item, page]
+    assert commands.snapshot(registry.Access("viewer", "browser", {}))["commands"] == []
+    assert commands.snapshot(registry.Access("operator", "browser", {}))["disabled"] == {
+        "file.share": "Select a report.", "file.view": "Select a report.",
+    }
+
+
+@pytest.mark.parametrize("changes", [
+    {"version": True}, {"version": 2}, {"extends": "inventory"}, {"name": "other"},
+    {"title": ""}, {"title": "  "}, {"title": "Line\nbreak"}, {"extra": True},
+    {"commands": {}}, {"commands": [{"id": "bad"}]}, {"commands": [command()]},
+    {"commands": [command(page="inventory", dangerClass=[])]},
+    {"commands": [command(page="inventory", confirmation="none")]},
+])
+def test_refuse_invalid_extension_manifest(tmp_path, changes):
+    module(tmp_path, HEALTH)
+    write_module(tmp_path, HEALTH + "/summary", {**PANEL, **changes})
+    with pytest.raises(ValueError):
+        routes.discover(tmp_path)
+
+
+def test_refuse_missing_script_and_duplicate_declarations(tmp_path):
+    module(tmp_path, HEALTH)
+    folder = tmp_path / HEALTH
+    folder.mkdir()
+    (folder / "summary.json").write_text(json.dumps(PANEL))
+    with pytest.raises(ValueError, match="summary.js"):
+        routes.discover(tmp_path)
+    write_module(tmp_path, HEALTH + "/summary", PANEL)
+    module(tmp_path, HEALTH, extensions=["summary"])
+    with pytest.raises(ValueError, match="Duplicate extension"):
+        routes.discover(tmp_path)
+    module(tmp_path, HEALTH)
+    item = command(page="inventory")
+    module(tmp_path, "pages/devices/inventory", commands=[item])
+    write_module(tmp_path, HEALTH + "/summary", {**PANEL, "commands": [item]})
+    with pytest.raises(ValueError, match="duplicate command"):
+        routes.discover(tmp_path)
+
+
+@pytest.mark.parametrize("link", ["health", "summary.js", "summary.json"])
+def test_refuse_linked_extension_assets(tmp_path, monkeypatch, link):
+    module(tmp_path, HEALTH)
+    write_module(tmp_path, HEALTH + "/summary", PANEL)
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path.name == link)
+    with pytest.raises(ValueError, match="Linked workspace asset"):
+        routes.discover(tmp_path)
+
+
+def test_every_page_script_has_a_declaration():
+    declared = {path for module in routes.discover() for path in module["extensions"]}
+    pages = routes.ROOT / "pages"
+    for stage in pages.iterdir():
+        assert not stage.is_symlink() and not stage.is_junction()
+        if not stage.is_dir():
+            continue
+        for folder in stage.iterdir():
+            assert not folder.is_symlink() and not folder.is_junction()
+            if folder.is_dir():
+                for script in folder.glob("*.js"):
+                    path = script.relative_to(routes.ROOT).as_posix()
+                    assert path in declared, f"Add {path[:-3]}.json to declare {path}"

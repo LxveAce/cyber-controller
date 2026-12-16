@@ -53,21 +53,18 @@ def _unique_keys(pairs):
     return result
 
 
-def load_manifests(approved: set[str]):
-    """Load only the workspace-relative bundles selected by the shell at startup."""
-    root = Path(__file__).resolve().parents[1]
-    found = {}
-    for pattern in ("kit/*.json", "pages/*/*.json"):
-        for path in root.glob(pattern):
-            name = path.relative_to(root).as_posix()
-            if name in approved:
-                _require(path.resolve() == path, "manifest location")
-                found[name] = path
+def read_manifest(path):
+    return json.loads(path.read_text("utf-8"), object_pairs_hook=_unique_keys)
+
+
+def load_manifests(approved: set[str], *, root=Path(__file__).resolve().parents[1]):
+    """Include declared extensions only through their approved host module."""
+    from .routes import module_bundles
+
+    found = {module["script"][:-3] + ".json": bundle
+             for module, bundle in module_bundles(root, approved)}
     _require(found.keys() == approved, "unknown manifest")
-    return [
-        json.loads(found[name].read_text("utf-8"), object_pairs_hook=_unique_keys)
-        for name in sorted(found)
-    ]
+    return [found[name] for name in sorted(found)]
 
 
 def _text(value):
@@ -86,15 +83,15 @@ def _names(values, field, allowed=None, *, empty=False):
         _require(set(values) <= allowed, field)
 
 
-def _validate(item, *, pages, handlers, roles, contexts, capabilities):
+def validate_command(item):
     _require(isinstance(item, dict) and item.keys() == FIELDS, "command fields")
     _require(_identifier(item["id"]), "id")
     _require(_text(item["label"]), "label")
-    for key, allowed in (("page", pages), ("handler", handlers)):
-        _require(_identifier(item[key]) and item[key] in allowed, key)
-    _names(item["roles"], "roles", roles)
+    for key in ("page", "handler"):
+        _require(_identifier(item[key]), key)
+    _names(item["roles"], "roles")
     _names(item["hosts"], "hosts", HOSTS)
-    _names(item["context"], "context", contexts | {"global"})
+    _names(item["context"], "context")
 
     risk = item["dangerClass"]
     _names(risk, "dangerClass", CLASSES)
@@ -120,7 +117,7 @@ def _validate(item, *, pages, handlers, roles, contexts, capabilities):
         _require(isinstance(rule, dict) and rule.keys() == {"capability", "equals", "reason"},
                  "prerequisites")
         name = rule["capability"]
-        _require(_identifier(name) and name in capabilities and name not in seen, "capability")
+        _require(_identifier(name) and name not in seen, "capability")
         _require(type(rule["equals"]) is bool and _text(rule["reason"]), "prerequisites")
         seen.add(name)
 
@@ -148,8 +145,13 @@ class Registry:
             _require(type(bundle["version"]) is int and bundle["version"] == VERSION, "version")
             _require(isinstance(bundle["commands"], list), "commands")
             for item in deepcopy(bundle["commands"]):
-                _validate(item, pages=pages, handlers=handlers, roles=roles, contexts=contexts,
-                          capabilities=capabilities)
+                validate_command(item)
+                _require(item["page"] in pages, "page")
+                _require(item["handler"] in handlers, "handler")
+                _require(set(item["roles"]) <= roles, "roles")
+                _require(set(item["context"]) <= contexts | {"global"}, "context")
+                for rule in item["prerequisites"]:
+                    _require(rule["capability"] in capabilities, "capability")
                 _require(item["id"] not in self._commands, "duplicate id")
                 path = tuple(" ".join(part.lower().split()) for part in item["menuPath"])
                 _require(path not in paths, "duplicate menuPath")
