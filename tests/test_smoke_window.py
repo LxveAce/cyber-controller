@@ -162,6 +162,24 @@ def test_a_run_that_passes_ends_at_its_first_look_after_the_sign_in(run):
     assert report["seconds"] < 0.5, "it waited on past the window and the sign-in"
 
 
+def test_a_matching_window_outside_the_build_job_does_not_count(handed, monkeypatch, tmp_path):
+    web = smoke_window.smoke_web
+    monkeypatch.setenv("SMOKE_FAKE", "")
+    with_window = handed.start([*FAKE, "--no-browser", "--log-file", str(tmp_path / "log")],
+                               web.own_home(str(tmp_path)), str(tmp_path))
+    other = with_window._k.CreateJobObjectW(None, None)
+    try:
+        assert other
+        handed.sleep(0.25)
+        assert smoke_window._showing(with_window, True)
+        with monkeypatch.context() as patch:
+            patch.setattr(with_window, "_job", other)
+            assert not smoke_window._showing(with_window, True)
+    finally:
+        with_window.stop()
+        with_window._k.CloseHandle(other)
+
+
 def test_a_run_whose_app_has_ended_stops_waiting_at_once(run):
     report = run("dies")
 

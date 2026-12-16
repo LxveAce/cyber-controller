@@ -69,6 +69,29 @@ function setup(narrow = true) {
   };
 }
 
+test("the frozen startup probe follows the workspace tabs into Settings", () => {
+  const file = require("node:path").join(__dirname, "../src/ui/packaged_smoke.py");
+  const code = require("node:fs").readFileSync(file, "utf8");
+  const [, probe] = code.match(/runJavaScript\("""([\s\S]*?)""", checked\)/);
+  const { document, ids } = setup(false);
+  const settings = ids["railtab-settings"];
+  settings.click = () => ids.rail.fire("click", { target: settings });
+  document.querySelector = selector => {
+    if (selector === '.navitem[data-view="settings"]') return settings;
+    if (selector === '.view.on[data-view="settings"]') {
+      return ids["view-settings"].classList.contains("on") ? ids["view-settings"] : null;
+    }
+    return null;
+  };
+  const window = { __ccSmokeErrors: [] };
+  const getComputedStyle = () => ({ getPropertyValue: name => name === "--acc" ? "#8257e6" : "" });
+  const check = () => vm.runInNewContext(probe, { window, document, getComputedStyle });
+  assert.equal(check(), true);
+  assert.equal(settings.getAttribute("aria-selected"), "true");
+  ids["rail-tabs"].removeAttribute("role");
+  assert.equal(check(), false);
+});
+
 test("a narrow rail starts closed and the menu exposes its state", () => {
   const f = setup();
   assert.equal(f.ids.rail.hidden, true);

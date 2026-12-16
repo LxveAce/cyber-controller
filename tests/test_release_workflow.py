@@ -218,8 +218,9 @@ def test_windows_job_runs_each_check_on_what_it_just_built():
     window = _windows(WINDOWS_STEPS[4])
     assert window.count("smoke_window.py dist/CyberController/CyberController.exe") == 2
     assert "--chooser" in window
-    # Only "this runner has no WebView2" is let through, and it is said out loud.
-    assert '"$code" -eq 2' in window and "::warning::" in window and 'exit "$code"' in window
+    assert "CyberController.exe --visible-desktop" in window
+    assert "if ! python" in window and "::warning::" in window and "exit 1" in window
+    assert " -eq 2" not in window
     assert _windows(WINDOWS_STEPS[5]).strip() == "python build.py"
     one_file = _windows(WINDOWS_STEPS[6])
     assert "smoke_web.py dist/CyberController.exe" in one_file
@@ -227,6 +228,36 @@ def test_windows_job_runs_each_check_on_what_it_just_built():
     installed = _windows(WINDOWS_STEPS[10])
     assert "check_installer.py" in installed and "--source ." in installed
     assert "--expect-version $ver" in installed and "$LASTEXITCODE" in installed
+    assert "--visible-desktop" in installed
+
+
+def test_manual_qualification_can_run_the_release_smokes_on_one_commit():
+    path = _WF.with_name("linux-build-qualification.yml")
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    inputs = doc.get("on", doc.get(True))["workflow_dispatch"]["inputs"]
+    assert inputs["smoke"]["type"] == "boolean" and inputs["smoke"]["default"] is False
+    assert doc["permissions"] == {"contents": "read"}
+    for job, release in (("build-linux-x64", "build-linux"),
+                         ("build-linux-arm64", "build-linux-arm"),
+                         ("build-windows", "build-windows")):
+        body = doc["jobs"][job]
+        assert body["needs"] == "validate-source"
+        assert body["runs-on"] == JOBS[release]["runs-on"]
+        steps = body["steps"]
+        checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout"))
+        assert checkout["with"]["ref"] == "${{ inputs.source_commit }}"
+        commands = [s.get("run", "") for s in steps]
+        assert any("scripts/smoke_web.py" in run and "--expect-version" in run for run in commands)
+        if job == "build-windows":
+            assert body["if"] == "inputs.smoke"
+            for name in (WINDOWS_STEPS[0], WINDOWS_STEPS[1], WINDOWS_STEPS[4]):
+                assert _windows(name) in commands
+        else:
+            probe = next(run for run in _run_blocks(release) if "--_smoke-startup" in run)
+            assert steps[commands.index(probe)]["if"] == "inputs.smoke"
+            assert any("xvfb xauth" in run for run in commands)
+        assert not any(s.get("continue-on-error") for s in steps)
+        assert not any("release_upload" in run for run in commands)
 
 
 def test_windows_installer_receipt_is_written_then_checked_before_upload():
