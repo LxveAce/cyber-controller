@@ -139,6 +139,14 @@ PROFILES_DIR = _REPO_ROOT / "src" / "config" / "profiles"
 
 
 @pytest.fixture(autouse=True)
+def _isolate_desktop_ports(monkeypatch):
+    """Simulated connections share reservations within one test, never across desktops."""
+    from src.core.port_arbitration import desktop_ports
+
+    monkeypatch.setattr(desktop_ports, "_states", {})
+
+
+@pytest.fixture(autouse=True)
 def _isolate_captures_dir(tmp_path, monkeypatch):
     """Keep EVERY test off the real ``~/.cyber-controller/captures``.
 

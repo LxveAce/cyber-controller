@@ -194,6 +194,7 @@ def test_ble_analyzer_sends_only_lines_of_no_danger(monkeypatch):
             rig = Rig(monkeypatch, [])
             rig.open("COM3", firmware)
             plan = BroadcastEngine(rig.dm, rig.bus).plan(verb)
+            rig.dm.close_connection("COM3")
             assert [c.firmware for c in plan.concrete] == [firmware], (firmware, plan.skipped)
             assert plan.worst_danger == "", (firmware, verb, plan.concrete[0].lines)
             planned += 1

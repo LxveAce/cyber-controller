@@ -109,6 +109,7 @@ class Board:
         self._failure: Exception | None = None
         self._writes = 0
         self._listeners: list = []
+        self._state_callbacks: list = []
 
     def fails(self, at: int, failure: Exception) -> None:
         """The write number *at* raises *failure*, as the port's own write would."""
@@ -122,13 +123,17 @@ class Board:
             self._listeners.remove(cb)
 
     def on_state_change(self, cb) -> None:
-        pass
+        self._state_callbacks.append(cb)
 
     def connect(self) -> None:
         self.is_connected = True
+        for callback in tuple(self._state_callbacks):
+            callback("connected")
 
     def disconnect(self) -> None:
         self.is_connected = False
+        for callback in tuple(self._state_callbacks):
+            callback("disconnected")
 
     def prints(self, line: str) -> None:
         for cb in list(self._listeners):
@@ -547,8 +552,9 @@ def test_a_port_that_is_not_flashing_is_sent_to(bench):
 
 
 def test_a_board_whose_link_is_gone_is_refused(bench):
+    # The link can drop before the manager receives its state callback.
     board = bench.plug()
-    board.disconnect()
+    board.is_connected = False
 
     run = bench.run()
 
@@ -583,7 +589,7 @@ def test_lines_that_changed_are_said_before_a_flash_or_a_question(bench):
 
 def test_a_dangerous_action_is_asked_about_before_the_link_is_looked_at(bench):
     board = bench.plug()
-    board.disconnect()
+    board.is_connected = False
 
     run = bench.run(confirmed=False)
 
@@ -970,9 +976,9 @@ def test_a_yes_whose_run_found_no_link_still_stands(bench):
     board = bench.plug()
     found = bench.found()
     bench.ask(found)
-    board.disconnect()
+    board.is_connected = False
     refused = say_yes(bench, found)
-    board.connect()
+    board.is_connected = True
 
     went = say_yes(bench, found)
 

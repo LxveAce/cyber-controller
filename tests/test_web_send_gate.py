@@ -57,6 +57,7 @@ class FakeSerial:
         self.is_connected = False
         self.wire: list[str] = []
         self._cbs: list = []
+        self._state_callbacks: list = []
         self._reply = list(reply)
 
     def on_line(self, cb):
@@ -67,13 +68,17 @@ class FakeSerial:
             self._cbs.remove(cb)
 
     def on_state_change(self, cb):
-        pass
+        self._state_callbacks.append(cb)
 
     def connect(self):
         self.is_connected = True
+        for callback in tuple(self._state_callbacks):
+            callback("connected")
 
     def disconnect(self):
         self.is_connected = False
+        for callback in tuple(self._state_callbacks):
+            callback("disconnected")
 
     def emit(self, line):
         for cb in list(self._cbs):

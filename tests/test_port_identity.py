@@ -91,6 +91,8 @@ class Board:
 
     def disconnect(self):
         self.is_connected = False
+        for cb in list(self._states):
+            cb("disconnected")
 
     def emit(self, line):
         for cb in list(self._lines):
@@ -783,9 +785,11 @@ def test_text_the_board_printed_by_itself_does_not_identify_it_when_no_probe_was
 def test_a_probe_result_counts_what_it_wrote(plug):
     manager, board = plug(answers=MARAUDER)
     assert identify(manager, board).sent == 2
+    manager.close_connection(board.port)
 
     manager, board = plug()
     assert identify(manager, board).sent == 1
+    manager.close_connection(board.port)
 
     manager, board = plug(answers={"help": [WRONG_LINE]})
     result = identify(manager, board)

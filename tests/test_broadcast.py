@@ -320,7 +320,7 @@ def test_a_flashing_a_gated_and_an_unlinked_board_are_skipped_and_get_nothing(be
     boards = plugged(bench, ("COM3", "marauder"), ("COM4", "marauder"), ("COM5", "marauder"),
                      ("COM6", "marauder"))
     boards["COM4"].prints(PROMPT)
-    boards["COM5"].disconnect()
+    boards["COM5"].is_connected = False
     asked: list[str] = []
 
     def busy(port: str) -> bool:
@@ -361,7 +361,7 @@ def test_a_board_is_skipped_for_a_flash_before_its_gate_or_its_firmware(bench):
     boards = plugged(bench, ("COM3", "marauder"), ("COM4", "flipper"), ("COM5", "flipper"))
     boards["COM3"].prints(PROMPT)
     boards["COM4"].prints(PROMPT)
-    boards["COM5"].disconnect()
+    boards["COM5"].is_connected = False
 
     plan = BroadcastEngine(bench.dm, _Bus(), busy=lambda port: port == "COM3").plan(
         BroadcastVerb.FIND_APS)
@@ -448,14 +448,9 @@ class Relinking(Board):
     """A board whose serial link drops and comes back on the same connection, as a cable that
     browned out does."""
 
-    def on_state_change(self, cb) -> None:
-        self.changed = cb
-
     def drops_and_returns(self) -> None:
-        self.is_connected = False
-        self.changed("disconnected")
-        self.is_connected = True
-        self.changed("connected")
+        self.disconnect()
+        self.connect()
 
 
 def test_a_board_swapped_between_the_plan_and_the_send_gets_nothing(bench):
