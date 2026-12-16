@@ -1,0 +1,27 @@
+{
+  "slug": "grid",
+  "version": 1,
+  "script": "grid.js",
+  "style": "grid.css",
+  "entry": "CCGrid.mount",
+  "limit": 128,
+  "query": {
+    "method": "POST",
+    "path": "/api/work/query",
+    "request": ["documentId", "revision", "requestRevision", "table", "schemaVersion", "expression", "sort", "cursor", "limit"],
+    "response": ["revision", "valid", "matched", "total", "page", "nextCursor"],
+    "cursor": "Zero-based offset for seeks. Use the returned nextCursor for continuation."
+  },
+  "schema": {
+    "rowKey": "Unique string or safe integer field",
+    "fields": ["id", "label", "type", "unit", "cardinality", "nullable"],
+    "sort": ["id", "direction"]
+  },
+  "events": ["select", "sort", "copy", "export", "columns", "filterByValue", "addToFilter", "status"],
+  "output": {
+    "copy": "Selected rows as tab-separated text",
+    "export": "Selected rows as CSV with headers",
+    "columns": "Visible fields in display order"
+  },
+  "operations": ["pin", "unpin", "hide", "show", "left", "right", "wider", "narrower", "reset"]
+}

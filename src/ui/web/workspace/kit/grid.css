@@ -1,0 +1,150 @@
+.cc-grid {
+    --cg-canvas: #10151b;
+    --cg-pane: #171e26;
+    --cg-heading: #202934;
+    --cg-divider: #36414e;
+    --cg-line: #28323c;
+    --cg-text: #e4ebf2;
+    --cg-secondary: #abb9c8;
+    --cg-focus: #86c8ff;
+    --cg-selected: #1c405d;
+    --cg-row: 22px;
+    --cg-control: 26px;
+    --cg-header: 24px;
+    --cg-cell: 10px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    background: var(--cg-canvas);
+    color: var(--cg-text);
+    color-scheme: dark;
+    font: 400 13px "Segoe UI", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-theme="light"] .cc-grid {
+    --cg-canvas: #fff;
+    --cg-pane: #f5f7fa;
+    --cg-heading: #e9eef3;
+    --cg-divider: #bac5d0;
+    --cg-line: #dce3eb;
+    --cg-text: #17212e;
+    --cg-secondary: #495d71;
+    --cg-focus: #005899;
+    --cg-selected: #d5eafd;
+    color-scheme: light;
+}
+
+.cc-grid[data-density="compact"] { --cg-row: 20px; --cg-cell: 6px; }
+.cc-grid[data-density="touch"] { --cg-row: 44px; --cg-control: 44px; --cg-header: 44px; }
+
+.cc-grid * { box-sizing: border-box; }
+.cc-grid [hidden] { display: none; }
+.cc-grid :focus-visible { outline: 2px solid var(--cg-focus); outline-offset: -2px; }
+
+.cc-grid .cg-bar,
+.cc-grid .cg-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    background: var(--cg-pane);
+    border-block-end: 1px solid var(--cg-divider);
+}
+
+.cc-grid .cg-bar[hidden] { display: none; }
+
+.cc-grid :is(input, button, select) {
+    background: var(--cg-heading);
+    color: inherit;
+    font: inherit;
+    height: var(--cg-control);
+    padding: 0 8px;
+    max-width: 100%;
+    border: 1px solid var(--cg-secondary);
+    border-radius: 3px;
+}
+
+.cc-grid input { width: 144px; background: var(--cg-canvas); }
+.cc-grid form { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+.cc-grid button:enabled { cursor: pointer; }
+.cc-grid button:enabled:hover { background: var(--cg-selected); }
+.cc-grid :disabled { opacity: 62%; }
+.cc-grid .cg-viewport { flex: 1; overflow: auto; min-height: 0; overflow-anchor: none; }
+.cc-grid .cg-track { min-width: 100%; }
+.cc-grid .cg-surface { position: sticky; top: 0; }
+
+.cc-grid .cg-row {
+    display: flex;
+    height: var(--cg-row);
+    background: var(--cg-canvas);
+    font: 400 13px Consolas, monospace;
+    border-block-end: 1px solid var(--cg-line);
+}
+
+.cc-grid .cg-cell {
+    flex: none;
+    padding-inline: var(--cg-cell);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: inherit;
+    line-height: calc(var(--cg-row) - 1px);
+}
+
+.cc-grid .cg-fixed { position: sticky; z-index: 1; border-inline-end: 1px solid var(--cg-divider); }
+.cc-grid .cg-number { text-align: right; }
+.cc-grid [aria-selected="true"] { background: var(--cg-selected); }
+.cc-grid [aria-selected="true"] .cg-cell:first-child { border-inline-start: 3px solid var(--cg-focus); padding-inline-start: calc(var(--cg-cell) - 3px); }
+
+.cc-grid .cg-header {
+    background: var(--cg-heading);
+    height: var(--cg-header);
+    font: inherit;
+    font-weight: 600;
+    border-color: var(--cg-divider);
+}
+
+.cc-grid .cg-header .cg-cell { padding: 0; border-inline-end: 1px solid var(--cg-divider); }
+.cc-grid .cg-header button {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    padding-inline: var(--cg-cell);
+    border-radius: 0;
+    text-align: inherit;
+    background: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cc-grid [aria-sort] { color: var(--cg-focus); }
+.cc-grid [aria-sort] svg {
+    width: 14px;
+    height: 14px;
+    margin-inline-start: 4px;
+    vertical-align: middle;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.cc-grid .cg-status {
+    font-size: 12px;
+    min-height: 24px;
+    color: var(--cg-secondary);
+    border-block-start: 1px solid var(--cg-divider);
+    border-block-end: 0;
+    overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+    .cc-grid [aria-selected="true"] .cg-cell { border-block-end: 2px solid Highlight; }
+    .cc-grid :focus-visible { outline-color: Highlight; }
+}
