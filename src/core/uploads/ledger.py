@@ -116,6 +116,30 @@ class Ledger:
                 for file_key, services in self._files.items()
             }
 
+    def match(self, file_key: str, service: str, sha256: str) -> tuple[str, str]:
+        """Find the ledger key and status for these bytes without claiming a new row."""
+        digest = digest_of(sha256)
+        with self._lock:
+            original = self._files.get(file_key, {}).get(service)
+            if original is None:
+                return file_key, "new"
+            if not digest:
+                return file_key, "unknown"
+            if original.get("sha256") == digest:
+                return file_key, original["state"]
+
+            # Keep the first receipt at its original key. Include the full name in the hash
+            # because long names can share the same visible prefix.
+            version = hashlib.sha256(f"{file_key}\0{digest}".encode()).hexdigest()
+            suffix = f" [{version}]"
+            key = file_key[:_LABEL_LIMIT - len(suffix)] + suffix
+            entry = self._files.get(key, {}).get(service)
+            if entry is not None:
+                if entry.get("sha256") != digest:
+                    return key, "conflict"
+                return key, entry["state"]
+            return key, "changed" if "sha256" in original else "unknown"
+
     def outcomes(self, sha256: str) -> dict[str, dict]:
         """What each service answered for the file with exactly these bytes, as ``state``,
         ``detail``, ``ref`` and ``time`` per service. Empty when no such file was queued. Where

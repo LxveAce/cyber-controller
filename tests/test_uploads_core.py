@@ -344,3 +344,93 @@ def test_entries_filed_before_digests_were_kept_still_load(tmp_path):
     assert Ledger(path).outcomes(digest())["wigle"]["state"] == "pending"
     with pytest.raises(ValueError):
         ledger.set("new.wigle.csv", "wigle", "done", "", "", sha256="abc")
+
+
+def test_reusing_a_name_needs_confirmation_and_keeps_both_receipts(tmp_path):
+    path = survey(tmp_path)
+    service = Service((200, {"ok": True, "job_id": "first"}),
+                      (200, {"ok": True, "job_id": "second"}))
+    queue = queue_for(tmp_path, service)
+    queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)
+    assert queue.wait_idle(5)
+    first = queue.outcomes(digest())["wdgwars"]
+    assert first["ref"] == "first"
+    queue.close()
+
+    queue = queue_for(tmp_path, service, settings(auto_upload=True, wigle_token=""))
+    assert queue.offer([path])["queued"] == 0
+    assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 0
+    path.write_bytes(OTHER_CSV)
+    preview = queue.preview([path], ["wdgwars"])["files"][0]["services"]["wdgwars"]
+    assert preview["state"] == "changed"
+    assert queue.offer([path])["queued"] == 0
+    assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=False)["queued"] == 0
+    assert queue.wait_idle(5) and len(service.asked) == 1
+    assert queue.outcomes(digest(OTHER_CSV)) == {}
+    assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 1
+    assert queue.wait_idle(5) and len(service.asked) == 2
+    queue.close()
+
+    restarted = queue_for(tmp_path, service)
+    assert restarted.outcomes(digest())["wdgwars"] == first
+    assert restarted.outcomes(digest(OTHER_CSV))["wdgwars"]["ref"] == "second"
+    assert restarted.state()["services"]["wdgwars"]["sent"] == 2
+    for data in (OTHER_CSV, CSV):
+        path.write_bytes(data)
+        assert restarted.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 0
+    assert restarted.wait_idle(5) and len(service.asked) == 2
+
+
+def test_a_legacy_receipt_cannot_identify_new_bytes_or_supply_progress(tmp_path):
+    path = survey(tmp_path)
+    ledger = tmp_path / "ledger.json"
+    old = Ledger(ledger).set(path.name, "wdgwars", W.DONE, "accepted", "old", sent=33)
+    service = Service((200, {"ok": True, "job_id": "new"}))
+    queue = queue_for(tmp_path, service, settings(auto_upload=True, wigle_token=""))
+    preview = queue.preview([path], ["wdgwars"])["files"][0]["services"]["wdgwars"]
+    assert preview["state"] == "unknown"
+    assert queue.offer([path])["queued"] == 0
+    assert queue.wait_idle(5) and not service.asked
+    assert queue.outcomes(digest()) == {}
+    assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 1
+    assert queue.wait_idle(5)
+    entries = [row["wdgwars"] for row in Ledger(ledger).entries().values()]
+    assert old in entries and len(entries) == 2
+    new, = [row for row in entries if row["ref"] == "new"]
+    assert new["sha256"] == digest() and new["tries"] == 1 and "sent" not in new
+
+
+def test_automatic_offers_do_not_restart_retries_or_send_replacement_bytes(tmp_path):
+    path = survey(tmp_path)
+    service = Service((503, ""), (200, {"ok": True}))
+    load = settings(auto_upload=True, wigle_token="")
+    queue = queue_for(tmp_path, service, load)
+    assert queue.offer([path])["queued"] == 1 and queue.wait_idle(5)
+    assert queue.outcomes(digest())["wdgwars"]["state"] == W.RETRY
+    assert queue.offer([path])["queued"] == 0
+    assert queue.wait_idle(5) and len(service.asked) == 1
+    other = survey(tmp_path, "separate.wigle.csv", CSV + b"\n")
+    assert queue.offer([other])["queued"] == 1
+    assert queue.wait_idle(5) and len(service.asked) == 2
+    assert queue.outcomes(digest())["wdgwars"]["state"] == W.RETRY
+    path.write_bytes(OTHER_CSV)
+    queue.retry()
+    assert queue.wait_idle(5) and len(service.asked) == 2
+    queue.close()
+    queue = queue_for(tmp_path, service, load)
+    assert queue.offer([path])["queued"] == 0
+    assert queue.wait_idle(5) and len(service.asked) == 2
+    assert queue.outcomes(digest())["wdgwars"]["state"] == W.RETRY
+    assert queue.outcomes(digest(OTHER_CSV)) == {}
+
+
+def test_replacing_a_file_while_it_waits_does_not_transfer_confirmation(tmp_path):
+    service = Service((200, {"ok": True}))
+    queue = queue_for(tmp_path, service)
+    path = survey(tmp_path)
+    assert queue._queue([Q.upload_file(path)], ["wdgwars"])["queued"] == 1
+    path.write_bytes(OTHER_CSV)
+    queue.retry()
+    assert queue.wait_idle(5) and not service.asked
+    assert queue.outcomes(digest())["wdgwars"]["state"] == Q.PENDING
+    assert queue.outcomes(digest(OTHER_CSV)) == {}

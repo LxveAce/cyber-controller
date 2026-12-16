@@ -10,6 +10,7 @@ from threading import Lock
 from typing import TypedDict
 
 from src.core.field import files
+from src.security.file_lock import advisory_lock
 
 LIMIT = 1024
 _MAX_BYTES = 128 * LIMIT
@@ -77,7 +78,11 @@ class Ledger:
             self._with_room()
 
     def record(self, name: str) -> None:
-        with _lock:
+        # Atomic replacement changes the history file itself, so lock a stable sibling.
+        lock_path = self._path.with_name(self._path.name + ".lock")
+        with _lock, advisory_lock(lock_path) as held:
+            if not held:
+                raise Unavailable
             rows = self._with_room()
             row = StartRequest(name=name, requested_at=int(time.time()))
             if not _valid(row):

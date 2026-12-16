@@ -17,7 +17,17 @@ from pathlib import Path
 from src.core import install, wardrive_upload
 from src.core.field.source import FileKind
 from src.core.uploads.ledger import (
-    AUTH, DETAIL_LIMIT, DONE, DUPLICATE, NOTHING, PENDING, REJECTED, RETRY, STATES, WAITING, Ledger,
+    AUTH,
+    DETAIL_LIMIT,
+    DONE,
+    DUPLICATE,
+    NOTHING,
+    PENDING,
+    REJECTED,
+    RETRY,
+    STATES,
+    WAITING,
+    Ledger,
 )
 from src.core.uploads.wardrift import WardriftProvider
 
@@ -168,12 +178,14 @@ class UploadQueue:
         rows = []
         for file in map(upload_file, files):
             known = self._ledger.get(file.key)
+            digest = _digest(file.path) if known and file.path.is_file() else ""
             per_service = {}
             for name in chosen:
                 answer = self._eligible(name, file)
+                _, state = self._ledger.match(file.key, name, digest)
                 per_service[name] = {
                     "eligible": answer["eligible"], "reason": answer["reason"],
-                    "state": known.get(name, {}).get("state", "new"),
+                    "state": state,
                 }
             rows.append({"key": file.key, "name": file.name, "kind": file.kind, "services": per_service})
         return {"files": rows, "services": {name: self._describe(name) for name in chosen}}
@@ -193,7 +205,8 @@ class UploadQueue:
         answer = self._queue(files, chosen)
         known = [name for name in chosen if name in self._providers]
         self._note("uploads_queue", user=user, files=len(files), services=known, queued=answer["queued"])
-        self._wake()
+        if answer["queued"]:
+            self._wake()
         return answer
 
     def offer(self, files, *, imported: bool = False) -> dict:
@@ -205,20 +218,26 @@ class UploadQueue:
             return {"queued": 0, "skipped": [], "mode": "auto" if automatic else "manual"}
         files = [upload_file(item) for item in files]
         ready = [name for name in self._providers if self._describe(name)["configured"]]
-        answer = self._queue(files, ready)
+        answer = self._queue(files, ready, automatic=True)
         self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
-        self._wake()
+        if answer["queued"]:
+            self._wake()
         return {**answer, "mode": "auto"}
 
     def retry(self, file_key=None) -> dict:
-        """Reopen what a service refused, for one file or for all, then send whatever is waiting.
-        A file a service already took stays as it is."""
+        """Retry refusals and temporary failures only for the bytes originally queued."""
         with self._lock:
-            jobs = [job for job in self._jobs if file_key is None or job[0] == file_key]
+            jobs = [(job, file) for job, file in self._jobs.items()
+                    if file_key is None or file_key in (job[0], file.key)]
         reopened = 0
-        for key, service in jobs:
-            if self._ledger.get(key).get(service, {}).get("state") == REJECTED:
-                reopened += self._mark(key, service, PENDING, "Waiting to send again")
+        for (key, service), file in jobs:
+            entry = self._ledger.get(key).get(service, {})
+            if entry.get("state") not in (REJECTED, RETRY) or not file.path.is_file():
+                continue
+            if entry.get("sha256") != _digest(file.path):
+                continue
+            if self._mark(key, service, PENDING, "Waiting to send again"):
+                reopened += entry["state"] == REJECTED
         self._note("uploads_retry", files=reopened)
         self._wake()
         return {"reopened": reopened, "waiting": len(self._waiting_files(self._ledger.entries()))}
@@ -328,29 +347,40 @@ class UploadQueue:
         answer = provider.eligible(file)
         return {"eligible": answer.get("eligible") is True, "reason": str(answer.get("reason") or "")}
 
-    def _queue(self, files: list[UploadFile], services: list[str]) -> dict:
+    def _queue_one(self, file: UploadFile, name: str, digest: str, automatic: bool) -> str:
+        """Register a job only after saving its identity, or return the reason it was skipped."""
+        if not digest:
+            return "The file could not be read"
+        with self._lock:
+            key, state = self._ledger.match(file.key, name, digest)
+            if state == "conflict":
+                return "This ledger key belongs to another file"
+            if state == REJECTED:
+                return "Refused before. Use retry to send it again"
+            if state in (DONE, DUPLICATE, NOTHING):
+                return "Already settled"
+            if automatic and state != "new":
+                return "An earlier entry exists. Queue this file manually"
+            if state not in (PENDING, AUTH) and not self._mark(
+                key, name, PENDING, "Waiting to send", sha256=digest
+            ):
+                return "The upload record could not be saved"
+            self._jobs[(key, name)] = file
+            return ""
+
+    def _queue(self, files: list[UploadFile], services: list[str], *, automatic=False) -> dict:
         queued, skipped = 0, []
         for file in files:
-            known = self._ledger.get(file.key)
             digest = None
             for name in services:
                 answer = self._eligible(name, file)
-                state = known.get(name, {}).get("state")
-                if not answer["eligible"]:
-                    reason = answer["reason"]
-                elif state == REJECTED:
-                    reason = "Refused before. Use retry to send it again"
-                elif state in (DONE, DUPLICATE, NOTHING):
-                    reason = "Already settled"
-                else:
+                reason = answer["reason"]
+                if answer["eligible"]:
                     digest = _digest(file.path) if digest is None else digest
-                    with self._lock:
-                        self._jobs[(file.key, name)] = file
-                    as_filed = state in WAITING and (not digest or known[name].get("sha256") == digest)
-                    if as_filed or self._mark(file.key, name, PENDING, "Waiting to send", sha256=digest or None):
+                    reason = self._queue_one(file, name, digest, automatic)
+                    if not reason:
                         queued += 1
                         continue
-                    reason = "The upload record could not be saved"
                 skipped.append({"file": file.name, "service": name, "reason": reason})
         return {"queued": queued, "skipped": skipped}
 
@@ -412,8 +442,8 @@ class UploadQueue:
             service = job[1]
             if service in held or service in self._blocked or job in gone or service not in self._providers:
                 continue
-            if self._ledger.get(file.key).get(service, {}).get("state") in WAITING:
-                return file, service
+            if self._ledger.get(job[0]).get(service, {}).get("state") in (PENDING, AUTH):
+                return replace(file, key=job[0]), service
         return None
 
     def _drain(self) -> None:
@@ -435,7 +465,7 @@ class UploadQueue:
                 gone.add((file.key, service))
                 continue
             saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
-                               result.get("sent"), result.get("sha256"))
+                               result.get("sent"))
             if not saved or result["state"] == RETRY:
                 held.add(service)
             elif result["state"] == AUTH:
@@ -444,13 +474,13 @@ class UploadQueue:
                     self._blocked[service] = stamp() if stamp is not None else ""
 
     def _send(self, file: UploadFile, service: str) -> dict | None:
-        """The service's answer for the ledger, or None for a file that is no longer there."""
+        """Send only if the queued bytes are still available at this path."""
         if not file.path.is_file():
             return None
-        # Read again here: the answer is filed against the bytes that were sent, not the bytes
-        # that were queued.
-        digest = _digest(file.path)
-        confirmed = self._ledger.get(file.key).get(service, {}).get("sent", 0)
+        entry = self._ledger.get(file.key).get(service, {})
+        if _digest(file.path) != entry.get("sha256"):
+            return None
+        confirmed = entry.get("sent", 0)
         try:
             answer = self._providers[service].send(replace(file, sent=confirmed), progress=self._progress)
         except FileNotFoundError:
@@ -464,8 +494,6 @@ class UploadQueue:
         result = {"state": state, "detail": str(answer.get("detail") or ""), "ref": str(answer.get("ref") or "")}
         if isinstance(answer.get("sent"), int):
             result["sent"] = answer["sent"]
-        if digest:
-            result["sha256"] = digest
         return result
 
     def _progress(self, done: int, total: int) -> None:
