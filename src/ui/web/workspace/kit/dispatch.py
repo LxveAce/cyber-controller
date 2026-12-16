@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from flask import abort, jsonify, request, session
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import Conflict, HTTPException
 
 from src.ui.web.gate_api import made_here
 
@@ -20,6 +20,17 @@ from .bindings import LOCAL
 from .decisions import Decisions, consequences
 from .registry import Access, _unique_keys
 from .routes import PAGES
+
+#: Open documents per session. The page opened after them closes the oldest one. The most
+#: recently closed ones are kept apart, and only their stops still go through.
+OPEN = 4
+CLOSED = 4
+
+
+class Closed(Conflict):
+    """The page's document was closed because newer pages were opened."""
+
+    description = "This page was closed because newer pages were opened. Reopen it to continue."
 
 
 @dataclass(frozen=True)
@@ -137,13 +148,18 @@ def register(app, bp, book, services, requires_auth, authorize):
     def user():
         return session.get("user") or abort(401)
 
-    def current(key=None):
-        active = session.get("workspace", {})
+    def current(key=None, *, closed=False):
+        """The document *key* names. A closed one only when *closed*: for its stops."""
         if key is None:
             key = request.headers.get("X-Workspace-Document", session.get("workspace_last"))
-        if not isinstance(key, str) or key not in active:
-            abort(409)
-        owner, page, refs = active[key][:3]
+        slot = None
+        if isinstance(key, str):
+            slot = session.get("workspace", {}).get(key)
+            if slot is None and closed:
+                slot = session.get("workspace_closed", {}).get(key)
+        if slot is None:
+            raise Closed()
+        owner, page, refs = slot[:3]
         if user() != owner or authorize(page, refs) is not True:
             abort(403)
         document = services.document(owner, page, refs)
@@ -178,15 +194,22 @@ def register(app, bp, book, services, requires_auth, authorize):
     def open_document(route):
         key = secrets.token_urlsafe(18)
         active = session.get("workspace", {})
-        # Cookie serialization sorts keys. Keep opening order independent of random IDs.
-        def order(doc):
-            return active[doc][3] if len(active[doc]) > 3 else 0
+        closed = session.get("workspace_closed", {})
 
-        sequence = max(map(order, active), default=0) + 1
-        while len(active) >= 4:
-            active.pop(min(active, key=order))
+        # Cookie serialization sorts keys. Keep opening order independent of random IDs.
+        def oldest(slots):
+            return min(slots, key=lambda doc: slots[doc][3] if len(slots[doc]) > 3 else 0)
+
+        sequence = max((slot[3] if len(slot) > 3 else 0 for slot in active.values()),
+                       default=0) + 1
+        while len(active) >= OPEN:
+            doc = oldest(active)
+            closed[doc] = active.pop(doc)
+        while len(closed) > CLOSED:
+            closed.pop(oldest(closed))
         active[key] = (user(), route["slug"], route["refs"], sequence)
         session["workspace"] = active
+        session["workspace_closed"] = closed
         session["workspace_last"] = key
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
         return dict(**describe(*current(key)), readOnly="file" in route["refs"],
@@ -219,9 +242,12 @@ def register(app, bp, book, services, requires_auth, authorize):
         return jsonify(snapshot)
 
     def resolve(event):
-        key, document, scope, access = current(event.get("documentId"))
+        key, document, scope, access = current(event.get("documentId"), closed=True)
         item = book.registry.resolve(event, access=access, context=document.context,
                                      document_id=key, revision=document.revision)
+        # A page closed by newer pages keeps its stops: nothing else of it runs.
+        if key not in session.get("workspace", {}) and item["dangerClass"] != ["STOP"]:
+            raise Closed()
         return Invocation(user(), key, document, scope, access, item, event["request"])
 
     def audit(action, call):
@@ -280,7 +306,8 @@ def register(app, bp, book, services, requires_auth, authorize):
     def refusal(error):
         if request.endpoint not in {"workspace.invoke", "workspace.commands"}:
             return error
-        return jsonify(error=error.description or error.name, refused=True), error.code
+        reopen = {"reopen": True} if isinstance(error, Closed) else {}
+        return jsonify(error=error.description or error.name, refused=True, **reopen), error.code
 
     @bp.post("/api/work/invoke")
     @requires_auth
@@ -302,7 +329,8 @@ def register(app, bp, book, services, requires_auth, authorize):
             if token and not services.field.limited():
                 services.field.audit("workspace_refused")
             if isinstance(error, ValueError) and str(error) == "unavailable command":
-                reason = current(event.get("documentId"))[3].unavailable.get(event["id"])
+                access = current(event.get("documentId"), closed=True)[3]
+                reason = access.unavailable.get(event["id"])
                 return jsonify(error=reason or "Command unavailable."), 403
             if str(error) in {"stale registry", "stale revision"}:
                 return jsonify(error="The document changed.", stale=True, refused=True), 409

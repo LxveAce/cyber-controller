@@ -13,7 +13,7 @@ A board at its Dead Man's Switch prompt still stops the whole send, as the route
 import hashlib
 import json
 
-from flask import abort, current_app
+from flask import abort, current_app, make_response
 
 from src.core import safety
 from src.core.broadcast import BROADCAST_ACTIONS, KIND_AT_GATE, ActionCategory, BroadcastVerb
@@ -60,7 +60,8 @@ def _post(endpoint, path, body):
         reason = data.get("error") if isinstance(data, dict) else None
         _refuse(reason if isinstance(reason, str) else "Refused.", response.status_code)
     if response.status_code != 200 or not isinstance(data, dict):
-        _refuse("Interrupted. State unknown.", 503)
+        # Not a refusal: the boards may have been written. The page says the outcome is unknown.
+        abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
     return data
 
 

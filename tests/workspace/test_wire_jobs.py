@@ -118,20 +118,30 @@ def test_exact_work_only_and_no_forced_interruption(command):
             assert all(c.kwargs == {"meant": False} for c in desk.cancel.call_args_list)
 
 
-def test_no_engine_on_expired_document_denied_role_or_missing_csrf():
+def test_no_engine_on_denied_role_missing_csrf_or_a_closed_page_but_its_stop():
     with desktop() as desk:
-        expired = event_for(desk)
+        closed = event_for(desk)
         for _ in range(4):
             event = event_for(desk)
         desk.status.reset_mock()
-        for item in [event, event | dict(id=STOP, request=dict(port="USB-A", work="01234567"))]:
+        stop = event | dict(id=STOP, request=dict(port="USB-A", work="01234567"))
+        for item in [event, stop]:
             assert desk.client.post(INVOKE, json=item).status_code == 403
-            assert post(desk, item, documentId=expired["documentId"]).status_code == 409
             with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
                 assert post(desk, item).status_code == 403
+        refused = post(desk, event, documentId=closed["documentId"])
+        assert refused.status_code == 409 and refused.json["reopen"] is True
+        assert refused.json["error"].endswith("Reopen it to continue.")
         desk.busy.assert_not_called()
         desk.status.assert_not_called()
         desk.cancel.assert_not_called()
+        # The page newer pages closed keeps its stops: the exact work only, never forced.
+        stopped = post(desk, stop, documentId=closed["documentId"])
+        assert stopped.status_code == 200, stopped.json
+        assert stopped.json["result"]["receipt"]["error"] == "not_running"
+        assert [call.kwargs for call in desk.cancel.call_args_list] == [{"meant": False}]
+        with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
+            assert post(desk, stop, documentId=closed["documentId"]).status_code == 403
 
 
 def test_tool_release_and_unstoppable_work_remain_distinct():

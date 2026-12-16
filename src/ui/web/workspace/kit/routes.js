@@ -19,6 +19,13 @@
 
   class LocationError extends Error {}
 
+  // What became of one command. Only "done" carries the service result. "refused" means it did
+  // not run: it was never sent, its review was cancelled, a newer request replaced it before it
+  // could run, or the server refused it. "unknown" means it may have run and no readable reply
+  // came back.
+  const REFUSED = Object.freeze({state: "refused"});
+  const UNKNOWN = Object.freeze({state: "unknown"});
+
   function unavailable() {
     throw new LocationError("Location unavailable");
   }
@@ -344,7 +351,7 @@
     let snapshot = {...identity, connected: true, safety: null, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
-      router, requests, invoke, emit, get: readReport, document: model,
+      router, requests, invoke, attempt, emit, get: readReport, document: model,
       request: command => requests[command.id] || {}};
     let serial = 0;
     let pending;
@@ -432,6 +439,8 @@
         }
         return deliver(name.command);
       }
+      // STOP ALL and edits drop open reviews, reviews still being asked for, and READs. The
+      // reply of a command that may have run is still shown.
       if (name === "cancelConfirmation") {
         ++serial;
         pending?.close();
@@ -441,9 +450,17 @@
       if (name === "reconnect") win.location.reload();
     }
 
+    function addressed(id, data) {
+      return {id, request: structuredClone(data), documentId: snapshot.documentId,
+        revision: snapshot.revision, registryRevision: snapshot.registry.revision};
+    }
+
     function invoke(id, data = requests[id] || {}) {
-      return deliver({id, request: structuredClone(data), documentId: snapshot.documentId,
-        revision: snapshot.revision, registryRevision: snapshot.registry.revision});
+      return deliver(addressed(id, data));
+    }
+
+    function attempt(id, data = requests[id] || {}) {
+      return settle(addressed(id, data));
     }
 
     // Older panels request these specific reports. Other URLs have no adapter.
@@ -463,10 +480,26 @@
     }
 
     async function deliver(event) {
-      if (signal.aborted) return;
+      return (await settle(event)).result;
+    }
+
+    function lost() {
+      status.textContent = "Interrupted. State unknown. Check the log before trying again.";
+      return UNKNOWN;
+    }
+
+    function offerReopen(reason) {
+      status.textContent = "Refused. " + reason + " ";
+      const reopen = add(status, "button", "Reopen page");
+      reopen.type = "button";
+      reopen.onclick = () => emit("reconnect");
+    }
+
+    async function settle(event) {
+      if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
         for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
-        return frame.requestStop();
+        return {state: "done", result: await frame.requestStop()};
       }
       let command;
       try {
@@ -474,48 +507,71 @@
       } catch {
         status.textContent = snapshot.registry.reason(event.id, snapshot) ||
           "Check the command inputs and reopen the menu.";
-        return;
+        return REFUSED;
       }
-      if (command.id === "palette") return palette.open();
+      if (command.id === "palette") return {state: "done", result: palette.open()};
       if (!win.navigator.onLine && !command.dangerClass.includes("STOP")) {
         status.textContent = "Offline. Command was not sent.";
-        return;
+        return REFUSED;
       }
       const ticket = ++serial;
-      const valid = () => !signal.aborted && ticket === serial &&
+      // A newer request, a changed document or STOP ALL replaces this one while it cannot
+      // have run yet.
+      const current = () => !signal.aborted && ticket === serial &&
         snapshot.revision === event.revision;
-      const body = JSON.stringify({...event, revision: wireRevision});
+      const revision = wireRevision;
+      const body = JSON.stringify({...event, revision});
       const send = extra => win.fetch("/api/work/invoke", {
         method: "POST", credentials: "same-origin", cache: "no-store", body, signal,
         headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
       });
+      const reviewed = command.confirmation === "required";
+      // A reviewed command cannot run before its review is confirmed, and a READ changes
+      // nothing. Any other command may run as soon as its request arrives.
+      let ran = !reviewed && !command.dangerClass.every(name => name === "READ");
+      let response, reply;
       try {
-        let response = await send();
-        let reply = await response.json().catch(() => ({}));
-        if (!valid()) return;
-        if (response.status === 428 && command.confirmation === "required" && reply.decision) {
-          if (!await review(command, event.request, reply.consequences) || !valid()) return;
+        response = await send();
+        reply = await response.json().catch(() => ({}));
+        if (reviewed && response.status === 428 && reply.decision) {
+          if (!current() || !await review(command, event.request, reply.consequences) ||
+              !current()) return REFUSED;
+          ran = true;
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));
-          if (!valid()) return;
         }
-        if (!response.ok) {
-          const reason = reply?.error || "Command unavailable.";
-          status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
-          if (response.status === 409 && reply?.stale && command.confirmation === "required") {
-            try { await refresh(valid); }
-            catch { if (valid()) status.textContent = "Refused. Could not refresh the command list."; }
-          }
-          return;
-        }
-        if (reply.documentId !== event.documentId || reply.id !== event.id ||
-            (command.confirmation === "required" && reply.revision !== wireRevision)) return;
-        const result = reply.result;
-        render(result);
-        return result;
       } catch {
-        if (valid()) status.textContent = "Interrupted. State unknown.";
+        if (ran) return lost();
+        if (current()) {
+          status.textContent = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
+        }
+        return REFUSED;
       }
+      // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
+      if (!ran && !current()) return REFUSED;
+      if (!response.ok) {
+        const given = typeof reply?.error === "string" && reply.error;
+        // A reason from the server is its refusal. A command that may have run is unknown when
+        // the server says it was interrupted, or when no reason came back.
+        if (ran && (reply?.interrupted || !given && ![401, 428].includes(response.status))) {
+          return lost();
+        }
+        const reason = given || "Command unavailable.";
+        if (reply?.reopen) {
+          offerReopen(reason);
+          return REFUSED;
+        }
+        status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
+        if (response.status === 409 && reply?.stale && reviewed) {
+          try { await refresh(current); }
+          catch { if (current()) status.textContent = "Refused. Could not refresh the command list."; }
+        }
+        return REFUSED;
+      }
+      if (reply.documentId !== event.documentId || reply.id !== event.id ||
+          (reviewed && reply.revision !== revision)) return ran ? lost() : REFUSED;
+      render(reply.result);
+      return {state: "done", result: reply.result};
     }
 
     const output = add(host, "section");
@@ -632,7 +688,7 @@
       if (!event.repeat) invoke(command.id);
     }, {signal});
     return {
-      invoke, destroy,
+      invoke, attempt, destroy,
       update(next) {
         if (signal.aborted || next.documentId !== snapshot.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;

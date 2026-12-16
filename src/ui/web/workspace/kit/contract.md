@@ -92,6 +92,11 @@ their own messages.
 Use `context.invoke(id, request)` from the panel. Set `context.requests[id]`
 to the same inputs for menu and palette actions. The promise resolves to
 the service result. The latest result is also in `context.document.result`.
+A panel that sends, starts or stops work uses `context.attempt(id, request)`.
+It resolves to `{state, result}`: `done` with the service result, `refused`
+when the command did not run, or `unknown` when it may have run and no
+readable reply came back. Say "not sent" only for `refused`. The kit keeps
+the reply of every command that may have run, whatever is pressed meanwhile.
 Discard stale work on update and release listeners on unmount. Existing file
 views are read-only. Test through a signed-in client with CSRF, a current
 command snapshot, two different inputs and an expired revision.

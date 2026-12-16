@@ -88,6 +88,8 @@ function plan(request) {
 
 const SENT = { results: [{ port: "COM7", status: "sent", written: 1, of: 1, detail: "" }],
   skipped_boards: [] };
+// The send went and no readable reply came back.
+const LOST = Symbol("lost");
 
 function rig(answers = {}) {
   const doc = fakeDocument();
@@ -102,11 +104,13 @@ function rig(answers = {}) {
   const context = {
     requests: {},
     registry: { reason: () => "" },
-    invoke: async (id, request) => {
+    attempt: async (id, request) => {
       calls.push([id, request]);
       const table = { [send.PLAN]: plan, ...answers };
       const answer = id in table ? table[id] : SENT;
-      return typeof answer === "function" ? answer(request) : answer;
+      const result = typeof answer === "function" ? answer(request) : answer;
+      if (result === null) return { state: "refused" };
+      return result === LOST ? { state: "unknown" } : { state: "done", result };
     },
   };
   const view = send.mount(root, context);
@@ -248,6 +252,25 @@ test("a refused send says why, and a send from the menu shows its receipts", asy
   await page.fire("result", { detail: { verb: "stop_all", results: [{ port: "COM8",
     status: "sent" }] } });
   assert.deepEqual(rows(receiptTable), [["COM7", "sent", "1 of 1", ""]]);
+});
+
+test("a send whose reply was lost is never reported as not sent", async () => {
+  for (const id of ["broadcast.transmit", "broadcast.line"]) {
+    const { said, root } = rig({ [id]: LOST });
+    await planned(root, "COM7");
+    said.textContent = "Interrupted. State unknown. Check the log before trying again.";
+    if (id === "broadcast.line") {
+      const line = byLabel(root, "Typed line");
+      line.value = "scanall";
+      await line.fire("input");
+      await button(root, "Broadcast").fire("click");
+    } else {
+      await button(root, "Send intent").fire("click");
+    }
+    const status = find(root, node => node.attributes.role === "status");
+    assert.equal(status.textContent,
+      "Outcome unknown. It may have transmitted. Check the log before sending again.");
+  }
 });
 
 test("unmount leaves nothing behind and stops listening to the page", async () => {

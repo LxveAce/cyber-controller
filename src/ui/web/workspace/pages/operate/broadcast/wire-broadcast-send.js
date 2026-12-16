@@ -214,16 +214,25 @@
       asking = true;
       render();
       try {
-        return await snapshot.invoke(id, data);
+        return await snapshot.attempt(id, data);
       } finally {
         asking = false;
         if (!closed) render();
       }
     }
 
+    // Only a refusal is "Not sent". A send whose reply was lost may have transmitted.
+    function sent(outcome, what) {
+      if (outcome.state === "done") show(outcome.result, what);
+      else if (outcome.state === "refused") said("Not sent.");
+      else status.textContent = "Outcome unknown. It may have transmitted. " +
+        "Check the log before sending again.";
+    }
+
     async function lookAgain() {
       const ports = checked();
-      const result = await ask(PLAN, { ports: ports.length ? key(ports) : "", command: line.value });
+      const { result } = await ask(PLAN, { ports: ports.length ? key(ports) : "",
+        command: line.value });
       if (closed) return null;
       if (result) adopt(result);
       else said("Could not plan.");
@@ -233,11 +242,9 @@
     async function sendIntent() {
       if (sendReason()) return;
       const item = intent();
-      const result = await ask(item.send.id, { verb: item.verb, signature: item.signature,
+      const outcome = await ask(item.send.id, { verb: item.verb, signature: item.signature,
         ports: key(checked()), consent: consent.checked });
-      if (closed) return;
-      if (result) show(result, item.label);
-      else said("Not sent.");
+      if (!closed) sent(outcome, item.label);
     }
 
     async function sendLine() {
@@ -252,10 +259,8 @@
           "Check authorized use to review it.";
         return;
       }
-      const reply = await ask(target.id, { command, ports: key(ports), consent: consent.checked });
-      if (closed) return;
-      if (reply) show(reply, "Typed line · " + label(target));
-      else said("Not sent.");
+      const outcome = await ask(target.id, { command, ports: key(ports), consent: consent.checked });
+      if (!closed) sent(outcome, "Typed line · " + label(target));
     }
 
     // Plans and sends made from the menu arrive as results of the page. STOP ALL's receipts

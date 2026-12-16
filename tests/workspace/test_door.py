@@ -204,7 +204,32 @@ def test_oldest_document_is_evicted_first(live):
         docs = [bootstrap(client)[1]["documentId"] for _ in range(5)]
     for key in docs[1:]:
         assert client.get(COMMANDS, headers={"X-Workspace-Document": key}).status_code == 200
-    assert client.get(COMMANDS, headers={"X-Workspace-Document": docs[0]}).status_code == 409
+    closed = client.get(COMMANDS, headers={"X-Workspace-Document": docs[0]})
+    assert closed.status_code == 409 and closed.json["reopen"] is True
+
+
+@pytest.mark.parametrize("kind", ["STOP", "READ"])
+def test_a_page_closed_by_newer_pages_keeps_only_its_stops(installed, kind):  # noqa: F811
+    with temporary(installed, classes=(kind,)) as (send, _, handler):
+        oldest = send(port="USB-A")
+        for _ in range(4):
+            send(port="USB-A")
+        reply = oldest()
+        if kind == "STOP":
+            assert reply.status_code == 200, reply.json
+            handler.assert_called_once()
+        else:
+            assert reply.status_code == 409
+            assert reply.json == {"error": "This page was closed because newer pages were "
+                                  "opened. Reopen it to continue.", "refused": True,
+                                  "reopen": True}
+            handler.assert_not_called()
+        # Only the pages closed most recently are kept for their stops.
+        for _ in range(4):
+            send(port="USB-A")
+        forgotten = oldest()
+        assert forgotten.status_code == 409 and forgotten.json["reopen"] is True
+        assert handler.call_count == (kind == "STOP")
 
 
 def test_activity_and_start_guards(installed, caplog):  # noqa: F811

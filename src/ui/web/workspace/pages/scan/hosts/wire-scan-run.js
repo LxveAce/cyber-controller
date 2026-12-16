@@ -213,7 +213,7 @@
       asking = true;
       render();
       try {
-        return await snapshot.invoke(id, data);
+        return await snapshot.attempt(id, data);
       } finally {
         asking = false;
         render();
@@ -232,7 +232,7 @@
       if (asking || doc.querySelector("dialog[open]")) return schedule();
       const asked = run;
       const stops = asked.stops;
-      const report = await ask(FOLLOW, { runId: asked.runId, offset: asked.offset });
+      const { result: report } = await ask(FOLLOW, { runId: asked.runId, offset: asked.offset });
       if (closed || run !== asked) return;
       if (isRun(report)) {
         apply(report);
@@ -250,22 +250,27 @@
       if (reason()) return;
       const submitted = line.value;
       publish();
-      const report = await ask(RUN, { scope: scope.value, line: submitted });
+      const { state, result: report } = await ask(RUN, { scope: scope.value, line: submitted });
       if (closed) return;
       if (report?.started) adopt(report, submitted);
-      else refused("Not started.");
+      else if (state === "refused") refused("Not started.");
+      else status.textContent = "Outcome unknown. The scan may be running. Check the log. " +
+        "STOP ALL stops every network scan of this app.";
     }
 
     async function stop() {
       if (!run || halt.disabled) return;
       run.stops += 1;
-      const report = await snapshot.invoke(STOP, { runId: run.runId });
+      const { state, result: report } = await snapshot.attempt(STOP, { runId: run.runId });
       if (closed) return;
       if (isRun(report)) {
         if (report.runId === run.runId && !ENDED.has(run.state)) show(report);
         schedule(0);
-      } else {
+      } else if (state === "refused") {
         refused("Not stopped.");
+      } else {
+        status.textContent = "Stop outcome unknown. Reading the run again.";
+        schedule(0);
       }
     }
 

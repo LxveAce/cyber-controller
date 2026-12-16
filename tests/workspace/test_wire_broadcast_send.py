@@ -300,3 +300,16 @@ def test_without_the_device_layer_the_page_says_so(ws):
     reply = ws.ask("broadcast.sendPlan", ports="", command="")()
     assert reply.status_code == 503
     assert reply.json["error"] == send.broadcast_api.NO_HUB
+
+
+def test_a_send_with_no_readable_answer_is_unknown_never_refused(ws):
+    ws.board("COM7")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7"])
+    unreadable = ws.app.response_class("not json", status=200)
+    with patch.object(send, "fixed_view", return_value=unreadable):
+        _, sent = ws.reviewed("broadcast.transmit", verb="find_aps",
+                              signature=listed["signature"], ports='["COM7"]', consent=False)
+    # The boards may have been written: the page must not say "Not sent".
+    assert sent.status_code == 503
+    assert sent.json == {"error": "Interrupted. State unknown.", "interrupted": True}

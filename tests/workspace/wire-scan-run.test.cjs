@@ -84,6 +84,9 @@ function report(fields) {
     output: { text: "", next: 0, done: false }, hosts: [], services: [], ...fields };
 }
 
+// The request went and no readable reply came back.
+const LOST = Symbol("lost");
+
 function rig(answers) {
   const doc = fakeDocument();
   const page = doc.createElement("main");
@@ -97,10 +100,12 @@ function rig(answers) {
   const context = {
     requests: {},
     registry: { commands: manifest.commands, reason: () => "" },
-    invoke: async (id, request) => {
+    attempt: async (id, request) => {
       calls.push([id, request]);
       const answer = answers[id];
-      return typeof answer === "function" ? answer(request) : answer;
+      const result = typeof answer === "function" ? answer(request) : answer;
+      if (result == null) return { state: "refused" };
+      return result === LOST ? { state: "unknown" } : { state: "done", result };
     },
   };
   const clock = fakeClock();
@@ -211,6 +216,27 @@ test("a refused run says why and starts nothing", async () => {
     "Nothing was sent.");
   assert.equal(clock.timers.size, 0);
 });
+
+test("a run or stop whose reply was lost is unknown, never not started or not stopped",
+  async () => {
+    const lostRun = rig({ [scan.RUN]: LOST });
+    await typed(byLabel(lostRun.root, "Authorized scope"), "127.0.0.1");
+    await typed(byLabel(lostRun.root, "Target"), "127.0.0.1");
+    await button(lostRun.root, "Run").fire("click");
+    const said = find(lostRun.root, node => node.attributes.role === "status").textContent;
+    assert.match(said, /^Outcome unknown\. The scan may be running\./);
+    assert.match(said, /STOP ALL stops every network scan/);
+
+    const lostStop = rig({ [scan.RUN]: report({ started: true }), [scan.STOP]: LOST });
+    await typed(byLabel(lostStop.root, "Authorized scope"), "127.0.0.1");
+    await typed(byLabel(lostStop.root, "Target"), "127.0.0.1");
+    await button(lostStop.root, "Run").fire("click");
+    lostStop.clock.timers.clear();
+    await button(lostStop.root, "Stop").fire("click");
+    assert.equal(find(lostStop.root, node => node.attributes.role === "status").textContent,
+      "Stop outcome unknown. Reading the run again.");
+    assert.deepEqual([...lostStop.clock.timers.values()].map(timer => timer.delay), [0]);
+  });
 
 test("F5 runs and Shift+F5 stops from inside the panel; a run from the menu is followed",
   async () => {

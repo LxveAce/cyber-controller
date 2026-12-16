@@ -199,26 +199,31 @@ async function checkEmbedded(page) {
   }))));
 }
 
+// The real shell with the real frame, routes, menus and registry, booted on one document.
+function realShell() {
+  const shell = fs.readFileSync(path.join(kit, "../shell.html"), "utf8");
+  const initial = {documentId: "sample", revision: 1, csrf: "sample-token", capabilities: {},
+    role: "operator", host: "browser", context: "document", scope: "nodes",
+    names: {pages: ["nodes"], handlers: ["example"], contexts: ["document"],
+      roles: ["operator"], capabilities: []},
+    receiptKey: "sample-session", route: {stage: "devices", slug: "nodes", refs: {}}};
+  const config = JSON.stringify([initial, {...routes, modules: []}]);
+  const frame = fs.readFileSync(path.join(kit, "frame.json"), "utf8");
+  const scripts = ["registry", "menus", "tokens", "palette", "frame", "routes"].map(name =>
+    fs.readFileSync(path.join(kit, name + ".js"), "utf8")).join(";\n");
+  return shell.replace(/<head>[^]*?<\/head>/, () =>
+    '<head><script id="frame-config" type="application/json">' + frame + '</script>' +
+    '<script id="workspace-config" type="application/json">' + config + '</script></head>')
+    .replace(/{% if standalone %}.*{% endif %}/, "")
+    .replace("</body>", () => "<script>" + scripts + "</script></body>");
+}
+
 async function stopControls(browser, status) {
   const context = await browser.newContext({offline: true, serviceWorkers: "block"});
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(4000);
-    const shell = fs.readFileSync(path.join(kit, "../shell.html"), "utf8");
-    const initial = {documentId: "sample", revision: 1, csrf: "sample-token", capabilities: {},
-      role: "operator", host: "browser", context: "document", scope: "nodes",
-      names: {pages: ["nodes"], handlers: ["example"], contexts: ["document"],
-        roles: ["operator"], capabilities: []},
-      receiptKey: "sample-session", route: {stage: "devices", slug: "nodes", refs: {}}};
-    const config = JSON.stringify([initial, {...routes, modules: []}]);
-    const frame = fs.readFileSync(path.join(kit, "frame.json"), "utf8");
-    const scripts = ["registry", "menus", "tokens", "palette", "frame", "routes"].map(name =>
-      fs.readFileSync(path.join(kit, name + ".js"), "utf8")).join(";\n");
-    const html = shell.replace(/<head>[^]*?<\/head>/, () =>
-      '<head><script id="frame-config" type="application/json">' + frame + '</script>' +
-      '<script id="workspace-config" type="application/json">' + config + '</script></head>')
-      .replace(/{% if standalone %}.*{% endif %}/, "")
-      .replace("</body>", () => "<script>" + scripts + "</script></body>");
+    const html = realShell();
     await context.route("**/*", r => r.request().isNavigationRequest()
       ? r.fulfill({contentType: "text/html", body: html}) : r.abort());
     await page.addInitScript(status => {
@@ -279,6 +284,56 @@ async function stopControls(browser, status) {
   }
 }
 
+// A confirmed TX is in flight when STOP ALL is pressed. Its reply is still the page's receipt.
+async function stopDuringSend(browser) {
+  const context = await browser.newContext({offline: true, serviceWorkers: "block"});
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    const html = realShell();
+    await context.route("**/*", r => r.request().isNavigationRequest()
+      ? r.fulfill({contentType: "text/html", body: html}) : r.abort());
+    await page.addInitScript(() => {
+      window.posts = [];
+      Object.defineProperty(navigator, "onLine", {value: true});
+      window.fetch = async (url, options) => {
+        if (url === "/api/work/commands") {
+          return Response.json({version: 1, revision: "old", disabled: {}, commands: [{
+            id: "example", label: "Example", page: "nodes", shortcut: null,
+            menuPath: ["File", "Example"], requestSchema: {}, handler: "example",
+            confirmation: "required", dangerClass: ["TX"], qualifiers: [], outputs: [],
+            context: ["document"], roles: ["operator"], hosts: ["browser"], prerequisites: []}]});
+        }
+        if (url === "/api/work/invoke" && !options.headers["X-Workspace-Decision"]) {
+          return Response.json({decision: "challenge", consequences: "Transmit."}, {status: 428});
+        }
+        if (url === "/api/work/invoke") {
+          return new Promise(resolve => {
+            window.answer = () => resolve(Response.json({id: "example", documentId: "sample",
+              revision: 1, result: {sent: 1, port: "demo"}}));
+          });
+        }
+        posts.push([url, JSON.parse(options.body)]);
+        return Response.json({results: [{port: "demo", status: "sent"}]});
+      };
+    });
+    await page.goto("https://workspace.invalid/");
+    await page.waitForFunction(() => !!window.workspace?.invoke);
+    await page.evaluate(() => { window.sent = workspace.invoke("example", {}); });
+    await page.getByRole("button", {name: "Confirm"}).click();
+    await page.waitForFunction(() => !!window.answer);
+    await page.locator("#stop-all").click();
+    await page.waitForFunction(() => posts.length === 1);
+    await page.evaluate(() => answer());
+    assert.deepEqual(await page.evaluate(() => sent), {sent: 1, port: "demo"});
+    assert.match(await page.locator(".work-results pre").textContent(), /"sent": 1/);
+    assert.equal(await page.locator("#command-announcement").textContent(), "");
+    assert.deepEqual(await page.evaluate(() => posts), [["/api/broadcast/intent", {verb: "stop_all"}]]);
+  } finally {
+    await context.close();
+  }
+}
+
 test("offline route, keyboard, symbols, contrast, overflow and layout isolation", {
   skip: !process.env.KIT_PROOF && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core available"
 }, async t => {
@@ -292,6 +347,8 @@ test("offline route, keyboard, symbols, contrast, overflow and layout isolation"
       await t.test("real stop controls survive refused commands " + status,
         () => stopControls(browser, status));
     }
+    await t.test("a confirmed send's reply is kept when STOP ALL is pressed before it arrives",
+      () => stopDuringSend(browser));
     const html = offlineSpecimen();
     const modes = [
       { viewport: { width: 1440, height: 900 } },

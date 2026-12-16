@@ -5,13 +5,20 @@ const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
-async function page() {
+async function page({menus} = {}) {
   const nodes = {}, requests = [], dialogs = [], listeners = {};
-  let focused, reloads = 0, log, loads = 0;
+  // Requests a test holds back, by command ID, "confirmed" for the send after the review.
+  const holding = new Set(), waiting = new Map();
+  let focused, reloads = 0, log, loads = 0, frame;
   function element(tag) {
     const el = {tag, children: [], append(...items) {this.children.push(...items);},
       setAttribute() {}, focus() { focused = el; }, showModal() {el.open = true;},
-      close() {el.open = false; el.onclose?.();}, remove() {}, replaceChildren() {}};
+      close(value) {
+        el.open = false;
+        if (value !== undefined) el.returnValue = value;
+        el.onclose?.();
+      },
+      remove() {}, replaceChildren() {}, dispatchEvent(event) {(el.events ||= []).push(event);}};
     if (tag === "dialog") dialogs.push(el);
     return el;
   }
@@ -21,15 +28,26 @@ async function page() {
     addEventListener(type, fn) {listeners[type] = fn;}, dispatchEvent() {}};
   const command = {id: "review", label: "Review", shortcut: "F5", confirmation: "required",
     dangerClass: ["WRITES"], qualifiers: [], outputs: [{redact: ["password"]}]};
+  const kinds = {stop: ["STOP", "none"], look: ["READ", "none"]};
   const registry = {commands: [command], reason: () => "", revision: "fresh",
-    resolve: e => e.id === "stop" ? {id: "stop", dangerClass: ["STOP"]} : {...command, id: e.id}};
+    resolve: e => kinds[e.id] ? {...command, id: e.id, dangerClass: [kinds[e.id][0]],
+      confirmation: kinds[e.id][1]} : {...command, id: e.id}};
   const win = {document: doc, navigator: {onLine: true}, addEventListener() {},
-    location: {reload() {reloads++;}}, CustomEvent: class {},
-    CCMenus: {load: async request => { if (++loads > 1) await request("/api/work/commands", {}); return registry; }, mount: () => ({})},
+    location: {reload() {reloads++;}},
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    CCMenus: {load: async request => {
+      if (menus === "reject") throw Error("Command list refused");
+      if (++loads > 1) await request("/api/work/commands", {});
+      return registry;
+    }, mount: () => ({})},
     CCWorkspacePalette: {mount: () => ({})},
+    // As the real frame does, STOP ALL first drops what is still waiting for a review.
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
-      return {requestStop: () => log.press(), updateOwed() {}};
+      return frame = {updateOwed() {}, requestStop() {
+        adapters.emit("cancelConfirmation");
+        return log.press();
+      }};
     }},
     async fetch(url, options) {
       if (url === "/api/work/commands") return Response.json({registry: {}, document: {
@@ -39,18 +57,39 @@ async function page() {
       if (url === "/api/broadcast/intent") {
         return Response.json({results: [{port: "A", status: "sent"}]});
       }
+      const key = body.id + (options.headers["X-Workspace-Decision"] ? " confirmed" : "");
+      if (holding.has(key)) {
+        return new Promise(resolve => waiting.set(key, (reply, status = 200) =>
+          resolve(Response.json(reply, {status}))));
+      }
       if (body.id === "stale") return Response.json({error: "stale", stale: true}, {status: 409});
       if (body.id === "busy") return Response.json({error: "Busy."}, {status: 409});
       if (body.id === "evicted") return new Response("Gone", {status: 409});
-      if (body.id === "broken") throw Error("lost");
+      if (body.id === "closed") return Response.json({error: "This page was closed because " +
+        "newer pages were opened. Reopen it to continue.", refused: true, reopen: true}, {status: 409});
+      if (body.id === "broken" || key === "lost confirmed") throw Error("lost");
       return Response.json({decision: "challenge", consequences: "Write"}, {status: 428});
     }};
-  const app = await boot(win, {route: {slug: "nodes", stage: "devices", refs: {}},
-    capabilities: {}, csrf: "proof", documentId: "doc", scope: "nodes", revision: 3},
-    {...catalog, modules: []});
-  return {app, win, nodes, dialogs, requests, log, listeners,
-    loads: () => loads, focus: () => focused, reloads: () => reloads};
+  const initial = {route: {slug: "nodes", stage: "devices", refs: {}},
+    capabilities: {}, csrf: "proof", documentId: "doc", scope: "nodes", revision: 3};
+  const app = await boot(win, initial, {...catalog, modules: []}).catch(error => error);
+  const tick = () => new Promise(setImmediate);
+  return {app, win, nodes, dialogs, requests, log, listeners, frame, tick,
+    loads: () => loads, focus: () => focused, reloads: () => reloads,
+    hold: key => holding.add(key),
+    async release(key, reply, status) {
+      while (!waiting.has(key)) await tick();
+      waiting.get(key)(reply, status);
+    },
+    // Confirm the open review with its own Confirm button.
+    async confirm() {
+      while (!dialogs.some(d => d.open)) await tick();
+      dialogs.find(d => d.open).children.find(node => node.textContent === "Confirm").onclick();
+    }};
 }
+
+// The reply of a command that ran, as the door sends it.
+const ran = (id, result) => ({id, documentId: "doc", revision: 3, result});
 
 test("stop reaches the receipt log offline and during review", async () => {
   const p = await page();
@@ -93,7 +132,7 @@ test("a refusal with no JSON is not replayed", async () => {
   assert.equal(p.requests.length, 1);
 });
 
-test("keyboard delivery, offline refusal and interrupted state", async () => {
+test("keyboard delivery, offline refusal and a request lost before its review", async () => {
   const p = await page();
   p.listeners.keydown({key: "F5", target: {}, preventDefault() {}});
   await new Promise(setImmediate);
@@ -104,7 +143,7 @@ test("keyboard delivery, offline refusal and interrupted state", async () => {
   assert.equal(p.requests.length, 1);
   p.win.navigator.onLine = true;
   await p.app.invoke("broken");
-  assert.match(p.nodes["command-announcement"].textContent, /State unknown/);
+  assert.match(p.nodes["command-announcement"].textContent, /Not sent\. Check the connection/);
 });
 
 test("service conflict is not stale and offline target stop is sent", async () => {
@@ -116,4 +155,91 @@ test("service conflict is not stale and offline target stop is sent", async () =
   await p.app.invoke("stop");
   assert.equal(p.requests.at(-1)[1].id, "stop");
   assert.equal(p.reloads(), 0);
+});
+
+test("a confirmed send's reply is shown and returned after STOP ALL or another command", async () => {
+  for (const between of ["stop-all", "look"]) {
+    const p = await page();
+    p.hold("review confirmed");
+    const pending = p.app.invoke("review", {});
+    await p.confirm();
+    while (p.requests.length < 2) await p.tick();
+    await p.app.invoke(between, {});
+    await p.release("review confirmed", ran("review", {sent: 1, port: "A"}));
+    assert.deepEqual(await pending, {sent: 1, port: "A"}, between);
+    assert.deepEqual(p.nodes.document.events.at(-1).detail, {sent: 1, port: "A"});
+    assert.doesNotMatch(p.nodes["command-announcement"].textContent, /Refused|unknown/);
+    if (between === "stop-all") {
+      assert.deepEqual(p.requests.at(-1), ["/api/broadcast/intent", {verb: "stop_all"}, "proof"]);
+    }
+  }
+});
+
+test("a stop's reply is kept when another command is pressed before it arrives", async () => {
+  const p = await page();
+  p.hold("stop");
+  const pending = p.app.invoke("stop", {});
+  while (!p.requests.length) await p.tick();
+  p.app.invoke("look", {});
+  await p.release("stop", ran("stop", {state: "stopping"}));
+  assert.deepEqual(await pending, {state: "stopping"});
+});
+
+test("a lost reply after the review is unknown, never refused", async () => {
+  const p = await page();
+  const pending = p.app.attempt("lost", {});
+  await p.confirm();
+  assert.deepEqual(await pending, {state: "unknown"});
+  assert.equal(p.nodes["command-announcement"].textContent,
+    "Interrupted. State unknown. Check the log before trying again.");
+  // A reviewed command cannot run before its review, so a lost request for the review is not sent.
+  assert.deepEqual(await p.app.attempt("broken", {}), {state: "refused"});
+  assert.equal(p.nodes["command-announcement"].textContent, "Not sent. Check the connection.");
+});
+
+test("after the review, a reason is a refusal and an interruption or no reason is unknown", async () => {
+  const p = await page();
+  const answers = [
+    ["changed", {error: "Your workspace changed."}, 409, "refused", "Refused. Your workspace changed."],
+    ["cut", {error: "Interrupted. State unknown.", interrupted: true}, 503, "unknown", null],
+    ["proxy", {}, 502, "unknown", null]];
+  for (const [id, reply, status, state, said] of answers) {
+    p.hold(id + " confirmed");
+    const pending = p.app.attempt(id, {});
+    await p.confirm();
+    await p.release(id + " confirmed", reply, status);
+    assert.deepEqual(await pending, {state}, id);
+    assert.equal(p.nodes["command-announcement"].textContent,
+      said ?? "Interrupted. State unknown. Check the log before trying again.");
+  }
+});
+
+test("a review asked for before STOP ALL is never opened after it", async () => {
+  const p = await page();
+  p.hold("review");
+  const pending = p.app.attempt("review", {});
+  while (!p.requests.length) await p.tick();
+  await p.app.invoke("stop-all");
+  await p.release("review", {decision: "challenge", consequences: "Write"});
+  assert.deepEqual(await pending, {state: "refused"});
+  assert.equal(p.dialogs.length, 0);
+  assert.equal(p.requests.filter(([url]) => url === "/api/work/invoke").length, 1);
+});
+
+test("a page closed by newer pages says how to reopen it", async () => {
+  const p = await page();
+  assert.deepEqual(await p.app.attempt("closed", {}), {state: "refused"});
+  const said = p.nodes["command-announcement"];
+  assert.match(said.textContent, /closed because newer pages were opened\. Reopen it/);
+  const reopen = said.children.find(node => node.textContent === "Reopen page");
+  reopen.onclick();
+  assert.equal(p.reloads(), 1);
+});
+
+test("STOP ALL posts when the command list cannot be loaded", async () => {
+  const p = await page({menus: "reject"});
+  assert.match(p.app.message, /refused/);
+  await p.frame.requestStop();
+  assert.deepEqual(p.requests, [["/api/broadcast/intent", {verb: "stop_all"}, "proof"]]);
+  assert.equal(p.log.presses[0].rows[0].outcome, "Sent");
 });
