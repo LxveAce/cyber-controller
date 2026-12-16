@@ -151,23 +151,34 @@
       " listed. The others may still be transmitting.";
   }
 
+  // STOP ALL for every board also asks this app's network scans to stop, whatever became of
+  // the boards. The reply says so only then.
+  function scans(said) {
+    if (!Object.hasOwn(said, "scans_stopped")) return "";
+    const stopped = said.scans_stopped;
+    if (!Array.isArray(stopped)) return "Network scans: not known whether they were asked to stop. Check Recon.";
+    return stopped.length + (stopped.length === 1 ? " network scan" : " network scans") + " asked to stop.";
+  }
+
+  const joined = (...words) => words.filter(Boolean).join(" ");
+
   // A refusal confirms that nothing went out. Any other unreadable
   // reply leaves delivery unknown.
   function account(status, body) {
     const said = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     if (status === 200 && Array.isArray(said.results)) {
       const shown = rows(said);
-      return { headline: headline(shown), counts: counts(shown), note: "", rows: shown,
+      return { headline: headline(shown), counts: counts(shown), note: scans(said), rows: shown,
         owed: list(said.owed_stops) };
     }
     if (status === 409) {
       const shown = rows(said);
-      return { headline: NOTHING, counts: counts(shown), note: text(said.error), rows: shown,
+      return { headline: NOTHING, counts: counts(shown), note: joined(text(said.error), scans(said)), rows: shown,
         owed: list(said.owed_stops) };
     }
     if ([400, 401, 403, 503].includes(status)) {
-      return { headline: NOTHING, counts: "", rows: [],
-        note: text(said.error) || "The app refused the request (" + status + "). Reload the page and sign in again." };
+      return { headline: NOTHING, counts: "", rows: [], note: joined(text(said.error) ||
+        "The app refused the request (" + status + "). Reload the page and sign in again.", scans(said)) };
     }
     return { headline: NO_ANSWER, counts: "", note: "", rows: [] };
   }

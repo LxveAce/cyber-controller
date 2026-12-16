@@ -357,7 +357,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
         if not stop and limited():
             return jsonify({"error": "rate limited"}), 429
-        scans = scans_stopped() if stop else {}
+        # Only the global STOP ALL, which names no board, stops this app's network scans. A
+        # stop of the checked boards leaves them, and its receipt says nothing of them.
+        scans = scans_stopped() if stop and data.get("ports") is None else {}
         wrong = send_wrong(data, known_ports)
         if wrong:
             return jsonify({"error": wrong, **scans}), 400

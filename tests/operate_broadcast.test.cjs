@@ -21,6 +21,7 @@ const AGAIN = 'What each checked device would be sent is read again above. Nothi
   'pressed again.';
 const NOT_READ = 'The app gave no answer this page can read. It is not known whether the intent was sent.';
 const UNSUPPORTED = 'unsupported by this firmware';
+const SCANS_LEFT = "This app's network scans were not asked to stop. The STOP ALL button in the top bar stops them too.";
 
 const board = (port, firmware, ...lines) => ({ port, firmware, lines, danger: '' });
 const left = (port, firmware, reason, kind) => ({ port, firmware, reason, kind });
@@ -410,7 +411,7 @@ test('a STOP ALL from the tab is told in the words of the STOP ALL button, with 
     'Held back', 'Already being sent', 'Skipped, firmware not known', 'Skipped, behind a node']);
   assert.deepEqual(told.rows.map(row => row.mark).filter(Boolean), ['Firmware not proven on this connection',
     'Firmware chosen by hand', 'Firmware chosen by hand, unverified']);
-  assert.ok(p.accounts()[0].includes(told.headline + told.counts));
+  assert.ok(p.accounts()[0].includes(told.headline + SCANS_LEFT + told.counts));
   assert.equal(told.counts, '9 boards: 2 sent, 1 partly written, 1 not sent with the port held, 1 not known, ' +
     '1 held back at a gate in doubt, 1 already being sent, 2 skipped.');
 });
@@ -478,4 +479,17 @@ test('a typed line the app refused sent nothing, and an answer the page cannot r
   for (const failure of [500, new SyntaxError('not JSON'), new TypeError('offline')]) {
     assert.equal(await said(failure), 'The app gave no answer this page can read. It is not known whether the line was sent.');
   }
+});
+
+test('a STOP ALL of the checked devices says it left the network scans, as the top bar\'s says what it stopped', async () => {
+  const p = await listed([FIND, STOP]);
+  p.choose('stop_all');
+  p.press();
+  await p.answer(503, { error: 'The device layer is not running in this window.' });
+  assert.ok(p.accounts()[0].endsWith('The device layer is not running in this window. ' + SCANS_LEFT));
+  assert.equal(stop.account(503, { error: 'No hub.', scans_stopped: ['a'] }).note, 'No hub. 1 network scan asked to stop.');
+  assert.equal(stop.account(200, { results: [], scans_stopped: ['a', 'b'] }).note, '2 network scans asked to stop.');
+  assert.equal(stop.account(409, { error: 'None.', scans_stopped: null }).note,
+    'None. Network scans: not known whether they were asked to stop. Check Recon.');
+  assert.equal(stop.account(200, { results: [] }).note, '');
 });

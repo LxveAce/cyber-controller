@@ -26,6 +26,8 @@ window.CCViews["operate-broadcast"] = function (ctx) {
   const OUTDATED = "The checked devices changed since this list was read. Press Look again.";
   const STOP_HERE = "From this page STOP ALL goes to the checked devices only. The STOP ALL button in the " +
     "top bar goes to every connected board.";
+  const SCANS_LEFT = "This app's network scans were not asked to stop. The STOP ALL button in the top bar " +
+    "stops them too.";
   const HELD = "the app cannot tell whether this board is at its Dead Man's Switch prompt, so nothing would be " +
     "written to it.";
 
@@ -393,6 +395,7 @@ window.CCViews["operate-broadcast"] = function (ctx) {
       return ask(SEND, fields).then(({ status, body }) => {
         if (!stop) sending = false;
         const told = stop ? window.CCStopAll.account(status, body) : account(status, body);
+        if (stop) told.note = (told.note ? told.note + " " : "") + SCANS_LEFT;
         if (status === 409) {
           told.note = (told.note ? told.note + " " : "") + "What each checked device would be sent is read again " +
             "above. Nothing is sent until Send intent is pressed again.";

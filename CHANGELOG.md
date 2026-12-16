@@ -32,6 +32,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 
 - STOP ALL also stops network scans started from this app, and its receipt says how many it asked to stop.
 - A host scan confirmed just before STOP ALL no longer starts after it. Hosts & services says STOP ALL was pressed before the scan could start.
+- STOP ALL for the checked devices on the Broadcast page no longer stops this app's network scans, and its receipt says so. The STOP ALL button in the top bar still stops them, and its receipt on the existing pages now says how many it asked to stop.
 - A send, scan or stop whose answer arrives after another command was pressed is shown as it came back. When the app cannot know the outcome, the page says so and points to the log instead of saying nothing was sent.
 - Stopping or cancelling a job is never refused by the request limit.
 - A host scan leaves out an excluded address however it is written, so `0:0:0:0:0:0:0:1` excludes `::1`. Hosts & services refuses a scan that would still reach an excluded address.

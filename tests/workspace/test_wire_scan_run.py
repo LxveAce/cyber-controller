@@ -373,3 +373,22 @@ def test_stop_all_after_the_confirmation_keeps_the_scan_from_starting(hosts, mon
     assert asked == [[]]
     assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
     assert hosts.trail.of("recon_start") == []
+
+
+def test_a_stop_of_checked_boards_leaves_the_network_scans_and_stop_all_ends_them(hosts):
+    hosts.wire.held.add("127.0.0.2")
+    with listener() as port:
+        line = f"netscan 127.0.0.1,127.0.0.2 --ports {port} --no-discovery --profile polite"
+        run_id = hosts.run("127.0.0.1-2", line)[1]["runId"]
+        first, _ = hosts.follow(run_id, until=lambda r: r["hosts"] or r["state"] in ENDED)
+        assert first["state"] == "running", first
+        checked = hosts.client.post("/api/broadcast/intent", headers=hosts.headers,
+                                    json={"verb": "stop_all", "ports": ["USB-A"]})
+        assert checked.status_code == 503 and "scans_stopped" not in checked.json
+        assert not hosts.service._live[run_id].cancel.is_set()
+        assert hosts.trail.of("recon_cancel") == []
+        everything = hosts.client.post("/api/broadcast/intent", headers=hosts.headers,
+                                       json={"verb": "stop_all"})
+        assert everything.json["scans_stopped"] == [run_id]
+        report, _ = hosts.follow(run_id)
+    assert report["state"] == "stopped"
