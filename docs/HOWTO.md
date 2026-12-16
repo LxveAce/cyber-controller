@@ -92,11 +92,13 @@ In Drive → Sources, review the available boards, host radios and position sour
 
 Files previews WiGLE and ESP32-DIV CSV files, Kismet NetXML and Kismet databases on this computer. Close Kismet before opening its database. The preview limits are 16 MiB for text, 256 MiB for a database and 5,000 unique points.
 
-For Quartermaster logs, preview the files or folder, check damaged rows and save the selected files as one local session. Import does not upload them. The separate Handheld setup link can preview logs from a compatible device. Its setup page uses plain HTTP. Use it only on a trusted local network.
+To import survey logs from a compatible handheld, open **Drive → Files**. Select **Choose files** or enter a local folder path and click **Preview folder**. Check the **Damaged rows** column and tick the files you want to keep. Click **Save selected as one session**. The app saves the session locally without uploading the logs.
+
+To preview logs directly from the device, use **Handheld setup link**. The setup page uses plain HTTP, so use it only on a trusted local network.
 
 For a WiGLE CSV in a terminal, use `cyber-controller --wardrive-summary <CSV>` for counts or `cyber-controller --wardrive-plan <CSV>` for coverage. The `--wardrive-kml`, `--wardrive-gpx` and `--wardrive-geojson` options each take a CSV path and print the converted data.
 
-Scanner Nodes shows Quartermaster board health, survey plans, links and hub membership. Check the response for each board. A proposed plan does not prove a node applied it.
+In **Scanner Nodes**, open **Boards** to check each scanner's health and connection. The hub connects to the computer by USB and talks to other boards by radio. Open **Hub** to review members and pending requests. In **Plan**, check each board's reply to see whether it applied the survey plan.
 
 Map shows session tracks and position sources. Check the age and confidence of a fix before centering the map. Review missing street tiles for the displayed area before caching them. A local GPS heatmap and community camera records have different sources. Review camera GeoJSON and keep attribution with saved copies.
 

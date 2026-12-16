@@ -31,7 +31,7 @@ With a board connected, start in **Device → Dashboard**. If **Identify** gets 
 | --- | --- | --- |
 | **Observe connected devices** | **Hunt** shows Wi-Fi channel counts and Bluetooth LE signal history. It has no page for Meshtastic node messages. | Check the source and age of each report. Nearby devices can supply misleading names. |
 | **Meshtastic node** | **Device → Mesh** has a status card and a list of nodes and channels. The app sends a message to a peer or channel. Messages sent and received while it runs stay in memory. | Sending does not confirm delivery. Messages are gone when the app closes. The topology shows who heard whom, but the positions of other nodes are not shown. There's no page yet for editing radio settings. |
-| Quartermaster boards | **Scanner Nodes** shows which boards belong to a wired hub. | Check each board's reply to a survey plan. Installing Quartermaster Node clears its settings. |
+| Scanner boards | **Scanner Nodes → Hub** lists members and pending requests. | Check each board's reply under **Plan**. A board can reject a survey plan. |
 | Wireless sensors | **Device → Mesh → Provisioned Nodes** shows why the [sensor sketches](firmware/README.md) cannot exchange messages with the app. | The app cannot put a key into a node. The two sides use different keys. |
 
 </details>
@@ -85,7 +85,7 @@ Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU and dfu-util has yet to be va
 | MinigotchiV3 | Wi-Fi monitor | Dual-core ESP32, S3 | esptool, source only |
 | ESP32 Dual-Band Wardriver | Passive survey logger | ESP32-C5-DevKitC-1 | esptool |
 | ESP32 BLE Collector | Bluetooth LE logging to SD | M5Stack Core2, Fire, Basic, CoreS3, Odroid-GO | esptool, app update only |
-| Quartermaster Node | Survey node, first install clears settings | ESP32-C3, C5, C6, S3 | esptool |
+| Wi-Fi and Bluetooth LE scanner node | Reports nearby networks and devices over USB. Flashing clears the node's settings. | ESP32-C3, C5, C6, S3 | esptool |
 | Meshtastic | Mesh messaging | Heltec LoRa V3 and V4, selected nRF52840, RP2040 and RP2350 boards | esptool or UF2 |
 | MeshCore | Mesh companion and repeater | ESP32, S3, C3, C6 | esptool |
 | MCLite | MeshCore fork | T-Deck Plus, T-Watch Ultra | esptool |
@@ -170,7 +170,7 @@ For the interactive serial console, run `cyber-controller --ui terminal` and typ
 
 **No new feature in 2.1.0-beta.1 has been verified on hardware.** The [bench records](docs/HARDWARE-FIRMWARE-MATRIX.md) cover earlier builds. Where the app tracks evidence for a build, **Tools** can show "Proven on real hardware." or "Not proven on real hardware yet." The app lists no proven builds for cc2538-bsl, hackrf_spiflash, nRF DFU or dfu-util. Even a verified write doesn't tell you whether the board booted.
 
-- **Wireless sensors cannot exchange messages with the app yet.** Meshtastic messaging and wired Quartermaster boards are separate.
+- **Wireless sensors cannot exchange messages with the app yet.** This limit doesn't apply to Meshtastic messages or scanner boards connected by USB.
 - **Back up before writing.** Use the computer running the app with remote access off. An estimated flash size can leave an incomplete backup. The CYD display probe writes to the board. Wrong offsets or an interrupted write can leave a board unable to boot.
 - **Check the drive.** An SD or OS image overwrites the entire selected drive. A successful UF2 copy doesn't tell you whether the board accepted the file.
 - **Dead Man's Switch** setup prepares a bundle on the computer. It does not flash or protect a board. One wrong unlock answer can erase a board permanently.

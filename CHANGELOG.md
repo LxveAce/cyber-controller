@@ -32,7 +32,7 @@ All notable changes to Cyber Controller are documented here. This project adhere
 - The UF2 picker lists identified bootloader drives on this computer. Meshtastic profiles include nRF52840, RP2040 and RP2350 targets. Listing and selecting drives requires local access. A completed copy cannot confirm board acceptance.
 - SD card images reviews the release and removable drive before overwriting the whole drive. Once writing starts, the job continues through readback.
 - Device → Software OS prepares local or downloaded Tails, Kali Live, Arch and Parrot images. It shows verification, asks separately before erasing the drive and marks unfinished writes. An unanswered confirmation expires after 15 minutes.
-- Quartermaster Node images for ESP32-C5, C3, C6 and S3 use a fixed revision and SHA-256 checks. Installation clears node settings.
+- Scanner firmware for ESP32-C5, C3, C6 and S3 comes from a fixed revision. The app checks each image's SHA-256 hash before writing it. Installation clears the node's settings.
 - `--prepare-flash` reviews Dead Man's Switch setup and prepares a host bundle. Preparation neither flashes nor protects the board.
 
 #### Observations and reports
@@ -53,8 +53,8 @@ All notable changes to Cyber Controller are documented here. This project adhere
 
 - Drive checks source readiness, records sessions and shows saved parts after stopping. Files supports individual file management, local survey previews, rejected rows and named GPS trails.
 - Drive reports compare sessions. Files summarizes WiGLE logs and offers coverage plans and map exports. Share previews eligible files and services, checks upload accounts and shows replies, history and statistics.
-- Drive → Files previews Quartermaster logs from local files, a folder or a compatible setup link before import. The setup link uses plain HTTP and requires a trusted network.
-- Scanner Nodes shows Quartermaster firmware provenance, wired hub membership, board health and survey plan responses. It remembers the last hub and explains partner and 6 GHz bridge limits.
+- Drive → Files previews survey logs from individual files or a local folder before import. You can also preview logs from a compatible handheld over plain HTTP. Use the setup link only on a trusted network.
+- Scanner Nodes shows the firmware source, board health and each board's reply to a survey plan. It lists hub members and remembers the last hub. Live records from third-party hubs and 6 GHz bridge status are unavailable.
 - Dashboard and Map show GPS source, age and confidence. You can choose a position source, center on a fix and review missing street tiles before caching an area.
 - Map previews local surveys and trails. Timestamped GPS logs and heatmaps stay separate from community camera records. Camera GeoJSON can be reviewed and saved as an attributed CSV.
 - Radio shows receiver support, reader capacity and service health. You can compare spectrum snapshots with live sweeps, review peaks by location, listen to audio and inspect recordings, decoders and aircraft reports.

@@ -12,7 +12,7 @@ This page covers the 2.1.0-beta.1 source. None of the new features in this beta 
 | Hunt | BLE history can stay in memory or persist to disk after consent and restart. | Disk history is plaintext. Full history refuses more reports. A nearby transmitter can supply misleading names. |
 | Device → Mesh | The Meshtastic view shows status, channels, peers, topology and messages. | A reported link says who heard whom. Delivery is unconfirmed. The inbox lasts for this run only. |
 | Drive and Map | Sessions leave files and reports. Map displays fixes, tracks and local survey data. | Check the time and confidence of each position. Offline tiles cover only saved areas. |
-| Scanner Nodes | The Quartermaster view shows wired hub membership and survey plan results. | Installing Quartermaster Node clears the board's settings. |
+| Scanner Nodes | Check which boards belong to the USB-connected hub and how each board responded to a survey plan. | Flashing the scanner firmware clears the node's settings. |
 | Device → Mesh → Provisioned Nodes | The app explains why the [wireless sensors](../firmware/README.md) cannot exchange messages. | The app cannot put a key into a node. The sensor firmware and the app use different keys. |
 | Offline Data | Saved samples and simulated transcripts can be inspected without a board. | Replays cannot demonstrate physical behavior. |
 

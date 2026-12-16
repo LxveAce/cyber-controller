@@ -10,7 +10,7 @@ Earlier work on classic ESP32 boards cannot qualify an S3 or C5 display variant.
 
 ## Which proposed features are absent?
 
-- The app cannot provision the bundled wireless sensor firmware with a usable matching key. Quartermaster scanners and Meshtastic have separate implementations.
+- The app cannot set a matching key on a node running the bundled wireless sensor firmware. Until the keys match, the node and the app cannot exchange messages. USB scanner boards and Meshtastic nodes use separate protocols.
 - The current workspace has no general plugin manager or graphical mission planner. The command-line mission preview reads a schedule without sending commands.
 - A HackRF firmware profile does not provide a general transmit bridge. There is no dedicated BlueJammer control panel in this workspace. Operating a jammer on air is illegal. Limit study to authorized, RF-shielded facilities.
 - A phone connects through the browser. This distribution includes no native companion or standalone appliance image.
