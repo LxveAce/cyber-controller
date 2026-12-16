@@ -24,10 +24,10 @@ name: Linux Build Qualification
 # The checker reads archive bytes without importing, executing or
 # decrypting members. It records and hashes opaque .pack files.
 #
-# These checks never launch the app or run the packaged smoke fixture.
-# They do not discover hardware, access devices or radios, or change
-# firewall settings. The hosted runner fetches build dependencies.
-# That traffic tells us nothing about the app's runtime network use.
+# The default run inspects archives only. Opting into smoke tests also
+# starts the frozen Linux apps and a Windows folder build on hosted
+# runners. The Linux UI fixture has no API routes, so a separate launch
+# checks the authenticated version endpoint against the checkout.
 #
 # Use a native arm64 runner with the distribution's Qt packages.
 # A QEMU build that skips dependencies cannot verify those libraries.
@@ -38,6 +38,10 @@ on:
       source_commit:
         description: "REVIEWED full 40-hex commit SHA containing the resource checker and manifest generator. No tag or branch."
         required: true
+      smoke:
+        description: "Also run frozen Linux UI and Windows WebView2 checks and verify the app serves on all three runners"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -113,7 +117,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 \
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 ${{ inputs.smoke && 'xvfb xauth' || '' }}
       - name: Install Python deps (resolution log retained)
         run: |
           set -euo pipefail
@@ -142,6 +146,20 @@ jobs:
             --archive dist/CyberController \
             --manifest evidence/app-resources-manifest-x64.json \
             --out evidence/app-resources-x64.json
+      - name: Smoke-test the exact frozen UI (no devices or operator state)
+        if: inputs.smoke
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
+          timeout --kill-after=5s 45s xvfb-run -a dist/CyberController --help
+          timeout --kill-after=5s 90s xvfb-run -a env QT_QPA_PLATFORM=xcb \
+            dist/CyberController --_smoke-startup
+      - name: Check the frozen app serves the expected version
+        if: inputs.smoke
+        run: |
+          version=$(python -c 'from src.version import __version__; print(__version__)')
+          timeout --kill-after=5s 180s xvfb-run -a python scripts/smoke_web.py dist/CyberController --expect-version "$version"
       - name: Build identity + artifact hash (labels a missing binary as missing)
         if: ${{ !cancelled() }}
         run: |
@@ -205,7 +223,7 @@ jobs:
             python3-pyqt5 python3-pyqt5.qtsvg python3-pyqt5.qtwebengine python3-qtpy \
             libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 \
             libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 ${{ inputs.smoke && 'xvfb xauth' || '' }}
           /usr/bin/python3 -m venv --system-site-packages .linux-build-venv
           .linux-build-venv/bin/python -m pip install --upgrade pip 2>&1 | tee evidence/pip-arm64.log
           .linux-build-venv/bin/python -m pip install \
@@ -232,6 +250,20 @@ jobs:
             --archive dist/CyberController \
             --manifest evidence/app-resources-manifest-arm64.json \
             --out evidence/app-resources-arm64.json
+      - name: Smoke-test the exact frozen ARM UI (no devices or operator state)
+        if: inputs.smoke
+        run: |
+          set -euo pipefail
+          export HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
+          timeout --kill-after=5s 45s xvfb-run -a dist/CyberController --help
+          timeout --kill-after=5s 90s xvfb-run -a env QT_QPA_PLATFORM=xcb \
+            dist/CyberController --_smoke-startup
+      - name: Check the frozen app serves the expected version
+        if: inputs.smoke
+        run: |
+          version=$(.linux-build-venv/bin/python -c 'from src.version import __version__; print(__version__)')
+          timeout --kill-after=5s 180s xvfb-run -a .linux-build-venv/bin/python scripts/smoke_web.py dist/CyberController --expect-version "$version"
       - name: Build identity + artifact hash (labels a missing binary as missing)
         if: ${{ !cancelled() }}
         run: |
@@ -260,3 +292,47 @@ jobs:
           path: evidence/
           if-no-files-found: error
           retention-days: 14
+
+  build-windows:
+    if: inputs.smoke
+    needs: validate-source
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_commit }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Re-assert exact source
+        shell: bash
+        env:
+          SRC: ${{ inputs.source_commit }}
+        run: test "$(git rev-parse HEAD)" = "$SRC"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the pinned build environment
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-deps -r requirements-build-windows.txt
+          python -m pip check
+      - name: Build the folder build (what the installer packs)
+        run: python build.py --onedir
+      # --strict: the Dead Man's Switch submodule has to be in the checkout and in the build.
+      - name: Check that every resource the app looks up is in the folder
+        run: python scripts/check_built_resources.py --source . --bundle dist/CyberController --strict
+      - name: Start the folder build and ask it for its pages
+        shell: bash
+        run: |
+          version=$(python -c 'from src.version import __version__; print(__version__)')
+          python scripts/smoke_web.py dist/CyberController/CyberController.exe --expect-version "$version"
+      # Keep WebView2 and its parent window on the hosted runner's desktop.
+      - name: Start the folder build as a person does (window, then chooser)
+        shell: bash
+        run: |
+          if ! python scripts/smoke_window.py dist/CyberController/CyberController.exe --visible-desktop; then
+            echo "::warning::Could not verify a working WebView2 window and workspace sign-in. The chooser was not checked."
+            exit 1
+          fi
+          python scripts/smoke_window.py dist/CyberController/CyberController.exe --chooser
