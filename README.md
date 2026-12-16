@@ -53,7 +53,7 @@ These changes are on `dev`. Some have no controls in the app yet.
 - New readers summarize saved UNO Q and StackChan surveys and separate optical and radio events in XIAO logs.
 - Work on the new workspace has started. The command bar keeps a history, and you can sort tables by column.
 
-See the [changelog](CHANGELOG.md#unreleased) for more detail.
+See the [changelog](CHANGELOG.md#210-beta2-2026-12-16) for more detail.
 
 ## Hardware and firmware
 

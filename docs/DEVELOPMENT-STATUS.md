@@ -11,7 +11,7 @@ The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev
 | Saved logs | Readers summarize UNO Q surveys in CSV or JSON, count missing GPS fixes in StackChan surveys and distinguish optical from radio events in XIAO logs. |
 | Workspace | Running the source opens the new workspace after sign-in. The existing pages stay at `/reform?workspace=legacy`, and Settings / Appearance can make them the default again. Set `CC_WORKSPACE=0` to keep the existing pages or `CC_WORKSPACE=1` to open the workspace in any build. The workspace has a command bar with history and tables with sorting, column controls and pages of results. |
 
-Some of this code has no controls in the app yet. The [changelog](../CHANGELOG.md#unreleased) separates these changes from the beta.
+Some of this code has no controls in the app yet. The [changelog](../CHANGELOG.md#210-beta2-2026-12-16) lists these changes under 2.1.0-beta.2.
 
 ## What you can check in the beta
 
