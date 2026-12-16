@@ -1,0 +1,63 @@
+{
+  "id": "query",
+  "version": 1,
+  "contract": "work/query",
+  "method": "POST",
+  "path": "/api/work/query",
+  "authentication": "session",
+  "csrfHeader": "X-CSRF-Token",
+  "commands": [],
+  "valueActions": {
+    "filterByValue": "Filter by this value",
+    "addToFilter": "Add to filter"
+  },
+  "corpus": "display-query.corpus.json",
+  "request": {
+    "tableRef": "opaque string",
+    "schemaVersion": "positive integer",
+    "expression": "string",
+    "sort": [{"field":"field ID","direction":["asc","desc"]}],
+    "cursor": "opaque string or null",
+    "limit": "positive integer",
+    "revision": "nonnegative integer"
+  },
+  "response": {
+    "revision": "request revision",
+    "valid": "boolean",
+    "diagnostic": "null or {message,start,end} in half-open Unicode code points",
+    "matched": "integer or null",
+    "total": "integer or null",
+    "page": "array of rows with registered fields only",
+    "nextCursor": "opaque string or null"
+  },
+  "types": ["number","string","boolean","ip","timestamp"],
+  "field": {
+    "id": "dotted registry name",
+    "label": "string",
+    "type": "registered type",
+    "unit": "string or null",
+    "cardinality": ["one","many"],
+    "nullable": "boolean"
+  },
+  "ordered": ["number","timestamp"],
+  "comparisons": ["==","!=","<","<=",">",">="],
+  "precedence": ["not","and","or"],
+  "predicates": ["exists(field)","field compare literal","field in {values}","field in [low,high]"],
+  "numberUnit": "Bare decimals use the field unit. An attached unit must match exactly.",
+  "ip": "Unquoted canonical IPv4 or IPv6",
+  "timestamp": "Quoted UTC YYYY-MM-DDTHH:mm:ss[.ffffff]Z",
+  "sort": "Single-valued columns, missing last, ties in snapshot order",
+  "limits": {
+    "requestBytes": 65536,
+    "numericLiteral": 128,
+    "expression": 4096,
+    "depth": 32,
+    "span": 32,
+    "members": 128,
+    "page": 500,
+    "sort": 4,
+    "rows": 10000,
+    "occurrences": 256,
+    "work": 1000000
+  }
+}

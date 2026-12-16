@@ -1,0 +1,15 @@
+.work-query-diagnostic {
+    color: var(--error, #FF9696);
+    font: 13px "Segoe UI", system-ui, sans-serif;
+    padding-inline: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+[data-theme="light"] .work-query-diagnostic {
+    color: var(--error, #A31E28);
+}
+
+.work-query-diagnostic:empty {
+    display: none;
+}
