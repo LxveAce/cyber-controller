@@ -53,6 +53,17 @@ def marauder_menu() -> "list[MenuNode]":
         M("Device", children=[
             M("Info", command="info"),
             M("Settings", command="settings"),
+            M("Show brightness", command="brightness"),
+            M("Cycle brightness", command="brightness -c"),
+            M("Rainbow LED", command="led -p rainbow"),
+            M("List SD card root", command="ls /"),
+            M("Backup status", command="backupstatus"),
+            M("GPS", children=[
+                M("Fix status", command="gps -g fix"),
+                M("Satellite count", command="gps -g sat"),
+                M("Accuracy", command="gps -g accuracy"),
+                M("Date and time", command="gps -g date"),
+            ]),
             M("Reboot", command="reboot"),
         ]),
     ]

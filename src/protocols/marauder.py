@@ -996,10 +996,15 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("settings -s <key> disable", "Settings", "Disable a setting by key", "key"),
             CommandInfo("reboot", "Settings", "Reboot the device"),
             CommandInfo("update -s", "Settings", "Update firmware from SD card"),
-            CommandInfo("brightness -s <level>", "Settings", "Set brightness 0-9 (-c cycles)",
-                        "level"),
+            CommandInfo("brightness", "Settings", "Show screen brightness"),
+            CommandInfo("brightness -c", "Settings", "Cycle screen brightness"),
+            CommandInfo("brightness -s <level>", "Settings", "Set brightness from 0 to 9", "level"),
             # GPS queries are read-only.
             CommandInfo("gpsdata", "GPS", "Show GPS data"),
+            CommandInfo("gps -g fix", "GPS", "Check GPS fix"),
+            CommandInfo("gps -g sat", "GPS", "Show satellite count"),
+            CommandInfo("gps -g accuracy", "GPS", "Show GPS accuracy"),
+            CommandInfo("gps -g date", "GPS", "Show GPS date and time"),
             CommandInfo("nmea", "GPS", "Show raw NMEA data"),
             # gps queries ONE field (distinct from gpsdata's full dump).
             CommandInfo("gps -g <field>", "GPS",
@@ -1059,18 +1064,21 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("mactrack", "Signal", "Track a selected MAC by RSSI (proximity/fox-hunt)"),
             CommandInfo("info", "System", "Show firmware info"),
             CommandInfo("help", "System", "Show help text"),
-            CommandInfo("save", "System", "Save settings to flash"),
-            CommandInfo("load", "System", "Load settings from flash"),
+            CommandInfo("save", "System", "Save a list to storage", "list"),
+            CommandInfo("load", "System", "Load a list from storage", "list"),
             # These operations use local storage without transmitting. Restore overwrites SPIFFS
             # from the SD backup and reboots on success. Checked against CommandLine.cpp in
             # v1.15.1 only.
-            CommandInfo("protocolinfo", "System", "Query firmware machine-protocol + backup capabilities"),
+            CommandInfo("protocolinfo --machine <id>", "System",
+                        "Read firmware version and backup capabilities", "id"),
             CommandInfo("backupspiffs", "System", "Back up the device SPIFFS (config/data) to SD"),
             CommandInfo("backupstatus", "System", "Report SPIFFS backup status / inspection"),
             CommandInfo("restorespiffs", "System",
                         "Restore device SPIFFS from an SD backup (device reboots on success)"),
             CommandInfo("ls <dir>", "System", "List a directory on the SD card", "dir"),
-            CommandInfo("led -s <hexcolor>", "System", "Set LED colour (hex, e.g. FF0000)", "hexcolor"),
+            CommandInfo("ls /", "System", "List the SD card root"),
+            CommandInfo("led -s <hexcolor>", "System", "Set LED colour, e.g. #FF0000", "hexcolor"),
+            CommandInfo("led -p rainbow", "System", "Show a rainbow on the LED"),
         ]
 
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:

@@ -30,6 +30,18 @@ def test_menu_tree_shape_and_realness():
             assert leaf["danger"] in ("", "lab-only", "illegal-tx")
 
 
+def test_marauder_board_controls_match_the_quick_commands():
+    from src.core.quick_commands import quick_commands_for
+
+    expected = {"brightness", "brightness -c", "led -p rainbow", "ls /", "backupstatus",
+                "gps -g fix", "gps -g sat", "gps -g accuracy", "gps -g date"}
+    quick = {item.command for item in quick_commands_for("marauder")}
+    leaves = {leaf["command"] for leaf in _leaves(menu_tree("marauder")["root"])
+              if not leaf["needs_arg"]}
+    assert expected <= quick & leaves
+    assert not quick.intersection({"save", "load", "protocolinfo"})
+
+
 def test_menu_tree_unknown_firmware_is_none():
     assert menu_tree("no-such-fw") is None
     assert menu_tree(None) is None
