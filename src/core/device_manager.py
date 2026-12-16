@@ -572,6 +572,7 @@ class DeviceManager:
         self._released = threading.Condition(self._lock)
         self._hold_owner: dict[str, int] = {}
         self._owed_stops: dict[str, dict] = {}
+        self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
         self._owed_changed: Callable[[dict], None] | None = None
         self._stop_request = threading.local()
@@ -1369,12 +1370,18 @@ class DeviceManager:
         owner = threading.get_ident()
         owed_event = None
         with self._released:
+            candidate = getattr(self._stop_request, "candidate", None)
+            # Waiting for a holder that already owes this stop would send it twice on release.
+            if (candidate is not None and candidate[:2] == (port, bound)
+                    and getattr(self._owed_owner, "port", None) != port
+                    and (pending := self._pending_stop_id(port, bound)) is not None):
+                self._stop_request.owed_id = pending
+                raise PortRunning(port)
             busy = not self._released.wait_for(
                 lambda: port not in self._held or (
                     self._hold_owner.get(port) == owner
                     and getattr(self._owed_owner, "port", None) == port), wait)
             if busy:
-                candidate = getattr(self._stop_request, "candidate", None)
                 if (candidate is not None and candidate[0] == port and candidate[1] == bound
                         and self._connections.get(port) is bound.conn
                         and getattr(bound.conn, "is_connected", False)
@@ -1383,13 +1390,19 @@ class DeviceManager:
                         and not (bound.wire is not None and bound.wire.watch.gated)
                         and (port not in self._owed_stops or self._owed_stops[port]["state"]
                              not in ("owed", "sending"))):
+                    self._owed_id += 1
                     stop = {"port": port, "binding": bound, "firmware": candidate[2],
+                            "owed_id": self._owed_id,
                             "lines": candidate[3], "audit": candidate[4],
+                            "firmware_chosen": self._devices[port].firmware_forced,
+                            "firmware_unproven": self._state(
+                                bound.conn, bound.wire) is not PortState.IDENTIFIED,
                             "_announced": threading.Event(),
                             "since": time.time(), "state": "owed", "detail": ""}
                     self._owed_stops[port] = stop
                     owed_event = stop.copy()
                     self._stop_request.created = True
+                    self._stop_request.owed_id = stop["owed_id"]
             nested = (not busy and self._hold_owner.get(port) == owner
                       and getattr(self._owed_owner, "port", None) == port)
             if not busy and not nested:
@@ -1427,13 +1440,26 @@ class DeviceManager:
                             audit: dict[str, str]) -> Iterator[None]:
         self._stop_request.candidate = (port, binding, firmware, lines, audit)
         self._stop_request.created = False
+        self._stop_request.owed_id = None
         try:
             yield
         finally:
             self._stop_request.candidate = None
 
-    def owed_stop_created(self) -> bool:
-        return getattr(self._stop_request, "created", False)
+    def owed_stop_request(self) -> tuple[int | None, bool]:
+        """The stop this press queued or joined, even if the holder has since let go."""
+        return self._stop_request.owed_id, self._stop_request.created
+
+    def _pending_stop_id(self, port: str, bound: ConnectionBinding) -> int | None:
+        pending = self._owed_stops.get(port)
+        if (pending is not None and pending["binding"] == bound
+                and pending["state"] in ("owed", "sending")):
+            return pending["owed_id"]
+        return None
+
+    def pending_stop_id(self, port: str, bound: ConnectionBinding) -> int | None:
+        with self._lock:
+            return self._pending_stop_id(port, bound)
 
     def set_owed_stop_changed(self, changed: Callable[[dict], None]) -> None:
         self._owed_changed = changed
@@ -1444,10 +1470,11 @@ class DeviceManager:
                      if key not in ("binding", "audit", "_announced")}
                     for stop in self._owed_stops.values()]
 
-    def withdraw_owed_stop(self, port: str) -> dict | None:
+    def withdraw_owed_stop(self, port: str, owed_id: int | None = None) -> dict | None:
         with self._lock:
             stop = self._owed_stops.get(port)
-            if stop is None or stop["state"] != "owed":
+            if (stop is None or stop["state"] != "owed"
+                    or (owed_id is not None and stop["owed_id"] != owed_id)):
                 return None
             stop["state"] = "withdrawn"
             stop["detail"] = "Withdrawn before STOP ALL was sent."

@@ -220,3 +220,58 @@ test('an owed stop can be withdrawn and its ending is shown as text', async () =
   assert.ok(all(page.parts.panel, node => node.own.includes('Withdrawn. Nothing was sent.')).length);
   assert.equal(all(page.parts.panel, node => node.own === 'Withdraw').length, 0);
 });
+
+test('a late reply cannot revive a withdrawn stop or lose a disconnected board', async () => {
+  const page = shell();
+  const pending = { port: 'A', firmware: 'marauder', state: 'owed', owed_id: 17 };
+  const reply = answered(200, {
+    results: [result('A', 'owed', { owed_id: 17 }),
+      result('B', 'failed', { kind: 'not_connected', detail: 'The connection ended.' })],
+    skipped_boards: [left('C', 'unsupported', 'No stop line.')], owed_stops: [pending],
+  });
+  page.press();
+  page.press();
+  page.waiting[1].resolve(reply);
+  await settle();
+  all(page.parts.panel, node => node.own === 'Withdraw')[0].click();
+  assert.deepEqual(JSON.parse(page.sent[2].options.body), { port: 'A', owed_id: 17 });
+  page.waiting[2].resolve(answered(200, { owed_stops: [{ ...pending, state: 'withdrawn' }] }));
+  await settle();
+  page.waiting[0].resolve(reply);
+  await settle();
+  assert.equal(all(page.parts.panel, node => node.own === 'Withdraw').length, 0);
+  for (const account of page.accounts()) {
+    assert.match(account, /3 boards/);
+    assert.match(account, /A \(marauder\): Withdrawn/);
+    assert.match(account, /B \(marauder\): Connection lost/);
+    assert.match(account, /C \(marauder\): Skipped/);
+  }
+});
+
+test('an owed Flipper write stays unconfirmed and a later stop has its own row', async () => {
+  const page = shell();
+  const pending = { port: 'A', firmware: 'flipper', state: 'owed', owed_id: 15 };
+  page.press();
+  page.waiting[0].resolve(answered(200, {
+    results: [result('A', 'owed', { firmware: 'flipper', owed_id: 15 })], owed_stops: [pending],
+  }));
+  await settle();
+  page.press();
+  page.waiting[1].resolve(answered(409, {
+    skipped: [], owed_stops: [{ ...pending, state: 'sent', written: 1, of: 1, firmware_unproven: true }],
+  }));
+  await settle();
+  page.press();
+  page.waiting[2].resolve(answered(200, {
+    results: [result('A', 'owed', { firmware: 'flipper', owed_id: 18 })],
+    owed_stops: [{ ...pending, owed_id: 18 }],
+  }));
+  await settle();
+  const [later, empty, first] = page.accounts();
+  assert.match(first, /Written, stop unconfirmed/);
+  assert.match(first, /Firmware not proven/);
+  assert.doesNotMatch(empty, /flipper/);
+  assert.match(later, /Owed, not sent/);
+  assert.equal(stop.rows({ results: [result('A', 'sent', { firmware: 'flipper' })] })[0].label,
+    'Written, stop unconfirmed');
+});

@@ -8,8 +8,7 @@ The broadcast engine of the device layer translates an intent into each board's 
 writes them, each board's on the connection its plan was made on. It is the only way these
 routes reach a board.
 
-A STOP ALL that reaches no board is recorded all the same, and one that had no board to go to is
-said in the event history for each board it left out.
+Each STOP ALL records the original boards and their outcomes, including skipped boards.
 
 The device layer (the hub) is built by the web runtime after the app, and a window that did not
 build it has none. Every route asks for it when it is called and says so when there is none.
@@ -129,14 +128,21 @@ def _dispatched(engine: Any, plan: BroadcastPlan,
     except Exception as failure:  # noqa: BLE001 - every board written to gives an account
         log.warning("intent %s failed in the app (%s), boards not known: %d",
                     plan.action.verb.value, type(failure).__name__, len(boards))
-        results = [BroadcastResult(board.port, board.firmware, board.command, "unknown",
-                                   NOT_SEEN.format(port=board.port), 0, len(board.lines))
-                   for board in boards]
-    sent = dict(zip((board.port for board in boards), results))
-    return [sent.get(board.port) or BroadcastResult(
-                board.port, board.firmware, board.command, "already_stopping",
-                ALREADY_STOPPING.format(port=board.port), 0, len(board.lines))
-            for board in plan.concrete]
+        results = []
+    sent = {result.port: result for result in results}
+    attempted = {board.port for board in boards}
+    ordered = []
+    for board in plan.concrete:
+        if board.port not in attempted:
+            status, detail = "already_stopping", ALREADY_STOPPING
+        elif board.port not in sent:
+            status, detail = "unknown", NOT_SEEN
+        else:
+            ordered.append(sent[board.port])
+            continue
+        ordered.append(BroadcastResult(board.port, board.firmware, board.command, status,
+                                       detail.format(port=board.port), 0, len(board.lines)))
+    return ordered
 
 
 def left_out(plan: BroadcastPlan) -> list[dict]:
@@ -147,7 +153,8 @@ def left_out(plan: BroadcastPlan) -> list[dict]:
             for port, firmware, reason in plan.skipped]
 
 
-def _sent(plan: BroadcastPlan, results: list[BroadcastResult], owed_stops: list[dict] | None = None) -> dict:
+def _sent(plan: BroadcastPlan, results: list[BroadcastResult],
+          owed_stops: list[dict] | None = None) -> dict:
     """What became of *plan*, with each board's account in *results*. *sent* counts the boards
     every line went to; *held* those whose STOP ALL a gate in doubt held back, with nothing
     written; *failed* those a line was refused or not written for any other reason.
@@ -170,6 +177,7 @@ def _sent(plan: BroadcastPlan, results: list[BroadcastResult], owed_stops: list[
                                        else result.lines)),
                      "status": result.status, "written": result.written, "of": result.of,
                      "detail": result.detail,
+                     **({"owed_id": result.owed_id} if result.owed_id is not None else {}),
                      **({"said": result.said} if result.said is not None else {}),
                      **({"kind": result.kind} if result.kind else {}),
                      **({"firmware_chosen": True} if result.chosen else {}),
@@ -226,6 +234,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                     environ_base={"REMOTE_ADDR": audit.get("remote", "127.0.0.1")}):
                 details = {"user": audit.get("user"), "port": stop["port"],
                            "firmware": stop["firmware"], "status": stop["state"],
+                           "firmware_chosen": stop["firmware_chosen"],
+                           "firmware_unproven": stop["firmware_unproven"],
+                           "owed_id": stop["owed_id"], "stop_confirmed": False,
                            "detail": stop["detail"], "written": stop.get("written", 0),
                            "of": stop.get("of", len(stop["lines"]))}
                 if stop["state"] == "owed":
@@ -258,15 +269,54 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             with stopping_lock:
                 stopping.difference_update(board.port for board in mine)
 
-    def not_stopped(plan: BroadcastPlan, results: list[BroadcastResult]) -> None:
-        """Record a STOP ALL that wrote to no board: the boards it was for, and how many of
-        them another request's STOP ALL was being sent to."""
-        ports = [*(board.port for board in plan.concrete),
-                 *(port for port, _firmware, _why in plan.skipped)]
-        already = sum(result.status == "already_stopping" for result in results)
-        audit_command("stop_all_not_sent", (), user=session.get("user"), boards=len(ports),
-                      ports=", ".join(ports),
-                      **({"already_stopping": already} if already else {}))
+    def stop_outcomes(bus, plan: BroadcastPlan, results: list[BroadcastResult]) -> list[dict]:
+        """Include boards without command records and publish the skips from planning."""
+        outcomes = []
+        for result in results:
+            confidence = plan.confidence[result.port]
+            if result.picked:
+                confidence = {"firmware_chosen": result.chosen,
+                              "firmware_unproven": result.unidentified}
+            outcomes.append({"port": result.port, "firmware": result.firmware,
+                             "status": result.status, "kind": result.kind,
+                             "written": result.written, "of": result.of,
+                             "stop_confirmed": False, **confidence,
+                             **({"owed_id": result.owed_id}
+                                if result.owed_id is not None else {})})
+        for port, firmware, reason in plan.skipped:
+            bus.publish("action.executed", {
+                "port": port, "firmware": firmware, "command": "", "status": "skipped",
+                "detail": reason, "source": "broadcast"})
+            outcomes.append({"port": port, "firmware": firmware, "status": "skipped",
+                             "kind": plan.kinds[port], "written": 0, "of": 0,
+                             "stop_confirmed": False, **plan.confidence[port]})
+        return outcomes
+
+    def record_intent(bus, plan: BroadcastPlan, results: list[BroadcastResult]) -> None:
+        written_to = [(board, result) for board, result in zip(plan.concrete, results)
+                      if reached(board, result)]
+        stop = plan.action.verb is BroadcastVerb.STOP_ALL
+        if stop and not written_to:
+            outcomes = stop_outcomes(bus, plan, results)
+            already = sum(result.status == "already_stopping" for result in results)
+            audit_command("stop_all_not_sent", (), user=session.get("user"), boards=len(outcomes),
+                          ports=", ".join(row["port"] for row in outcomes),
+                          **({"outcomes": outcomes} if outcomes else {}),
+                          **({"already_stopping": already} if already else {}))
+            return
+
+        # A mixed stop keeps its full account on the first write without counting extra writes.
+        mixed = stop and len(written_to) < len(results) + len(plan.skipped)
+        for index, (board, result) in enumerate(written_to):
+            details = recorded(board, result)
+            if mixed and index == 0:
+                details["outcomes"] = stop_outcomes(bus, plan, results)
+            audit_command("broadcast_intent", **details,
+                          user=session.get("user"), port=board.port,
+                          verb=plan.action.verb.value, label=plan.action.label,
+                          offensive=transmits(board, result), status=result.status,
+                          written=result.written, of=result.of, boards=len(written_to),
+                          **({"firmware_unproven": True} if result.unproven else {}))
 
     @app.route("/api/broadcast/intents")
     @requires_auth
@@ -314,12 +364,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": CHANGED}), 409
         if not plan.concrete:
             if stop:
-                # With no boards to send to, the engine won't report these skips.
-                for port, firmware, reason in plan.skipped:
-                    found.bus.publish("action.executed", {
-                        "port": port, "firmware": firmware, "command": "", "status": "skipped",
-                        "detail": reason, "source": "broadcast"})
-                not_stopped(plan, [])
+                record_intent(found.bus, plan, [])
             response = {"error": NONE_READY, "skipped": left_out(plan)}
             if stop and (owed := owed_rows(found)):
                 response["owed_stops"] = owed
@@ -330,17 +375,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # Concurrent stops on the same port get an immediate reply.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
             results = _dispatched(found.broadcast, plan, boards)
-        written_to = [(board, result) for board, result in zip(plan.concrete, results)
-                      if reached(board, result)]
-        for board, result in written_to:
-            audit_command("broadcast_intent", **recorded(board, result),
-                          user=session.get("user"), port=board.port,
-                          verb=plan.action.verb.value, label=plan.action.label,
-                          offensive=transmits(board, result), status=result.status,
-                          written=result.written, of=result.of, boards=len(written_to),
-                          **({"firmware_unproven": True} if result.unproven else {}))
-        if stop and not written_to:
-            not_stopped(plan, results)
+        record_intent(found.bus, plan, results)
         return jsonify(_sent(plan, results, owed_rows(found) if stop else []))
 
     @app.route("/api/broadcast/owed/withdraw", methods=["POST"])
@@ -355,8 +390,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if found is None:
             return jsonify({"error": NO_HUB}), 503
         hook_owed(found)
-        ended = found.dm.withdraw_owed_stop(data["port"])
+        ended = found.dm.withdraw_owed_stop(data["port"], data.get("owed_id"))
         if ended is None:
-            return jsonify({"error": "No unwritten STOP ALL is owed for this port."}), 409
+            return jsonify({"error": "This STOP ALL is no longer waiting.",
+                            "owed_stops": owed_rows(found)}), 409
         return jsonify({"stop": {key: value for key, value in ended.items() if key != "lines"},
                         "owed_stops": owed_rows(found)})

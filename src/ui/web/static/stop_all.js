@@ -44,6 +44,9 @@
   // the row label, its name in the totals and the evidence behind it.
   const OUTCOMES = {
     owed: ["Owed, not sent", "owed", "Another action holds this port. STOP ALL will be sent when it lets go unless withdrawn or disconnected."],
+    sending: ["Sending", "sending", "The result is not known yet."],
+    withdrawn: ["Withdrawn", "withdrawn",
+      "Nothing was sent to this board. It may still be transmitting."],
     sent: ["Sent", "sent",
       "Every stop line was written to this board. The app cannot tell from that whether the board stopped."],
     partly: ["Partly written", "partly written", ""],
@@ -100,13 +103,16 @@
   // Preserve the server's explanation for each board.
   function row(source, key, words) {
     let [label, , says] = OUTCOMES[key];
+    if (key === "sent" && source.firmware === "flipper") label = "Written, stop unconfirmed";
+    if (key === "failed" && source.kind === "not_connected") label = "Connection lost";
     if (key === "skipped" && Object.hasOwn(SKIPS, source.kind)) [label, says] = SKIPS[source.kind];
     if (key === "partly") {
       says = count(source.written) + " of " + count(source.of) +
         " stop lines were written. The rest were not. The board may still be transmitting.";
     }
     return { port: text(source.port), firmware: text(source.firmware), outcome: key, label, says,
-      mark: mark(source), words: text(words) };
+      mark: mark(source), words: text(words),
+      owedId: key === "owed" || key === "sending" ? source.owed_id : undefined };
   }
 
   // Keep targeted boards ahead of skipped ones. A reply with no writes
@@ -133,6 +139,7 @@
     const by = tally(shown);
     const sent = by.sent || 0;
     if (!sent && !by.partly) {
+      if (by.sending) return "STOP ALL is still being sent. " + MAY;
       if (by.owed) return "STOP ALL is owed for " + many(by.owed) + ". Nothing was sent to those boards yet. " + MAY;
       return by.unknown ? "The app cannot tell whether STOP ALL reached any board. " + MAY : NOTHING;
     }
@@ -171,6 +178,7 @@
   function mount(doc, parts, deps) {
     const { button, panel, hide, status, presses } = parts;
     const kept = [];
+    const latest = new Map();
 
     function make(tag, className, words) {
       const node = doc.createElement(tag);
@@ -182,13 +190,41 @@
     const owedArea = make("div", "stop-owed");
     panel.append(owedArea);
 
-    function showOwed(stops) {
-      const listNode = make("ul", "stop-rows");
+    const progress = state => state === "owed" ? 0 : state === "sending" ? 1 : 2;
+
+    function updateOwed(stops) {
       for (const stop of stops) {
+        const old = latest.get(stop.port);
+        if (old && old.owed_id > stop.owed_id) continue;
+        if (old && old.owed_id === stop.owed_id && old.owed_id !== undefined &&
+            progress(old.state) >= progress(stop.state)) continue;
+        latest.set(stop.port, stop);
+      }
+      for (const entry of kept) {
+        if (!entry.result) continue;
+        const result = entry.result;
+        let changed = false;
+        result.rows = result.rows.map(one => {
+          const stop = latest.get(one.port);
+          if (!stop || one.owedId === undefined || one.owedId !== stop.owed_id ||
+              progress(one.outcome) >= progress(stop.state)) return one;
+          changed = true;
+          const key = stop.state === "withdrawn" || stop.state === "sending" ? stop.state :
+            outcome({ ...stop, status: stop.state === "not_sent" ? "failed" : stop.state });
+          return row(stop, key, stop.detail);
+        });
+        if (changed) {
+          result.headline = headline(result.rows);
+          result.counts = counts(result.rows);
+          render(entry, result);
+        }
+      }
+      const listNode = make("ul", "stop-rows");
+      for (const stop of latest.values()) {
         const port = text(stop.port);
         const state = text(stop.state);
         const words = state === "owed" ? "Owed, not sent. Another action holds this port." :
-          state === "sent" ? "Sent. " + text(stop.detail) :
+          state === "sent" ? "Written, stop unconfirmed. " + text(stop.detail) :
           state === "withdrawn" ? "Withdrawn. Nothing was sent." :
           state === "sending" ? "Sending. The result is not known yet." :
           state === "unknown" ? "Not known whether STOP ALL went. " + text(stop.detail) :
@@ -203,9 +239,9 @@
             Promise.resolve(deps.fetch("/api/broadcast/owed/withdraw", {
               method: "POST", credentials: "same-origin",
               headers: { "Content-Type": "application/json", "X-CSRF-Token": deps.csrf() },
-              body: JSON.stringify({ port }),
+              body: JSON.stringify({ port, owed_id: stop.owed_id }),
             })).then(response => response.json()).then(body => {
-              if (Array.isArray(body.owed_stops)) showOwed(body.owed_stops);
+              if (Array.isArray(body.owed_stops)) updateOwed(body.owed_stops);
               else withdraw.disabled = false;
             }).catch(() => { withdraw.disabled = false; });
           });
@@ -213,7 +249,7 @@
         }
         listNode.append(item);
       }
-      owedArea.replaceChildren(...(stops.length ? [make("h3", "", "Owed STOP ALL"), listNode] : []));
+      owedArea.replaceChildren(...(latest.size ? [make("h3", "", "Owed STOP ALL"), listNode] : []));
     }
 
     function line(one) {
@@ -227,9 +263,7 @@
       return item;
     }
 
-    function show(entry, result) {
-      entry.answered = true;
-      showOwed(result.owed || []);
+    function render(entry, result) {
       const body = [make("h3", "", entry.title), make("p", "stop-headline", result.headline)];
       if (result.note) body.push(make("p", "", result.note));
       if (result.counts) body.push(make("p", "stop-counts", result.counts));
@@ -242,13 +276,19 @@
       status.textContent = entry.title + ". " + result.headline;
     }
 
+    function show(entry, result) {
+      entry.result = result;
+      render(entry, result);
+      if (result.owed) updateOwed(result.owed);
+    }
+
     function press() {
-      const entry = { title: "Pressed at " + clock(deps.now()), node: make("article", "stop-press"), answered: false };
+      const entry = { title: "Pressed at " + clock(deps.now()), node: make("article", "stop-press") };
       entry.node.append(make("h3", "", entry.title),
         make("p", "stop-headline", "Sending STOP ALL. No answer yet."));
       kept.unshift(entry);
       while (kept.length > KEPT) {
-        const oldest = kept.findLastIndex(old => old.answered);
+        const oldest = kept.findLastIndex(old => old.result);
         if (oldest < 0) break;
         kept.splice(oldest, 1);
       }

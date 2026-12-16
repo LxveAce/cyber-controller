@@ -11,7 +11,7 @@ from src.core import broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import Origin
-from tests.test_broadcast import _Bus
+from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench, flush_failed, not_written
 from tests.test_web_broadcast_intents import (  # noqa: F401
@@ -172,8 +172,14 @@ def test_a_stop_that_left_every_board_out_is_recorded_and_said_in_the_event_hist
          "reason": "waiting at its Dead Man's Switch prompt. " + NOT_SENT},
         {"port": "COM8", "firmware": "bruce", "kind": "unsupported",
          "reason": "unsupported by this firmware. " + NOT_SENT}]})
-    assert not_sent_records(ws) == [
-        {"command": "", "user": "admin", "boards": 2, "ports": "COM7, COM8"}]
+    [event] = not_sent_records(ws)
+    outcomes = event.pop("outcomes")
+    assert event == {"command": "", "user": "admin", "boards": 2, "ports": "COM7, COM8"}
+    assert [(row["port"], row["status"], row["kind"], row["firmware"],
+             row["firmware_chosen"], row["firmware_unproven"]) for row in outcomes] == [
+        ("COM7", "skipped", "at_gate", "marauder", False, True),
+        ("COM8", "skipped", "unsupported", "bruce", False, False)]
+    assert ws.audit.actions() == ["stop_all_not_sent"]
     assert records(ws) == []
     assert [(event["port"], event["status"], event["source"], event["detail"])
             for event in events] == [
@@ -204,8 +210,10 @@ def test_a_stop_whose_port_stayed_held_is_recorded_as_sending_nothing(
         body = send(ws, "stop_all").get_json()
 
     assert (body["owed"], body["results"][0]["kind"]) == (1, "owed")
-    assert not_sent_records(ws) == [
-        {"command": "", "user": "admin", "boards": 1, "ports": "COM7"}]
+    [event] = not_sent_records(ws)
+    [outcome] = event.pop("outcomes")
+    assert outcome["status"] == "owed"
+    assert event == {"command": "", "user": "admin", "boards": 1, "ports": "COM7"}
     assert conn.wire == ["stopscan\n"]
     assert [action for action, _ in ws.audit.records if action.startswith("stop_all_owed")] == [
         "stop_all_owed", "stop_all_owed_sent"]
@@ -229,10 +237,13 @@ def test_a_second_stop_that_found_its_board_being_stopped_is_recorded_as_sending
         first.join()
 
     assert (body["sent"], body["already_stopping"]) == (0, 1)
-    assert while_sending == [{"command": "", "user": "admin", "boards": 1, "ports": "COM7",
-                              "already_stopping": 1}]
     assert [record["port"] for record in records(ws)] == ["COM7"]
     assert (not_sent_records(ws), conn.wire) == (while_sending, ["stopscan\n"])
+    [event] = while_sending
+    [outcome] = event.pop("outcomes")
+    assert outcome["status"] == "already_stopping"
+    assert event == {"command": "", "user": "admin", "boards": 1, "ports": "COM7",
+                     "already_stopping": 1}
 
 
 def test_a_stop_that_wrote_to_a_board_and_another_intent_are_not_recorded_as_sending_nothing(
@@ -244,5 +255,156 @@ def test_a_stop_that_wrote_to_a_board_and_another_intent_are_not_recorded_as_sen
     assert send(ws, "stop_all").status_code == 200
     assert send(ws, "ble_scan", signature="any").status_code == 409
 
-    assert [record["port"] for record in records(ws)] == ["COM7"]
+    [record] = records(ws)
+    assert (record["port"], record["boards"]) == ("COM7", 1)
+    assert ws.audit.actions() == ["broadcast_intent"]
+    assert [(row["port"], row["status"], row["firmware_unproven"])
+            for row in record["outcomes"]] == [
+        ("COM7", "sent", False), ("COM8", "skipped", False)]
     assert not_sent_records(ws) == []
+
+
+def test_a_stop_written_to_every_board_only_logs_the_writes(ws):  # noqa: F811
+    ws.board("COM7")
+    ws.board("COM8")
+    ws.start()
+
+    assert send(ws, "stop_all").get_json()["sent"] == 2
+
+    assert ws.audit.actions() == ["broadcast_intent", "broadcast_intent"]
+    assert [row["port"] for row in records(ws)] == ["COM7", "COM8"]
+    assert all("outcomes" not in row for row in records(ws))
+
+
+@pytest.mark.parametrize("withdraw", [True, False])
+def test_two_presses_share_one_pending_stop_and_keep_each_original_board(
+        ws, monkeypatch, joined_to_the_end, withdraw):  # noqa: F811
+    held = ws.board("COM7")
+    lost = ws.board("COM8")
+    ws.open("COM9", "bruce")
+    ws.dm.set_firmware("COM9", "bruce", forced=True)
+    ws.start()
+    events = []
+    ws.bus.subscribe("action.executed", lambda _topic, payload: events.append(payload))
+    dispatch = ws.hub.broadcast.dispatch
+
+    def disconnect(plan, **kwargs):
+        ws.dm.close_connection("COM8")
+        return dispatch(plan, **kwargs)
+
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch", disconnect)
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+        first = send(ws, "stop_all").get_json()
+        monkeypatch.setattr(ws.hub.broadcast, "dispatch", dispatch)
+        second = send(ws, "stop_all", ports=["COM7", "COM8", "COM9"]).get_json()
+        assert held.wire == lost.wire == []
+        if withdraw:
+            assert ws.post("/api/broadcast/owed/withdraw", {"port": "COM7"}).status_code == 200
+
+    assert held.wire == ([] if withdraw else ["stopscan\n"])
+    assert lost.wire == []
+    assert [(r["port"], r["status"], r.get("kind")) for r in first["results"]] == [
+        ("COM7", "owed", "owed"), ("COM8", "failed", "not_connected")]
+    assert [r["port"] for r in first["skipped_boards"]] == ["COM9"]
+    assert {r["port"] for r in second["skipped_boards"]} == {"COM8", "COM9"}
+    assert first["results"][0]["owed_id"] == second["results"][0]["owed_id"]
+    assert first["results"][0]["owed_id"] == first["owed_stops"][0]["owed_id"]
+    assert ws.audit.actions().count("stop_all_owed") == 1
+    assert [event["port"] for event in events if event["status"] == "skipped"].count("COM9") == 2
+    one, two = not_sent_records(ws)
+    for event in (one, two):
+        by_port = {row["port"]: row for row in event["outcomes"]}
+        assert len(event["outcomes"]) == event["boards"] == len(by_port) == 3
+        assert by_port["COM9"]["firmware_chosen"] and by_port["COM9"]["firmware_unproven"]
+        assert by_port["COM8"]["kind"] == "not_connected"
+    assert one["outcomes"][1]["firmware_unproven"] is False
+
+
+@pytest.mark.parametrize("withdraw", [True, False])
+def test_second_press_planned_while_owed_cannot_repeat_the_stop_after_release(
+        ws, monkeypatch, joined_to_the_end, withdraw):  # noqa: F811
+    held, lost = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        first = send(ws, "stop_all", ports=["COM7"]).get_json()
+        waiting, go, _plans = first_dispatch_waits(ws, monkeypatch)
+        thread, replies = in_the_background(lambda: page(ws).post(
+            "/api/broadcast/intent", headers=HDR, json={"verb": "stop_all"}), waiting)
+        waiting.wait()
+        if withdraw:
+            ws.post("/api/broadcast/owed/withdraw", {"port": "COM7"})
+    try:
+        ws.dm.close_connection("COM8")
+    finally:
+        go.set()
+        thread.join()
+
+    assert held.wire == ([] if withdraw else ["stopscan\n"])
+    assert lost.wire == []
+    second = replies[0].get_json()
+    assert second["results"][0]["owed_id"] == first["owed_stops"][0]["owed_id"]
+    assert second["results"][1]["kind"] == "not_connected"
+    assert second["owed_stops"][0]["state"] == ("withdrawn" if withdraw else "sent")
+
+
+def test_stale_withdrawal_cannot_cancel_a_later_stop(
+        ws, monkeypatch, joined_to_the_end):  # noqa: F811
+    held = ws.board()
+    ws.start()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        old = send(ws, "stop_all").get_json()["results"][0]["owed_id"]
+        withdrawal = {"port": "COM7", "owed_id": old}
+        assert ws.post("/api/broadcast/owed/withdraw", withdrawal).status_code == 200
+        new = send(ws, "stop_all").get_json()["results"][0]["owed_id"]
+        assert new != old
+        stale = ws.post("/api/broadcast/owed/withdraw", withdrawal)
+        assert stale.status_code == 409
+        assert stale.get_json()["owed_stops"][0]["owed_id"] == new
+    assert held.wire == ["stopscan\n"]
+
+
+def test_missing_dispatch_result_does_not_move_a_write_to_another_port(
+        ws, monkeypatch):  # noqa: F811
+    ws.board("COM7")
+    ws.board("COM8", "ghost-esp")
+    ws.board("COM9", "bruce")
+    ws.start()
+    dispatch = ws.hub.broadcast.dispatch
+    monkeypatch.setattr(ws.hub.broadcast, "dispatch",
+                        lambda *args, **kwargs: dispatch(*args, **kwargs)[1:])
+
+    body = send(ws, "stop_all").get_json()
+
+    assert [(r["port"], r["status"]) for r in body["results"]] == [
+        ("COM7", "unknown"), ("COM8", "sent")]
+    assert (body["sent"], body["unknown"], body["already_stopping"]) == (1, 1, 0)
+    assert ws.audit.actions() == ["broadcast_intent", "broadcast_intent"]
+    report, other = records(ws)
+    assert "outcomes" not in other
+    assert [(r["port"], r["status"]) for r in report["outcomes"]] == [
+        ("COM7", "unknown"), ("COM8", "sent"), ("COM9", "skipped")]
+    assert report["not_known"] == "stopscan"
+    assert other["command"] == "stop"
+
+
+def test_owed_flipper_write_keeps_identity_and_does_not_confirm_a_stop(
+        ws, monkeypatch, joined_to_the_end):  # noqa: F811
+    conn = ws.open("COM7", "flipper")
+    ws.dm.set_firmware("COM7", "flipper", forced=True)
+    ws.start()
+    monkeypatch.setattr(GateWatch, "wait_for_prompt", lambda watch, timeout: watch.gated)
+    monkeypatch.setattr(ws.hub.broadcast, "_answer_seconds", 0)
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+        assert send(ws, "stop_all").get_json()["owed"] == 1
+
+    [stop] = ws.dm.owed_stops()
+    assert (stop["state"], stop["written"], conn.wire) == ("sent", 1, [b"\x03" * 3])
+    assert "Whether the Flipper stopped is not known" in stop["detail"]
+    assert stop["firmware_chosen"] and stop["firmware_unproven"]
+    [event] = [d for action, d in ws.audit.records if action == "stop_all_owed_sent"]
+    assert event["firmware_chosen"] and event["firmware_unproven"]
+    assert event["stop_confirmed"] is False
