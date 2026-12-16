@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +12,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import create_app
+from src.ui.web.workspace.kit import providers
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,18 +60,22 @@ def test_terms_uses_the_live_canonical_function(monkeypatch):
     assert answer.mimetype == "text/plain"
 
 
-def _bundle_documents(monkeypatch, root):
-    # Only the documents have a bundle layout. Workspace handlers still run from source.
-    monkeypatch.setattr(resources, "sys", SimpleNamespace(frozen=True, _MEIPASS=str(root)))
+def _bundled_client(monkeypatch, root):
+    # This bundle has only Help documents. Keep the source workspace out of the frozen app.
+    monkeypatch.setattr(providers, "mount", lambda app, field: None)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(root), raising=False)
     assert resources.is_frozen()
+    app, client = _app_and_client()
+    assert "workspace" not in app.blueprints
+    return client
 
 
 def test_bundled_markup_is_returned_as_text(tmp_path, monkeypatch):
     docs = tmp_path / "docs"
     docs.mkdir()
     (docs / "WORKSPACE_GUIDE.md").write_text("<script>alert(1)</script>", encoding="utf-8")
-    _bundle_documents(monkeypatch, tmp_path)
-    _, client = _app_and_client()
+    client = _bundled_client(monkeypatch, tmp_path)
     answer = client.get("/api/help/guide")
     assert answer.get_data(as_text=True) == "<script>alert(1)</script>"
     assert answer.mimetype == "text/plain"
@@ -81,8 +86,7 @@ def test_frozen_layout_reads_only_its_bundled_documents(tmp_path, monkeypatch):
     docs.mkdir()
     (docs / "WORKSPACE_GUIDE.md").write_text("frozen guide", encoding="utf-8")
     (docs / "HOWTO.md").write_text("frozen how-to", encoding="utf-8")
-    _bundle_documents(monkeypatch, tmp_path)
-    _, client = _app_and_client()
+    client = _bundled_client(monkeypatch, tmp_path)
     assert client.get("/api/help/guide").get_data(as_text=True) == "frozen guide"
     assert client.get("/api/help/howto").get_data(as_text=True) == "frozen how-to"
     (docs / "HOWTO.md").unlink()
