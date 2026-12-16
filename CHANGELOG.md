@@ -22,6 +22,10 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - The Marauder build list shows the newest dated file for each board and counts the older builds it hides.
 - Firmware pages explain when a profile lacks boot files or an image targets a different chip.
 - Marauder no longer offers bare list commands as shortcuts for saving or loading settings.
+- The ESP32 DIV command list identifies the inactive NRF24 jamming command.
+- The bundled CYD display probe no longer contains the builder's home directory.
+- Broadcast points to the Send panel for sending and viewing receipts.
+- The web flasher manifest labels restricted firmware and its board variants for authorized testing only.
 
 ## [2.1.0-beta.1] — 2026-12-16
 
