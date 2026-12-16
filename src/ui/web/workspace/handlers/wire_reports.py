@@ -11,8 +11,12 @@ def _report(endpoint, path):
         if view is None:
             abort(503)
         response = fixed_view(current_app, endpoint, path)
+        if 400 <= response.status_code < 600:
+            data = response.get_json(silent=True)
+            reason = data.get("error") if isinstance(data, dict) else None
+            abort(response.status_code, description=reason if isinstance(reason, str) else None)
         if response.status_code != 200 or not response.is_json:
-            abort(response.status_code if 400 <= response.status_code < 500 else 503)
+            abort(503)
         report = response.get_json()
         if endpoint == "inventory_health":
             return redact(report, {"serial_number"})

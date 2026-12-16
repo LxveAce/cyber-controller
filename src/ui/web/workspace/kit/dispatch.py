@@ -66,10 +66,15 @@ class Invocation:
 def fixed_view(app, endpoint, path, *, body=b""):
     """Keep the outer runtime lease and pass only the fixed view's own request."""
     identity = dict(session)
-    env = {**request.environ, "PATH_INFO": path, "QUERY_STRING": "", "REQUEST_URI": path,
-           "RAW_URI": path, "REQUEST_METHOD": "POST" if body else "GET",
-           "wsgi.input": BytesIO(body), "CONTENT_LENGTH": str(len(body)),
-           "CONTENT_TYPE": "application/json" if body else ""}
+    env = {key: value for key, value in request.environ.items()
+           if key.startswith("wsgi.") or key in {
+               "SCRIPT_NAME", "SERVER_NAME", "SERVER_PORT", "SERVER_PROTOCOL", "REMOTE_ADDR"
+           }}
+    env.update(PATH_INFO=path, QUERY_STRING="", REQUEST_METHOD="POST" if body else "GET",
+               CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/json" if body else "")
+    env["wsgi.input"] = BytesIO(body)
+    if body:
+        env["HTTP_X_CSRF_TOKEN"] = request.headers.get("X-CSRF-Token", "")
     with app.app_context(), app.request_context(env):
         session.update(identity)
         return app.make_response(app.view_functions[endpoint]())
@@ -181,14 +186,16 @@ def register(app, bp, book, services, requires_auth, authorize):
         active[key] = (user(), route["slug"], route["refs"], sequence)
         session["workspace"] = active
         session["workspace_last"] = key
-        _, document, scope, access = current(key)
+        receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
+        return dict(**describe(*current(key)), readOnly="file" in route["refs"],
+                    names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key)
+
+    def describe(key, document, scope, access):
         return dict(documentId=key, revision=document.revision, scope=scope,
                     context=document.context, role=access.role, host=access.host,
                     capabilities=access.capabilities, hasTable=document.table is not None,
                     columns=document.table.fields if document.table else [],
-                    rowKey=document.table.row_key if document.table else None,
-                    readOnly="file" in route["refs"], names=book.names, route=route,
-                    csrf=session["csrf"])
+                    rowKey=document.table.row_key if document.table else None)
 
     def table(ref):
         return current(ref)[1].table
@@ -201,7 +208,11 @@ def register(app, bp, book, services, requires_auth, authorize):
     @bp.get("/api/work/commands")
     @requires_auth
     def commands():
-        return jsonify(book.registry.snapshot(current()[3]))
+        state = current()
+        snapshot = book.registry.snapshot(state[3])
+        if request.headers.get("X-Workspace-Refresh") == "1":
+            return jsonify(registry=snapshot, document=describe(*state))
+        return jsonify(snapshot)
 
     def resolve(event):
         key, document, scope, access = current(event.get("documentId"))
@@ -213,11 +224,12 @@ def register(app, bp, book, services, requires_auth, authorize):
         services.field.audit(action, workspace_command=call.command["id"], scope=call.scope,
                              subjects=call.subjects)
 
-    def refused(call, reason, status=403):
-        audit("workspace_refused", call)
-        return jsonify(error=reason), status
+    def refused(call, reason, status=403, *, stale=False):
+        if call.command["dangerClass"] != ["STOP"] or not services.field.limited():
+            audit("workspace_refused", call)
+        return jsonify(error=reason, refused=True, stale=stale), status
 
-    def execute(event, call, handler, token, challenge):
+    def prepare(event, call, handler, token, challenge):
         stop = call.command["dangerClass"] == ["STOP"]
         if not stop and services.field.limited():
             return jsonify(error="Rate limited."), 429
@@ -249,19 +261,22 @@ def register(app, bp, book, services, requires_auth, authorize):
                 try:
                     fresh = resolve(event)
                 except ValueError:
-                    return refused(call, "Invalid or stale command.", 409)
+                    return refused(call, "The document changed.", 409, stale=True)
                 selected = _subjects(services, handler, fresh)
                 if (selected is None or selected.decision_key(event["registryRevision"]) != key
                         or not _classified(book, handler, fresh)):
-                    return refused(call, "The selection changed.", 409)
+                    return refused(call, "The selection changed.", 409, stale=True)
                 call = selected
                 audit("workspace_accepted", call)
                 audit("workspace_started", call)
-            result = handler(call)
-        withheld = {key for output in call.command["outputs"] for key in output["redact"]}
-        return jsonify(id=event["id"], documentId=call.document_id,
-                       revision=call.document.revision, outputs=call.command["outputs"],
-                       result=redact(result, withheld))
+        # The service guards its actual start. Never hold up shutdown during a run.
+        return call
+
+    @bp.errorhandler(HTTPException)
+    def refusal(error):
+        if request.endpoint not in {"workspace.invoke", "workspace.commands"}:
+            return error
+        return jsonify(error=error.description or error.name, refused=True), error.code
 
     @bp.post("/api/work/invoke")
     @requires_auth
@@ -280,17 +295,34 @@ def register(app, bp, book, services, requires_auth, authorize):
                 return bound["stop-all"]()
             call = resolve(event)
         except (ValueError, RecursionError) as error:
-            if token:
+            if token and not services.field.limited():
                 services.field.audit("workspace_refused")
             if isinstance(error, ValueError) and str(error) == "unavailable command":
                 reason = current(event.get("documentId"))[3].unavailable.get(event["id"])
                 return jsonify(error=reason or "Command unavailable."), 403
-            return jsonify(error="Invalid or stale command."), 409
+            if str(error) in {"stale registry", "stale revision"}:
+                return jsonify(error="The document changed.", stale=True, refused=True), 409
+            return jsonify(error="Invalid command.", refused=True), 409
         handler = bound.get(event["id"])
         if handler is None:
             return jsonify(error=unavailable + "Local action only."), 403
         try:
-            return execute(event, call, handler, token, challenge)
+            prepared = prepare(event, call, handler, token, challenge)
+        except HTTPException:
+            raise
+        except Exception as error:
+            logging.getLogger(__name__).warning("Workspace checks refused %s (%s)",
+                                                call.command["id"], type(error).__name__)
+            return refused(call, "Could not verify command inputs or targets.")
+        if not isinstance(prepared, Invocation):
+            return prepared
+        call = prepared
+        try:
+            result = handler(call)
+            withheld = {key for output in call.command["outputs"] for key in output["redact"]}
+            return jsonify(id=event["id"], documentId=call.document_id,
+                           revision=call.document.revision, outputs=call.command["outputs"],
+                           result=redact(result, withheld))
         except HTTPException:
             raise
         except Exception as error:
@@ -298,6 +330,6 @@ def register(app, bp, book, services, requires_auth, authorize):
             logging.getLogger(__name__).error("Workspace command %s interrupted (%s)",
                                               call.command["id"], type(error).__name__)
             audit("workspace_failed", call)
-            return jsonify(error="Interrupted. State unknown."), 503
+            return jsonify(error="Interrupted. State unknown.", interrupted=True), 503
 
     return open_document

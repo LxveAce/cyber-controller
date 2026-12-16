@@ -305,6 +305,72 @@ def test_undeclared_read_text_fails_discovery(installed, field):  # noqa: F811
         pytest.fail("unclassified input admitted")
 
 
+def test_handler_releases_start_guard(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        held = []
+
+        @contextmanager
+        def starting():
+            held.append(True)
+            try:
+                yield True
+            finally:
+                held.pop()
+
+        field.starting = starting
+        handler.side_effect = lambda call: {"held": bool(held)}
+        post = send(port="USB-A")
+        assert post(post().json["decision"]).json["result"] == {"held": False}
+
+
+def test_stale_marker_and_snapshot_refresh(live, installed):  # noqa: F811
+    client, headers, field = live
+    body = event(client, HOME, "context.filter", expression="connected == true")
+    field.device_manager.get_device("USB-B").connected = True
+    fresh = client.get(COMMANDS, headers={"X-Workspace-Refresh": "1"}).json
+    assert fresh["document"]["revision"] != body["revision"]
+    assert fresh["registry"]["revision"] != body["registryRevision"]
+    with temporary(installed) as (send, field, _):
+        post = send(port="USB-A")
+        field.device_manager.get_device("USB-B").connected = True
+        assert post().json["stale"] is True
+
+
+def test_conflict_keeps_service_reason_and_strips_headers(live):
+    client, headers, _ = live
+    body = event(client, HOME + "?pane=health", "health.refresh")
+    seen = []
+
+    def view():
+        seen.append(request.headers.get("X-Override"))
+        return {"error": "Resource is busy."}, 409
+
+    with patch.dict(client.application.view_functions, inventory_health=view):
+        reply = client.post(INVOKE, json=body, headers=headers | {"X-Override": "outside"})
+        assert seen == [None]
+        assert reply.status_code == 409 and reply.json["error"] == "Resource is busy."
+        assert not reply.json.get("stale")
+
+
+def test_refusal_logging_obeys_limit(live):
+    client, headers, field = live
+    body = event(client, HOME, "context.filter", expression="connected == true")
+    field.audit = Mock()
+    field.limited = lambda: True
+    client.post(INVOKE, json=dict(body, extra=True),
+                headers=headers | {"X-Workspace-Decision": "unknown"})
+    field.audit.assert_not_called()
+
+
+def test_preflight_errors_are_refusals(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        handler.subjects = Mock(side_effect=ValueError("sensitive"))
+        reply = send(port="USB-A")()
+        assert reply.status_code == 403 and reply.json["refused"]
+        assert "unknown" not in reply.json["error"].lower()
+        handler.assert_not_called()
+
+
 def test_confirmed_event_identifies_board(installed):  # noqa: F811
     with temporary(installed) as (send, field, handler):
         post = send(port="USB-A")
@@ -319,3 +385,22 @@ def test_no_target_is_needed_for_empty_input(installed):  # noqa: F811
         post = send()
         assert post(post().json["decision"]).status_code == 200
         assert handler.call_args.args[0].subjects == ()
+
+
+def test_revoked_document_returns_json_before_dispatch(live):
+    client, headers, _ = live
+    body = event(client, HOME, "context.filter", expression="connected == true")
+    with client.session_transaction() as session:
+        session["user"] = "different user"
+    reply = client.post(INVOKE, json=body, headers=headers)
+    assert reply.status_code == 403 and reply.json["refused"]
+    assert reply.json["error"] and not reply.json.get("interrupted")
+
+
+def test_existing_stop_view_receives_required_csrf_only(live):
+    client, headers, field = live
+    field.limited = Mock(return_value=True)
+    reply = client.post(INVOKE, json={"id": "stop-all"},
+                        headers=headers | {"X-Override": "ignored"})
+    assert reply.status_code == 503 and "device layer" in reply.json["error"]
+    field.limited.assert_not_called()

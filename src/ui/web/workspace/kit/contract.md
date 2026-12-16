@@ -65,19 +65,29 @@ paths, imports, URLs, process arguments or source code. Return JSON-safe,
 redacted output. Keep ordered stream records, timestamps, gaps, uncertainty,
 receipts, artifacts and run IDs intact when supplied by the service.
 
-A consequential binding must identify its current targets. The dispatcher
-resolves a single `port` against the document's board identities and can use
-the current Inventory, Drive or Library selection. For other targets attach
-`subjects(call)` to the returned function. Return a nonempty tuple of stable
-identities including their revisions, such as an authorized file digest.
-Return an empty tuple if any target cannot be resolved. The dispatcher
-checks again on confirmation. Use `call.subjects` and the service's own
-ownership checks when running the operation.
+List operation text fields in the binding's `freeText` array. For READ
+and STOP, declare every string field except the board selector `port`.
+For commands requiring confirmation, `name`, `file`, `path` and `record`
+may also be omitted when they identify targets. Declare any of these
+fields if it can select an operation. An omitted array means no free text.
+For example, a binding with a board selector and an operation string
+includes `"freeText": ["op"]`. Attach `classify(call)` to the callable.
+Return the class and qualifier sets the service determines for the actual
+input and targets. Missing or inconsistent evidence prevents dispatch.
 
-A binding accepting command text, including terminal and broadcast lines,
-must provide `classify(call)` on the function. Return the pair of class and
-qualifier sets determined by the service for the actual text and targets.
-Missing or inconsistent evidence prevents dispatch.
+The dispatcher resolves a lone `port` and permits a command with an empty
+request and no target. For every other consequential request, attach
+`subjects(call)` to the callable. Resolve all targets against authorized
+services. Return stable, nonsecret identities with their revisions, such as
+a record ID and a file digest. The dispatcher also binds the selected board
+and checks the identities again at confirmation. Return an empty tuple to
+refuse unresolved targets. Use `call.subjects` and the service's own start
+and ownership checks when starting work. Keep the start guard short.
+
+Reviewed commands need a fresh snapshot. Live READ and STOP commands use
+current access, schema and scope even when a board has changed. A stale
+review refreshes the snapshot without replay. Service conflicts retain
+their own messages.
 
 Use `context.invoke(id, request)` from the panel. Set `context.requests[id]`
 to the same inputs for menu and palette actions. The promise resolves to
