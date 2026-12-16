@@ -3418,6 +3418,18 @@ def create_app(
                 body["label"] += "\n\n" + words
         return body
 
+    def _command_reading(port: str, command: str) -> dict:
+        """What ``/api/command`` reads of *command* on *port* before it writes anything: the
+        danger class, whether it asks for confirmation under the current Safety settings, and,
+        for a dangerous line, the words its confirmation shows. Sends nothing."""
+        danger = _danger_of(command, port)
+        reading = {"danger": danger, "asks": _needs_confirm(danger)}
+        if danger:
+            reading["label"] = _confirm_body(danger, command, "", port)["label"]
+        return reading
+
+    app.extensions["cc_command_reading"] = _command_reading
+
     def _gate_body(port: str) -> dict | None:
         """What a board waiting at its Dead Man's Switch prompt has said, for the unlock panel.
         ``erase_asked`` is true while it asks for its password to confirm an erase. The app
@@ -3525,6 +3537,18 @@ def create_app(
         conn = device_manager.get_connection(port)
         if not conn or not conn.is_connected:
             return jsonify({"error": f"No active connection on {port}"}), 400
+        # A reviewed line names the connection its review saw. It is written on that
+        # connection or not at all, as the broadcast route writes a reviewed line.
+        bound = None
+        if "connection" in data:
+            hub = app.config.get("cc_hub")
+            number = data["connection"]
+            bound = (hub.broadcast.binding(port, number)
+                     if hub is not None and type(number) is int else None)
+            if bound is None:
+                return jsonify({"error": broadcast_api.CHANGED_BOARD,
+                                "kind": broadcast_api.CHANGED_KIND,
+                                "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}), 409
 
         query = None
         if reads_version:
@@ -3534,7 +3558,7 @@ def create_app(
             command = query.command
             conn.on_line(query.receive)
         try:
-            status, body = _send(port, command, _confirmed(data))
+            status, body = _send(port, command, _confirmed(data), bound=bound)
             if status == 200 and query:
                 version = query.wait(2.0)
                 current = device_manager.get_connection(port) is conn and conn.is_connected
