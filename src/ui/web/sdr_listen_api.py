@@ -104,8 +104,13 @@ def register(app, ctx):
         if "id" in request.args:
             return listener().status(request.args["id"])
         settings = ctx.load_settings()
-        country = settings.get("scanners", {}).get("country", "US")
-        country = country.strip().upper() if isinstance(country, str) else "US"
+        country = request.args.get("country", settings.get("scanners", {}).get("country", "US"))
+        country = country.strip() if isinstance(country, str) else ""
+        if len(country) != 2 or not country.isascii() or not country.isalpha():
+            if "country" in request.args:
+                raise ValueError("Enter a two-letter country code.")
+            country = "US"
+        country = country.upper()
         presets = bands.presets(country)
         if "direction" in request.args:
             hz = codec.integer(_query_int("freq_hz"), _LOW, _HIGH)
@@ -119,7 +124,7 @@ def register(app, ctx):
         defaults = dict(freq_hz=prefs.get("freq_hz", 0), squelch=prefs.get("squelch", 0),
                         volume=prefs.get("volume", 0.6), mode=mode if mode in ("am", "nfm") else "wfm")
         return dict(available=ctx.service("listen") is not None, country=country,
-                    presets=presets, defaults=defaults)
+                    presets=presets, label_ranges=bands.label_ranges(country), defaults=defaults)
 
     @app.route("/api/sdr/listen", methods=["POST"])
     @ctx.requires_auth

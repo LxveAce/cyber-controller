@@ -40,6 +40,14 @@
     return preset.channels_hz ? preset.channels_hz.includes(hz) : hz >= preset.low_hz && hz <= preset.high_hz;
   }
 
+  function bandLabels(hz, plan) {
+    const titles = new Set();
+    for (const use of [...plan.presets, ...(plan.label_ranges || [])]) {
+      if (contains(use, hz)) titles.add(use.title);
+    }
+    return [...titles];
+  }
+
   function direct(text, plan) {
     const number = text.trim().replace(",", ".");
     const value = Number(number);
@@ -75,7 +83,8 @@
         if (!tuning.step_hz) tuning.step_hz = 12500;
       }
       if (MODES.includes(prefs.mode)) tuning.mode = prefs.mode;
-      if (STEPS.includes(prefs.step_hz) && !preset?.channels_hz && preset?.key !== "guard") {
+      const sameRegion = !prefs.country || prefs.country === plan.country;
+      if (sameRegion && STEPS.includes(prefs.step_hz) && !preset?.channels_hz && preset?.key !== "guard") {
         tuning.step_hz = prefs.step_hz;
       }
     }
@@ -193,10 +202,14 @@
       signal.setAttribute("aria-label", "Audio level");
       const level = el("div", "", "field-state");
       const heading = el("h3");
+      const uses = el("div", "", "field-state");
+      uses.setAttribute("role", "status");
       const warning = el("div", "", "field-warn");
       const actual = el("div", "", "field-state");
       const active = el("div", "", "field-warn");
       const preset = select([""], () => "Free tuning");
+      const country = el("input");
+      country.size = country.maxLength = 2;
       const mode = select(MODES, m => m.toUpperCase());
       const step = select([0, ...STEPS], s => s ? s / 1000 + " kHz" : "Fixed");
       step.children[0].disabled = true;
@@ -227,8 +240,8 @@
         "Enter plays or stops. Z / C step. F / X adjust squelch. P selects a preset. M cycles modes. " +
         "S, G and V select step, gain and volume. R records. L opens recordings. " +
         "D asks to delete the focused recording. O or a digit enters MHz. Esc stops."));
-      controls.append(heading, row(play, record, status), signal, level, actual, warning,
-        row(label("Preset", preset), down, up, label("Step", step)),
+      controls.append(heading, uses, row(play, record, status), signal, level, actual, warning,
+        row(label("Country", country), label("Preset", preset), down, up, label("Step", step)),
         row(label("MHz", frequency), tune, label("Mode", mode)),
         row(label("Gain", gain), label("Squelch", squelch), label("Volume", volume)), help);
       library.append(row(el("h3", "Local recordings"), refresh), active, list);
@@ -237,9 +250,19 @@
       accept.disabled = true;
 
       function remember() {
-        saved = { ...prefs, acknowledged: true };
+        saved = { ...prefs, country: plan.country, acknowledged: true };
         try { deps.storage().setItem("cc.listen", JSON.stringify(saved)); }
         catch (_) { problem.textContent = "This browser cannot save listening preferences."; }
+      }
+
+      function setPlan(data) {
+        plan = data;
+        preset.replaceChildren(preset.children[0]);
+        for (const p of plan.presets) {
+          const option = el("option", p.title);
+          option.value = p.key;
+          preset.append(option);
+        }
       }
 
       function render() {
@@ -247,6 +270,9 @@
         const hz = prefs.freq_hz;
         heading.textContent = [band?.title || "Free tuning", mhz(hz) + " MHz", prefs.mode.toUpperCase(),
           channel(hz, band, prefs.step_hz)].filter(Boolean).join(" · ");
+        const labels = bandLabels(hz, plan);
+        uses.textContent = labels.length ? "Band uses · " + labels.join(" · ") : "No matching band use";
+        country.value = plan.country;
         preset.value = prefs.band;
         for (const [node, value] of [[mode, prefs.mode], [step, prefs.step_hz], [squelch, prefs.squelch],
           [gain, prefs.gain], [volume, prefs.volume]]) node.value = String(value);
@@ -254,7 +280,7 @@
         record.textContent = stream?.since ? "Stop recording" : "Record";
         record.disabled = !stream?.id || !stream.received || !!stream.finishing;
         const locked = !!(stream?.since || stream?.finishing || stream?.file);
-        for (const node of [preset, frequency, tune, mode, gain]) node.disabled = locked;
+        for (const node of [country, preset, frequency, tune, mode, gain]) node.disabled = locked;
         down.disabled = up.disabled = locked || band?.key === "guard";
         step.disabled = locked || !prefs.step_hz;
         squelch.disabled = prefs.mode === "wfm" || !!stream?.file;
@@ -482,7 +508,7 @@
 
       async function move(direction) {
         const { freq_hz, step_hz, band } = prefs;
-        const query = new URLSearchParams({ freq_hz, step_hz, band, direction });
+        const query = new URLSearchParams({ freq_hz, step_hz, band, direction, country: plan.country });
         const result = await get(API + "/state?" + query);
         if (!closed) await change({ freq_hz: result.freq_hz });
       }
@@ -490,6 +516,18 @@
         await change(direct(frequency.value, plan));
         frequency.value = "";
       }
+      async function changeCountry() {
+        const code = country.value.trim();
+        if (code.toUpperCase() === plan.country) return;
+        const data = await get(API + "/state?country=" + encodeURIComponent(code));
+        if (closed) return;
+        setPlan(data);
+        const band = plan.presets.find(p => p.key === prefs.band && contains(p, prefs.freq_hz));
+        prefs.band = band ? band.key : "";
+        prefs.step_hz = band ? Math.round(band.step_hz) : prefs.step_hz || 12500;
+        remember();
+      }
+      country.addEventListener("change", () => run(changeCountry));
       preset.addEventListener("change", () => run(() => {
         const band = plan.presets.find(p => p.key === preset.value);
         return change(band ? fromPreset(band) : { band: "", step_hz: prefs.step_hz || 12500 });
@@ -504,7 +542,8 @@
       function keydown(event) {
         if (busy || !notice.hidden || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
         const key = event.key.toLowerCase();
-        if (event.target === frequency) {
+        if (event.target === country && key === "enter") run(changeCountry);
+        else if (event.target === frequency) {
           if (key === "enter") tune.click();
           else if (key === "escape") { frequency.value = ""; play.focus(); }
           else return;
@@ -529,17 +568,12 @@
 
       get(API + "/state").then(data => {
         if (closed) return;
-        plan = data;
+        setPlan(data);
         prefs = restore(plan, saved);
-        for (const p of plan.presets) {
-          const option = el("option", p.title);
-          option.value = p.key;
-          preset.append(option);
-        }
         accept.disabled = false;
         if (saved?.acknowledged === true) {
           reveal();
-          run(() => start(null, true));
+          if (!saved.country || saved.country === plan.country) run(() => start(null, true));
         }
       }).catch(error => { problem.textContent = error.message; });
 
@@ -551,5 +585,5 @@
     return { syncVisibility, close, keydown: event => current?.keydown(event) };
   }
 
-  return { mount, direct, channel, restore };
+  return { mount, direct, channel, restore, bandLabels };
 });

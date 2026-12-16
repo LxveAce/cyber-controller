@@ -39,20 +39,30 @@ def presets(country: str) -> list[dict]:
     return result
 
 
+def label_ranges(country: str) -> list[dict]:
+    """Return inclusive ranges in plan order, including uses without a preset."""
+    scopes = _scopes(country)
+    return [
+        dict(low_hz=low, high_hz=high, title=title)
+        for scope, low, high, title in _PLAN["labels_hz"]
+        if not scopes.isdisjoint(scope.split())
+    ]
+
+
 def labels(freq_hz: int, country: str, preset: dict | None = None) -> list[str]:
     """Put the active preset first, then the narrowest matching uses in plan order."""
     if not isinstance(freq_hz, (int, float)):
         return []
-    scopes = _scopes(country)
     matches = [
-        (high - low, title)
-        for scope, low, high, title in _PLAN["labels_hz"]
-        if low <= freq_hz <= high and not scopes.isdisjoint(scope.split())
+        (row["high_hz"] - row["low_hz"], row["title"])
+        for row in label_ranges(country)
+        if row["low_hz"] <= freq_hz <= row["high_hz"]
     ]
     matches.sort(key=lambda match: match[0])
     titles = [title for _, title in matches]
     if preset and preset["low_hz"] <= freq_hz <= preset["high_hz"]:
-        titles.insert(0, preset["title"])
+        if not preset.get("channels_hz") or freq_hz in preset["channels_hz"]:
+            titles.insert(0, preset["title"])
     return list(dict.fromkeys(titles))
 
 
