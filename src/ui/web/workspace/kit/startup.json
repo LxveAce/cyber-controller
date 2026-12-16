@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "slug": "startup",
+  "commands": [
+    {
+      "id": "startup.accept",
+      "label": "Accept",
+      "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Authorized use only", "Accept"],
+      "shortcut": null,
+      "dangerClass": ["WRITES"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["startup"],
+      "handler": "startup.accept",
+      "requestSchema": {},
+      "confirmation": "required",
+      "outputs": [{"type": "firstRun", "redact": ["problem"]}]
+    }
+  ]
+}
