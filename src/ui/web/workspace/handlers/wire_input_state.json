@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.refresh", "handler": "receivers.refresh", "classes": ["READ"]}
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "wire-input-state",
+  "title": "Receiver inventory"
+}
