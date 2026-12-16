@@ -225,6 +225,35 @@ def test_the_wait_ends_when_its_time_has_run_out(monkeypatch):
     assert report["seconds"] == 60.0
 
 
+def test_the_window_is_started_with_the_existing_pages_whatever_the_runner_sets(monkeypatch):
+    handed = []
+
+    class Ended:
+        def poll(self):
+            return 0
+
+        def windows(self):
+            return []
+
+        def stop(self):
+            return 0
+
+        def close(self):
+            pass
+
+    def start(_command, env, _cwd, *, visible=False):
+        handed.append(env)
+        return Ended()
+
+    monkeypatch.setenv("CC_WORKSPACE", "1")
+    monkeypatch.setattr(smoke_window.smoke_web, "app_is_running", lambda: False)
+    monkeypatch.setattr(smoke_window.smoke_web, "start", start)
+    smoke_window.smoke(FAKE)
+
+    assert smoke_window.EXISTING_PAGES == {"CC_WORKSPACE": "0"}
+    assert handed[0]["CC_WORKSPACE"] == "0"
+
+
 def desktop_is_there(name: str) -> bool:
     opened = USER32.OpenDesktopW(name, 0, False, DESKTOP_READOBJECTS)
     if opened:

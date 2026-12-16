@@ -18,6 +18,7 @@ pytest.importorskip("flask")
 from src import app as entry
 from src.ui.web import app as webapp
 from src.ui.web import desktop
+from src.ui.web.workspace.kit import development
 from tests.test_web_request_log import make_app, signed_in, socket
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -73,6 +74,31 @@ def test_the_workspace_signing_in_writes_the_line_the_window_check_waits_for(app
     sock.disconnect()
 
     assert smoke_window.SIGNED_IN in log()
+
+
+@pytest.mark.parametrize("build", [development.PRERELEASE, development.RELEASE,
+                                   development.DEVELOPMENT])
+def test_the_window_signs_in_in_every_build_with_the_switch_the_check_sets(app_log, tmp_path,
+                                                                           monkeypatch, build):
+    """The window lands on /reform after /desktop-auth. A prerelease opens the workspace there,
+    which opens no socket, unless the check keeps the existing pages."""
+    assert development.describe({development.BUILD: build}, smoke_window.EXISTING_PAGES,
+                                lambda: None).gui == development.EXISTING
+    for name, value in smoke_window.EXISTING_PAGES.items():
+        monkeypatch.setenv(name, value)
+    made = make_app(tmp_path, monkeypatch, desktop_token="first")
+    made.config[development.BUILD] = build
+    try:
+        log = app_log()
+        client = made.test_client()
+        landed = client.get("/desktop-auth?token=first")
+        assert landed.status_code == 302 and landed.headers["Location"].endswith("/reform")
+        sock = socket(made, client, csrf=page_token(client.get("/reform")))
+        assert sock.is_connected()
+        sock.disconnect()
+        assert smoke_window.SIGNED_IN in log()
+    finally:
+        made.extensions["cc_begin_close"]()
 
 
 def test_the_window_check_s_stand_in_signs_in_with_the_app_s_own_line(app, caplog):

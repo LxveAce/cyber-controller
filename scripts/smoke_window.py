@@ -13,6 +13,10 @@ its socket from ``reform.js`` as it starts, through the Socket.IO client the pag
 whose scripts did not run makes plain requests only, and none of them writes that line. The log
 names no file the app served, so the sign-in is the sign that the script ran.
 
+The window signs in through the existing pages. An alpha, beta or release candidate opens the
+new workspace in their place, and the workspace opens no socket as it starts, so the app is
+started with ``CC_WORKSPACE=0`` (EXISTING_PAGES) in every build.
+
 With ``--chooser`` the app is started with no interface named, as a double click starts it. The
 check passes when the dialog that asks which interface to use is showing.
 
@@ -41,6 +45,8 @@ WINDOW = "Cyber Controller"
 CHOOSER = "Select Interface"
 SIGNED_IN = "WebSocket client authenticated"
 NO_WEBVIEW2 = "The WebView2 runtime is not installed"
+#: Keeps the existing pages after sign-in, whose script opens the socket as it starts.
+EXISTING_PAGES = {"CC_WORKSPACE": "0"}
 
 
 def _log(path: Path) -> str:
@@ -75,6 +81,8 @@ def smoke(command: list[str], *, chooser: bool = False, wait: float = 60.0,
             # Only the system webview is tried. Without this a window that cannot open is
             # followed by the browser.
             env["CC_DESKTOP_SHELL"] = "pywebview"
+            # own_home removed every CC_ variable, so this one is set after it.
+            env.update(EXISTING_PAGES)
             full = [*command, "--ui", "desktop", "--log-file", str(log_file)]
         try:
             process = smoke_web.start(full, env, home, visible=visible)
