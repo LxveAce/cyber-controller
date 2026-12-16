@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "hosts", "id": "hosts.saved", "handler": "hosts.saved", "classes": ["READ"],
+     "freeText": ["runId"]}
+  ]
+}

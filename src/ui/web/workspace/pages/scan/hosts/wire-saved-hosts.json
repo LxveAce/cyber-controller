@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "extends": "hosts",
+  "name": "wire-saved-hosts",
+  "title": "Saved inventory",
+  "replaces": {"hosts.saved": "hosts.open"},
+  "commands": [
+    {
+      "id": "hosts.saved",
+      "label": "Open saved inventory",
+      "page": "hosts",
+      "menuPath": ["File", "Hosts & services", "Open saved inventory"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["hosts"],
+      "handler": "hosts.saved",
+      "requestSchema": {"runId": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}
