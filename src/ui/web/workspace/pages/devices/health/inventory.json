@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "extends": "health",
+  "name": "inventory",
+  "title": "Top board and shared ports",
+  "commands": [
+    {
+      "id": "health.refreshInventory", "label": "Refresh reports", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Refresh reports"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.refreshInventory",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "health", "redact": []}]
+    },
+    {
+      "id": "health.preferPort", "label": "Save preference · WRITES", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Health", "Save preferred port"],
+      "shortcut": null, "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "health.preferPort",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "settings", "redact": []}]
+    }
+  ]
+}

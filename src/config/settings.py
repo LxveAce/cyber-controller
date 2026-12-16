@@ -236,7 +236,7 @@ def _not_to_write(refused: OSError) -> None:
                 "set now holds until the app closes.", refused)
 
 
-def _read_saved() -> Any:
+def _read_saved(*, record_refusal: bool = True) -> Any:
     """The saved settings, None if absent, or a marker for unreadable or refused files."""
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
@@ -244,12 +244,24 @@ def _read_saved() -> Any:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        if SETTINGS_PATH not in _NOT_TO_WRITE:
+        if record_refusal and SETTINGS_PATH not in _NOT_TO_WRITE:
             _not_to_write(exc)
         return _REFUSED
     except ValueError:
         return _UNREADABLE
     return saved if isinstance(saved, dict) else _UNREADABLE
+
+
+def saved_serial_port() -> str | None:
+    """Read the preferred port without starting settings recovery. None means unconfirmed."""
+    with _WRITE_LOCK:
+        if not last_change_written():
+            return None
+        saved = _read_saved(record_refusal=False)
+        if saved is _UNREADABLE or saved is _REFUSED:
+            return None
+        port = _deep_merge(DEFAULTS, saved or {})["serial"]["default_port"]
+        return port if isinstance(port, str) else None
 
 
 def _set_aside() -> bool:

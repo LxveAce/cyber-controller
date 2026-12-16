@@ -59,6 +59,7 @@ from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import DeviceManager, UnlockMayHaveCounted, UnlockNotKnown
 from src.core.device_readiness import DeviceStatusFacts, explain_readiness
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
+from src.core.health_monitor import AccessoryHealth
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import AlreadyAttachedError, NodesController
@@ -273,8 +274,12 @@ def create_app(
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
     analyzers = analysis_api.AnalyzerState(now=clock or time.monotonic)
     app.extensions["cc_analyzers"] = analyzers
+    accessories = AccessoryHealth(now=clock or time.monotonic)
+    startup_port = app_settings.saved_serial_port()
     if analyzer_ingestor is not None:
         analyzers.attach(analyzer_ingestor, callbacks)
+        callbacks.register(analyzer_ingestor.add_event_observer,
+                           analyzer_ingestor.remove_event_observer, accessories.observe)
     from src.ui.web import server_lifecycle
 
     work = server_lifecycle.WorkTracker()
@@ -691,7 +696,12 @@ def create_app(
 
     def _watch_link(_port: str, conn) -> None:
         # The board's last report stays valid until the link reports it has closed.
-        conn.on_state_change(callbacks.guard(lambda _state: socketio.emit("safety_changed")))
+        def changed(_state):
+            accessories.forget(_port)
+            socketio.emit("safety_changed")
+
+        accessories.forget(_port)
+        conn.on_state_change(callbacks.guard(changed))
 
     callbacks.register(device_manager.on_connection_opened,
                        device_manager.remove_connection_opened_callback, _watch_link)
@@ -867,6 +877,20 @@ def create_app(
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    try:
+        from src.ui.web.workspace.kit import frame, routes
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"src.ui.web.workspace", "src.ui.web.workspace.kit"}:
+            raise
+    else:
+        routes.mount(
+            app, requires_auth=requires_auth,
+            render=lambda route, catalog: frame.render_shell(
+                csp_nonce=_csp_nonce(), asset_root="/work/assets/kit"),
+            authorize=lambda slug, refs: slug != "remote" and set(refs) <= {"pane"},
+            resolve_port=lambda port: None,
+        )
+
     def _observe_tail(payload: dict) -> None:
         # Only BLE devices and client stations count. A stationary access point isn't a follower.
         try:
@@ -946,6 +970,7 @@ def create_app(
                 log.error("connection activity record failed")
 
     def _on_device_disconnected(device) -> None:
+        accessories.forget(device.port)
         socketio.emit("device_disconnected", device.to_dict())
 
     callbacks.register(lambda cb: event_bus.subscribe("target.added", cb),
@@ -4324,6 +4349,14 @@ def create_app(
     @requires_auth
     def api_freshness():
         return jsonify(summarize_freshness(target_pool.all()))
+
+    @app.get("/api/health/inventory")
+    @requires_auth
+    def inventory_health():
+        saved = app_settings.saved_serial_port()
+        return jsonify(**accessories.inventory(device_manager, flash_engine),
+                       startup=None if startup_port is None else _named_port(startup_port),
+                       next_start=_named_port(saved), run_only=saved is None)
 
     @app.route("/api/health")
     @requires_auth

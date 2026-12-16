@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,6 +16,87 @@ log = logging.getLogger(__name__)
 HealthCallback = Callable[[dict[str, Any]], None]
 
 _DEFAULT_INTERVAL = 5.0
+
+
+class AccessoryHealth:
+    """Latest passive observations. A partial report renews only the fields it carries."""
+
+    expires_s = 60
+
+    def __init__(self, now=time.monotonic, wall=time.time):
+        self._now = now
+        self._wall = wall
+        self._lock = threading.Lock()
+        self._reports: dict[str, dict[str, tuple[Any, float, float]]] = {}
+
+    def forget(self, port: str) -> None:
+        with self._lock:
+            self._reports.pop(port, None)
+
+    def observe(self, event, port: str) -> None:
+        if event.event_type not in ("device_info", "link_state", "status", "accessory"):
+            return
+        data = event.data
+        if not isinstance(data, dict):
+            return
+        values = {}
+        if "vbus" in data:
+            values["power"] = data["vbus"] if type(data["vbus"]) is bool else None
+        if "batt" in data or "battery" in data:
+            level = data.get("batt", data.get("battery"))
+            valid = type(level) in (int, float) and 0 <= level <= 100
+            values["battery"] = level if valid else None
+        if "clock" in data:
+            clock = data["clock"]
+            valid = isinstance(clock, str) and re.fullmatch(
+                r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]", clock)
+            values["clock"] = clock if valid else None
+        with self._lock:
+            if data.get("present") is False:
+                self._reports[port] = {
+                    key: (None, at, stamp)
+                    for key, (_, at, stamp) in self._reports.get(port, {}).items()
+                }
+            elif values:
+                at, stamp = self._now(), self._wall()
+                self._reports.setdefault(port, {}).update(
+                    {key: (value, at, stamp) for key, value in values.items()})
+
+    def readings(self, port: str, *, connected: bool = True) -> dict:
+        with self._lock:
+            now = self._now()
+            result = {}
+            for key, (value, at, stamp) in self._reports.get(port, {}).items():
+                age = now - at
+                result[key] = {
+                    "value": value if connected and 0 <= age < self.expires_s else None,
+                    "age_s": age, "observed_at": stamp,
+                }
+            return result
+
+    def inventory(self, manager, flash) -> dict:
+        """Read the manager's owner tags under the lock that protects their lifetime."""
+        with manager._lock:
+            owners = {port: sorted(tags) for port, tags in manager._conn_owners.items()}
+            connected = {d.port: d.connected for d in manager._devices.values()}
+        labels = {"web": "Web", "terminal": "Terminal", "pterm": "Desktop terminal",
+                  "wardrive": "Drive", "wardrive-multi": "Multi-board drive",
+                  "devices_tab": "Devices", "nodes": "Nodes"}
+        active = set(flash.active_ports())
+        held = set(flash.held_ports())
+        ports = []
+        for port in sorted(connected.keys() | owners.keys() | active | held):
+            uses = [labels.get(tag, tag) for tag in owners.get(port, [])]
+            if connected.get(port) and not uses:
+                uses.append("Connected · owner unknown")
+            if port in active:
+                uses.append("Board job")
+            if port in held:
+                uses.append("Board tool (release unconfirmed)")
+            ports.append({"port": port, "owners": uses,
+                          "readings": self.readings(port, connected=connected.get(port, False))})
+        return {"ports": ports, "observed_at": self._wall(), "expires_s": self.expires_s}
+
 
 # psutil measures CPU use since the calling thread's last sample. A new request thread can see
 # a false zero, so one worker samples for all readers. The sampler normally runs every two seconds.
