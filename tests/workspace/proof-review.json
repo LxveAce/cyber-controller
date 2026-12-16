@@ -6,20 +6,15 @@
     },
     {
       "stage": "scan", "slug": "hosts", "component": "CCHosts",
-      "fixtureOnly": "The fixture reader replays partial records. Grid requests go to the recording.",
-      "routeGap": "Hosts does not export its component version.",
-      "statusGap": "After Services, Raw output keeps the grid count and loses the run in the shared footer."
+      "fixtureOnly": "The fixture reader replays partial records. Grid requests go to the recording."
     },
     {
       "stage": "analyze", "slug": "packets", "component": "CCPackets",
-      "fixtureOnly": "A generated index supplies one window at a time. The page owns its filter and field tree.",
-      "routeGap": "Packets does not export its component version.",
-      "updateGap": "Packets returns ready and destroy without a snapshot update method."
+      "fixtureOnly": "A generated index supplies one window at a time. The page owns its filter and field tree."
     },
     {
       "stage": "operate", "slug": "broadcast", "component": "CCBroadcast",
-      "fixtureOnly": "Plans, consent and stop receipts are simulated. No transmission is dispatched.",
-      "routeGap": "Broadcast does not export its component version."
+      "fixtureOnly": "Plans, consent and stop receipts are simulated. No transmission is dispatched."
     }
   ],
   "devices": [

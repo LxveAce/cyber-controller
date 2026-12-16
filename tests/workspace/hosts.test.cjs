@@ -124,7 +124,7 @@ function shell(role = "operator") {
         .replace(/<link rel="stylesheet".*?>/, "")
         .replace(/<script defer .*?<\/script>/, "");
     const styles = ["kit/frame", "kit/tokens", "kit/run-bar", "kit/grid", "pages/scan/hosts"];
-    const scripts = ["kit/frame", "kit/registry", "kit/run-bar", "kit/grid", "kit/query", "pages/scan/hosts"];
+    const scripts = ["kit/routes", "kit/frame", "kit/registry", "kit/run-bar", "kit/grid", "kit/query", "pages/scan/hosts"];
     const content = styles.map(name => "<style>" + read(name + ".css") + "</style>").join("") +
         scripts.map(name => "<script>" + read(name + ".js") + "</script>").join("") +
         "<script>window.source = (" + fixture.toString() + ")();window.manifest = " +
@@ -141,8 +141,8 @@ function shell(role = "operator") {
                     session: "Fixture session", breadcrumb: stage.label + " / " + page.label, connected: false }
             });
             document.querySelector(".stage").textContent = stage.label;
-            window.view = CCHosts.mount(document.getElementById("document"), {
-                registry: CCHosts.createRegistry(window.manifest), documentId: "demo",
+            window.view = WorkspaceRoutes.mountComponent(CCHosts, document.getElementById("document"), {
+                registry: CCHosts.createRegistry(window.manifest), documentId: "demo", revision: 1,
                 role: window.role, host: "browser", fixture: window.source, local: true,
                 stopAll: frame.requestStop, onEvent(event) {
                     window.events.push(event);
@@ -315,6 +315,11 @@ if (process.env.HOSTS_PROOF) test("offline shell, replay, keyboard, reviews and 
         assert.equal(await page.getByRole("button", { name: "Scan", exact: true }).isDisabled(), true);
         assert.equal(await page.locator(".rb-command").count(), 0);
         assert.equal(await page.getByRole("button", { name: /Delete scan/ }).isDisabled(), true);
+    });
+    await withOfflinePage(browser, desktop, shell("guest"), async page => {
+        assert.match(await page.locator(".hosts-page [role=alert]").innerText(), /unavailable/i);
+        await page.evaluate(() => window.view.destroy());
+        assert.equal(await page.locator(".hosts-page").count(), 0);
     });
     if (process.env.HOSTS_PROOF !== "check") fs.writeFileSync(process.env.HOSTS_PROOF, proof, { flag: "wx" });
 });

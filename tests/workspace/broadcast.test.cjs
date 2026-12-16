@@ -117,7 +117,7 @@ function specimen() {
   const workspace = path.join(__dirname, "../../src/ui/web/workspace");
   const read = name => readFileSync(path.join(workspace, name), "utf8");
   const styles = ["kit/frame", "kit/tokens", "pages/operate/broadcast"];
-  const scripts = ["kit/tokens", "kit/frame", "kit/registry", "kit/run-bar", "pages/operate/broadcast"];
+  const scripts = ["kit/routes", "kit/tokens", "kit/frame", "kit/registry", "kit/run-bar", "pages/operate/broadcast"];
   const html = read("shell.html")
     .replace(/<link rel="stylesheet".*?>/, () => styles.map(name =>
       "<style>" + read(name + ".css") + "</style>").join(""))
@@ -169,8 +169,8 @@ async function open(page, harness) {
         return { status: 200, body: { results: event.ports.map(port => ({ port, status: "sent" })) } };
       },
     };
-    window.panel = CCBroadcast.mount(document.getElementById("document"), {
-      initial, registry, requestStop: frame.requestStop,
+    window.panel = WorkspaceRoutes.mountComponent(CCBroadcast, document.getElementById("document"), {
+      ...initial, registry, requestStop: frame.requestStop,
       plans(event) {
         window.loaded = window.peer.plans(event);
         return window.loaded;

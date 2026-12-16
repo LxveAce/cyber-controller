@@ -148,7 +148,7 @@ test('seek a million frames, retain selection on insert and keep last valid rows
 function specimen() {
     const read = name => fs.readFileSync(path.join(workspace, name), 'utf8');
     const assets = ['kit/tokens.css', 'kit/grid.css', 'pages/analyze/packets.css'];
-    const scripts = ['kit/registry.js', 'kit/grid.js', 'kit/query.js', 'pages/analyze/packets.js'];
+    const scripts = ['kit/routes.js', 'kit/registry.js', 'kit/grid.js', 'kit/query.js', 'pages/analyze/packets.js'];
     const html = read('shell.html')
         .replace(/<link[^>]*>/, '<style>' + read('kit/frame.css') + assets.map(read).join('\n') + '</style>')
         .replace('{{ frame | tojson }}', read('kit/frame.json'))
@@ -173,7 +173,7 @@ function specimen() {
             const registry = CCCommandRegistry.createRegistry(registrySnapshot, CCPackets.catalog);
             window.mountPage = overrides => {
                 window.view?.destroy();
-                window.view = CCPackets.mount(document.querySelector('#document'), {
+                window.view = WorkspaceRoutes.mountComponent(CCPackets, document.querySelector('#document'), {
                     ...source, registry, emit: event => events.push(event), ...overrides
                 });
                 return view.ready;
@@ -293,6 +293,47 @@ test('offline shell, keyboard, linked panes and layout', { skip: !headless }, as
             ({ ...synthetic().detail(request), revision: 0 }) }));
         assert.match(await tree.innerText(), /Stale details/);
         assert.equal(await page.locator('.packet-hex').count(), 0);
+        await t.test('a newer snapshot refreshes the selected frame and rejects late replies', async () => {
+            await page.evaluate(async () => {
+                const source = synthetic();
+                window.queries = source.calls;
+                await mountPage({ keys: [2], post: source.post, detail(request) {
+                    const record = source.detail(request);
+                    if (request.revision !== 1) return record;
+                    record.fields[0].label = 'Obsolete frame';
+                    return new Promise(resolve => { window.finishOld = () => resolve(record); });
+                } });
+                events.length = 0;
+                const next = { documentId: source.documentId, revision: 2, file: 'new.pcapng', dropped: 0 };
+                await view.update(Object.freeze(next));
+                await view.update({ ...next, revision: 1, dropped: 8 });
+                await view.update({ ...next, dropped: 9 });
+                await view.update({ ...next, documentId: 'other', revision: 3, dropped: 10 });
+                finishOld();
+            });
+            assert.deepEqual(await page.evaluate(() => queries.map(q => q.revision)), [1, 2]);
+            assert.ok(await page.evaluate(() => events.every(event => event.revision === 2)));
+            assert.equal(await grid.getAttribute('aria-rowcount'), '1000002');
+            assert.match(await page.locator('.packet-evidence').innerText(), /new\.pcapng.*0 dropped/);
+            assert.equal(await page.locator('.packet-details h2 span').first().innerText(), 'Frame 2');
+            assert.ok(await tree.getByRole('treeitem').count() > 0);
+            assert.doesNotMatch(await tree.innerText(), /Obsolete frame/);
+            const latest = await page.evaluate(() => events.findLast(e => e.type === 'document'));
+            assert.equal(latest.revision, 2);
+            assert.equal(latest.document.dropped, 0);
+            assert.equal(latest.document.total, 1000001);
+            await page.evaluate(() => {
+                view.destroy();
+                view.update({ documentId: synthetic().documentId, revision: 3 });
+            });
+            assert.equal(await page.evaluate(() => queries.length), 2);
+            await page.evaluate(async () => {
+                await mountPage({});
+                await view.update({ documentId: synthetic().documentId, revision: 2, role: 'guest' });
+            });
+            assert.equal(await grid.count(), 0);
+            assert.match(await page.locator('.packets').innerText(), /Access denied/);
+        });
         await page.evaluate(() => mountPage({
             post(url, request) {
                 const reply = synthetic().post(url, request);

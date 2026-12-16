@@ -39,11 +39,9 @@ test("the four documents share one route and command catalog", () => {
   }
 });
 
-for (const { slug, base, routeGap } of pages) {
+for (const { slug, base } of pages) {
   const api = require(path.join(workspace, base));
-  test(slug + " exports the version required by mountComponent", {
-    todo: api.version === undefined && routeGap,
-  }, () => {
+  test(slug + " exports the version required by mountComponent", () => {
     assert.equal(api.version, routes.version);
   });
 }
@@ -140,7 +138,7 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       fixture: { ...sample.hosts, post: query } }),
     packets: () => ({ ...initial, registry, emit, fixture: true, table: "sample", post: query,
       dropped: sample.packets.dropped, detail: request => ({ ...request, ...sample.packets }) }),
-    broadcast: () => ({ ...initial, initial, registry, requestStop: frame.requestStop,
+    broadcast: () => ({ ...initial, registry, requestStop: frame.requestStop,
       plans({ ports }) {
         const boards = ports.map(port => ({ port, lines: ["Simulation only"], danger: "lab-only" }));
         return { status: 200, body: [{ verb: "example", label: "Sample signal", category: "scan",
@@ -157,7 +155,7 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       initial = { ...initial, devices: [devices[1], added, devices[0]], revision: initial.revision + 1 };
       await view.update(initial);
     },
-    async open({ stage, slug, component, routeGap }) {
+    async open({ stage, slug, component }) {
       view?.destroy();
       view = null;
       filter?.destroy();
@@ -177,9 +175,7 @@ function join({ harness, sample, routes, catalog, snapshot, theme }) {
       dock = WorkspaceRoutes.mountComponent(CCDock, document.getElementById("dock"), initial);
       const context = contexts[slug]();
       await filter?.ready;
-      const api = window[component];
-      view = routeGap && api.version === undefined ? api.mount(host, context)
-        : WorkspaceRoutes.mountComponent(api, host, context);
+      view = WorkspaceRoutes.mountComponent(window[component], host, context);
       await view.ready;
       return typeof view.update;
     },
@@ -207,8 +203,10 @@ async function inventory(page) {
   await filter.press("Enter");
   await page.locator(".cg-status").filter({ hasText: "No matches" }).waitFor();
   assert.equal(await grid.getByRole("gridcell").count(), 0);
+  assert.match(await page.locator("#document-status").innerText(), /0\/3 shown/);
   await page.locator(".work-filter").getByRole("button", { name: "Clear" }).press("Enter");
   await grid.getByRole("gridcell", { name: "Receiver" }).waitFor();
+  assert.match(await page.locator("#document-status").innerText(), /3\/3 shown/);
 }
 
 async function hosts(page) {
@@ -228,6 +226,7 @@ async function hosts(page) {
   assert.equal(await doc.getByRole("gridcell", { name: "library" }).count(), 1);
   await page.keyboard.press("ArrowRight");
   assert.equal(await doc.getByRole("gridcell", { name: "ntp" }).count(), 1);
+  assert.match(await page.locator("#document-status").innerText(), /1\/1 shown/);
   await page.keyboard.press("Home");
   assert.equal(await raw.getAttribute("aria-selected"), "true");
   return status;
@@ -354,7 +353,7 @@ test("joined offline workspace", { skip: !headless && "Set PROOF_REVIEW_HEADLESS
       for (const spec of sample.pages) {
         const label = theme + " " + spec.slug;
         const update = await page.evaluate(spec => review.open(spec), spec);
-        await t.test(label + " exposes update", { todo: update === "undefined" && spec.updateGap }, () => {
+        await t.test(label + " exposes update", () => {
           assert.equal(update, "function");
         });
         let rawStatus;
@@ -366,9 +365,9 @@ test("joined offline workspace", { skip: !headless && "Set PROOF_REVIEW_HEADLESS
         });
         if (spec.slug === "hosts") {
           const status = await page.locator("#document-status").innerText();
-          await t.test(label + " restores run status on return to Raw output", {
-            todo: status.includes("1/1 shown") && spec.statusGap,
-          }, () => assert.equal(status, rawStatus));
+          await t.test(label + " restores run status on return to Raw output", () => {
+            assert.equal(status, rawStatus);
+          });
         }
         if (process.env.PROOF_REVIEW_PNG) images.push((await page.screenshot()).toString("base64"));
         for (const width of [viewport.width, tokens.breakpoints.wrap]) {
