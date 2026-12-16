@@ -15,6 +15,8 @@ Nothing in this beta has been tried on hardware. Many of the new workspace pages
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
 - Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
+- The workspace has new preview pages. Scan has BLE, LoRa packets, aircraft, spectrum and sensing. Capture has Packets, Listen, decoders and Drive sessions. Analyze has the map with trails, evidence, offline data, packet statistics, Recovery and a device and target graph. Followers and an Operate console are new too.
+- These preview pages run on offline, synthetic or sample data. Their target actions are simulated reviews, and they send nothing to a device yet.
 - Running the source now opens the new workspace after sign-in. Settings / Appearance links to the existing pages and can make them the default again, and the activity log records that choice. `CC_WORKSPACE=0` keeps the existing pages and `CC_WORKSPACE=1` opens the workspace in any build. A final release still opens the existing pages.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
