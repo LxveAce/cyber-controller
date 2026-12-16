@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import secrets
+import stat
 import sys
 import time
 from pathlib import Path
@@ -126,6 +127,46 @@ def test_a_program_that_is_not_there_is_a_problem_and_not_a_crash(tmp_path):
 
     assert report["ok"] is False and len(report["problems"]) == 1
     assert report["problems"][0].startswith("the app could not be started: ")
+
+
+def test_relative_executable_is_located_before_entering_the_isolated_home(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    executable = tmp_path / "dist" / "CyberController"
+    executable.parent.mkdir()
+    executable.touch()
+
+    def launch(command, *, cwd, env, **kwargs):
+        assert Path(cwd) == Path(env["HOME"]) != tmp_path
+        assert Path(cwd, command[0]) == executable
+        assert command[1] == "relative-argument"
+        raise PermissionError("stand-in cannot run")
+
+    monkeypatch.setattr(smoke_web, "_WindowsProcess", smoke_web._PosixProcess)
+    monkeypatch.setattr(smoke_web.subprocess, "Popen", launch)
+    report = smoke_web.smoke(["dist/CyberController", "relative-argument"], "1")
+    assert not report["ok"] and "stand-in cannot run" in report["problems"][0]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_failed_smoke_describes_the_binary_and_dist(monkeypatch, tmp_path, capsys, exists):
+    monkeypatch.chdir(tmp_path)
+    executable = tmp_path / "dist" / "CyberController"
+    executable.parent.mkdir()
+    (executable.parent / "different-build").touch()
+    if exists:
+        executable.touch()
+
+    def refuse(*args, **kwargs):
+        raise OSError("launch failed")
+
+    monkeypatch.setattr(smoke_web, "start", refuse)
+    assert smoke_web.main(["dist/CyberController", "--expect-version", "1"]) == 1
+    text = capsys.readouterr().out
+    assert "launch failed" in text and str(executable) in text
+    assert f"exists={exists}" in text
+    mode = f"{stat.S_IMODE(executable.stat().st_mode):04o}" if exists else "unavailable"
+    assert f"mode={mode}" in text
+    assert "dist/" in text and "different-build" in text
 
 
 def test_a_process_the_app_started_is_stopped_with_it(monkeypatch):
