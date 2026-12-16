@@ -1,7 +1,19 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.WorkspaceRoutes = factory();
+  else {
+    root.WorkspaceRoutes = factory();
+    root.document?.addEventListener?.("DOMContentLoaded", async () => {
+      const config = root.document.getElementById("workspace-config");
+      if (!config) return;
+      try {
+        root.workspace = await root.WorkspaceRoutes.boot(root, ...JSON.parse(config.textContent));
+      } catch {
+        root.document.getElementById("command-announcement").textContent =
+          "Workspace unavailable. Reopen the page to try again.";
+      }
+    }, {once: true});
+  }
 })(globalThis, function () {
   "use strict";
 
@@ -104,25 +116,25 @@
   }
 
   function mountPanels(component, root, context, module, dock) {
-    const host = dock ? root : root.ownerDocument.createElement("div");
-    if (!dock) root.append(host);
-    const page = mountComponent(component, host, context);
+    const host = dock || !component ? root : root.ownerDocument.createElement("div");
+    if (host !== root) root.append(host);
+    const page = component ? mountComponent(component, host, context) : null;
     const initial = Object.freeze({...context});
     const panels = module.panels.map(({name, title}) => {
       const key = module.slug + "/" + name;
-      const region = dock ? dock.addExtension(module.slug + "--" + name, title)
+      const region = dock && (component || !name.startsWith("wire-")) ? dock.addExtension(module.slug + "--" + name, title)
         : inlineSection(root, title);
       return mountExtension(region, extensions.get(key), initial);
     });
     let revision = context.revision;
     let closed = false;
     return {
-      __proto__: page,
+      __proto__: page || Object.prototype,
       update(next) {
         if (closed || next.documentId !== initial.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= revision) return false;
         revision = next.revision;
-        const result = page.update(next);
+        const result = page?.update(next);
         const snapshot = Object.freeze({...next});
         for (const panel of panels) panel.update(snapshot);
         return result;
@@ -131,8 +143,8 @@
         if (closed) return;
         closed = true;
         for (const panel of panels) panel.unmount();
-        page.destroy();
-        if (!dock) host.remove();
+        page?.destroy();
+        if (host !== root) host.remove();
       }
     };
   }
@@ -241,7 +253,7 @@
     }
 
     async function mountPage(slug, component, root, context, dock) {
-      const module = manifest.modules?.find(item => item.page && item.slug === slug);
+      const module = manifest.modules?.find(item => (item.page || slug === "startup") && item.slug === slug);
       for (const path of module?.extensions || []) {
         await loadScript(root.ownerDocument, path, nonce);
       }
@@ -303,5 +315,258 @@
     };
   }
 
-  return Object.freeze({version: 1, createRouter, bindHistory, mountComponent, registerExtension});
+  async function boot(win, initial, catalog) {
+    const doc = win.document;
+    const get = id => doc.getElementById(id);
+    const life = new AbortController();
+    const {signal} = life;
+    const {csrf, names, route, ...identity} = initial;
+    const router = createRouter(catalog, {
+      authorize: (slug, refs) => !Object.keys(refs).length ||
+        (slug === route.slug && JSON.stringify(refs) === JSON.stringify(route.refs))
+    });
+    if (win.location.hash && ["/", "/reform"].includes(win.location.pathname)) {
+      const target = router.resolve(win.location.pathname + win.location.hash);
+      if (!target.notice) {
+        win.location.replace(target.fallback || target.href);
+        return;
+      }
+    }
+    const headers = {"X-Workspace-Document": initial.documentId};
+    const registry = await win.CCMenus.load((path, options) =>
+      win.fetch(path, {...options, headers, signal}), names);
+    const requests = Object.create(null);
+    const model = {readOnly: initial.readOnly, result: null};
+    const views = [];
+    const status = get("command-announcement");
+    const host = get("document");
+    const stage = catalog.stages.find(item => item.id === route.stage);
+    const page = stage.pages.find(item => item.slug === route.slug);
+    let snapshot = {...identity, connected: true, safety: null, page: page.label,
+      breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
+      registry, router, requests, invoke, emit, document: model, request: command => requests[command.id] || {}};
+    let serial = 0;
+    let pending;
+    let palette;
+    let dock;
+    let selected;
+    let frame;
+
+    function add(parent, tag, text) {
+      const node = doc.createElement(tag);
+      if (text != null) node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+
+    function destroy() {
+      if (signal.aborted) return;
+      life.abort();
+      pending?.close();
+      for (const view of views.reverse()) view.destroy();
+      host.replaceChildren();
+      get("navigation").replaceChildren();
+    }
+    win.addEventListener("pagehide", destroy, {signal, once: true});
+
+    function review(command, data) {
+      pending?.close();
+      const dialog = pending = add(doc.body, "dialog");
+      add(dialog, "h2", command.label);
+      add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" ? "));
+      add(dialog, "pre", JSON.stringify(data, null, 2));
+      const cancel = add(dialog, "button", "Cancel");
+      const accept = add(dialog, "button", "Confirm");
+      const stop = add(dialog, "button", "STOP ALL");
+      stop.className = "emergency";
+      cancel.onclick = () => dialog.close();
+      accept.onclick = () => dialog.close("confirm");
+      stop.onclick = () => invoke("stop-all", {});
+      return new Promise(resolve => {
+        dialog.onclose = () => {
+          dialog.remove();
+          if (pending === dialog) pending = null;
+          resolve(dialog.returnValue === "confirm");
+        };
+        dialog.showModal();
+        cancel.focus();
+      });
+    }
+
+    function emit(name, event) {
+      if (name?.type === "invoke") return deliver(name.command);
+      if (name === "invoke") return deliver(event);
+      if (name === "openDock") dock?.open(event.pane, doc.activeElement);
+      if (name === "reconnect") win.location.reload();
+    }
+
+    function invoke(id, data = requests[id] || {}) {
+      return deliver({id, request: structuredClone(data), documentId: snapshot.documentId,
+        revision: snapshot.revision, registryRevision: snapshot.registry.revision});
+    }
+
+    async function deliver(event) {
+      if (signal.aborted) return;
+      let command;
+      try {
+        command = snapshot.registry.resolve(event, snapshot);
+      } catch {
+        status.textContent = snapshot.registry.reason(event.id, snapshot) ||
+          "Check the command inputs and reopen the menu.";
+        return;
+      }
+      if (command.id === "palette") return palette.open();
+      const stop = command.id === "stop-all";
+      if (stop) for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
+      if (!win.navigator.onLine) {
+        status.textContent = "Offline. Command was not sent.";
+        return;
+      }
+      const ticket = ++serial;
+      const valid = () => !signal.aborted && (stop || ticket === serial) &&
+        snapshot.revision === event.revision;
+      const body = JSON.stringify(event);
+      const send = extra => win.fetch("/api/work/invoke", {
+        method: "POST", credentials: "same-origin", cache: "no-store", body, signal,
+        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
+      });
+      try {
+        let response = await send();
+        let reply = await response.json();
+        if (!valid()) return;
+        if (response.status === 428 && command.confirmation === "required" && reply.decision) {
+          if (!await review(command, event.request) || !valid()) return;
+          response = await send({"X-Workspace-Decision": reply.decision});
+          reply = await response.json();
+          if (!valid()) return;
+        }
+        if (!response.ok && !stop) {
+          status.textContent = reply.error || "Command unavailable.";
+          return;
+        }
+        if (!stop && (reply.documentId !== event.documentId ||
+            reply.revision !== event.revision || reply.id !== event.id)) return;
+        const result = stop ? reply : reply.result;
+        if (stop) frame.updateOwed(reply.owed_stops);
+        render(result);
+        return result;
+      } catch {
+        if (valid()) status.textContent = "Interrupted. State unknown.";
+      }
+    }
+
+    const output = add(host, "section");
+    output.className = "work-results";
+    if (initial.hasTable) {
+      const label = add(output, "label", "Display filter");
+      const input = add(label, "input");
+      requests["context.filter"] = {expression: ""};
+      input.oninput = () => {
+        ++serial;
+        requests["context.filter"] = {expression: input.value};
+      };
+      const apply = () => invoke("context.filter");
+      add(output, "button", "Apply").onclick = apply;
+      input.onkeydown = e => { if (e.key === "Enter" && !e.repeat) apply(); };
+    }
+    const raw = add(output, "pre");
+    raw.setAttribute("aria-label", "Result");
+    const rows = add(output, "div");
+
+    function render(result) {
+      raw.textContent = JSON.stringify(result, null, 2);
+      rows.replaceChildren();
+      status.textContent = result?.interrupted ? "Interrupted. State unknown." : result?.error || "";
+      model.result = result;
+      model.shown = result?.page?.length;
+      model.total = result?.total;
+      get("document-status").textContent = snapshot.page + (model.shown == null ? "" :
+        " ? " + model.shown + "/" + model.total + " shown");
+      host.dispatchEvent(new win.CustomEvent("result", {detail: result}));
+      if (!Array.isArray(result?.page) || !result.page.length) return;
+      const table = add(rows, "table");
+      const head = add(table, "tr");
+      const fields = Object.keys(result.page[0]);
+      for (const field of fields) add(head, "th", field);
+      for (const row of result.page) {
+        const tr = add(table, "tr");
+        const key = JSON.stringify(row);
+        tr.setAttribute("aria-selected", key === selected);
+        tr.onclick = () => {
+          table.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", false);
+          selected = key;
+          tr.setAttribute("aria-selected", true);
+        };
+        for (const field of fields) add(tr, "td", row[field] ?? "");
+      }
+    }
+
+    frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit});
+    views.push(frame, win.CCMenus.mount(get("menus"), snapshot));
+    palette = win.CCWorkspacePalette.mount(get("tools"), snapshot);
+    views.push(palette);
+    const nav = get("navigation");
+    get("page-name").hidden = true;
+    doc.querySelector(".stage").hidden = true;
+    const pane = route.refs.pane;
+    if (pane) get("breadcrumb").textContent += " / " + pane;
+    for (const group of catalog.stages) {
+      add(nav, "h3", group.label);
+      for (const item of group.pages) {
+        const link = add(nav, "a", item.label);
+        const address = "/work/" + group.id + "/" + item.slug;
+        try {
+          const target = router.resolve(address);
+          link.href = target.fallback || target.href;
+        } catch (error) {
+          if (!(error instanceof LocationError)) throw error;
+          link.href = "/reform?workspace=legacy";
+        }
+        if (route.slug === item.slug) link.setAttribute("aria-current", "page");
+      }
+    }
+    if (route.slug === "inventory") {
+      dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
+      views.push(dock);
+    }
+    const slots = new Set([route.slug, initial.scope]);
+    if (route.slug === "access") slots.add("startup");
+    if (!initial.hasTable && !catalog.modules.some(m => slots.has(m.slug) && m.panels?.length)) {
+      const hint = add(host, "p", "No commands are connected to this document yet. ");
+      add(hint, "a", "Open the previous interface").href = "/reform?workspace=legacy#" + page.legacy;
+    }
+    for (const slug of slots) {
+      const module = catalog.modules.find(item => item.slug === slug);
+      if (!module?.panels?.length) continue;
+      const view = await router.mountPage(slug, null, host, snapshot, dock);
+      if (signal.aborted) view.destroy();
+      else views.push(view);
+    }
+    doc.addEventListener("keydown", event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey ||
+          event.target.closest?.("input, textarea, select, [contenteditable], dialog, [data-terminal]")) return;
+      const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+      const chord = (event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "") + key;
+      const command = snapshot.registry.commands.find(item => item.shortcut === chord &&
+        !snapshot.registry.reason(item.id, snapshot));
+      if (!command || command.id === "palette" || command.id === "stop-all") return;
+      event.preventDefault();
+      if (!event.repeat) invoke(command.id);
+    }, {signal});
+    return {
+      invoke, destroy,
+      update(next) {
+        if (signal.aborted || next.documentId !== snapshot.documentId ||
+            !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;
+        pending?.close();
+        ++serial;
+        const updated = {...snapshot, ...next};
+        for (const view of views) view.update(updated);
+        snapshot = updated;
+        return true;
+      }
+    };
+  }
+
+  return Object.freeze({version: 1, createRouter, bindHistory, mountComponent, registerExtension, boot});
 });

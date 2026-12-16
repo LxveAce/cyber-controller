@@ -194,6 +194,9 @@
   function mount(doc, adapters = {}) {
     const get = id => doc.getElementById(id);
     const config = JSON.parse(get("frame-config").textContent);
+    const life = new AbortController();
+    const listen = (node, name, handler, capture = false) =>
+      node.addEventListener(name, handler, {capture, signal: life.signal});
     const dialog = get("details");
     const popup = get("popup");
     const picker = get("device");
@@ -229,6 +232,7 @@
 
     function emit(name, detail = {}) {
       const { documentId, revision } = snapshot;
+      if (name === "reconnect") adapters.emit?.(name, detail);
       doc.dispatchEvent(new CustomEvent(name, { detail: { documentId, revision, ...detail } }));
     }
 
@@ -352,6 +356,7 @@
       if (dialog.open) closeDialog();
       closeMenu();
       emit("cancelConfirmation");
+      if (adapters.invoke) return adapters.invoke("stop-all", {});
       get("receipts").hidden = false;
       get("history").hidden = true;
       doc.querySelector("main").scrollTop = 0;
@@ -493,7 +498,7 @@
     }
 
     const menus = get("menus");
-    for (const name of config.menus) {
+    for (const name of adapters.invoke ? [] : config.menus) {
       const button = make("button", name);
       button.setAttribute("role", "menuitem");
       button.setAttribute("aria-haspopup", "menu");
@@ -505,7 +510,7 @@
       button.addEventListener("click", () => menu === button ? closeMenu(true) : openMenu(button));
       menus.append(button);
     }
-    for (const id of config.toolbar) {
+    for (const id of adapters.invoke ? [] : config.toolbar) {
       const action = config.stubs.find(item => item.id === id);
       const button = make("button", action.label);
       button.prepend(icon(id));
@@ -514,10 +519,11 @@
     }
     doc.querySelector(".stage").prepend(icon("devices"));
     get("settings").prepend(icon("settings"));
-    disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
+    if (adapters.invoke) get("settings").hidden = true;
+    else disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
     for (const button of doc.querySelectorAll(".emergency")) {
       button.prepend(icon("emergency"));
-      button.addEventListener("click", requestStop);
+      listen(button, "click", requestStop);
     }
 
     function move(parent, current, step) {
@@ -525,7 +531,7 @@
       return items[(items.indexOf(current) + step + items.length) % items.length];
     }
 
-    doc.addEventListener("keydown", event => {
+    listen(doc, "keydown", event => {
       const { key, ctrlKey, shiftKey, altKey, metaKey } = event;
       const target = doc.activeElement;
       if (altKey || metaKey) return;
@@ -535,7 +541,7 @@
         if (!event.repeat) requestStop();
         return;
       }
-      if (ctrlKey || dialog.open) return;
+      if (ctrlKey || dialog.open || (adapters.invoke && key !== "F6")) return;
       if (key === "F6") {
         closeMenu();
         const regions = [menus.querySelector('[tabindex="0"]'), emergency, get("rail").querySelector(
@@ -566,46 +572,55 @@
       event.preventDefault();
     }, true);
 
-    doc.addEventListener("pointerdown", event => {
+    listen(doc, "pointerdown", event => {
       if (!popup.contains(event.target) && !menus.contains(event.target)) closeMenu();
     });
-    doc.addEventListener("change", event => {
+    listen(doc, "change", event => {
       if (event.target.matches("#bc-consent, #macro-consent")) drawLamp();
     });
-    picker.addEventListener("change", () => choose(picker.value));
-    get("reconnect").addEventListener("click", () => emit("reconnect"));
-    get("warnings").addEventListener("click", () => emit("openDock", { pane: "alerts" }));
-    get("drive").addEventListener("click", () => emit("navigate", { page: "drive", pane: "session" }));
-    get("drawer").addEventListener("click", () => {
+    listen(picker, "change", () => choose(picker.value));
+    listen(get("reconnect"), "click", () => emit("reconnect"));
+    listen(get("warnings"), "click", () => emit("openDock", { pane: "alerts" }));
+    listen(get("drive"), "click", () => emit("navigate", { page: "drive", pane: "session" }));
+    listen(get("drawer"), "click", () => {
       const open = get("rail").classList.toggle("open");
       get("drawer").setAttribute("aria-expanded", open);
       if (open) get("rail").querySelector("button:enabled").focus();
     });
-    get("history").addEventListener("click", () => {
+    listen(get("history"), "click", () => {
       get("receipts").hidden = false;
       get("history").hidden = true;
       get("hide-results").focus();
     });
-    get("hide-results").addEventListener("click", () => {
+    listen(get("hide-results"), "click", () => {
       get("receipts").hidden = true;
       get("history").hidden = false;
       get("history").focus();
     });
-    get("lamp").addEventListener("click", () => openDialog(null));
-    get("refresh").addEventListener("click", refreshSafety);
-    get("cancel").addEventListener("click", closeDialog);
-    dialog.addEventListener("cancel", event => {
+    listen(get("lamp"), "click", () => openDialog(null));
+    listen(get("refresh"), "click", refreshSafety);
+    listen(get("cancel"), "click", closeDialog);
+    listen(dialog, "cancel", event => {
       event.preventDefault();
       closeDialog();
     });
-    get("withdraw").addEventListener("click", () => {
+    listen(get("withdraw"), "click", () => {
       const stop = review;
       closeDialog();
-      if (stop) log.withdraw(stop);
+      if (stop && adapters.invoke) adapters.invoke("withdraw", {port: stop.port, owed_id: stop.owed_id});
+      else if (stop) log.withdraw(stop);
     });
 
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
-    return { update, refreshSafety, requestStop, updateOwed: log.updateOwed };
+    return { update, refreshSafety, requestStop, updateOwed: log.updateOwed,
+      destroy() {
+        life.abort();
+        ++readId;
+        if (dialog.open) closeDialog();
+        menus.replaceChildren();
+        get("tools").replaceChildren();
+      }
+    };
   }
 
   const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount };

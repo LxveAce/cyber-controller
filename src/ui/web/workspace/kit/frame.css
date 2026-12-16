@@ -224,3 +224,15 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   :focus-visible { outline-color: Highlight; }
   [aria-disabled="true"] { color: GrayText; opacity: 1; }
 }
+
+#workspace #navigation h3 { padding: 4px 8px; margin-top: 8px; color: var(--secondary); }
+#workspace #navigation { display: grid; gap: 2px; }
+#workspace #navigation a { padding: 4px 8px; color: var(--text); text-decoration: none; }
+#workspace #navigation a:hover, #workspace #navigation [aria-current] { background: var(--selection); }
+#workspace #document { min-width: 0; }
+#workspace .work-results { padding: 8px; }
+#workspace .work-results pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#workspace .work-results table { border-collapse: collapse; width: 100%; }
+#workspace .work-results :is(td, th) { padding: 4px 8px; border-bottom: 1px solid var(--divider); text-align: left; }
+#workspace .work-results [aria-selected=true] { background: var(--selection); }
+#workspace .work-results input { min-width: 16em; margin: 0 8px; }

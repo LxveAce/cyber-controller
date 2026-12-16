@@ -281,3 +281,24 @@ test("versioned component contract rejects incomplete implementations", () => {
     assert.throws(() => mountComponent(bad, root, context));
   }
 });
+
+test("wire panels use the document without mounting a specimen or requiring a dock", async () => {
+  const calls = [];
+  const modules = ["startup", "health", "hosts"].map(slug => ({
+    slug, page: slug === "startup" ? null : slug, panels: [{name: "wire-test", title: slug}]
+  }));
+  const router = createRouter({...manifest, modules});
+  const doc = {createElement: () => ({ownerDocument: doc, append() {}, remove() {}})};
+  for (const {slug} of modules) {
+    registerExtension(slug, "wire-test", (node, {invoke}) => {
+      invoke("filter", {expression: slug});
+      return {update(next) { calls.push(next.revision); }, unmount() { calls.push("closed"); }};
+    });
+    const context = {documentId: slug, revision: 1, invoke(id, data) { calls.push(data.expression); }};
+    const view = await router.mountPage(slug, null, doc.createElement(), context);
+    view.update({...context, revision: 2});
+    view.destroy();
+    view.destroy();
+  }
+  assert.deepEqual(calls, ["startup", 2, "closed", "health", 2, "closed", "hosts", 2, "closed"]);
+});

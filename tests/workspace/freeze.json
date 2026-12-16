@@ -3,6 +3,8 @@
   "extension": {
     "manifest": ["version", "extends", "name", "title"],
     "optional": ["commands"],
+    "binding": ["scope", "id", "handler", "classes"],
+    "invoke": ["id", "request"],
     "registerExtension": ["slug", "name", "mount"],
     "mount": ["root", "context"],
     "update": ["snapshot"],
@@ -78,7 +80,8 @@
         "createRouter": "function(1)",
         "bindHistory": "function(3)",
         "mountComponent": "function(3)",
-        "registerExtension": "function(3)"
+        "registerExtension": "function(3)",
+        "boot": "function(3)"
       }
     },
     "tokens": {

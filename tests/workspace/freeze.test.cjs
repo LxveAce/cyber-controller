@@ -107,3 +107,30 @@ test("the router rejects version drift before mounting and requires both lifecyc
     assert.throws(() => mountComponent(incomplete, root, context), TypeError);
   }
 });
+
+test("all installed descriptors pass the browser registry together", () => {
+  const commands = [];
+  for (const file of fs.readdirSync(workspace, {recursive: true})) {
+    if (!file.endsWith(".json") || !fs.existsSync(path.join(workspace, file.slice(0, -5) + ".js"))) continue;
+    const manifest = JSON.parse(fs.readFileSync(path.join(workspace, file), "utf8"));
+    commands.push(...(manifest.commands || []));
+  }
+  const catalog = {
+    pages: [...routes.stages.flatMap(stage => stage.pages.map(page => page.slug)), "context", "palette"],
+    roles: ["operator", "viewer"], contexts: commands.flatMap(c => c.context),
+    handlers: commands.map(c => c.handler),
+    capabilities: commands.flatMap(c => c.prerequisites.map(r => r.capability))
+  };
+  const api = require(path.join(workspace, "kit/registry.js"));
+  const all = api.createRegistry({version: 1, revision: "installed", commands, disabled: {}}, catalog);
+  assert.equal(all.commands.length, commands.length);
+  assert.ok(all.commands.some(c => c.id === "context.filter"));
+  assert.ok(all.commands.some(c => c.prerequisites.some(r => r.capability === "fixture")));
+  for (const file of fs.readdirSync(path.join(workspace, "handlers"))) {
+    if (!file.endsWith(".json")) continue;
+    const declaration = require(path.join(workspace, "handlers", file));
+    for (const binding of declaration.bindings) {
+      assert.deepEqual(Object.keys(binding).sort(), [...frozen.extension.binding].sort());
+    }
+  }
+});
