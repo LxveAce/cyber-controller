@@ -123,11 +123,16 @@ def test_the_station_warning_names_the_affected_devices():
     assert help_text["danger"] == safety.LAB_ONLY
 
 
-def test_passive_listening_does_not_require_confirmation():
+def test_network_traffic_requires_confirmation_but_passive_listening_does_not():
     added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in NON_DISRUPTIVE}
 
     labelled = {name for name, info in added.items() if safety.classify(name, info)}
-    assert not labelled
+    assert labelled == {
+        "join -s", "pingscan", "arpscan", "portscan -s <service>", "portscan -a -t <idx>",
+    }
+    for name in labelled:
+        assert added[name].danger == safety.LAB_ONLY
+        assert "traffic" in added[name].description.lower()
     assert safety.command_danger("sniffbt -t ibeacon", "marauder") == safety.SAFE
 
 

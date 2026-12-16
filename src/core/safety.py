@@ -494,6 +494,15 @@ def lab_only_warning_text(cmd: str, danger: str) -> str:
             "jurisdictions (e.g. broadband jamming, prohibited in the U.S. under "
             "47 U.S.C. 333 / FCC rules)."
         )
+    elif danger == LAB_ONLY and re.fullmatch(
+        r"join -s|pingscan|arpscan(?: -f)?|portscan (?:-s|-a -t)(?: [^;&| ]+)?",
+        _normalized(safe_cmd),
+    ):
+        headline = (
+            "CONTROLLED-LAB-ONLY WARNING\n\n"
+            "This command sends network traffic. Use it only on a network you own "
+            "or have explicit permission to test."
+        )
     else:
         headline = (
             "CONTROLLED-LAB-ONLY WARNING\n"

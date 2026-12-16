@@ -67,6 +67,19 @@ def test_beacon_controls_keep_their_warning_in_every_catalog():
             assert safety.command_danger("help; " + info.name, firmware) == LAB_ONLY
 
 
+@pytest.mark.parametrize("command", [
+    "join -s", "pingscan", "arpscan -f", "portscan -s ssh", "portscan -a -t 0",
+])
+def test_marauder_network_warnings_reach_the_consent_gate(command):
+    for text in (command, command.upper().replace(" ", "  ")):
+        level = safety.command_danger(text, "marauder")
+        assert level == LAB_ONLY
+        assert safety.command_danger(text, "lxvenode", "marauder") == level
+        assert safety.confirmation_required(level, None)
+        assert "network traffic" in lab_only_warning_text(text, level).lower()
+        assert not safety.tx_hard_block(level, False, "")
+
+
 def test_nfc_clone_command_is_lab_only() -> None:
     # Copying an NFC credential on LxveOS requires confirmation.
     assert classify("nfc read begin 21 22 clone 04AABBCC11") == LAB_ONLY

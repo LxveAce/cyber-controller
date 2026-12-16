@@ -1117,17 +1117,21 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("add -a -b <mac>", "Scanning", "Add an AP to the list by BSSID", "mac"),
             CommandInfo("add -c -b <mac> -ap <idx>", "Scanning",
                         "Add a client (by MAC) to an AP index", "mac idx"),
-            # These reads require a network connection.
+            # Network actions can send traffic even when they only report results.
             CommandInfo("join -a <idx> -p <pwd>", "Network", "Join an AP by index + password",
                         "index password"),
-            CommandInfo("join -s", "Network", "Join the network saved in settings"),
-            CommandInfo("pingscan", "Network", "Ping-sweep the joined LAN"),
-            CommandInfo("arpscan", "Network", "ARP-scan the joined LAN (add -f for full)"),
+            CommandInfo("join -s", "Network", "Joining the saved network sends traffic",
+                        danger="lab-only"),
+            CommandInfo("pingscan", "Network", "Ping sweep sends traffic on the joined network",
+                        danger="lab-only"),
+            CommandInfo("arpscan", "Network", "ARP scan sends traffic on the joined network",
+                        danger="lab-only"),
             CommandInfo("portscan -s <service>", "Network",
-                        "Port-scan a service (ssh/telnet/dns/http/smtp/https/rdp) across the LAN",
-                        "service"),
+                        "Service scan sends traffic across the joined network",
+                        "service", danger="lab-only"),
             CommandInfo("portscan -a -t <idx>", "Network",
-                        "Scan every port of one address from list -i", "idx"),
+                        "Full port scan sends traffic to one address on the joined network",
+                        "idx", danger="lab-only"),
             # Each select toggles what it names. -a is access points, -s the SSID list and -c
             # stations (CommandLine.cpp:1903-2060). -f selects the access points whose name
             # equals or contains a text (:195-251).

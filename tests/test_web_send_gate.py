@@ -428,6 +428,18 @@ def test_version_read_does_not_send_to_another_firmware(version_rig):
     assert not conn.wire
 
 
+def test_marauder_network_traffic_asks_for_consent_before_any_write(rig):
+    conn = rig.open()
+    rig.start()
+    for command in ("join -s", "pingscan", "arpscan", "portscan -s ssh", "portscan -a -t 0"):
+        response = rig.post("/api/command", {"port": conn.port, "command": command})
+        assert response.status_code == 403
+        body = response.get_json()
+        assert body["needs_confirm"] and body["danger"] == "lab-only"
+        assert "network traffic" in body["label"]
+        assert not conn.wire
+
+
 def test_a_safe_command_is_sent_without_asking(rig):
     conn = rig.open()
     rig.start()

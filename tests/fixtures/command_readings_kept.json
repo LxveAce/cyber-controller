@@ -78,7 +78,6 @@
    "apps stop",
    "arm",
    "arp",
-   "arpscan",
    "autoreconnect <on|off>",
    "backupspiffs",
    "backupstatus",
@@ -238,11 +237,9 @@
    "peers",
    "pineap",
    "pineap -s",
-   "pingscan",
    "play <song>",
    "pmkid start",
    "pmkid stop",
-   "portscan -s <service>",
    "power off",
    "power reboot",
    "power sleep",
@@ -711,6 +708,9 @@
    "help; randstamac",
    "help; spoofat -t <idx>"
   ],
+  "010000010000000000000|11011111111111111111": [
+   "arpscan"
+  ],
   "010000010000000000000|11111111111111111111": [
    "  findmy -t <idx>  ",
    "  randapmac  ",
@@ -721,6 +721,10 @@
    "RANDSTAMAC",
    "SPOOFAT -T <IDX>",
    "findmy -t <idx>",
+   "join -s",
+   "pingscan",
+   "portscan -a -t <idx>",
+   "portscan -s <service>",
    "randapmac",
    "randstamac",
    "spoofat -t <idx>"
