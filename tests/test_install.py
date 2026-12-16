@@ -4,6 +4,8 @@ temporary config directory.
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 
 install = pytest.importorskip("src.core.install")
@@ -168,7 +170,9 @@ def test_start_warns_when_an_older_beta_reads_newer_state(cfg, monkeypatch):
     from src.core import suicide_setup
 
     _seed_state(cfg, "2.1.0-beta.2")
+    # Startup reconciles against the version the build was made with. Run it as the older beta.
     monkeypatch.setattr(install, "__version__", "2.1.0-beta.1")
+    monkeypatch.setattr(install, "reconcile", partial(install.reconcile, "2.1.0-beta.1"))
     monkeypatch.setattr(suicide_setup, "run_cli", lambda: 0)
     told = []
     monkeypatch.setattr(app, "_tell_user", lambda message, log_file=None: told.append(message))
