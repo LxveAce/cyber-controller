@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "slug": "updates",
+  "entry": "CCUpdates.mount",
+  "commands": [
+    {
+      "id": "updates.check", "label": "Check now", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Check now"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.check",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.auto", "label": "Auto-check for updates", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Auto-check for updates · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.auto",
+      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.suppress", "label": "Don't show again", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Don't show again · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.suppress",
+      "requestSchema": {"tag":"string","behind":"integer"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.quiet", "label": "Don't show this again", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Don't show this again · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.quiet",
+      "requestSchema": {"offline_error_suppressed":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.release", "label": "Open release page", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Open release page · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.release",
+      "requestSchema": {"tag":"string"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.download", "label": "Download and check update", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Download and check update · WRITES · ADMIN · SHARES"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN","SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.download",
+      "requestSchema": {"tag":"string"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.restart", "label": "Restart when safe", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Restart when safe · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.restart",
+      "requestSchema": {"tag":"string"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    },
+    {
+      "id": "updates.rollback", "label": "Go back to the kept version", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Go back to the kept version · WRITES · ADMIN"], "shortcut": null,
+      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
+        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
+      "context": ["document","updates"], "handler": "updates.rollback",
+      "requestSchema": {"from":"string","to":"string"}, "confirmation": "required",
+      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
+    }
+  ]
+}

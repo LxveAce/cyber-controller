@@ -1,0 +1,68 @@
+.updates,
+.updates .update-fields,
+.updates dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-md);
+  padding: var(--ws-pane-inset);
+  overflow-wrap: anywhere;
+}
+
+.updates section {
+  min-inline-size: 0;
+  border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.updates section h2 {
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+}
+
+.updates p { margin: 0; }
+.updates .update-fields {
+  justify-items: start;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-cell-inset);
+}
+
+.updates .update-bar,
+.updates .update-actions,
+.updates label,
+.updates button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  white-space: normal;
+  max-inline-size: 100%;
+}
+
+.updates button { min-block-size: var(--ws-tool-height); }
+.updates label {
+  min-block-size: var(--ws-control-height);
+  cursor: pointer;
+}
+
+.updates input { margin: 0; }
+.updates .update-bar {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
+.updates dialog {
+  max-inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+  max-block-size: 100%;
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.updates dialog[open] { padding: var(--ws-dialog-inset); }
+.updates dialog .update-bar {
+  position: sticky;
+  top: 0;
+  background: var(--ws-chrome);
+}
+
+.updates dialog .update-actions { justify-content: end; }
