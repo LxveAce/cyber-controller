@@ -61,7 +61,7 @@ from src.core.device_readiness import DeviceStatusFacts, explain_readiness
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
-from src.core.nodes_controller import NodesController
+from src.core.nodes_controller import AlreadyAttachedError, NodesController
 from src.core.resources import resource_path
 from src.core.serial_handler import WithheldLine, WriteDisposition
 from src.core.target_freshness import summarize_freshness
@@ -3673,6 +3673,26 @@ def create_app(
             raise ValueError("node_id out of range (0–65535)")
         return nid
 
+    def node_change(view):
+        @gate_api.refusals
+        @functools.wraps(view)
+        def checked():
+            local_request("Wireless node settings and links are changed")
+            if not cmd_limiter.allow(_client_ip()):
+                return jsonify({"error": "rate limited"}), 429
+            data = _json_body()
+            try:
+                nid = _node_id_arg(data)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+            current = data.pop("current", None)
+            if current is not None and not isinstance(current, str):
+                return jsonify({"error": "current must be text"}), 400
+            gate_api.proved({"current": current})
+            return view(nid, data)
+
+        return checked
+
     def _node_action(fn, expose: str | None = None):
         """Run a controller change. Only a boolean selected by *expose* can leave the controller
         result because provisioning data and NodeLink can hold keys. Show known key-free errors
@@ -3683,6 +3703,8 @@ def create_app(
             result = fn()
         except node_provision.VaultLockedError:
             return jsonify({"error": "vault is locked"}), 403
+        except (AlreadyAttachedError, SendRefused) as exc:
+            return jsonify({"error": str(exc)}), 409
         except (ValueError, node_provision.NodeProvisionError) as exc:
             # These errors contain only the node ID, role or port. Never expose key bytes.
             return jsonify({"error": str(exc)}), 400
@@ -3697,12 +3719,8 @@ def create_app(
     @app.route("/api/nodes/provision", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_nodes_provision():
-        data = _json_body()
-        try:
-            nid = _node_id_arg(data)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+    @node_change
+    def api_nodes_provision(nid, data):
         role = str(data.get("role", "host"))
         label = str(data.get("label", ""))
         if len(label) > _MAX_LABEL_LEN:
@@ -3710,39 +3728,62 @@ def create_app(
         _audit("node_provision", user=session.get("user"), node_id=nid, role=role)
         return _node_action(lambda: nodes.provision(nid, role=role, label=label))
 
+    @app.route("/api/nodes/pair", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @node_change
+    def api_nodes_pair(nid, data):
+        label = data.get("label", "")
+        rotate = data.get("rotate", False)
+        if not isinstance(label, str) or len(label) > _MAX_LABEL_LEN:
+            return jsonify({"error": "invalid label"}), 400
+        if not isinstance(rotate, bool):
+            return jsonify({"error": "rotate must be a boolean"}), 400
+        if rotate:
+            _audit("node_rotate", user=session.get("user"), node_id=nid, pairing=True)
+        else:
+            _audit("node_provision", user=session.get("user"), node_id=nid, role="host",
+                   pairing=True)
+        return _node_action(lambda: nodes.pair(nid, label=label, rotate=rotate))
+
+    @app.route("/api/nodes/status", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    @node_change
+    def api_nodes_request_status(nid, data):
+        def record_status(port, failure):
+            # The challenge belongs only on the sealed link.
+            if failure is None:
+                _audit_command("serial_command", "status?", user=session.get("user"),
+                               port=port, node_id=nid)
+            elif failed_write(failure) is FailedWrite.MAY_HAVE_GONE:
+                _audit_command("serial_command", [], user=session.get("user"),
+                               port=port, node_id=nid, not_known=["status?"])
+
+        return _node_action(lambda: nodes.request_status(
+            nid, busy=flash_engine.is_port_busy, on_write=record_status))
+
     @app.route("/api/nodes/rotate", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_nodes_rotate():
-        data = _json_body()
-        try:
-            nid = _node_id_arg(data)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+    @node_change
+    def api_nodes_rotate(nid, data):
         _audit("node_rotate", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.rotate(nid))
 
     @app.route("/api/nodes/deprovision", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_nodes_deprovision():
-        data = _json_body()
-        try:
-            nid = _node_id_arg(data)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+    @node_change
+    def api_nodes_deprovision(nid, data):
         _audit("node_deprovision", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.deprovision(nid), expose="removed")
 
     @app.route("/api/nodes/attach", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_nodes_attach():
-        data = _json_body()
-        try:
-            nid = _node_id_arg(data)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+    @node_change
+    def api_nodes_attach(nid, data):
         port = str(data.get("gateway_port", ""))
         if not port:
             return jsonify({"error": "gateway_port is required"}), 400
@@ -3752,12 +3793,8 @@ def create_app(
     @app.route("/api/nodes/detach", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_nodes_detach():
-        data = _json_body()
-        try:
-            nid = _node_id_arg(data)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
+    @node_change
+    def api_nodes_detach(nid, data):
         _audit("node_detach", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.detach(nid), expose="detached")
 

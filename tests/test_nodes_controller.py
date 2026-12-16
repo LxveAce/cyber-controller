@@ -4,14 +4,18 @@ gate must block access and no row may expose a key. The fixtures use synthetic k
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 
 import pytest
 
 from src.core import node_provision
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin, SendRefused
 from src.core.node_link import NodeLink
 from src.core.nodes_controller import DEFAULT_MASKS, AlreadyAttachedError, NodesController
 from src.core.serial_handler import ConnectionState
+from src.models.device import Device
+from src.security import access_gate
+from tests.node_peer import Sensor
 
 FAKE_KEY = bytes(range(32))
 
@@ -53,6 +57,10 @@ class MockGateway:
 
     def on_state_change(self, cb):
         self._state_cbs.append(cb)
+
+    def remove_state_callback(self, cb):
+        if cb in self._state_cbs:
+            self._state_cbs.remove(cb)
 
     def connect(self):
         self._state = ConnectionState.CONNECTED
@@ -389,6 +397,147 @@ def test_reattach_after_detach_advances_epoch():
     c.detach(3)
     l2 = c.attach(3, MockGateway())
     assert l2.tx_epoch == e1 + 1
+
+
+@pytest.fixture
+def paired(monkeypatch):
+    ctrl, vault, dm = _ctrl()
+    monkeypatch.setattr(access_gate, "vault_session", lambda: nullcontext(vault))
+    gateway = MockGateway()
+    gateway.connect()
+    dm.attach_connection(Device(port=gateway.port, name="relay"), gateway, owner="panel")
+    peer = Sensor(1)
+    node_provision.enroll_node(1, peer)
+    host = ctrl.attach_via_port(1, gateway.port)
+    return ctrl, gateway, peer, host
+
+
+def _answer(ctrl, gateway, peer):
+    ctrl.request_status(peer.node_id)
+    request = peer.receive(gateway.sent[-1])
+    assert request.startswith(b"status? ")
+    return b"status " + request[8:-1] + b" ok\n"
+
+
+def test_only_exact_fresh_status_reply_proves_the_link(paired):
+    ctrl, gateway, peer, host = paired
+    heard = []
+    host.on_line(heard.append)
+    gateway.deliver(peer.reply(b"online"))
+    assert heard == ["online"] and not host.verified
+    for before, after in ((b"name: ", b""), (b"", b"name"), (b"name\n", b"name")):
+        expected = _answer(ctrl, gateway, peer)
+        gateway.deliver(peer.reply(before + expected + after))
+        assert not host.verified
+    old = _answer(ctrl, gateway, peer)
+    current = _answer(ctrl, gateway, peer)
+    gateway.deliver(peer.reply(old))
+    assert not host.verified
+    gateway.deliver(peer.reply(current))
+    assert not host.verified
+    expected = _answer(ctrl, gateway, peer)
+    heard.clear()
+    gateway.deliver(peer.reply(expected))
+    assert host.verified and not heard
+    gateway.deliver(peer.reply(expected))
+    assert not host.verified
+
+
+def test_wrong_peer_and_replay_revoke_proof(paired):
+    ctrl, gateway, peer, host = paired
+    other = Sensor(2)
+    node_provision.enroll_node(2, other)
+    for wrong in (lambda body: peer.reply(body, node_id=2), other.reply,
+                  lambda body: other.reply(body, node_id=1),
+                  lambda body: peer.reply(body, version=2)):
+        body = _answer(ctrl, gateway, peer)
+        gateway.deliver(peer.reply(body))
+        assert host.verified
+        gateway.deliver(wrong(body))
+        assert not host.verified and host.authenticated_at is None
+    reply = peer.reply(_answer(ctrl, gateway, peer))
+    gateway.deliver(reply)
+    assert host.verified
+    gateway.deliver(reply)
+    assert not host.verified and host.authenticated_at is None
+
+
+def test_reconnect_cancels_inflight_and_verified_status(paired):
+    ctrl, gateway, peer, host = paired
+    gateway.deliver(peer.reply(_answer(ctrl, gateway, peer)))
+    assert host.verified
+    gateway.disconnect()
+    assert not host.verified and not ctrl.list_rows()[0]["connected"]
+    with pytest.raises(ValueError):
+        ctrl.request_status(1)
+    gateway.connect()
+    assert not host.verified
+    late = peer.reply(_answer(ctrl, gateway, peer))
+    gateway.disconnect()
+    gateway.connect()
+    gateway.deliver(late)
+    assert not host.verified and host.authenticated_at is None
+    gateway.deliver(peer.reply(_answer(ctrl, gateway, peer)))
+    assert host.verified
+    ctrl.detach(1)
+    assert not host.verified and host.authenticated_at is None
+
+
+def test_status_uses_guarded_send_and_cancels_refused_request(paired, monkeypatch):
+    ctrl, gateway, peer, host = paired
+    gateway.deliver(peer.reply(_answer(ctrl, gateway, peer)))
+    assert host.verified
+
+    def refuse(port, conn, payload, *, origin):
+        assert port == host.port and conn is host and origin is Origin.PERSON
+        raise SendRefused("unavailable")
+
+    monkeypatch.setattr(ctrl._dm, "send_bytes", refuse)
+    with pytest.raises(SendRefused):
+        ctrl.request_status(1)
+    assert not host.verified and len(gateway.sent) == 1
+
+
+def test_status_needs_pairing_and_the_original_idle_gateway(paired):
+    ctrl, gateway, peer, host = paired
+    ctrl.provision(2)
+    ctrl.attach_via_port(2, gateway.port)
+    with pytest.raises(ValueError, match="Pair"):
+        ctrl.request_status(2)
+    with pytest.raises(SendRefused):
+        ctrl.request_status(1, busy=lambda port: port == gateway.port)
+    assert not gateway.sent
+    gateway.deliver(peer.reply(_answer(ctrl, gateway, peer)))
+    assert host.verified
+    replacement = MockGateway(gateway.port)
+    replacement.connect()
+    ctrl._dm.attach_connection(Device(port=gateway.port, name="other"), replacement)
+    assert not ctrl.list_rows()[0]["verified"]
+    with pytest.raises(ValueError, match="gateway changed"):
+        ctrl.request_status(1)
+    assert not host.verified and not replacement.sent and len(gateway.sent) == 1
+
+
+def test_shared_relay_keeps_proof_and_ownership_separate(paired):
+    ctrl, gateway, first, host = paired
+    second = Sensor(2)
+    node_provision.enroll_node(2, second)
+    sibling = ctrl.attach_via_port(2, gateway.port)
+    ctrl._dm.close_connection(gateway.port, owner="panel")
+    a = first.reply(_answer(ctrl, gateway, first))
+    b = second.reply(_answer(ctrl, gateway, second))
+    gateway.deliver(b)
+    gateway.deliver(a)
+    assert host.verified and sibling.verified
+    gateway.deliver(a)
+    assert not host.verified and sibling.verified
+    assert ctrl.detach(1)
+    assert gateway.is_connected and sibling.verified
+    assert host._on_gateway_line not in gateway._line_cbs
+    assert host._emit_state not in gateway._state_cbs
+    gateway.deliver(second.reply(_answer(ctrl, gateway, second)))
+    assert ctrl.list_rows()[1]["verified"]
+    assert ctrl.detach(2) and not gateway.is_connected
 
 
 def test_list_rows_reads_live_link_port(monkeypatch):

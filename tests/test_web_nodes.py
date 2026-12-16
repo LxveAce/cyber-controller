@@ -4,6 +4,8 @@ CC_GATE_CONFIG."""
 from __future__ import annotations
 
 import copy
+import re
+from contextlib import nullcontext
 
 import pytest
 
@@ -16,8 +18,12 @@ from src.core.flash_engine import FlashEngine
 from src.core.nodes_controller import NodesController
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
+from src.security import access_gate
+from src.security.audit_trail import AuditTrail
 from src.security.web_auth import new_csrf_token
+from src.ui.web import gate_api
 from src.ui.web.app import create_app
+from tests.node_peer import Sensor
 
 FAKE_KEY = bytes(range(32))
 
@@ -83,13 +89,14 @@ def _locked():
     raise node_provision.VaultLockedError("locked")
 
 
-def _authed_client(controller):
+def _authed_client(controller, *, local=True, proxies=(), host="localhost", audit=None):
     """A test_client with an authenticated session + a valid CSRF token (returned for POST headers)."""
     app, _sio = create_app(controller._dm, FlashEngine(), EventBus(), TargetPool(),
-                           nodes_controller=controller)
+                           nodes_controller=controller, host_shell_loopback=local,
+                           trusted_proxies=proxies, audit=audit)
     client = app.test_client()
     token = new_csrf_token()
-    with client.session_transaction() as sess:
+    with client.session_transaction(base_url=f"http://{host}") as sess:
         sess["authenticated"] = True
         sess["cred_gen"] = client.application.extensions["cc_web_credentials"].generation
         sess["csrf"] = token
@@ -390,6 +397,7 @@ def test_a_refusal_by_the_controller_carries_its_words_and_nothing_else():
 NODE_POSTS = (
     ("provision", {}), ("rotate", {}), ("deprovision", {}),
     ("attach", {"gateway_port": "COM7"}), ("detach", {}),
+    ("pair", {}), ("status", {}),
 )
 
 
@@ -400,7 +408,8 @@ def test_a_failure_nobody_expected_answers_internal_error_and_nothing_else(monke
     def fails(*_args, **_kwargs):
         raise RuntimeError("what went wrong, in words nobody should be shown")
 
-    for name in ("provision", "rotate", "deprovision", "attach_via_port", "detach"):
+    for name in ("provision", "rotate", "deprovision", "attach_via_port", "detach",
+                 "pair", "request_status"):
         monkeypatch.setattr(ctrl, name, fails)
     for route, extra in NODE_POSTS:
         r = client.post(f"/api/nodes/{route}", json={"node_id": 5, **extra},
@@ -435,3 +444,153 @@ def test_provision_and_attach_say_what_else_is_wrong_in_their_own_words():
     no_port = client.post("/api/nodes/attach", json={"node_id": 8}, headers={"X-CSRF-Token": tok})
     assert no_port.status_code == 400
     assert no_port.get_json() == {"error": "gateway_port is required"}
+
+
+def test_node_changes_require_local_proof_before_touching_vault(monkeypatch):
+    attempts, reads = [], []
+
+    def refuse(value):
+        attempts.append(value)
+        return False, "Proof required."
+
+    monkeypatch.setattr(access_gate, "prove", refuse)
+    ctrl = NodesController(DeviceManager(), vault_getter=lambda: reads.append(1))
+    for local, proxies, headers, address in (
+        (False, (), {}, "127.0.0.1"),
+        (True, ("127.0.0.1",), {}, "127.0.0.1"),
+        (True, (), {"X-Forwarded-For": "127.0.0.1"}, "127.0.0.1"),
+        (True, (), {"Host": "example.invalid"}, "127.0.0.1"),
+        (True, (), {}, "192.0.2.8"),
+        (True, (), {}, "127.0.0.1"),
+    ):
+        client, token = _authed_client(ctrl, local=local, proxies=proxies,
+                                       host=headers.get("Host", "localhost"))
+        for route, extra in NODE_POSTS:
+            response = client.post(
+                f"/api/nodes/{route}", json={"node_id": 5, "current": "answer", **extra},
+                headers={"X-CSRF-Token": token, **headers},
+                environ_overrides={"REMOTE_ADDR": address},
+            )
+            assert response.status_code == 403, route
+            assert "answer" not in response.get_data(as_text=True)
+    assert attempts == ["answer"] * len(NODE_POSTS)
+    assert not reads
+
+
+def test_node_changes_require_login_and_csrf_before_proof(monkeypatch):
+    ctrl = NodesController(DeviceManager(), vault_getter=_locked)
+    client, token = _authed_client(ctrl)
+    guest = client.application.test_client()
+    monkeypatch.setattr(gate_api, "proved", lambda data: pytest.fail("unexpected proof"))
+    for route, extra in NODE_POSTS:
+        url = f"/api/nodes/{route}"
+        body = {"node_id": 5, **extra}
+        assert guest.post(url, json=body, headers={"X-CSRF-Token": token}).status_code == 401
+        assert client.post(url, json=body).status_code == 403
+
+
+def test_pairing_needs_a_trusted_adapter_and_an_open_vault():
+    peer = Sensor(5)
+    for getter, adapter, expected in ((lambda: FakeVault(), None, 400), (_locked, peer, 403)):
+        ctrl = NodesController(DeviceManager(), vault_getter=getter, enrollment=adapter)
+        client, token = _authed_client(ctrl)
+        response = client.post("/api/nodes/pair", json={"node_id": 5},
+                               headers={"X-CSRF-Token": token})
+        assert response.status_code == expected
+    assert peer.offers == 0
+
+
+class Relay(MockGateway):
+    def __init__(self, sensor):
+        super().__init__("relay")
+        self.sensor = sensor
+        self.requests = []
+
+    def write(self, data):
+        super().write(data)
+        request = self.sensor.receive(data)
+        assert re.fullmatch(rb"status\? [0-9a-f]{32}\n", request)
+        self.requests.append(request)
+        self.response = self.sensor.reply(b"status " + request[8:-1] + b" ok\n")
+
+    def deliver(self, line):
+        for cb in self._line_cbs.copy():
+            cb(line)
+
+
+def test_local_pair_and_status_round_trip(monkeypatch):
+    store, peer, dm = FakeVault(), Sensor(5), DeviceManager()
+    monkeypatch.setattr(access_gate, "vault_session", lambda: nullcontext(store))
+    monkeypatch.setattr(access_gate, "prove", lambda value: (value == "answer", "Proof required."))
+    ctrl = NodesController(dm, vault_getter=lambda: store, enrollment=peer)
+    audit = AuditTrail()
+    client, token = _authed_client(ctrl, audit=audit)
+    relay = Relay(peer)
+    relay.connect()
+    dm.attach_connection(Device(port=relay.port, name="relay"), relay)
+
+    def change(action, **fields):
+        response = client.post(f"/api/nodes/{action}", headers={"X-CSRF-Token": token},
+                               json={"node_id": 5, "current": "answer", **fields})
+        assert response.status_code == 200, response.get_json()
+        assert response.get_json()["usable"] is False
+        assert "answer" not in response.get_data(as_text=True)
+        assert store.get("node_keys")["5"]["key"] not in response.get_data(as_text=True)
+
+    def row():
+        response = client.get("/api/nodes-status")
+        assert response.get_json()["usable"] is False
+        assert store.get("node_keys")["5"]["key"] not in response.get_data(as_text=True)
+        return response.get_json()["rows"][0]
+
+    change("pair", label="ridge")
+    assert peer.enrolled and not relay.sent
+    assert audit.entries[-1].action == "node_provision"
+    assert audit.entries[-1].details["pairing"] is True
+    assert audit.entries[-1].details["role"] == "host"
+    refused = client.post("/api/nodes/status", headers={"X-CSRF-Token": token},
+                          json={"node_id": 5, "current": "answer"})
+    assert refused.status_code == 400
+    assert not any(entry.action == "serial_command" for entry in audit.entries)
+    change("attach", gateway_port=relay.port)
+    assert row()["verified"] is False and not relay.sent
+    change("status")
+    assert len(relay.sent) == 1 and row()["verified"] is False
+    entry = audit.entries[-1]
+    assert entry.action == "serial_command"
+    assert entry.details["port"] == "node:5" and entry.details["command"] == "status?"
+    assert entry.details["node_id"] == 5
+    records = repr(audit.entries)
+    assert "answer" not in records and store.get("node_keys")["5"]["key"] not in records
+    assert relay.requests[0][8:-1].decode() not in records
+    assert relay.requests[0].decode().strip() not in relay.sent[0]
+    relay.deliver(relay.response)
+    assert row()["verified"] is True
+    relay.deliver(relay.response)
+    assert row()["verified"] is False
+    change("status")
+    assert relay.requests[0] != relay.requests[1]
+    relay.deliver(relay.response)
+    assert row()["verified"] is True
+    change("pair", rotate=True)
+    assert audit.entries[-1].action == "node_rotate"
+    assert audit.entries[-1].details["pairing"] is True
+    assert not row()["attached"]
+    change("attach", gateway_port=relay.port)
+    assert row()["verified"] is False
+    change("status")
+    relay.deliver(relay.response)
+    assert row()["verified"] is True
+
+    def interrupted(data):
+        raise OSError("Write interrupted")
+
+    monkeypatch.setattr(relay, "write", interrupted)
+    failed = client.post("/api/nodes/status", headers={"X-CSRF-Token": token},
+                         json={"node_id": 5, "current": "answer"})
+    assert failed.status_code == 500 and not row()["verified"]
+    uncertain = audit.entries[-1]
+    assert uncertain.action == "serial_command"
+    assert uncertain.details["command"] == "" and uncertain.details["not_known"] == "status?"
+    change("detach")
+    assert not row()["attached"]

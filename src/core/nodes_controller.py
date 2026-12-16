@@ -1,6 +1,6 @@
 """Share node provisioning and DeviceManager operations across frontends. A locked access gate
 raises VaultLockedError. Never return or log key bytes. Rows contain only node_id, label,
-role, tx_epoch, rx_epoch, connected and attached.
+role, tx_epoch, rx_epoch, port, connected, attached and status verification for live links.
 
 Attach reserves a crash-safe epoch through node_provision and registers the caller's
 gateway-backed NodeLink as a managed serial device. Detach persists the replay head before
@@ -13,6 +13,8 @@ import threading
 from typing import Any, Callable, Optional
 
 from src.core import node_provision
+from src.core.device_manager import Origin, SendRefused
+from src.core.node_enrollment import EnrollmentAdapter
 from src.core.node_link import NodeLink
 from src.models.device import BoardType, Device
 
@@ -59,11 +61,13 @@ class NodesController:
         device_manager: Any,
         *,
         vault_getter: Optional[Callable[[], Any]] = None,
+        enrollment: EnrollmentAdapter | None = None,
         owner: str = "nodes",
     ) -> None:
         self._dm = device_manager
         self._owner = owner
         self._vault_getter = vault_getter or node_provision.current_vault
+        self._enrollment = enrollment
         self._links: dict[int, NodeLink] = {}
         # Only track gateway owners that registered successfully. Untagged gateways belong to
         # their original holders.
@@ -94,10 +98,14 @@ class NodesController:
             # An attached node can have a custom port name.
             link = self._links.get(r["node_id"])
             port = link.port if link is not None else f"node:{r['node_id']}"
-            dev = self._dm.get_device(port)
             r["port"] = port
-            r["connected"] = bool(getattr(dev, "connected", False)) if dev is not None else False
             r["attached"] = link is not None
+            if link is None:
+                r["connected"] = bool(getattr(self._dm.get_device(port), "connected", False))
+            else:
+                r["connected"] = link.is_connected and self._dm.get_connection(port) is link
+                gateway = self._dm.get_connection(link.gateway_port)
+                r["verified"] = r["connected"] and link.uses_gateway(gateway) and link.verified
         return rows
 
     def masks(self) -> list[str]:
@@ -107,14 +115,54 @@ class NodesController:
     def provision(self, node_id: int, *, role: str = "host", label: str = "") -> dict:
         return node_provision.provision_node(self._vault(), node_id, role=role, label=label)
 
+    def pair(self, node_id: int, *, label: str = "", rotate: bool = False) -> dict:
+        """Only a locally supplied adapter can authenticate the enrollment endpoint."""
+        with self._lock:
+            self._vault()
+            if self._enrollment is None:
+                raise ValueError("Pairing requires a compatible local enrollment adapter.")
+            summary = node_provision.enroll_node(
+                node_id, self._enrollment, label=label, rotate=rotate,
+            )
+            if rotate:
+                self.detach(node_id)
+            return summary
+
+    def request_status(
+        self, node_id: int, *, busy: Callable[[str], bool] | None = None,
+        on_write: Callable[[str, Exception | None], None] | None = None,
+    ) -> None:
+        """Send one fixed request. The reply arrives through the gateway's line callback."""
+        with self._lock:
+            if not node_provision._table(self._vault()).get(str(node_id), {}).get("enrolled"):
+                raise ValueError("Pair this node before requesting status.")
+            link = self._links.get(node_id)
+            if link is None:
+                raise ValueError("Attach the node to a connected gateway first.")
+            if not link.uses_gateway(self._dm.get_connection(link.gateway_port)):
+                link.forget_authentication()
+                raise ValueError("The gateway changed. Detach the node and attach it again.")
+            if busy and busy(link.gateway_port):
+                raise SendRefused("The gateway is busy.")
+            request = link.begin_status()
+            try:
+                self._dm.send_bytes(link.port, link, request, origin=Origin.PERSON)
+            except Exception as failure:
+                link.forget_authentication()
+                if on_write:
+                    on_write(link.port, failure)
+                raise
+            if on_write:
+                on_write(link.port, None)
+
     def rotate(self, node_id: int) -> dict:
         return node_provision.rotate_key(self._vault(), node_id)
 
     def deprovision(self, node_id: int) -> bool:
-        # Detach first so a live link cannot outlast its key.
-        if node_id in self._links:
+        with self._lock:
+            vault = self._vault()
             self.detach(node_id)
-        return node_provision.deprovision_node(self._vault(), node_id)
+            return node_provision.deprovision_node(vault, node_id)
 
     def attach(self, node_id: int, gateway: Any, *, label: Optional[str] = None, **link_kw: Any) -> NodeLink:
         """Open a crash-safe NodeLink for *node_id* over *gateway* and register it as a managed device.
@@ -133,7 +181,9 @@ class NodesController:
             if label is None:
                 rec = next((r for r in node_provision.list_nodes(vault) if r["node_id"] == node_id), None)
                 label = (rec or {}).get("label") or f"node {node_id}"
-            link = node_provision.open_node_link(vault, node_id, gateway, **link_kw)
+            link = node_provision.open_node_link(
+                vault, node_id, gateway, sibling=self._links.get, **link_kw,
+            )
             device = Device(
                 port=link.port,
                 name=label,
@@ -205,7 +255,7 @@ class NodesController:
         if gateway_port.startswith("node:"):
             raise ValueError("a node link cannot be used as a gateway")
         conn = self._dm.get_connection(gateway_port)
-        if conn is None:
+        if conn is None or not conn.is_connected:
             raise ValueError(f"no live connection on {gateway_port!r}")
         # attach() has the authoritative identity guard; this catches a custom-port node link early too.
         return self.attach(node_id, conn, **link_kw)

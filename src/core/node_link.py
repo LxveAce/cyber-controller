@@ -25,6 +25,7 @@ import os
 import re
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from cryptography.hazmat.primitives import hashes
@@ -33,6 +34,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from src.core.node_crypto import (
     ESP_NOW_MTU,
     KEY_LEN,
+    OVERHEAD,
     VERSION,
     AuthenticationError,
     FrameSealer,
@@ -47,6 +49,12 @@ log = logging.getLogger(__name__)
 # Both endpoints must use the same versioned HKDF labels. The labels are public.
 _LABEL_HOST_TO_NODE = b"cc-node-link v1 host->node"
 _LABEL_NODE_TO_HOST = b"cc-node-link v1 node->host"
+
+
+@dataclass
+class _StatusCheck:
+    expected: bytes
+    verified: bool = False
 
 
 def _derive_dir_key(key: bytes, label: bytes, node_id: int) -> bytes:
@@ -93,6 +101,7 @@ class NodeLink:
         counter: int = 0,
         rx_epoch: int | None = None,
         rx_highest: int = -1,
+        sibling: Callable[[int], NodeLink | None] | None = None,
     ) -> None:
         if not isinstance(key, (bytes, bytearray)) or len(key) != KEY_LEN:
             raise ValueError(f"key must be exactly {KEY_LEN} bytes")
@@ -130,6 +139,10 @@ class NodeLink:
         self._error_callbacks: list[Callable[[Exception], None]] = []
         self._rx_advance_cb: Callable[[], None] | None = None
         self._authenticated_at: float | None = None
+        self._status: _StatusCheck | None = None
+        self._rx_lock = threading.RLock()
+        self._sibling = sibling
+        self._listening = False
         self._retired = False
 
         self._attach_to_gateway()
@@ -167,8 +180,28 @@ class NodeLink:
         return None if self._retired else self._authenticated_at
 
     def forget_authentication(self) -> None:
-        """Drop proof of the far end after its selected firmware changes."""
-        self._authenticated_at = None
+        """Invalidate both the proof and any reply still in flight."""
+        with self._rx_lock:
+            self._authenticated_at = None
+            self._status = None
+
+    def uses_gateway(self, gateway: Any) -> bool:
+        return self._gateway is gateway
+
+    @property
+    def verified(self) -> bool:
+        """Only a reply to this connection's latest status request proves a round trip."""
+        with self._rx_lock:
+            return self.is_connected and self._status is not None and self._status.verified
+
+    def begin_status(self) -> bytes:
+        """Arm before sending so a synchronous relay cannot outrun the request."""
+        with self._rx_lock:
+            if self._role != "host" or not self._listening or not self.is_connected:
+                raise ValueError("Status requires a connected host link.")
+            challenge = os.urandom(16).hex().encode("ascii")
+            self._status = _StatusCheck(b"status " + challenge + b" ok\n")
+            return b"status? " + challenge + b"\n"
 
     # Save these values before teardown and restore them when reopening the link.
     @property
@@ -224,7 +257,7 @@ class NodeLink:
         This preserves callbacks across reconnects without delivering each event twice.
         """
         self._detach_from_gateway()   # remove-before-add: never stack duplicate callbacks
-        self._authenticated_at = None
+        self._listening = True
         self._gateway.on_line(self._on_gateway_line)
         gw_state = getattr(self._gateway, "on_state_change", None)
         if callable(gw_state):
@@ -234,6 +267,9 @@ class NodeLink:
         """Unhook OUR line + state callbacks from the (borrowed) gateway. Fully symmetric so a closed
         NodeLink leaves no dead callback behind on a gateway that outlives it (which leaked the NodeLink +
         its key material and fanned state events out to stale links across dongle reuse)."""
+        with self._rx_lock:
+            self._listening = False
+            self.forget_authentication()
         for method, cb in (("remove_line_callback", self._on_gateway_line),
                            ("remove_state_callback", self._emit_state)):
             remover = getattr(self._gateway, method, None)
@@ -296,8 +332,6 @@ class NodeLink:
         before notifying line subscribers. Bad frames must never inject commands or fake
         targets.
         """
-        if self._retired:
-            return
         text = (line or "").strip()
         if not text:
             return
@@ -306,21 +340,36 @@ class NodeLink:
         except (binascii.Error, ValueError):
             log.debug("NodeLink %s: dropped non-base64 line", self.port)
             return
-        try:
-            header, plaintext = unseal(self._open_key, frame)
-        except AuthenticationError:
-            log.debug("NodeLink %s: dropped unauthenticated (forged/tampered) frame", self.port)
-            return
-        except Exception:  # noqa: BLE001 — any malformed frame is dropped, never surfaced/raised
-            log.debug("NodeLink %s: dropped malformed frame", self.port)
-            return
+        with self._rx_lock:
+            if (self._retired or not self._listening
+                    or not getattr(self._gateway, "is_connected", True)):
+                return
+            try:
+                header, plaintext = unseal(self._open_key, frame)
+            except AuthenticationError:
+                # A shared relay fans out every frame. The clear ID can exclude a sibling's
+                # traffic from this check, but can never establish proof.
+                if self._sibling and len(frame) >= OVERHEAD:
+                    sibling = self._sibling(int.from_bytes(frame[1:3], "big"))
+                    if sibling and sibling is not self and sibling.uses_gateway(self._gateway):
+                        return
+                self.forget_authentication()
+                return
 
-        if header.version != VERSION or header.node_id != self.node_id:
-            return
-        if not self._window.check_and_update(header.epoch, header.counter):
-            log.debug("NodeLink %s: dropped replayed/stale frame", self.port)
-            return
-        self._authenticated_at = time.monotonic()
+            if (header.version != VERSION or header.node_id != self.node_id
+                    or not self._window.check_and_update(header.epoch, header.counter)):
+                self.forget_authentication()
+                return
+            # Match the entire sealed payload before splitting console output into lines.
+            status_reply = re.search(rb"status [0-9a-f]{32}", plaintext) is not None
+            check = self._status
+            if not status_reply:
+                self._authenticated_at = time.monotonic()
+            elif check and not check.verified and plaintext == check.expected:
+                self._authenticated_at = time.monotonic()
+                check.verified = True
+            else:
+                self.forget_authentication()
         # Periodic saves limit how far the replay window can roll back after a crash.
         cb = self._rx_advance_cb
         if cb is not None:
@@ -329,6 +378,8 @@ class NodeLink:
             except Exception:  # noqa: BLE001 — persistence must never break the RX path
                 log.exception("NodeLink %s: rx-advance callback error", self.port)
 
+        if status_reply:
+            return
         decoded = plaintext.decode(self.encoding, errors="replace")
         # The node relays the firmware's own line(s); frame on any terminator, emit each non-empty line.
         for part in re.split(r"[\r\n]+", decoded):
@@ -346,7 +397,7 @@ class NodeLink:
 
     def _emit_state(self, new_state: ConnectionState) -> None:
         # The gateway's link changed. What an earlier frame showed belonged to the link before.
-        self._authenticated_at = None
+        self.forget_authentication()
         for cb in list(self._state_callbacks):
             try:
                 cb(new_state)
