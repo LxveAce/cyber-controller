@@ -113,7 +113,7 @@ if (headless) test('offline shell, keyboard, selection, review and stale replies
             if (url.endsWith('Station%20logger')) return { variants: [], fetched: true };
             if (url.endsWith('Weather%20display')) return { variants: [{ name: 'Weather UF2' }], fetched: true };
             if (url === '/api/variants?profile=Field%20recorder') return { fetched: true,
-              note: 'Showing the newest build for each board. 27 older builds hidden.',
+              release: 'v1.21.1', note: 'Showing the newest build for each board. 27 older builds hidden.',
               variants: [build, { ...build, name: 'field-fr', label: 'Field edition FR', language: 'French' }] };
             throw Error('Unexpected fixture read');
           },
@@ -153,7 +153,7 @@ if (headless) test('offline shell, keyboard, selection, review and stale replies
       await button('Station logger').click();
       assert.match(await root.innerText(), /No matching build/);
       await button('Field recorder').click();
-      assert.match(await root.innerText(), /27 older builds hidden/);
+      assert.match(await root.innerText(), /Listed release v1\.21\.1.*27 older builds hidden/);
       await label('Filter builds for Field recorder').fill('missing');
       assert.match(await root.innerText(), /No matching builds/);
       await label('Filter builds for Field recorder').fill('English');

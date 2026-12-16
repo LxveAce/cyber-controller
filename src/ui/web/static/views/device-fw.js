@@ -110,6 +110,12 @@ window.CCViews["device-fw"] = function (ctx) {
         data = { ...data, variants: previous.variants, asked: previous.asked };
       }
       const builds = data.variants;
+      select.dataset.release = data.release || "";
+      const version = document.getElementById("fw-version");
+      const running = document.getElementById("fw-running");
+      if (version?.dataset.profile === select.dataset.profile && running?.dataset.version) {
+        running.textContent = versionStatus(running.dataset.version, select.dataset.release);
+      }
       listing = data;
       const empty = data.fetched === false ? "Build list unavailable." : "No builds to choose from.";
       select.dataset.loaded = "1";
@@ -189,6 +195,17 @@ window.CCViews["device-fw"] = function (ctx) {
   }
 
   // A flash may require a variant choice after the initial request.
+  function versionStatus(version, release) {
+    const valid = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
+    if (!valid.test(version)) return "Running version unknown. No matching reply.";
+    if (!valid.test(release)) return "Running " + version + ". Open the build list to compare releases.";
+    const current = version.slice(1).split(".").map(Number);
+    const target = release.slice(1).split(".").map(Number);
+    const i = current.findIndex((part, index) => part !== target[index]);
+    const relation = i < 0 ? "matches" : current[i] < target[i] ? "is older than" : "is newer than";
+    return "Running " + version + " " + relation + " the listed release " + release + ".";
+  }
+
   function initFirmware() {
     var portsBody = document.getElementById("fw-ports");
     var portMsg = document.getElementById("fw-port-msg");
@@ -196,6 +213,34 @@ window.CCViews["device-fw"] = function (ctx) {
     var bar = document.getElementById("fw-bar");
     if (!portsBody) return;
     var fwPort = null;
+    const readVersion = document.getElementById("fw-version");
+    const running = document.getElementById("fw-running");
+    let versionRequest = 0;
+    if (readVersion && running) readVersion.addEventListener("click", async function () {
+      const port = fwPort;
+      if (!port) {
+        running.textContent = "Select a connected Marauder board first.";
+        return;
+      }
+      const request = ++versionRequest;
+      readVersion.disabled = true;
+      delete running.dataset.version;
+      running.textContent = "Reading version…";
+      try {
+        const answer = await postJSON("/api/command", {
+          port, command: "protocolinfo", read_version: true
+        });
+        if (request !== versionRequest) return;
+        const picker = Array.from(document.querySelectorAll(".fw-variant")).find(
+          select => select.dataset.profile === readVersion.dataset.profile);
+        if (answer.running) running.dataset.version = answer.running;
+        running.textContent = answer.error || versionStatus(answer.running, picker?.dataset.release);
+      } catch {
+        if (request === versionRequest) running.textContent = "Running version unknown. Check the connection.";
+      } finally {
+        if (request === versionRequest) readVersion.disabled = false;
+      }
+    });
 
     // Search and category filters only affect visibility. Opening a
     // matching group must leave the firmware selection alone.
@@ -254,6 +299,12 @@ window.CCViews["device-fw"] = function (ctx) {
     portsBody.addEventListener("click", function (e) {
       var row = e.target.closest("tr.dev-row");
       if (!row || !row.dataset.port) return;
+      versionRequest++;
+      if (running) {
+        running.textContent = "";
+        delete running.dataset.version;
+      }
+      if (readVersion) readVersion.disabled = false;
       fwPort = row.dataset.port;
       portsBody.querySelectorAll(".dev-row").forEach(function (r) {
         r.classList.toggle("sel", r === row);

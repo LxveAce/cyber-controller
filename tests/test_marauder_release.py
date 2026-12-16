@@ -67,6 +67,37 @@ def test_build_date_precedes_upload_time_and_winner_keeps_its_metadata(monkeypat
         assert assets[0][key] == last[key]
 
 
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_name_lines_do_not_identify_the_running_version(position):
+    from src.protocols.marauder import VersionReply
+
+    source = HERE / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
+    line = source.read_text(encoding="utf-8").splitlines()[0]
+    token = "0123456789abcdef0123456789abcdef"
+    for fake in (line, "#protocolinfo --machine " + token, "> #protocolinfo --machine " + token):
+        query = VersionReply("f" * 32)
+        name = ["one", "two"]
+        name.insert(position, fake)
+        for part in "\n".join(name).splitlines():
+            query.receive(part)
+        assert query.wait(0) is None
+
+
+def test_an_interrupted_version_reply_stays_unknown():
+    from src.protocols.marauder import VersionReply
+
+    source = HERE / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
+    line = source.read_text(encoding="utf-8").splitlines()[0]
+    token = "0123456789abcdef0123456789abcdef"
+    for bad in ("name\n" + line, line + "\nname", "name" + line, line + "name",
+                line.replace('"OK"', '"BAD"'), line.replace(token, "e" * 32)):
+        query = VersionReply(token)
+        query.receive("#" + query.command)
+        query.receive(bad)
+        query.receive(line)
+        assert query.wait(0) is None
+
+
 def test_unknown_board_with_known_prefix_cannot_inherit_a_chip(monkeypatch):
     release(monkeypatch, [dict(FILES[0], name="esp32_marauder_v1_21_1_20261206_mini_new.bin")])
     assert flash_core.latest_release()[1] == []

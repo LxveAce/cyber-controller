@@ -91,6 +91,7 @@ def test_marauder_lists_newest_per_board_and_counts_older_builds(monkeypatch):
     answer = _client().get("/api/variants?profile=ESP32%20Marauder").get_json()
     assert len(answer["variants"]) == 30
     assert answer["fetched"] and not answer["problem"]
+    assert answer["release"] == "v1.21.1"
     assert answer["note"] == "Showing the newest build for each board. 27 older builds hidden."
 
 

@@ -489,6 +489,7 @@
         form.problem = failed ? 'Build list unavailable. Retry lookup.' :
           !builds.length ? 'No matching build. Try another firmware or retry lookup.' : '';
         note.textContent = [form.problem, failed && builds.length && 'Showing previous builds.',
+          data?.release && 'Listed release ' + data.release + '.',
           lost && 'Previous build no longer listed.', data?.asked && 'List from ' + data.asked + '.',
           data?.note, data?.not_asked, data?.error, data?.problem, data?.wait_until && 'Retry after ' + data.wait_until + '.']
           .filter(Boolean).join(' ');

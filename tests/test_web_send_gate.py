@@ -381,6 +381,48 @@ def test_suppressing_warnings_counts_only_after_the_notice_was_acknowledged(rig,
     assert conn.wire == ["attack -t deauth\n"]
 
 
+@pytest.fixture
+def version_rig(rig):
+    from src.core.port_arbitration import PortArbiter
+
+    rig.dm = DeviceManager(arbiter=PortArbiter())
+    return rig
+
+
+@pytest.mark.parametrize("sd", [True, False])
+def test_read_marauder_version_accepts_only_this_requests_reply(version_rig, monkeypatch, sd):
+    from pathlib import Path
+
+    rig = version_rig
+    fixture = Path(__file__).parent / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
+    replies = fixture.read_text(encoding="utf-8").splitlines()
+    token = "0123456789abcdef0123456789abcdef"
+    command = "protocolinfo --machine " + token
+    good = replies[0 if sd else 1]
+    foreign = good.replace(token, "f" * 32).replace("v1.21.1", "v9.9.9")
+    conn = rig.open(reply=[foreign, "> #" + command, good, foreign])
+    rig.start()
+    callbacks = list(conn._cbs)
+    monkeypatch.setattr(webapp.secrets, "token_hex", lambda length: token)
+
+    response = rig.post("/api/command", {"port": "COM7", "command": "protocolinfo",
+                                         "read_version": True})
+    assert response.status_code == 200
+    assert conn.wire == [command + "\n"]
+    assert response.get_json()["running"] == "v1.21.1"
+    assert conn._cbs == callbacks
+
+
+def test_version_read_does_not_send_to_another_firmware(version_rig):
+    rig = version_rig
+    conn = rig.open(firmware="ghostesp")
+    rig.start()
+    response = rig.post("/api/command", {"port": "COM7", "command": "protocolinfo",
+                                         "read_version": True})
+    assert response.status_code == 400
+    assert not conn.wire
+
+
 def test_a_safe_command_is_sent_without_asking(rig):
     conn = rig.open()
     rig.start()

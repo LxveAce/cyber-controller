@@ -159,6 +159,39 @@ def _info_number(words: list[str]) -> int | None:
     return int(number[0]) if number and _RE_INFO_NUMBER.fullmatch(number[0]) else None
 
 
+_VERSION_REPLY = re.compile(
+    r'@MARAUDER:\{"protocol":1,"tx":"([0-9a-f]{32})","command":"protocolinfo",'
+    r'"status":"success","code":"OK","firmware":"(v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})",'
+    r'"capabilities":(?:\[\]|\["spiffs-backup","spiffs-backup-status","spiffs-restore",'
+    r'"sd-stream"\],"backupPath":"/spiffs")\}'
+)
+
+
+class VersionReply:
+    """A board name can print a whole line. Require a fresh transaction and its own echo."""
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+        self.command = "protocolinfo --machine " + token
+        self._echoed = False
+        self._ready = threading.Event()
+        self.version = None
+
+    def receive(self, line: str) -> None:
+        if self._ready.is_set():
+            return
+        if self._echoed:
+            match = _VERSION_REPLY.fullmatch(line)
+            if match and match[1] == self.token:
+                self.version = match[2]
+            self._ready.set()
+        elif line in ("#" + self.command, "> #" + self.command):
+            self._echoed = True
+
+    def wait(self, timeout: float) -> str | None:
+        return self.version if self._ready.wait(timeout) else None
+
+
 class MarauderProtocol(BaseProtocol):
     """Parser and command formatter for ESP32 Marauder firmware.
 

@@ -1,0 +1,2 @@
+@MARAUDER:{"protocol":1,"tx":"0123456789abcdef0123456789abcdef","command":"protocolinfo","status":"success","code":"OK","firmware":"v1.21.1","capabilities":["spiffs-backup","spiffs-backup-status","spiffs-restore","sd-stream"],"backupPath":"/spiffs"}
+@MARAUDER:{"protocol":1,"tx":"0123456789abcdef0123456789abcdef","command":"protocolinfo","status":"success","code":"OK","firmware":"v1.21.1","capabilities":[]}

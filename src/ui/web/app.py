@@ -3021,6 +3021,8 @@ def create_app(
         reply = {"variants": variants, "fetched": listed.fetched,
                  "problem": listed.problem, "asked": listed.asked,
                  "not_asked": listed.not_asked, "wait_until": listed.wait_until}
+        if profile.core_id == "marauder" and listed.release:
+            reply["release"] = listed.release
         hidden = sum(build.get("older_builds", 0) for build in listed.builds)
         if hidden:
             noun = "build" if hidden == 1 else "builds"
@@ -3486,7 +3488,24 @@ def create_app(
         if not conn or not conn.is_connected:
             return jsonify({"error": f"No active connection on {port}"}), 400
 
-        status, body = _send(port, command, _confirmed(data))
+        query = None
+        if data.get("read_version") is True:
+            if command != "protocolinfo" or _firmware_of(port) != "marauder":
+                return jsonify({"error": "Choose a connected Marauder board."}), 400
+            from src.protocols.marauder import VersionReply
+
+            query = VersionReply(secrets.token_hex(16))
+            command = query.command
+            conn.on_line(query.receive)
+        try:
+            status, body = _send(port, command, _confirmed(data))
+            if status == 200 and query:
+                version = query.wait(2.0)
+                current = device_manager.get_connection(port) is conn and conn.is_connected
+                body["running"] = version if current else None
+        finally:
+            if query:
+                conn.remove_line_callback(query.receive)
         if status == 200:
             _audit_command("serial_command", command, user=session.get("user"), port=port)
         elif body.get("status") == "unknown":

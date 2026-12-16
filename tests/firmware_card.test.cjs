@@ -55,6 +55,8 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     byId[id] = new El();
   }
   byId['fw-bootcallout'].style.display = 'none';
+  byId['fw-version'] = new El({ dataset: { profile: 'Marauder' } });
+  byId['fw-running'] = new El();
   const picker = new El({ dataset: { profile: 'Marauder' } });
   picker.appendChild(new El({ value: '', textContent: 'No build chosen' }));
   const other = new El({ dataset: { profile: 'Bruce' } });
@@ -201,6 +203,22 @@ test('the builds for the chip take the place of what the picker held, and the ke
   assert.equal(picker.value, '');
   assert.equal(picker.dataset.loaded, '1');
   assert.equal(picker.focused, 1);
+});
+
+test('the connected version is compared numerically and cleared on a port change', async () => {
+  for (const [running, expected] of [['v1.9.0', /older/], ['v1.21.1', /matches/],
+    ['v1.22.0', /newer/], [null, /unknown/]]) {
+    const p = page({ running }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    p.picker.fire('focus');
+    await settle();
+    p.byId['fw-version'].fire('click');
+    await settle();
+    assert.deepEqual(plain(p.posts), [{ url: '/api/command', body: {
+      port: 'COM9', command: 'protocolinfo', read_version: true } }]);
+    assert.match(p.byId['fw-running'].textContent, expected);
+    p.byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'Other' } }) } });
+    assert.equal(p.byId['fw-running'].textContent, '');
+  }
 });
 
 test('the picker is filled with every build once, when it is first opened', async () => {

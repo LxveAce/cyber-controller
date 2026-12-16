@@ -148,6 +148,7 @@ class BuildList(NamedTuple):
     #: Why GitHub was not asked, by its name in ``releases``, and until when it takes no more.
     not_asked: str = ""
     wait_until: str = ""
+    release: str = ""
 
     @property
     def fetched(self) -> bool:
@@ -2242,7 +2243,7 @@ class FlashEngine:
         try:
             # A picker takes the answer GitHub gave a few minutes ago. A flash asks again.
             with releases.asking(releases.PICKER_SECONDS) as asked:
-                _tag, assets = core.latest_release()
+                tag, assets = core.latest_release()
         except Exception as exc:  # noqa: BLE001 — offline / API error is non-fatal for a picker
             log.debug("list_variants(%s) release fetch failed: %s", core_id, exc)
             not_given = releases.why_no_release(exc)
@@ -2279,12 +2280,12 @@ class FlashEngine:
         given, not_asked = asked.answer, asked.not_asked
         if not_asked is None:
             return BuildList(out, compatibility_problem,
-                             asked="" if given is None else releases.iso(given.given))
+                             asked="" if given is None else releases.iso(given.given), release=tag)
         return BuildList(
             out, f"{not_asked.reason(firmware)} This is the list GitHub gave "
                  f"{releases.given_at(given.given)}."
                  f"{' ' + compatibility_problem if compatibility_problem else ''}",
-            releases.iso(given.given), not_asked.why, not_asked.wait_until)
+            releases.iso(given.given), not_asked.why, not_asked.wait_until, release=tag)
 
     def detect_chip(self, port: str, on_line: Optional[Callable[[str], None]] = None) -> Optional[str]:
         """Read the real esptool chip id ('esp32', 'esp32s3', 'esp32c3', ...) via a NON-destructive
