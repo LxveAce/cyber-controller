@@ -34,6 +34,9 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - Setting up the access gate on a computer that cannot lock the vault store no longer warns that an old password might open a vault that does not exist.
 - Replaying an old message from a node no longer clears or renews proof of its identity. The app discards replays and reports their count periodically in the diagnostic log.
 - Command records keep longer names that contain a password, such as a network name with a suffix. They still hide the password on its own, on a password flag and in repeated fields.
+- Marauder help now identifies the selected stations at risk of disconnection during deauthentication.
+- Passive iBeacon listening appears under Scanning without a transmit warning. Beacon transmit commands keep their warnings.
+- Marauder now warns about network traffic before joining a saved network or running a ping, ARP, service or full port scan.
 
 ## [2.1.0-beta.1] (2026-12-16)
 
