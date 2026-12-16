@@ -4,6 +4,7 @@ gate must block access and no row may expose a key. The fixtures use synthetic k
 from __future__ import annotations
 
 import copy
+import logging
 from contextlib import nullcontext
 
 import pytest
@@ -443,7 +444,7 @@ def test_only_exact_fresh_status_reply_proves_the_link(paired):
     assert not host.verified
 
 
-def test_wrong_peer_and_replay_revoke_proof(paired):
+def test_wrong_peer_or_version_revokes_proof(paired):
     ctrl, gateway, peer, host = paired
     other = Sensor(2)
     node_provision.enroll_node(2, other)
@@ -455,11 +456,34 @@ def test_wrong_peer_and_replay_revoke_proof(paired):
         assert host.verified
         gateway.deliver(wrong(body))
         assert not host.verified and host.authenticated_at is None
+
+
+def test_replay_preserves_proof_and_cannot_answer_a_new_request(paired, caplog):
+    ctrl, gateway, peer, host = paired
+    heard = []
+    host.on_line(heard.append)
     reply = peer.reply(_answer(ctrl, gateway, peer))
     gateway.deliver(reply)
-    assert host.verified
+    proof = host.authenticated_at
+    head = host.rx_epoch, host.rx_highest
+    assert host.verified and proof is not None
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="src.core.node_link"):
+        for _ in range(4):
+            gateway.deliver(reply)
+    assert host.verified and host.authenticated_at == proof
+    assert (host.rx_epoch, host.rx_highest) == head
+    assert not heard
+    assert [r.message for r in caplog.records if r.name == "src.core.node_link"] == [
+        f"NodeLink node:1 rejected a replayed or stale frame (total {n})" for n in (1, 2, 4)]
+    assert reply not in caplog.text
+
+    current = peer.reply(_answer(ctrl, gateway, peer))
     gateway.deliver(reply)
-    assert not host.verified and host.authenticated_at is None
+    assert not host.verified and host.authenticated_at == proof
+    gateway.deliver(current)
+    assert host.verified and not heard
 
 
 def test_reconnect_cancels_inflight_and_verified_status(paired):
@@ -529,8 +553,10 @@ def test_shared_relay_keeps_proof_and_ownership_separate(paired):
     gateway.deliver(b)
     gateway.deliver(a)
     assert host.verified and sibling.verified
+    proofs = host.authenticated_at, sibling.authenticated_at
     gateway.deliver(a)
-    assert not host.verified and sibling.verified
+    assert host.verified and sibling.verified
+    assert (host.authenticated_at, sibling.authenticated_at) == proofs
     assert ctrl.detach(1)
     assert gateway.is_connected and sibling.verified
     assert host._on_gateway_line not in gateway._line_cbs

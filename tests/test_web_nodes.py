@@ -567,8 +567,9 @@ def test_local_pair_and_status_round_trip(monkeypatch):
     relay.deliver(relay.response)
     assert row()["verified"] is True
     relay.deliver(relay.response)
-    assert row()["verified"] is False
+    assert row()["verified"] is True
     change("status")
+    assert row()["verified"] is False
     assert relay.requests[0] != relay.requests[1]
     relay.deliver(relay.response)
     assert row()["verified"] is True

@@ -140,6 +140,7 @@ class NodeLink:
         self._rx_advance_cb: Callable[[], None] | None = None
         self._authenticated_at: float | None = None
         self._status: _StatusCheck | None = None
+        self._rejected_replays = 0
         self._rx_lock = threading.RLock()
         self._sibling = sibling
         self._listening = False
@@ -356,9 +357,17 @@ class NodeLink:
                 self.forget_authentication()
                 return
 
-            if (header.version != VERSION or header.node_id != self.node_id
-                    or not self._window.check_and_update(header.epoch, header.counter)):
+            if header.version != VERSION or header.node_id != self.node_id:
                 self.forget_authentication()
+                return
+            if not self._window.check_and_update(header.epoch, header.counter):
+                # Old traffic can neither prove nor revoke this connection. Count every
+                # refusal but log only powers of two so a repeated frame cannot flood the log.
+                self._rejected_replays += 1
+                count = self._rejected_replays
+                if count & (count - 1) == 0:
+                    log.info("NodeLink %s rejected a replayed or stale frame (total %d)",
+                             self.port, count)
                 return
             # Match the entire sealed payload before splitting console output into lines.
             status_reply = re.search(rb"status [0-9a-f]{32}", plaintext) is not None
