@@ -217,6 +217,7 @@
     const now = adapters.now || (() => new Date());
     const log = stopLog(adapters, renderResults);
     let snapshot = { documentId: "inventory", revision: -1 };
+    let boards = null;
     let online = false;
     let safety = null;
     let readAt;
@@ -260,7 +261,7 @@
       const evidence = get("evidence");
       evidence.replaceChildren(make("p", reading.label + " · " + (readAt || "Time unknown")));
       for (const reason of reading.reasons) evidence.append(make("p", reason));
-      for (const device of list(snapshot.devices)) {
+      for (const device of list(picked().devices)) {
         const board = list(safety?.armed_boards).find(item => item?.port === device.port);
         evidence.append(make("p", [device.label || device.id, device.link || "Unknown",
           board?.state, device.battery, device.sd, device.gps].filter(Boolean).join(" · ")));
@@ -406,14 +407,14 @@
       get("receipts").hidden = false;
       get("history").hidden = true;
       doc.querySelector("main").scrollTop = 0;
-      const sent = log.press(list(snapshot.devices).filter(device => device.port));
+      const sent = log.press(list(picked().devices).filter(device => device.port));
       emit("stopRequested", { press: log.presses[0].number });
       return sent;
     }
 
     function choose(deviceId) {
       if (online) emit("deviceChanged", { deviceId });
-      picker.value = snapshot.currentDevice || "";
+      picker.value = picked().currentDevice || "";
     }
 
     function update(next) {
@@ -429,11 +430,46 @@
       get("session").textContent = [snapshot.session, snapshot.host].filter(Boolean).join(" · ");
       get("breadcrumb").textContent = snapshot.breadcrumb || "Devices / Inventory";
       get("page-name").textContent = snapshot.page || "Inventory";
-      const devices = list(snapshot.devices);
-      const device = devices.find(item => item.id === snapshot.currentDevice);
-      const deviceCount = Array.isArray(snapshot.devices) ? devices.length : "Unknown";
+      drawDevices();
+      get("warnings").textContent = count(snapshot.warnings) + " warnings";
+      get("warnings").className = snapshot.warnings === 0 ? "" : "warning";
+      const drive = get("drive");
+      drive.hidden = !snapshot.drive;
+      if (snapshot.drive) {
+        drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
+          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
+        drive.className = snapshot.drive.storageWarning ? "warning" : "";
+      }
+      get("field-banner-root").textContent = snapshot.alert || "";
+      get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
+      get("command-announcement").textContent = snapshot.notice || "";
+      ++readId;
+      safety = online ? next.safety : null;
+      readAt = safety ? next.readAt : null;
+      if (online && !Object.hasOwn(next, "safety") && adapters.fetch) refreshSafety();
+      drawLamp();
+      if (online && next.owed_stops) log.updateOwed(next.owed_stops);
+    }
+
+    // The shell's board list, when it has one, fills the picker. It changes without a new
+    // document revision.
+    function setDevices(devices, currentDevice) {
+      boards = { devices, currentDevice };
+      drawDevices();
+      drawLamp();
+    }
+
+    function picked() {
+      return boards || snapshot;
+    }
+
+    function drawDevices() {
+      const { devices: listed, currentDevice } = picked();
+      const devices = list(listed);
+      const device = devices.find(item => item.id === currentDevice);
+      const deviceCount = Array.isArray(listed) ? devices.length : "Unknown";
       get("device-count").textContent = deviceCount;
-      const empty = snapshot.currentDevice && !device ? "Device unavailable"
+      const empty = currentDevice && !device ? "Device unavailable"
         : devices.length ? "Choose device" : "No device";
       const placeholder = make("option", empty);
       placeholder.value = "";
@@ -469,24 +505,6 @@
         count(running) + " running", txLabel, device ? (device.label || device.id) + " " + link : link,
         online && count(snapshot.age) !== "Unknown" ? snapshot.age + " s ago" : "Age unknown",
       ].join(" · ");
-      get("warnings").textContent = count(snapshot.warnings) + " warnings";
-      get("warnings").className = snapshot.warnings === 0 ? "" : "warning";
-      const drive = get("drive");
-      drive.hidden = !snapshot.drive;
-      if (snapshot.drive) {
-        drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
-          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
-        drive.className = snapshot.drive.storageWarning ? "warning" : "";
-      }
-      get("field-banner-root").textContent = snapshot.alert || "";
-      get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
-      get("command-announcement").textContent = snapshot.notice || "";
-      ++readId;
-      safety = online ? next.safety : null;
-      readAt = safety ? next.readAt : null;
-      if (online && !Object.hasOwn(next, "safety") && adapters.fetch) refreshSafety();
-      drawLamp();
-      if (online && next.owed_stops) log.updateOwed(next.owed_stops);
     }
 
     function disabled(button, reason) {
@@ -702,7 +720,7 @@
 
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
-    return { update, refreshSafety, requestStop, updateOwed: log.updateOwed,
+    return { update, setDevices, refreshSafety, requestStop, updateOwed: log.updateOwed,
       compose: options => compose(doc, options),
       destroy() {
         life.abort();

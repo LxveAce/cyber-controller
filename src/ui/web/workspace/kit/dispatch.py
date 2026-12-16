@@ -55,6 +55,8 @@ class Services:
     subjects: Callable = lambda call: ()
     # Capture views opened by the frames handler, shared with the document resolver.
     captures: object | None = None
+    # The registered boards for the device picker: id, port, label, link and connection.
+    boards: Callable = lambda: []
 
 
 @dataclass(frozen=True)
@@ -215,7 +217,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         return dict(**describe(*current(key)), readOnly="file" in route["refs"],
                     names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
                     display=persistence.display(user(), route["slug"], authorize,
-                                                services.storage))
+                                                services.storage),
+                    devices=services.boards())
 
     def describe(key, document, scope, access):
         return dict(documentId=key, revision=document.revision, scope=scope,
@@ -231,6 +234,14 @@ def register(app, bp, book, services, requires_auth, authorize):
     persistence.register(bp, requires_auth=requires_auth, requires_csrf=csrf,
                          current_user=user, authorize=authorize, recovery=services.recovery,
                          root=services.storage)
+
+    @bp.get("/api/work/boards")
+    @requires_auth
+    def boards():
+        """The boards of the device picker, as the page opened with them. Changes nothing."""
+        response = jsonify(devices=services.boards())
+        response.cache_control.no_store = True
+        return response
 
     @bp.get("/api/work/commands")
     @requires_auth

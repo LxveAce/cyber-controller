@@ -382,6 +382,313 @@
     };
   }
 
+  // The scrollback of one board: a limit on the lines kept, a limit on the lines drawn each
+  // second, pause, find, timestamps and copy. Every board line is drawn as text.
+  function scrollback(parent, label, { limit = 2000, rate = 200 } = {}) {
+    const view = add(parent, "div", "", "dock-history dock-live");
+    view.tabIndex = 0;
+    view.setAttribute("role", "log");
+    view.setAttribute("aria-label", label);
+    const counts = { removed: 0, dropped: 0, held: 0 };
+    let held = [];
+    let paused = false;
+    let stamps = false;
+    let second = 0;
+    let shown = 0;
+    let match = null;
+
+    function row(entry) {
+      const node = add(view, "div", "", "dock-frame" + (entry.kind === "line" ? "" :
+        entry.kind === "sent" ? " dock-sent" : " ws-warning"));
+      const time = add(node, "span", entry.time.toLocaleTimeString(), "ws-secondary dock-time");
+      time.hidden = !stamps;
+      if (entry.kind !== "line") add(node, "span", entry.kind === "sent" ? "Sent" : "Notice", "dock-badge");
+      add(node, "span", entry.text, "ws-data");
+      return node;
+    }
+
+    function trim() {
+      while (view.childElementCount > limit) {
+        if (view.firstElementChild === match) match = null;
+        view.firstElementChild.remove();
+        counts.removed++;
+      }
+    }
+
+    function push(kind, text) {
+      const entry = { kind, text, time: new Date() };
+      const now = Math.floor(Date.now() / 1000);
+      if (now !== second) {
+        second = now;
+        shown = 0;
+      }
+      if (kind === "line" && ++shown > rate) {
+        counts.dropped++;
+        return;
+      }
+      if (paused) {
+        held.push(entry);
+        counts.held = held.length;
+        if (held.length > limit) {
+          held.shift();
+          counts.removed++;
+        }
+        return;
+      }
+      row(entry);
+      trim();
+      view.scrollTop = view.scrollHeight;
+    }
+
+    function pause(value) {
+      paused = value;
+      if (paused) return;
+      for (const entry of held.splice(0)) row(entry);
+      counts.held = 0;
+      trim();
+      view.scrollTop = view.scrollHeight;
+    }
+
+    function find(query) {
+      match?.classList.remove("dock-match");
+      const rows = [...view.children];
+      if (!query) return (match = null, "");
+      const start = match ? rows.indexOf(match) + 1 : 0;
+      const needle = query.toLowerCase();
+      for (let i = 0; i < rows.length; i++) {
+        const candidate = rows[(start + i) % rows.length];
+        if (!candidate.lastElementChild.textContent.toLowerCase().includes(needle)) continue;
+        match = candidate;
+        match.classList.add("dock-match");
+        match.scrollIntoView({ block: "nearest" });
+        return "Line " + (rows.indexOf(match) + 1) + " of " + rows.length;
+      }
+      match = null;
+      return "No matches";
+    }
+
+    return {
+      view, counts, push, pause, find,
+      get paused() { return paused; },
+      stamp(value) {
+        stamps = value;
+        for (const time of view.querySelectorAll(".dock-time")) time.hidden = !stamps;
+      },
+      text() {
+        return [...view.children].map(node => [...node.children].filter(part => !part.hidden)
+          .map(part => part.textContent).join(" ")).join("\n");
+      },
+      clear() {
+        view.replaceChildren();
+        held = [];
+        match = null;
+        Object.assign(counts, { removed: 0, dropped: 0, held: 0 });
+      }
+    };
+  }
+
+  // The dock's terminal on the board chosen in the device picker. Lines typed here go through
+  // the workspace door with the reading of the app's command route.
+  const TERMINAL = { read: "terminal.reading" };
+
+  function liveTerminal(panel, adapter, current) {
+    const doc = panel.ownerDocument;
+    const door = adapter.door;
+    const head = add(panel, "div", "", "dock-line");
+    const name = add(head, "strong", "No board chosen");
+    const link = add(head, "span", "", "ws-secondary");
+    link.setAttribute("role", "status");
+    const tools = add(panel, "div", "", "dock-line");
+    const pause = button(tools, "Pause", () => {
+      lines.pause(!lines.paused);
+      draw();
+    });
+    const clear = button(tools, "Clear", () => {
+      lines.clear();
+      message.textContent = "Cleared.";
+      draw();
+    });
+    const stamps = button(tools, "Timestamps", () => {
+      const on = stamps.getAttribute("aria-pressed") !== "true";
+      stamps.setAttribute("aria-pressed", String(on));
+      lines.stamp(on);
+    });
+    stamps.setAttribute("aria-pressed", "false");
+    const copy = button(tools, "Copy", async () => {
+      try {
+        await doc.defaultView.navigator.clipboard.writeText(lines.text());
+        message.textContent = "Copied " + lines.view.childElementCount + " lines.";
+      } catch {
+        message.textContent = "Copy unavailable here. Select the lines and copy them.";
+      }
+    });
+    const search = add(tools, "input");
+    search.type = "search";
+    search.placeholder = "Find in output";
+    search.setAttribute("aria-label", "Find in terminal output");
+    const next = button(tools, "Find next", () => { message.textContent = lines.find(search.value); });
+    search.onkeydown = e => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault();
+        next.click();
+      }
+    };
+    const status = add(panel, "div", "", "dock-line ws-status");
+    const counts = add(status, "span");
+    const message = add(status, "span");
+    message.setAttribute("role", "status");
+    const lines = scrollback(panel, "Serial output");
+    const form = add(panel, "div", "", "dock-line ws-command");
+    const input = add(form, "input");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.dataset.terminal = "";
+    input.setAttribute("aria-label", "Line for the board");
+    const send = button(form, "Send", () => submit());
+    const review = add(panel, "div", "", "dock-review");
+    review.hidden = true;
+    const words = add(review, "pre", "", "ws-warning");
+    const proceed = button(review, "", () => go());
+    const cancel = button(review, "Cancel", () => {
+      held = null;
+      review.hidden = true;
+      message.textContent = "Not sent. Cancelled.";
+      draw();
+    });
+    const history = [];
+    let back = 0;
+    let board = null;
+    let stream = "";
+    let detach = null;
+    let watching = null;
+    let pending = false;
+    let held = null;
+
+    function draw() {
+      name.textContent = board ? board.label || board.port : "No board chosen";
+      link.textContent = [board ? board.link || "Link unknown" : "Choose a board in the device picker.",
+        watching && stream].filter(Boolean).join(" · ");
+      pause.textContent = lines.paused ? "Resume" : "Pause";
+      const { removed, dropped, held: waiting } = lines.counts;
+      counts.textContent = [lines.view.childElementCount + " lines",
+        removed && removed + " older lines removed", dropped && dropped + " lines dropped (too fast to draw)",
+        waiting && waiting + " lines held while paused"].filter(Boolean).join(" · ");
+      counts.className = removed || dropped ? "ws-warning" : "";
+      const why = pending ? "Waiting for the reply." : !board ? "Choose a board in the device picker."
+        : !board.connected ? "Connect " + board.port + " in Inventory first."
+        : board.gated ? board.port + " is at its Dead Man's Switch prompt." : !input.value.trim()
+        ? "Type a line." : "";
+      disable(send, why);
+      disable(input, !board || pending ? why : "");
+      for (const control of [pause, clear, copy, next]) disable(control, !board && "Choose a board first.");
+    }
+
+    function watch(port) {
+      detach?.();
+      detach = null;
+      if (!port) return;
+      detach = adapter.subscribe(port, ({ kind, text }) => {
+        lines.push(kind, text);
+        draw();
+      });
+    }
+
+    function adopt(state) {
+      const port = board?.port;
+      board = state.board;
+      stream = state.stream;
+      if (board?.port !== port) {
+        lines.clear();
+        held = null;
+        review.hidden = true;
+        message.textContent = "";
+        if (watching) watch(board?.port);
+      }
+      draw();
+    }
+
+    async function submit() {
+      const command = input.value;
+      if (send.disabled || pending) return;
+      const context = current();
+      const port = board.port;
+      pending = true;
+      held = null;
+      review.hidden = true;
+      draw();
+      try {
+        const reading = await door.read(context, TERMINAL.read, port, command);
+        if (!reading) {
+          message.textContent = door.refusal();
+          return;
+        }
+        history.push(command);
+        back = history.length;
+        if (reading.send.qualifiers.length) {
+          held = reading;
+          words.textContent = reading.words || "This line is labelled " + door.label(reading) + ".";
+          proceed.textContent = "Review and send · " + door.label(reading);
+          review.hidden = false;
+          message.textContent = "Labelled " + door.label(reading) + ". Nothing is sent until you review it.";
+          proceed.focus();
+          return;
+        }
+        await deliver(context, reading);
+      } finally {
+        pending = false;
+        draw();
+      }
+    }
+
+    async function go() {
+      const reading = held;
+      if (!reading || pending) return;
+      held = null;
+      review.hidden = true;
+      pending = true;
+      draw();
+      try {
+        await deliver(current(), reading);
+      } finally {
+        pending = false;
+        draw();
+      }
+    }
+
+    async function deliver(context, reading) {
+      const outcome = await door.send(context, reading);
+      message.textContent = door.outcome(outcome, reading.port);
+      if (outcome.state !== "refused") lines.push("sent", reading.command);
+      if (outcome.state === "done" && input.value === reading.command) input.value = "";
+    }
+
+    input.oninput = draw;
+    input.onkeydown = e => {
+      if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (e.key === "Enter" && !e.repeat) submit();
+      else if (e.key === "ArrowUp" && back > 0) input.value = history[--back];
+      else if (e.key === "ArrowDown" && back < history.length) input.value = history[++back] ?? "";
+      else return;
+      e.preventDefault();
+      draw();
+    };
+    const stop = adapter.watch(adopt);
+
+    return {
+      update() {}, receive: () => false, invalidate() {},
+      display() {
+        if (watching) return;
+        watching = true;
+        watch(board?.port);
+        draw();
+      },
+      destroy() {
+        stop();
+        detach?.();
+      }
+    };
+  }
+
   function splitter(panel) {
     const handle = add(panel, "div", "", "dock-split");
     handle.tabIndex = 0;
@@ -461,7 +768,9 @@
       return pane;
     }
     for (const name of names) addPane(name, labels[name]);
-    const terminalPane = terminal(panes.terminal, context, () => snapshot);
+    // With the app's board list and stream the terminal is live. A preview keeps its bindings.
+    const terminalPane = context.live ? liveTerminal(panes.terminal, context.live, () => snapshot)
+      : terminal(panes.terminal, context, () => snapshot);
     const actions = add(panes.alerts, "div", "", "dock-line");
     const quiet = button(actions, "", () => emit("quiet", { minutes: snapshot.quiet ? 0 : 10 }));
     const faults = add(panes.alerts, "div");
@@ -663,6 +972,7 @@
       destroy() {
         doc.removeEventListener("openDock", openDock);
         terminalPane.invalidate();
+        terminalPane.destroy?.();
         shell.remove();
       }
     };

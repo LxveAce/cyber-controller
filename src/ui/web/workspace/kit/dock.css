@@ -124,3 +124,23 @@
   border: none;
 }
 .dock-pane .ws-command input { font-family: var(--ws-font-data); }
+
+/* The live terminal and Operate / Console. A badge marks what the app adds beside board lines. */
+.dock-live .dock-frame { display: flex; gap: var(--ws-gap-md); align-items: baseline; }
+.dock-live .dock-frame > .ws-data { flex: 1; min-inline-size: 0; }
+.dock-live [hidden] { display: none; }
+.dock-badge {
+  padding-inline: var(--ws-gap-xs);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  color: var(--ws-secondary);
+}
+.dock-sent .ws-data { font-weight: var(--ws-heading-weight); }
+.dock-review { display: flex; flex-wrap: wrap; gap: var(--ws-gap-md); align-items: start; }
+.dock-review pre { flex: 1 1 100%; white-space: pre-wrap; }
+.dock-live .ws-data, .wire-console .ws-data { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.wire-console { display: flex; flex-direction: column; gap: var(--ws-gap-md); }
+.console-transcript { max-block-size: 50vh; overflow: auto; }
+.console-entry { border-block-end: var(--ws-divider-width) solid var(--ws-row-line); }
+.console-replies { padding-inline-start: var(--ws-gap-md); }
+.console-table { border-collapse: collapse; }
+.console-table th, .console-table td { padding-inline: var(--ws-gap-md); text-align: start; }

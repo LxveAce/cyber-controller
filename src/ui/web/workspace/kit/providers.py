@@ -59,6 +59,19 @@ class FieldDocuments:
             yield dict(id=_digest([device.port, choice.generation]), port=device.port,
                        firmware=choice.firmware, connected=device.connected)
 
+    def boards(self):
+        """The registered boards for the device picker. The link says what the app knows of
+        each one's connection: a board at its Dead Man's Switch prompt takes no command."""
+        manager = self.field.device_manager
+        rows = []
+        for device in self._devices():
+            gated = manager.gate(device["port"]) is not None
+            link = "At its gate" if gated else "Connected" if device["connected"] else \
+                "Not connected"
+            rows.append(dict(device, label=device["port"] + " · " + (
+                device["firmware"] or "Unknown firmware"), link=link, gated=gated))
+        return rows
+
     def resolve_port(self, port):
         return next((d["id"] for d in self._devices() if d["port"] == port), None)
 
@@ -160,7 +173,7 @@ def mount(app, field):
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
                         decisions=Decisions(), subjects=documents.subjects,
-                        required=("context.filter",), captures=captures)
+                        required=("context.filter",), captures=captures, boards=documents.boards)
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: development.served(app.config),

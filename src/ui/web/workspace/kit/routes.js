@@ -322,12 +322,183 @@
     };
   }
 
+  // The boards of the device picker and the app's serial stream, shared by the dock's live
+  // terminal and Operate / Console. A board line is data: nothing it says changes what the
+  // page says of a board, which comes from the board list alone.
+  function createLive(win, { csrf, devices, fetch, storage = null }) {
+    const key = "workspace.device";
+    const valid = item => item && typeof item.id === "string" && typeof item.port === "string";
+    const watchers = new Set();
+    const listeners = new Map();
+    let boards = (Array.isArray(devices) ? devices : []).filter(valid);
+    let chosen = null;
+    let stream = "Stream not started";
+    let socket = null;
+    let script = null;
+    let reading = 0;
+    let closed = false;
+
+    function keep(port) {
+      chosen = boards.some(item => item.port === port) ? port
+        : boards.length === 1 ? boards[0].port : null;
+    }
+    try { keep(storage?.getItem(key) || null); } catch { keep(null); }
+
+    function state() {
+      return { boards, board: boards.find(item => item.port === chosen) || null, stream };
+    }
+
+    function notify() {
+      const now = state();
+      for (const watcher of [...watchers]) watcher(now);
+    }
+
+    function choose(id) {
+      const found = boards.find(item => item.id === id || item.port === id);
+      if (!found || closed) return false;
+      chosen = found.port;
+      try { storage?.setItem(key, chosen); } catch { /* The choice then lasts for this page. */ }
+      notify();
+      return true;
+    }
+
+    async function refresh() {
+      const ticket = ++reading;
+      try {
+        const response = await fetch("/api/work/boards");
+        const data = response.ok ? await response.json() : null;
+        if (ticket !== reading || closed || !Array.isArray(data?.devices)) return;
+        boards = data.devices.filter(valid);
+        keep(chosen);
+        notify();
+      } catch {
+        // The list stays as it was. The board's link is read again on the next change.
+      }
+    }
+
+    function join(port) {
+      if (socket?.connected) socket.emit("subscribe_serial", { port });
+    }
+
+    function deliver(kind, data) {
+      const text = kind === "line" ? data?.line : data?.message;
+      if (typeof data?.port !== "string" || typeof text !== "string") return;
+      for (const listener of [...(listeners.get(data.port) || [])]) listener({ kind, text });
+    }
+
+    function said(words) {
+      stream = words;
+      notify();
+    }
+
+    function start() {
+      if (socket || closed) return;
+      if (typeof win.io !== "function") {
+        if (script) return;
+        const doc = win.document;
+        script = doc.createElement("script");
+        script.src = "/static/vendor/socket.io.min.js";
+        script.addEventListener("load", start);
+        script.addEventListener("error", () => said("Stream unavailable. Reopen the page."));
+        doc.head.append(script);
+        said("Stream connecting");
+        return;
+      }
+      // Polling only: the app's server is pinned to it.
+      socket = win.io({ transports: ["polling"], upgrade: false, auth: { csrf } });
+      socket.on("connect", () => {
+        for (const port of listeners.keys()) join(port);
+        said("Stream connected");
+      });
+      socket.on("disconnect", () => said("Stream lost. Reconnecting."));
+      socket.on("connect_error", () => said("Stream refused. Reopen the page to sign in again."));
+      socket.on("serial_output", data => deliver("line", data));
+      socket.on("serial_notice", data => deliver("notice", data));
+      socket.on("device_connected", data => {
+        refresh();
+        if (listeners.has(data?.port)) join(data.port);
+      });
+      socket.on("device_disconnected", () => refresh());
+      said("Stream connecting");
+    }
+
+    function subscribe(port, listener) {
+      let set = listeners.get(port);
+      const first = !set;
+      if (first) listeners.set(port, set = new Set());
+      set.add(listener);
+      start();
+      if (first) join(port);
+      return () => {
+        set.delete(listener);
+        if (!set.size && listeners.get(port) === set) listeners.delete(port);
+      };
+    }
+
+    return {
+      state, choose, refresh, subscribe, door: lineDoor(win.document),
+      watch(watcher) {
+        watchers.add(watcher);
+        watcher(state());
+        return () => watchers.delete(watcher);
+      },
+      destroy() {
+        closed = true;
+        watchers.clear();
+        listeners.clear();
+        socket?.disconnect();
+      }
+    };
+  }
+
+  // A typed line goes through the door in two steps. The app reads it as its command route
+  // reads it, then it is sent with the command of that reading. A labelled line waits until
+  // the person chooses to review it, and the shell's review asks once more.
+  function lineDoor(doc) {
+    // The shell says why it refused a command in its announcement line.
+    const announcer = () => doc.getElementById("command-announcement");
+    const quiet = () => {
+      const node = announcer();
+      if (node) node.textContent = "";
+    };
+    const why = () => (announcer()?.textContent || "").replace(/^Refused\.\s*/, "");
+    return {
+      async read(context, id, port, command) {
+        quiet();
+        const outcome = await context.attempt(id, {port, command});
+        const reading = outcome.result;
+        return outcome.state === "done" && reading?.kind === "lineReading" && reading.port === port &&
+          reading.command === command && typeof reading.send?.id === "string" ? reading : null;
+      },
+      send(context, reading) {
+        quiet();
+        return context.attempt(reading.send.id, {port: reading.port, command: reading.command});
+      },
+      label(reading) {
+        return [...reading.send.dangerClass, ...reading.send.qualifiers].join(" · ");
+      },
+      // Only a refusal is "Not sent". A line whose reply was lost may have reached the board.
+      outcome(outcome, port) {
+        if (outcome.state === "done") {
+          return "Sent to " + port + "." + (outcome.result?.note ? " " + outcome.result.note : "");
+        }
+        if (outcome.state === "refused") return ("Not sent. " + why()).trim();
+        return "Outcome unknown. The line may have reached " + port +
+          ". Check the log before sending it again.";
+      },
+      refusal() {
+        return ("Not read. " + why()).trim();
+      }
+    };
+  }
+
   async function boot(win, initial, catalog) {
     const doc = win.document;
     const get = id => doc.getElementById(id);
     const life = new AbortController();
     const {signal} = life;
-    const {csrf, names, route, ...identity} = initial;
+    // The picker's boards stay out of the page snapshot. Pages read their own device lists.
+    const {csrf, names, route, devices: boards, ...identity} = initial;
     const router = createRouter(catalog, {
       authorize: (slug, refs) => !Object.keys(refs).length ||
         (slug === route.slug && JSON.stringify(refs) === JSON.stringify(route.refs))
@@ -358,9 +529,20 @@
     let palette;
     let dock;
     let detacher;
+    // The boards of the device picker and the serial stream the terminal and Console read.
+    let storage = null;
+    try { storage = win.sessionStorage; } catch { storage = null; }
+    const live = createLive(win, {csrf, devices: boards, storage,
+      fetch: path => win.fetch(path, {credentials: "same-origin", cache: "no-store", signal})});
+    snapshot.live = live;
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
+    const unwatch = live.watch(({boards: listed, board}) => frame.setDevices?.(listed, board?.id ?? null));
+    doc.addEventListener("deviceChanged", ({detail}) => {
+      if (detail?.documentId === snapshot.documentId) live.choose(detail.deviceId);
+    }, {signal});
+    views.push({update() {}, destroy() { unwatch(); live.destroy(); }});
     win.addEventListener("pagehide", destroy, {signal, once: true});
     snapshot.registry = await win.CCMenus.load((path, options) =>
       win.fetch(path, {...options, headers, signal}), names);
@@ -533,8 +715,10 @@
       });
       const reviewed = command.confirmation === "required";
       // A reviewed command cannot run before its review is confirmed, and a READ changes
-      // nothing. Any other command may run as soon as its request arrives.
-      let ran = !reviewed && !command.dangerClass.every(name => name === "READ");
+      // nothing. Any other command may run as soon as its request arrives, and so may a line
+      // typed for a board that the app reads as safe.
+      let ran = !reviewed && (!command.dangerClass.every(name => name === "READ") ||
+        command.outputs?.some(output => output.type === "serial-line"));
       let response, reply;
       try {
         response = await send();
@@ -811,7 +995,8 @@
         theme: doc.body.dataset.theme || "dark", density: doc.body.dataset.density || "default",
         local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
         table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
-        onEvent: pageEvent, stopAll: () => invoke("stop-all", {})};
+        onEvent: pageEvent, stopAll: () => invoke("stop-all", {}),
+        openTerminal: event => settle(event)};
       if (!owner) {
         notice.textContent = page.label + " has no page in this build yet. Its commands are in " +
           "the menus, each with the reason it is off.";
@@ -943,6 +1128,15 @@
     let picked = "";
     host.addEventListener("change", event => {
       if (event.target.matches?.("input[type=file]")) picked = event.target.files?.[0]?.name || "";
+    }, {signal});
+    // A port that opened or closed changes the picker. Inventory's Terminal opens the dock's
+    // terminal on its board.
+    host.addEventListener("result", async ({detail: result}) => {
+      if (!["portChange", "terminal"].includes(result?.kind)) return;
+      await live.refresh();
+      if (result.kind === "terminal" && !signal.aborted && live.choose(result.port)) {
+        dock.open("terminal", doc.activeElement);
+      }
     }, {signal});
     host.addEventListener("result", ({detail: result}) => {
       if (result?.kind !== "capture" || !result.fileRef || !Array.isArray(result.frames)) return;
