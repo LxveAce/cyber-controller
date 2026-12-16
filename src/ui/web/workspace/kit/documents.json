@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "slug": "documents",
+  "kind": "kit",
+  "script": "documents.js",
+  "style": "documents.css",
+  "entry": "CCDocuments.mount",
+  "inputs": ["pageType", "documentIds", "active"],
+  "events": ["activate", "close", "select", "reorder"],
+  "identity": ["documentId", "revision"],
+  "history": {
+    "host": "Supply the registered router and its route manifest. The component owns history on the host window while mounted.",
+    "snapshot": "documentIds gives the order. documents holds documentId, href, pageType, number and optional subtab for each tab. active selects a document ID. pageType is its resolved slug.",
+    "selection": "select(address, event) replaces the active location for the current document ID and revision. navigate(address) reuses an open location. duplicate() opens an independent copy.",
+    "return": "The old view receives only its registered address. Back consumes workspaceReturn and rechecks saved locations.",
+    "keys": "Arrows, Home and End select tabs. Ctrl+Page Up and Ctrl+Page Down cycle them. Ctrl+Shift+Left and Ctrl+Shift+Right reorder them. Delete closes the selected tab."
+  },
+  "commands": [
+    {
+      "id": "detach", "label": "Detach", "page": "inventory",
+      "menuPath": ["View", "Detach"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "detach", "equals": true, "reason": "Detach requires a second window."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "documents.detach",
+      "requestSchema": {}, "confirmation": "none", "outputs": []
+    }
+  ]
+}

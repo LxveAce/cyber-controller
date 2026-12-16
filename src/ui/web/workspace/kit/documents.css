@@ -1,0 +1,60 @@
+.ws-documents {
+  display: flex;
+  align-items: center;
+  gap: var(--ws-gap-xs);
+  height: var(--ws-tabs-height);
+  min-inline-size: 0;
+  padding-inline-end: var(--ws-gap-xs);
+  background: var(--ws-chrome);
+}
+
+.ws-documents [role="tablist"] {
+  display: flex;
+  flex: 1;
+  min-inline-size: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ws-documents [role="tab"] {
+  flex: none;
+  max-inline-size: min(100%, var(--ws-pane-min));
+  height: 100%;
+  padding-inline: var(--ws-pane-inset);
+  border: 0;
+  border-inline-end: var(--ws-divider-width) solid var(--ws-divider);
+  border-block-end: var(--ws-active-width) solid transparent;
+  border-radius: 0;
+  color: var(--ws-secondary);
+}
+
+.ws-documents [role="tab"] span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ws-documents [role="tab"][aria-selected="true"] {
+  background: var(--ws-canvas);
+  border-block-end-color: var(--ws-focus);
+  color: var(--ws-text);
+  font-weight: var(--ws-heading-weight);
+}
+
+.ws-documents > select {
+  field-sizing: content;
+  flex: none;
+  max-inline-size: var(--ws-rail-width);
+}
+
+.ws-documents > button {
+  flex: none;
+}
+
+.ws-document-notice:not(:empty) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  color: var(--ws-warning);
+  font-size: var(--ws-control-size);
+}
