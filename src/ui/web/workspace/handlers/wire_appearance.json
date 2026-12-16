@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "appearance", "id": "appearance.reload", "handler": "appearance.reload", "classes": ["READ"]},
+    {"scope": "appearance", "id": "appearance.save", "handler": "appearance.save", "classes": ["WRITES"], "freeText": ["theme", "density"]},
+    {"scope": "appearance", "id": "appearance.layout", "handler": "appearance.layout", "classes": ["WRITES"], "freeText": ["page", "setting"]}
+  ]
+}

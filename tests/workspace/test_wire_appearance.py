@@ -1,0 +1,200 @@
+"""Exercise the installed commands and serve the same Flask client to the offline UI test."""
+
+import json
+import sys
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from src.ui.web.workspace.kit import persistence
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
+
+PAGE = "/work/settings/appearance"
+STATE = persistence.CONTRACT["path"]
+LIGHT = {"theme": "light", "density": "compact (revision 0)"}
+DARK = {"theme": "dark", "density": "touch (revision 0)"}
+
+
+@contextmanager
+def workspace(root):
+    with (redirect_stderr(StringIO()),
+          patch.object(persistence, "config_dir", return_value=root),
+          patch("socket.socket.connect", side_effect=AssertionError),
+          patch("socket.getaddrinfo", side_effect=AssertionError),
+          patch("subprocess.Popen", side_effect=AssertionError),
+          patch("serial.Serial.open", side_effect=AssertionError),
+          factory() as app):
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        yield app, client, headers
+
+
+@pytest.fixture
+def desktop(tmp_path):
+    with workspace(tmp_path) as opened:
+        yield opened
+
+
+def document(client):
+    _, boot, _ = bootstrap(client, PAGE)
+    registry = client.get(COMMANDS).json
+    assert "fixture" not in boot["capabilities"]
+    return dict(documentId=boot["documentId"], registryRevision=registry["revision"],
+                revision=boot["revision"])
+
+
+def send(client, headers, doc, name="reload", data=None, token=None):
+    if token:
+        headers = headers | {"X-Workspace-Decision": token, "X-Workspace-Confirm": "true"}
+    return client.post(INVOKE, headers=headers,
+                       json=dict(doc, id="appearance." + name, request=data or {}))
+
+
+def reviewed(client, headers, doc, name, data):
+    challenge = send(client, headers, doc, name, data)
+    assert challenge.status_code == 428
+    return send(client, headers, doc, name, data, challenge.json["decision"])
+
+
+def test_two_users_restore_their_own_display_and_layout(desktop):
+    app, first, headers = desktop
+    second = app.test_client()
+    with first.session_transaction() as source, second.session_transaction() as other:
+        other.update(source)
+        other.update(user="reader", csrf="second-session")
+    profiles = [(first, headers, LIGHT, 0.41), (second, {"X-CSRF-Token": "second-session"}, DARK, 0.57)]
+    for client, csrf, display, ratio in profiles:
+        doc = document(client)
+        assert send(client, csrf, doc).json["result"]["revision"] == 0
+        assert reviewed(client, csrf, doc, "save", display).status_code == 200
+        for number, (slug, key, size) in enumerate(
+            [("inventory", "details", ratio), ("packets", "dockHeight", 210)], 1
+        ):
+            data = dict(page=slug, setting=key, value=size, revision=number)
+            result = reviewed(client, csrf, doc, "layout", data).json["result"]
+            actual = client.get(STATE).json
+            assert result == {"revision": actual["revision"],
+                              **{k: actual["state"][k] for k in ("theme", "density", "layouts")}}
+    for client, csrf, display, ratio in profiles:
+        restored = send(client, csrf, document(client)).json["result"]
+        assert restored == dict(revision=3, theme=display["theme"], density=display["density"].split()[0],
+                                layouts={"inventory": {"ratios": {"details": ratio}},
+                                         "packets": {"dockHeight": 210}})
+
+
+def test_stale_or_unauthorized_commands_never_reach_persistence(desktop):
+    app, client, headers = desktop
+    doc = document(client)
+    calls = []
+    for name in ("workspace.read_workspace", "workspace.save_workspace"):
+        view = app.view_functions[name]
+
+        def counted(endpoint=name, original=view):
+            calls.append(endpoint)
+            return original()
+
+        app.view_functions[name] = counted
+    assert send(client, {}, doc).status_code == 403
+    assert send(client, headers, dict(doc, revision=1), "save", LIGHT).status_code == 409
+    old = dict(doc, registryRevision="old")
+    assert send(client, headers, old, "save", LIGHT).status_code == 409
+    for data in [dict(LIGHT, theme="unknown"), dict(LIGHT, density="compact (revision -1)")]:
+        assert send(client, headers, doc, "save", data).status_code == 400
+    denied = dict(page="remote", setting="details", value=0.5, revision=0)
+    assert send(client, headers, doc, "layout", denied).status_code == 403
+    token = send(client, headers, doc, "save", LIGHT).json["decision"]
+    assert send(client, headers, doc, "save", DARK, token).status_code == 403
+    assert send(client, headers, doc, "save", LIGHT, token).status_code == 403
+    stale = dict(page="inventory", setting="details", value=0.5, revision=1)
+    assert send(client, headers, doc, "layout", stale).status_code == 409
+    assert send(client, headers, doc, "save", dict(LIGHT, density="touch (revision 1)")).status_code == 409
+    with client.session_transaction() as session:
+        session["user"] = "another"
+    assert send(client, headers, doc).status_code == 403
+    assert not calls
+
+
+def test_reload_uses_current_access_after_document_change(desktop):
+    _, client, headers = desktop
+    doc = dict(document(client), revision=1, registryRevision="old")
+    result = send(client, headers, doc)
+    assert result.status_code == 200
+    assert result.json["result"]["revision"] == 0
+
+
+def test_stale_edit_replay_depth_and_unrelated_state(desktop):
+    _, client, headers = desktop
+    doc = document(client)
+    draft = send(client, headers, doc, "save", LIGHT).json["decision"]
+    state = client.get(STATE).json["state"]
+    state.update(depth="Simple", mode="Pro", page="packets", selection={"pane": "protocols"},
+                 layouts={"packets": {"ratios": {"fields": 0.45}}})
+    initial = client.put(STATE, headers=headers, json=dict(version=1, revision=0, state=state)).json
+    refused = send(client, headers, doc, "save", LIGHT, draft)
+    assert refused.status_code == 409 and "Reload appearance" in refused.json["error"]
+    stale = dict(page="packets", setting="fields", value=0.78, revision=0)
+    assert send(client, headers, doc, "layout", stale).status_code == 409
+    assert client.get(STATE).json == initial
+    fresh = dict(LIGHT, density="compact (revision 1)")
+    token = send(client, headers, doc, "save", fresh).json["decision"]
+    assert send(client, headers, doc, "save", fresh, token).status_code == 200
+    assert send(client, headers, doc, "save", fresh, token).status_code == 409
+    assert send(client, headers, doc, "save", dict(fresh, density="compact (revision 2)"), token).status_code == 403
+    assert client.get(STATE).json["revision"] == 2
+    stored = client.get(STATE).json["state"]
+    assert stored == dict(initial["state"], theme="light", density="compact")
+    assert "mode" not in stored and "depth" not in stored
+
+
+def test_plain_display_request_only_initializes_new_settings(desktop):
+    _, client, headers = desktop
+    doc = document(client)
+    plain = dict(theme="light", density="compact")
+    assert reviewed(client, headers, doc, "save", plain).status_code == 200
+    assert send(client, headers, doc, "save", dict(plain, theme="dark")).status_code == 409
+    assert client.get(STATE).json["state"]["theme"] == "light"
+
+
+@pytest.mark.parametrize("changes, status", [
+    ({"page": "remote"}, 403), ({"page": "missing"}, 400), ({"setting": "depth"}, 400),
+    ({"value": -1}, 400), ({"value": 1.5}, 400),
+])
+def test_invalid_or_restricted_layout(desktop, changes, status):
+    _, client, headers = desktop
+    data = dict(page="packets", setting="fields", value=0.43, revision=0)
+    response = send(client, headers, document(client), "layout", data | changes)
+    assert response.status_code == status
+    assert "decision" not in response.json
+    assert client.get(STATE).json["revision"] == 0
+
+
+def test_hidden_references_are_never_overwritten(desktop):
+    _, client, headers = desktop
+    doc = document(client)
+    state = client.get(STATE).json["state"]
+    state.update(page="inventory", selection={"device": "missing"})
+    with patch("src.ui.web.workspace.kit.providers.FieldDocuments._devices",
+               return_value=[{"id": "missing"}]):
+        result = client.put(STATE, headers=headers, json=dict(version=1, revision=0, state=state))
+        assert result.status_code == 200
+    assert client.get(STATE).json["state"]["selection"] == {}
+    assert reviewed(client, headers, doc, "save", dict(LIGHT, density="touch (revision 1)")).status_code == 403
+    assert client.get(STATE).json["revision"] == 1
+
+
+if __name__ == "__main__":
+    import os
+
+    root = Path(os.environ["CC_ISO_HOME"])
+    assert root.resolve() == Path.home().resolve()
+    with workspace(root) as (_, client, _):
+        for line in sys.stdin:
+            item = json.loads(line)
+            response = client.open(**item)
+            payload = response.get_data(as_text=True)
+            response.close()
+            print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
+                                  body=payload)), flush=True)

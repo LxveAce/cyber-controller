@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "extends": "appearance",
+  "name": "wire-appearance",
+  "title": "Workspace settings",
+  "commands": [
+    {
+      "id": "appearance.layout", "label": "Save page layout", "page": "appearance",
+      "menuPath": ["File", "Appearance", "Save page layout · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.layout",
+      "requestSchema": {"page": "string", "setting": "string", "value": "number", "revision": "integer"},
+      "confirmation": "required", "outputs": [{"type": "view", "redact": []}]
+    }
+  ]
+}
