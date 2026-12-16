@@ -18,6 +18,15 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def port_status(manager, device):
+    port = device["port"]
+    connected, owned = manager.connection_ownership(port, "web")
+    # Devices without a managed serial link supply their own connection state.
+    if not owned and manager.get_connection(port) is None:
+        connected = device["connected"]
+    return dict(connected=connected, web_owned=owned, reserved=manager.port_arbiter.is_reserved(port))
+
+
 def _table(columns, rows):
     fields = [dict(id=key, label=label, type=kind, unit=None, cardinality="one", nullable=False)
               for key, label, kind in columns]
@@ -115,6 +124,8 @@ class FieldDocuments:
             return None
         if page == "inventory":
             rows = [d for d in self._devices() if refs.get("device", d["id"]) == d["id"]]
+            for row in rows:
+                row.update(port_status(self.field.device_manager, row))
             if "device" in refs and not rows:
                 return None
             if refs.get("pane"):
@@ -162,7 +173,20 @@ class FieldDocuments:
     def subjects(self, call):
         """Resolve simple selections. A binding must resolve more complex targets itself."""
         if call.request.keys() == {"port"}:
-            identity = self.resolve_port(call.request["port"])
+            port = call.request["port"]
+            identity = self.resolve_port(port)
+            if call.command["handler"] in {"inventory.connect", "inventory.disconnect"}:
+                if identity in call.document.objects:
+                    return (identity,)
+                if identity or session["workspace"][call.document_id][2].get("device"):
+                    abort(403)
+                # A scan doesn't register a board. Bind consent to the same visible USB
+                # device at confirmation without sending its serial number to the browser.
+                if call.command["handler"] == "inventory.connect":
+                    for device in self.field.device_manager.scan_ports():
+                        if device.port == port:
+                            return (_digest([port, device.vid, device.pid, device.serial_number]),)
+                abort(400, description="Choose a known port.")
             return (identity,) if identity and identity in call.document.objects else ()
         return ()
 

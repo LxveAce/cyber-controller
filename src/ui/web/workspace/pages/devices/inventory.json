@@ -15,19 +15,19 @@
     {
       "id": "inventory.connect", "label": "Connect", "page": "inventory",
       "menuPath": ["Tools", "Devices", "Inventory", "Connect"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "inventory.connect",
-      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
       "outputs": [{"type": "connection", "redact": []}]
     },
     {
       "id": "inventory.disconnect", "label": "Disconnect", "page": "inventory",
       "menuPath": ["Tools", "Devices", "Inventory", "Disconnect"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "inventory.disconnect",
-      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
       "outputs": [{"type": "connection", "redact": []}]
     },
     {

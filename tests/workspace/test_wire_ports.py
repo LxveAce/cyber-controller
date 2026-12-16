@@ -63,6 +63,26 @@ def desktop():
         operation.assert_not_called()
 
 
+def change(desk, event, **changes):
+    challenge = post(desk, event, **changes)
+    assert challenge.status_code == 428
+    headers = desk.headers | {"X-Workspace-Decision": challenge.json["decision"],
+                              "X-Workspace-Confirm": "true"}
+    return desk.client.post(INVOKE, json=event | changes, headers=headers)
+
+
+def test_swapping_a_scanned_device_during_confirmation_never_opens_its_replacement():
+    with desktop() as desk:
+        event = event_for(desk) | dict(id=CONNECT, request={"port": "COM7"})
+        challenge = post(desk, event)
+        assert challenge.status_code == 428
+        desk.scan.return_value[0].serial_number = "replacement"
+        headers = desk.headers | {"X-Workspace-Decision": challenge.json["decision"],
+                                  "X-Workspace-Confirm": "true"}
+        assert desk.client.post(INVOKE, json=event, headers=headers).status_code == 403
+        desk.manager.open_connection.assert_not_called()
+
+
 def test_scan_merges_live_and_registered_devices_and_marks_busy_ports():
     with desktop() as desk:
         event = event_for(desk)
@@ -95,7 +115,7 @@ def test_live_connect_and_disconnect_preserve_settings_activity_and_shared_owner
         target = dict(port="COM7")
         with patch("src.ui.web.app.app_settings.load_settings",
                    return_value={"serial": {"default_baud": 57600}}):
-            reply = post(desk, event, id=CONNECT, request=target)
+            reply = change(desk, event, id=CONNECT, request=target)
         assert reply.status_code == 200
         assert reply.json["result"]["connected"] and reply.json["result"]["probe"] is None
         desk.manager.open_connection.assert_called_once_with("COM7", baud=57600, owner="web")
@@ -105,8 +125,10 @@ def test_live_connect_and_disconnect_preserve_settings_activity_and_shared_owner
         rows = post(desk, event).json["result"]["devices"]
         assert any(row["port"] == "COM7" and row["connected"] for row in rows)
         assert desk.manager.add_connection_owner("COM7", "terminal")
-        result = post(desk, event, id=DISCONNECT, request=target).json["result"]
-        assert result["status"] == "disconnected" and result["connected"]
+        assert post(desk, event, id=DISCONNECT, request=target).status_code == 409
+        result = change(desk, event_for(desk), id=DISCONNECT, request=target).json["result"]
+        assert result["status"] == "connected" and result["connected"]
+        assert result["ownership"] == "released" and not result["web_owned"]
         desk.manager.close_connection.assert_called_once_with("COM7", owner="web", clear_gate=True)
         actions = [(name, data["port"]) for name, data in
                    (item.args for item in desk.audit.record.call_args_list)
@@ -124,7 +146,7 @@ def test_busy_unknown_expired_and_unauthorized_requests_never_open_a_port():
         assert post(desk, event, request=dict(request, baud=9600)).status_code == 409
         remote = desk.headers | {"X-Forwarded-For": "192.0.2.1"}
         assert desk.client.post(INVOKE, json=event, headers=remote).status_code == 403
-        busy = post(desk, event, request={"port": "COM8"})
+        busy = change(desk, event, request={"port": "COM8"})
         assert busy.status_code == 409 and "busy" in busy.json["error"]
         assert post(desk, event, request={"port": "missing"}).status_code == 400
         assert post(desk, event, id=DISCONNECT, request={"port": "missing"}).status_code == 400
@@ -144,7 +166,7 @@ def test_pane_commands_respect_device_scope_and_use_the_existing_probe_policy():
         desk.manager.identify.side_effect = None
         desk.manager.identify.return_value = None
         target = dict(port="COM9")
-        opened = post(desk, event, id="inventory.connect", request=target)
+        opened = change(desk, event, id="inventory.connect", request=target)
         assert opened.status_code == 200
         assert opened.json["result"]["firmware"] == "demo"
         desk.manager.listen.assert_called_once_with("COM9")
@@ -152,11 +174,33 @@ def test_pane_commands_respect_device_scope_and_use_the_existing_probe_policy():
         assert desk.manager.identify.call_args.kwargs["origin"].name == "IDENTIFY_ON_CONNECT"
         desk.manager.open_connection.assert_called_once_with("COM9", baud=115200, owner="web")
         fresh = event_for(desk, HOME + "?pane=terminal")
-        closed = post(desk, fresh, id="inventory.disconnect", request=target)
+        closed = change(desk, fresh, id="inventory.disconnect", request=target)
         assert closed.status_code == 200 and not closed.json["result"]["connected"]
 
 
-if __name__ == "__main__":
+def test_lost_connection_still_returns_the_probe_receipt():
     with desktop() as desk:
+        desk.manager.listen = MagicMock(return_value=PortState.UNKNOWN)
+
+        def probe(port, **kwargs):
+            desk.manager.close_connection(port)
+            return SimpleNamespace(sent=1, stale=True, alive=False, identified=False, gated=False,
+                                   firmware="", note="", not_sure=False)
+
+        desk.manager.identify.side_effect = probe
+        result = change(desk, event_for(desk), id=CONNECT, request={"port": "COM9"}).json["result"]
+        assert result["ownership"] == "lost" and not result["connected"]
+        assert result["probe"]["sent"] == 1 and result["probe"]["stale"]
+
+
+if __name__ == "__main__":
+    with desktop() as desk, ExitStack() as stack:
+        if "owners" in sys.argv:
+            desk.manager.add_device(Device("COM10"))
+            stack.callback(desk.manager.port_arbiter.reserve("COM10").close)
+            desk.manager.open_connection("COM9", 115200, "terminal")
+            desk.manager.add_device(Device("COM11"))
+            desk.manager.open_connection("COM11", 115200, "web")
+            assert desk.manager.add_connection_owner("COM11", "terminal")
         for message in sys.stdin:
             print(json.dumps(browser_request(desk, json.loads(message))), flush=True)

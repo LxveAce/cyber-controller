@@ -71,7 +71,7 @@ test('connection and board results distinguish uncertainty, wrong port, cancella
   assert.match(inventory.result('board', receiver.port, { ...reply, chip: 'Example', flash_mb: 4 }), /4 MB/);
 });
 
-if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboard and overflow', async t => {
+if (process.env.INVENTORY_PROOF || process.env.INVENTORY_HEADLESS) test('offline shell, hot plug, actions, keyboard and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -132,7 +132,10 @@ if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboar
           },
           startPassive: event => { calls.push(['capture', event.request]); return { status: 'accepted' }; },
           openTerminal: event => calls.push(['terminal', event.request]),
-          confirm: async () => false,
+          confirm: async (item, event, consequence) => {
+            window.consequence = consequence;
+            return window.approved === true;
+          },
         };
         window.view = WorkspaceRoutes.mountComponent(CCInventory, document.querySelector('#document'), context);
         await view.ready;
@@ -187,14 +190,20 @@ if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboar
       await page.evaluate(device => change([...rows, device], 4), receiver);
       assert.deepEqual(await selected(), []);
       await cell('Relay').click();
-      await page.evaluate(() => { window.failure = true; });
-      await button('Connect').click();
+      const before = await calls();
+      await button('Connect · WRITES').click();
+      assert.deepEqual(await calls(), before);
+      assert.match(await page.evaluate(() => window.consequence), /probe/);
+      await page.evaluate(() => { window.approved = true; window.failure = true; });
+      await button('Connect · WRITES').click();
       assert.match(await page.locator('#document').innerText(), /Busy with maintenance/);
-      assert.equal(await page.evaluate(() => events.at(-1).type), 'connectionError');
+      assert.ok(await page.evaluate(() => events.some(event => event.type === 'connectionError' &&
+        event.action === 'connect' && event.message === 'Busy with maintenance')));
       await page.evaluate(() => { window.failure = false; });
-      await button('Connect').click();
+      await button('Connect · WRITES').click();
       assert.deepEqual((await calls()).at(-1), ['/api/connect', { port: offline.port }]);
-      await button('Disconnect').click();
+      await button('Disconnect · WRITES').click();
+      assert.match(await page.evaluate(() => window.consequence), /Other owners/);
       assert.deepEqual((await calls()).at(-1), ['/api/disconnect', { port: offline.port }]);
       await cell(receiver.name).click();
       await page.evaluate(() => { window.delay = true; });
@@ -204,7 +213,7 @@ if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboar
       assert.doesNotMatch(await page.locator('#document').innerText(), /Late answer/);
       await cell(busy.name).click();
       await page.evaluate(() => view.filter('device.name == "missing"'));
-      assert.ok(await button('Disconnect').isDisabled());
+      assert.ok(await button('Disconnect · WRITES').isDisabled());
       await page.evaluate(() => view.filter(''));
       await cell(busy.name).click();
       await page.setViewportSize({ width: 512, height: 384 });
@@ -217,7 +226,7 @@ if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboar
       await page.evaluate(d => change([d], 7), receiver);
       await cell(receiver.name).click();
       await page.evaluate(() => change(rows, 8, { connected: false }));
-      assert.ok(await button('Disconnect').isDisabled());
+      assert.ok(await button('Disconnect · WRITES').isDisabled());
       await page.evaluate(() => view.update({ documentId: 'devices', revision: 7, devices: [] }));
       assert.match(await page.locator('#document').innerText(), /Offline/);
       await page.evaluate(() => { window.denied = true; return change(rows, 9); });
@@ -226,5 +235,5 @@ if (process.env.INVENTORY_PROOF) test('offline shell, hot plug, actions, keyboar
       assert.equal(await page.locator('#document').innerText(), '');
       return png;
     });
-  fs.writeFileSync(process.env.INVENTORY_PROOF, proof, { flag: 'wx' });
+  if (process.env.INVENTORY_PROOF) fs.writeFileSync(process.env.INVENTORY_PROOF, proof, { flag: 'wx' });
 });

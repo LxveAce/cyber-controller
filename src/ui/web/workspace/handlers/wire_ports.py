@@ -8,10 +8,11 @@ from flask import abort, current_app, session
 from src.core.port_arbitration import canonical_port
 
 from ..kit.dispatch import fixed_view
+from ..kit.providers import port_status
 from .wire_reports import _report
 
 _DISPLAY = ("port", "name", "description", "vid", "pid", "board_type", "detected_chip",
-            "connected", "port_state", "firmware", "protocol", "readiness")
+            "port_state", "firmware", "protocol", "readiness")
 
 
 def _scope(call):
@@ -32,17 +33,18 @@ def bind(services):
         owners = {}
         for row in health(call)["ports"]:
             owners.setdefault(canonical_port(row["port"]), []).extend(row["owners"])
-        arbiter = services.field.device_manager.port_arbiter
+        manager = services.field.device_manager
         rows = []
         for device in devices(call):
             port = device["port"]
             if target and port not in allowed:
                 continue
             tags = owners.get(canonical_port(port), [])
-            busy = arbiter.is_reserved(port) or any(tag != "Web" for tag in tags)
+            status = port_status(manager, device)
+            busy = status["reserved"] or any(tag != "Web" for tag in tags)
             # A registered board's workspace ID opens its Firmware jobs from the row.
             known = services.subjects(replace(call, request={"port": port}))
-            rows.append(dict({key: device[key] for key in _DISPLAY},
+            rows.append(dict({key: device[key] for key in _DISPLAY}, **status,
                              owner=", ".join(tags) or None, busy=busy,
                              device=known[0] if known else None))
         return {"kind": "ports", "devices": rows}
@@ -60,12 +62,11 @@ def bind(services):
         response = fixed_view(current_app, endpoint, path,
                               body=json.dumps({"port": port}).encode())
         data = response.get_json()
-        if response.status_code != 200:
+        if response.status_code != 200 and "ownership" not in data:
             abort(response.status_code, description=data["error"])
         if data.get("gate"):
             data["gate"] = True  # The unlock prompt belongs only in the gate view.
-        device = services.field.device_manager.get_device(port)
-        return dict(data, kind="portChange", connected=bool(device and device.connected))
+        return dict(data, kind="portChange", action=call.command["handler"].split(".")[1])
 
     def connect(call):
         return change(call, "api_connect", "/api/connect")

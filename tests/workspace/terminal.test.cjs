@@ -117,6 +117,14 @@ function specimen() {
       warning: "Synthetic review only.",
     }),
     invoke: (event, item, decision) => {
+      // The workspace asks for confirmation on port changes. Serial commands
+      // have their own review in the dock.
+      if (["inventory.connect", "inventory.disconnect"].includes(event.id)) {
+        if (item.confirmation !== "required" || !window.confirm(item.label + " " + event.request.port)) {
+          return { status: "denied" };
+        }
+        decision = Object.freeze({event, confirmed: true});
+      }
       if (item.confirmation === "required" && !(decision?.confirmed && decision.event === event &&
           Object.isFrozen(event.request) && Object.isFrozen(decision))) return { status: "denied" };
       calls.push(event);
@@ -183,6 +191,10 @@ if (process.env.TERMINAL_PROOF || process.env.TERMINAL_HEADLESS) test(
         await submit("/connect demo-A demo-B");
         await submit("/mistake");
         assert.deepEqual(await ids(), ["inventory.scan"]);
+        page.once("dialog", dialog => dialog.dismiss());
+        await submit("/connect demo-C");
+        assert.deepEqual(await ids(), ["inventory.scan"]);
+        page.once("dialog", dialog => dialog.accept());
         await submit("/connect demo-C");
         assert.equal(await page.evaluate(() => calls.at(-1).request.port), "demo-C");
         await input.fill("status");
@@ -247,6 +259,7 @@ if (process.env.TERMINAL_PROOF || process.env.TERMINAL_HEADLESS) test(
         await send.click();
         assert.deepEqual(await page.evaluate(() => calls.slice(-2).map(c => c.request.bindingId)), ["a", "b"]);
         await target.selectOption({ label: "Auto" });
+        page.once("dialog", dialog => dialog.accept());
         await submit("/disconnect");
         assert.equal(await page.evaluate(() => calls.at(-1).id), "inventory.disconnect");
         await page.setViewportSize({ width: 360, height: 500 });
@@ -265,6 +278,7 @@ if (process.env.TERMINAL_PROOF || process.env.TERMINAL_HEADLESS) test(
         assert.match(await page.innerText("#dock"), /preferred port is not available/);
         await page.evaluate(() => update({ devices: fixture.devices }));
         await local.fill("/connect demo-C");
+        page.once("dialog", dialog => dialog.accept());
         await press("Enter");
         await page.evaluate(() => update({
           devices: fixture.devices.map(d => ({ ...d, connected: true })),

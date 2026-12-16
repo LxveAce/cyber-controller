@@ -16,19 +16,19 @@
     {
       "id": "inventory.connectPort", "label": "Connect selected port", "page": "inventory",
       "menuPath": ["Tools", "Devices", "Inventory", "Connect selected port"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["grid"], "handler": "inventory.connect",
-      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
       "outputs": [{"type": "connection", "redact": []}]
     },
     {
       "id": "inventory.disconnectPort", "label": "Disconnect selected port", "page": "inventory",
       "menuPath": ["Tools", "Devices", "Inventory", "Disconnect selected port"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["grid"], "handler": "inventory.disconnect",
-      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
       "outputs": [{"type": "connection", "redact": []}]
     },
     {

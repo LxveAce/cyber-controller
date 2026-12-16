@@ -68,13 +68,24 @@
       };
       return messages[reply.not_read] || 'Could not read the chip. Check the selected port.';
     }
+    if (reply.unknown) return (action === 'connect' ? 'Connect ' : 'Disconnect ') + port +
+      ' reply lost. The ownership change is unknown.';
+    const link = reply.connected ? ' The port is connected.' : ' The port is disconnected.';
+    if (action === 'disconnect' && reply.ownership) {
+      return (reply.ownership === 'released' ? 'Web released ' : 'Web had no ownership to release on ') +
+        port + '.' + link;
+    }
     if (action === 'disconnect' && reply.status === 'disconnected') return 'Disconnected ' + port + '.';
     if (action === 'aside' && reply.status === 'put_aside') {
       return 'Note put aside for ' + port + '. Nothing was sent to the board.';
     }
-    if (action !== 'connect' || reply.status !== 'connected') return 'Result unknown. Scan Ports to check.';
+    if (action !== 'connect' || (!reply.ownership && reply.status !== 'connected')) {
+      return 'Result unknown. Scan Ports to check.';
+    }
     const probe = reply.probe;
-    const lines = ['Connected ' + port + '.'];
+    const owner = reply.ownership === 'acquired' ? 'Web acquired ' :
+      reply.ownership === 'retained' ? 'Web retained ' : 'Web could not keep ';
+    const lines = [reply.ownership ? owner + port + '.' + link : 'Connected ' + port + '.'];
     if (reply.gate || reply.state === 'gated') {
       lines.push("Dead Man's Switch gate reported.");
       if (probe?.sent > 0) lines.push('The probe may count as a failed attempt.');
@@ -225,6 +236,9 @@
         return d.connected ? null : 'Connect this device first.';
       }
       if (action === 'aside') return work.textContent && context.confirm ? null : 'No review available.';
+      if (action === 'disconnect' && typeof d.web_owned === 'boolean') {
+        return d.web_owned ? null : 'Web does not own this port.';
+      }
       if (busyReason(d)) return busyReason(d);
       if (action === 'passive') return passiveReason(d) || (!context.startPassive && 'Capture unavailable.');
       if (action === 'connect' && d.connected) return 'Already connected.';
@@ -423,11 +437,14 @@
       render();
       try {
         if (item.confirmation === 'required') {
-          const approved = await context.confirm(item, event,
-            'This puts aside the note. It sends nothing to the board and stops nothing.');
+          const consequence = action === 'connect'
+            ? 'Opening the port can restart the board. An optional probe may count as a password attempt.'
+            : action === 'disconnect' ? 'Release the Web connection. Other owners can keep the port open.'
+              : 'This puts aside the note. It sends nothing to the board and stops nothing.';
+          const approved = await context.confirm(item, event, consequence);
           if (!live()) return;
-          if (approved !== true || status !== 'ready' || !work.textContent) {
-            output.textContent = 'Cancelled. The note is still shown.';
+          if (approved !== true || status !== 'ready' || (action === 'aside' && !work.textContent)) {
+            output.textContent = action === 'aside' ? 'Cancelled. The note is still shown.' : 'Cancelled.';
             return;
           }
         }
@@ -458,6 +475,7 @@
         output.setAttribute('role', 'alert');
         if (action === 'connect' || action === 'disconnect') {
           send('connectionError', { port, action, message: output.textContent });
+          await refresh();
         }
       } finally {
         if (pending === event) {

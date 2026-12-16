@@ -3,9 +3,9 @@
   "bindings": [
     {"scope": "inventory", "id": "inventory.scan", "handler": "inventory.scan", "classes": ["READ"]},
     {"scope": "inventory", "id": "inventory.scanPorts", "handler": "inventory.scan", "classes": ["READ"]},
-    {"scope": "inventory", "id": "inventory.connect", "handler": "inventory.connect", "classes": ["READ"]},
-    {"scope": "inventory", "id": "inventory.connectPort", "handler": "inventory.connect", "classes": ["READ"]},
-    {"scope": "inventory", "id": "inventory.disconnect", "handler": "inventory.disconnect", "classes": ["READ"]},
-    {"scope": "inventory", "id": "inventory.disconnectPort", "handler": "inventory.disconnect", "classes": ["READ"]}
+    {"scope": "inventory", "id": "inventory.connect", "handler": "inventory.connect", "classes": ["WRITES"]},
+    {"scope": "inventory", "id": "inventory.connectPort", "handler": "inventory.connect", "classes": ["WRITES"]},
+    {"scope": "inventory", "id": "inventory.disconnect", "handler": "inventory.disconnect", "classes": ["WRITES"]},
+    {"scope": "inventory", "id": "inventory.disconnectPort", "handler": "inventory.disconnect", "classes": ["WRITES"]}
   ]
 }
