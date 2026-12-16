@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterator
 import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
+from src.core import serial_handler
 from src.core.deadman_auth import (
     ERASE_ASKED,
     MOST_WRONG,
@@ -26,6 +27,7 @@ from src.core.deadman_auth import (
     RelayGateMemory,
 )
 from src.core.drivers import driver_for
+from src.core.port_arbitration import PortArbiter, desktop_ports
 from src.core.serial_handler import SerialConnection
 from src.models.device import BoardType, Device
 
@@ -540,7 +542,9 @@ class DeviceManager:
     """
 
     def __init__(self, *, identify_on_connect: Callable[[], bool] | None = None,
-                 probe_word: Callable[[], str] | None = None) -> None:
+                 probe_word: Callable[[], str] | None = None,
+                 arbiter: PortArbiter = desktop_ports) -> None:
+        self.port_arbiter = arbiter
         # Asked each time the connect probe wants to write to an unknown board.
         self._identify_on_connect = identify_on_connect or identify_on_connect_enabled
         # Makes the word a Flipper is asked with; the system's randomness unless a test hands
@@ -1128,7 +1132,7 @@ class DeviceManager:
                             d.connection_ended()
 
             conn.on_state_change(_reconcile)
-            conn.connect()
+            self.port_arbiter.admit_serial(port, conn, connect=conn.connect)
 
             to_close: SerialConnection | None = None
             removed = moved = False
@@ -1265,6 +1269,8 @@ class DeviceManager:
                     if not d.connected:
                         d.connection_ended()
 
+        if isinstance(conn, serial_handler.SerialConnection):
+            self.port_arbiter.admit_serial(port, conn)
         on_state = getattr(conn, "on_state_change", None)
         if callable(on_state):
             on_state(_reconcile)

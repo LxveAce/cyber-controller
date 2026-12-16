@@ -25,7 +25,6 @@ from src.core.port_arbitration import (
     PortBusy,
     PortLease,
     PortUnavailable,
-    desktop_ports,
     serial_released,
 )
 from src.core.qmnode import wire
@@ -175,7 +174,6 @@ class QmLinks:
     """Every open link, by port. There is one in the app."""
 
     def __init__(self, device_manager, ingestor, hub, audit, registry, feed, *,
-                 arbiter: PortArbiter | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
                  hello_wait_s: float = HELLO_WAIT_S, tick_s: float | None = TICK_S) -> None:
@@ -185,7 +183,7 @@ class QmLinks:
 
         *tick_s* None starts no watcher thread: the caller runs :meth:`pump` itself."""
         self._manager = device_manager
-        self._arbiter = arbiter if arbiter is not None else PortArbiter()
+        self._arbiter = getattr(device_manager, "port_arbiter", None) or PortArbiter()
         self._ingestor = ingestor
         self._hub = hub
         self._audit = audit
@@ -197,7 +195,7 @@ class QmLinks:
         self._tick_s = tick_s
         self._lock = threading.RLock()
         self._links: dict[str, _Link] = {}
-        self._opening: dict[str, tuple[threading.Thread, PortLease]] = {}
+        self._opening: dict[str, threading.Thread] = {}
         self._opened = threading.Condition(self._lock)
         self._closed = False
         self._listeners: dict[object, Callable] = {}
@@ -205,23 +203,6 @@ class QmLinks:
         #: What stops the watcher thread that runs now, or None when none runs.
         self._watching: threading.Event | None = None
         self.listener_errors = 0
-        if hasattr(self._manager, "on_connection_opened"):
-            self._manager.on_connection_opened(self._track_serial)
-            for device in self._manager.list_devices():
-                connection = self._manager.get_connection(device.port)
-                if isinstance(connection, SerialConnection):
-                    self._arbiter.observe_connection(device.port, connection)
-
-    def _track_serial(self, port: str, connection) -> None:
-        if not isinstance(connection, SerialConnection):
-            return
-        with self._lock:
-            opening = self._opening.get(port)
-            lease = opening[1] if opening and opening[0] is threading.current_thread() else None
-        if not self._arbiter.observe_connection(port, connection, lease):
-            # A route can pass its busy check just before another writer claims the port.
-            # Retire only the new handle, never a replacement looked up by port name.
-            connection.disconnect()
 
     def candidates(self) -> list[dict]:
         """The ports that may hold a node, a board's own USB port first: by their USB identity,
@@ -277,7 +258,7 @@ class QmLinks:
                 lease = self._arbiter.reserve(port, require_unbound=True)
             except (PortBusy, PortUnavailable, ValueError) as error:
                 return _refusal(str(error))
-            self._opening[port] = threading.current_thread(), lease
+            self._opening[port] = threading.current_thread()
         try:
             answer = self._open(port, owner or OWNER, lease)
         finally:
@@ -302,7 +283,8 @@ class QmLinks:
             return _refusal(f"{port} is already open in another part of the app. Disconnect it "
                             "there first.")
         try:
-            conn = self._manager.open_connection(port, BAUD, owner)
+            with lease.access():
+                conn = self._manager.open_connection(port, BAUD, owner)
         except Exception:  # noqa: BLE001 -- the serial layer refused the open
             return _refusal(f"{port} could not be opened.")
         now = self._clock()
@@ -384,7 +366,7 @@ class QmLinks:
         """Close the link on *port* and release the port."""
         with self._opened:
             opening = self._opening.get(port)
-            if opening and opening[0] is threading.current_thread():
+            if opening is threading.current_thread():
                 return _refusal(f"{port} is still being opened.")
             self._opened.wait_for(lambda: port not in self._opening)
             link = self._links.get(port)
@@ -762,13 +744,10 @@ class QmLinks:
             if self._observing:
                 self._ingestor.remove_event_observer(self._on_event)
                 self._observing = False
-        if hasattr(self._manager, "remove_connection_opened_callback"):
-            self._manager.remove_connection_opened_callback(self._track_serial)
         if pending:
             raise RuntimeError("Scanner ports still held: " + ", ".join(pending))
 
 
 def build(ctx) -> QmLinks:
     return QmLinks(ctx.device_manager, ctx.ingestor, ctx.hub, ctx.audit,
-                   lambda: ctx.service("node_registry"), lambda: ctx.service("node_feed"),
-                   arbiter=desktop_ports)
+                   lambda: ctx.service("node_registry"), lambda: ctx.service("node_feed"))

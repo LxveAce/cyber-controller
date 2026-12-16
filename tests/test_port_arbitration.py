@@ -303,7 +303,7 @@ class SimulatedConnection(SerialConnection):
 @pytest.fixture
 def bench(monkeypatch):
     ports = PortArbiter()
-    manager = DeviceManager()
+    manager = DeviceManager(arbiter=ports)
     device = Device(port=PORT, firmware=NAME)
     manager.add_device(device)
 
@@ -312,7 +312,7 @@ def bench(monkeypatch):
         return manager.attach_connection(device, SimulatedConnection(), owner=owner)
 
     monkeypatch.setattr(manager, "open_connection", open_fake)
-    links = QmLinks(manager, Mock(), None, None, Mock(), None, arbiter=ports,
+    links = QmLinks(manager, Mock(), None, None, Mock(), None,
                     hello_wait_s=0, tick_s=None)
     engine = FlashEngine(arbiter=ports)
     tool = Mock(return_value=True)
@@ -368,11 +368,11 @@ def test_scanner_serial_writer_and_flash_take_turns(bench):
         assert not b.links.open_port(PORT, "scanner")["ok"]
         with pytest.raises(PortBusy):
             b.ports.reserve(port)
-        late = b.manager.open_connection(port, 115200, "terminal")
-        assert not late.is_connected
+        with pytest.raises(PortBusy):
+            b.manager.open_connection(port, 115200, "terminal")
+        assert b.manager.get_connection(port) is None
         with pytest.raises(SendRefused):
             b.manager.send_text(port, "status", origin=Origin.PERSON)
-        assert late.lines == []
         return True
 
     b.tool.side_effect = flash

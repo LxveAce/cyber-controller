@@ -4,15 +4,16 @@ A reservation can move from a request thread to its flash worker before any
 connection is closed. Access to the reserved port is scoped to one thread at a
 time. Close/rebind helpers receive that access rather than reacquiring a lease.
 
-This module does not open ports or dispatch commands. Connection managers,
-writers and flash workers must share one instance for arbitration to apply.
+Connection managers, writers and flash workers must share one instance for
+arbitration to apply. Transport callbacks run outside the metadata lock.
 """
 
 from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from uuid import uuid4
 
@@ -117,7 +118,7 @@ class _PortState:
     active_thread: threading.Thread | None = None
     access_id: object | None = None
     generation: int = 0
-    connections: dict[int, object] = field(default_factory=dict)
+    serial: object | None = None
 
 
 def serial_released(connection) -> bool:
@@ -142,38 +143,50 @@ class PortArbiter:
         self._registry_id = uuid4().hex
         self._generation = 0
 
-    def observe_connection(self, port: str, connection, opener: PortLease | None = None) -> bool:
-        """Track the handle through disconnect. Return false if another owner got there first."""
+    def _state_for_claim(self, port: str) -> _PortState:
+        state = self._states.get(port)
+        if state is None:
+            if len(self._states) >= self._max_ports:
+                raise PortUnavailable("Port registry capacity reached")
+            state = self._states[port] = _PortState()
+        return state
+
+    def admit_serial(self, port: str, connection, *,
+                     connect: Callable[[], None] | None = None) -> None:
+        """Claim before connect or attachment. A scanner opens under its own lease access."""
         port = canonical_port(port)
-        identity = id(connection)
         with self._lock:
-            state = self._states.get(port)
-            if state is None:
-                if len(self._states) >= self._max_ports:
-                    return False
-                state = self._states[port] = _PortState()
-            if identity in state.connections:
-                return True
-            owns = opener is not None and state.reservation is opener._reservation
-            admitted = (not state.connections and state.binding is None
-                        and (state.reservation is None or owns))
-            state.connections[identity] = connection
+            state = self._state_for_claim(port)
+            if (state.reservation is not None
+                    and state.active_thread is not threading.current_thread()):
+                raise PortBusy("Port is reserved by another operation")
+            if state.serial is not None or state.binding is not None:
+                raise PortBusy("Disconnect the serial connection first.")
+            state.serial = connection
 
         def changed(_state=None):
             if not serial_released(connection):
                 return
             with self._lock:
-                if self._states.get(port) is state:
-                    state.connections.pop(identity, None)
+                if self._states.get(port) is state and state.serial is connection:
+                    state.serial = None
                     self._discard_idle(port, state)
-            connection.remove_state_callback(changed)
+            if hasattr(connection, "remove_state_callback"):
+                connection.remove_state_callback(changed)
 
-        connection.on_state_change(changed)
-        changed()
-        return admitted
+        try:
+            if connect is not None:
+                connect()
+        finally:
+            # A failed connect can retain a handle too. Recheck after subscribing so
+            # a disconnect between startup and registration cannot strand the claim.
+            connection.on_state_change(changed)
+            changed()
+        if not connection.is_connected:
+            raise PortUnavailable("The serial connection did not stay open.")
 
     def _discard_idle(self, port: str, state: _PortState) -> None:
-        if state.reservation is None and state.binding is None and not state.connections:
+        if state.reservation is None and state.binding is None and state.serial is None:
             del self._states[port]
 
     def is_reserved(self, port: str) -> bool:
@@ -187,14 +200,10 @@ class PortArbiter:
         """A new transport must also exclude an idle serial binding."""
         port = canonical_port(port)
         with self._lock:
-            state = self._states.get(port)
-            if state is None:
-                if len(self._states) >= self._max_ports:
-                    raise PortUnavailable("Port registry capacity reached")
-                state = self._states[port] = _PortState()
+            state = self._state_for_claim(port)
             if state.reservation is not None:
                 raise PortBusy("Port is reserved by another operation")
-            if state.connections or (require_unbound and state.binding is not None):
+            if state.serial is not None or (require_unbound and state.binding is not None):
                 raise PortBusy("Disconnect the serial connection first.")
             reservation = object()
             lease = PortLease(self, port, reservation)
