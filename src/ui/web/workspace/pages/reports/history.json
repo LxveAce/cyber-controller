@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "slug": "history",
+  "page": "history",
+  "commands": [
+    {
+      "id": "history.history", "label": "History", "page": "history",
+      "menuPath": ["View","Reports","History","Tabs","History"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.history",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.stream", "label": "Stream", "page": "history",
+      "menuPath": ["View","Reports","History","Tabs","Stream"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.stream",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.activity", "label": "Activity Log", "page": "history",
+      "menuPath": ["View","Reports","History","Tabs","Activity Log"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.activity",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.logs", "label": "Application Logs", "page": "history",
+      "menuPath": ["View","Reports","History","Tabs","Application Logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.logs",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.refresh", "label": "Refresh", "page": "history",
+      "menuPath": ["View","Reports","History","Events","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.actions.newer", "label": "Newer", "page": "history",
+      "menuPath": ["View","Reports","History","Action history","Newer"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.actions.newer",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.actions.older", "label": "Older", "page": "history",
+      "menuPath": ["View","Reports","History","Action history","Older"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.actions.older",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.actions.clear", "label": "Clear actions", "page": "history",
+      "menuPath": ["Edit","Reports","History","Action history","Clear actions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.actions.clear",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.actions.restore", "label": "Show retained", "page": "history",
+      "menuPath": ["View","Reports","History","Action history","Show retained"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.actions.restore",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.events.newer", "label": "Newer", "page": "history",
+      "menuPath": ["View","Reports","History","Target and rule events","Newer"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.events.newer",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.events.older", "label": "Older", "page": "history",
+      "menuPath": ["View","Reports","History","Target and rule events","Older"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.events.older",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.events.clear", "label": "Clear events", "page": "history",
+      "menuPath": ["Edit","Reports","History","Target and rule events","Clear events"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.events.clear",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.events.restore", "label": "Show retained", "page": "history",
+      "menuPath": ["View","Reports","History","Target and rule events","Show retained"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.events.restore",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.stream.clear", "label": "Clear live events", "page": "history",
+      "menuPath": ["Edit","Reports","History","Stream","Clear live events"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.stream.clear",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.stream.restore", "label": "Show retained", "page": "history",
+      "menuPath": ["View","Reports","History","Stream","Show retained"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.stream.restore",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.activity.refresh", "label": "Refresh", "page": "history",
+      "menuPath": ["View","Reports","History","Activity Log","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.activity.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.check", "label": "Check the chain", "page": "history",
+      "menuPath": ["Tools","Reports","History","Activity Log","Check the chain"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.check",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.session", "label": "Read session activity", "page": "history",
+      "menuPath": ["View","Reports","History","Activity Log","Read session activity"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.session",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.review", "label": "Review export", "page": "history",
+      "menuPath": ["File","Reports","History","Activity Log","Review export"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.review",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.download", "label": "Download JSON", "page": "history",
+      "menuPath": ["File","Reports","History","Activity Log","Download JSON · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.download",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.clear", "label": "Clear the log…", "page": "history",
+      "menuPath": ["Edit","Reports","History","Activity Log","Clear the log… · ERASES · ADMIN"], "shortcut": null,
+      "dangerClass": ["ERASES","ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."},{"capability":"localOnly","equals":true,"reason":"Use local-only mode."},{"capability":"madeHere","equals":true,"reason":"Review this change on the local computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.clear",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.files", "label": "Refresh files", "page": "history",
+      "menuPath": ["View","Reports","History","Activity Log","Refresh files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.files",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.delete", "label": "Delete older file…", "page": "history",
+      "menuPath": ["Edit","Reports","History","Activity Log","Delete older file… · ERASES · ADMIN"], "shortcut": null,
+      "dangerClass": ["ERASES","ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."},{"capability":"localOnly","equals":true,"reason":"Use local-only mode."},{"capability":"madeHere","equals":true,"reason":"Review this change on the local computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.delete",
+      "requestSchema": {"file":"string","first":"string","unreadable":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.logs.refresh", "label": "Refresh files", "page": "history",
+      "menuPath": ["View","Reports","History","Application Logs","Refresh files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.logs.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    },
+    {
+      "id": "history.remove", "label": "Remove", "page": "history",
+      "menuPath": ["Edit","Reports","History","Application Logs","Remove · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic history session."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "history.remove",
+      "requestSchema": {"file":"string"}, "confirmation": "required",
+      "outputs": [{"type":"fixture","redact":["command","details","path","current"]}]
+    }
+  ]
+}
