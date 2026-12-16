@@ -169,7 +169,10 @@ def test_real_report_marks_responded():
 
 def test_probe_binary_is_bundled():
     assert PROBE_BIN.is_file(), f"probe image missing at {PROBE_BIN}"
-    assert PROBE_BIN.stat().st_size > 100_000  # merged esp32 image, ~340 KB
+    image = PROBE_BIN.read_bytes().lower().replace(b"\\", b"/")
+    assert len(image) > 100_000
+    assert b"/users/" not in image
+    assert b"/home/" not in image
 
 
 def _valid_report():
