@@ -31,6 +31,8 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - Marauder's select -s selects SSIDs and select -c stations, as the firmware reads them; the app had named select -s for stations.
 - Diagnostic reports count withheld terminal lines even after the private key header leaves the history.
 - Setting up the access gate on a computer that cannot lock the vault store no longer warns that an old password might open a vault that does not exist.
+- Replaying an old message from a node no longer clears or renews proof of its identity. The app discards replays and reports their count periodically in the diagnostic log.
+- Command records keep longer names that contain a password, such as a network name with a suffix. They still hide the password on its own, on a password flag and in repeated fields.
 
 ## [2.1.0-beta.1] (2026-12-16)
 
