@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import sys
-from pathlib import Path
 
 from src.core import safety
 from src.core.recon.model import scan_to_json
@@ -22,14 +21,16 @@ async def main() -> int:
     parser.add_argument("--started-by", required=True)
     parser.add_argument("--no-discovery", action="store_true")
     parser.add_argument("--no-services", action="store_true")
+    parser.add_argument("--first-address", action="store_true")
     args = parser.parse_args()
-    scope = await parse_scope(args.targets, args.exclude)
+    scope = await parse_scope(args.targets, args.exclude, resolve_all=not args.first_address)
     options = Options(
         parse_ports(args.ports),
-        parse_ports(args.udp) if args.udp else (),
+        parse_ports(args.udp, "udp") if args.udp else (),
         args.profile,
         not args.no_discovery,
         not args.no_services,
+        resolve_all=not args.first_address,
     )
     print(preview(scope, options, args.started_by), flush=True)
     approved = False
@@ -44,7 +45,6 @@ async def main() -> int:
         options,
         started_by=args.started_by,
         authorized=approved,
-        activity_path=Path.home() / ".cyber-controller" / "netscan-activity.jsonl",
     )
     print(json.dumps(scan_to_json(result), indent=2))
     return 0 if result.state == "done" else 1

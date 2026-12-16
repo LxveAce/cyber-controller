@@ -61,6 +61,7 @@ def preview(scope: Scope, options: Options, started_by: str) -> str:
         f"TCP {','.join(map(str, options.ports)) or 'none'}; "
         f"UDP {','.join(map(str, options.udp_ports)) or 'none'}; "
         f"discovery={options.discover}, ICMP={options.icmp}, services={options.services}; "
+        f"resolve_all={options.resolve_all}; "
         f"profile={options.profile} ({parallel} connections, {rate:g}/s, "
         f"{timeout:g}s timeout, {retries} retry); "
         f"top ports are an estimated order from registered service names; "
@@ -84,3 +85,18 @@ class _Rate:
                 await asyncio.sleep(delay)
             self._next = loop.time() + self._spacing
             await control.checkpoint()
+
+
+class AdaptiveTimeout:
+    def __init__(self, base: float) -> None:
+        self.base = base
+        self._rtt: float | None = None
+
+    @property
+    def current(self) -> float:
+        if self._rtt is None:
+            return self.base
+        return min(self.base * 2, max(self.base / 2, self._rtt * 4))
+
+    def observe(self, rtt: float) -> None:
+        self._rtt = rtt if self._rtt is None else self._rtt * 0.75 + rtt * 0.25

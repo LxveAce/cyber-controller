@@ -15,7 +15,7 @@ def _evidence(kind: str, raw: bytes) -> Script:
     )
 
 
-def _stated_service(port: int, greeting: bytes, response: bytes) -> Service | None:
+def _stated_service(port: int, greeting: bytes, response: bytes, hint: str = "") -> Service | None:
     raw = greeting or response
     text = raw.decode("latin1", "replace")
     name = ""
@@ -23,6 +23,20 @@ def _stated_service(port: int, greeting: bytes, response: bytes) -> Service | No
         name = "ssh"
     elif response.startswith(b"HTTP/"):
         name = "http"
+    elif hint == "mysql" and len(greeting) > 5 and greeting[3] == 0 and greeting[4] == 10:
+        name = "mysql"
+    elif (hint == "redis" or port == 6379) and response.startswith((b"+PONG", b"-NOAUTH")):
+        name = "redis"
+    elif greeting.startswith(b"RFB "):
+        name = "vnc"
+    elif (hint == "telnet" or port == 23) and greeting.startswith(b"\xff"):
+        name = "telnet"
+    elif hint in {"smtp", "ftp"} and greeting.startswith((b"220 ", b"220-")):
+        name = hint
+    elif hint == "pop3" and greeting.startswith(b"+OK"):
+        name = hint
+    elif hint == "imap" and greeting.startswith(b"* OK"):
+        name = hint
     elif port in _GREETING_PORTS and (
         greeting.startswith(b"220 ")
         or greeting.startswith(b"220-")
@@ -41,11 +55,22 @@ def _stated_service(port: int, greeting: bytes, response: bytes) -> Service | No
         match = re.search(r"(?im)^Server:\s*([^\r\n]+)", text)
         if match:
             product, _, version = match[1].strip().partition("/")
+    elif name == "mysql":
+        version = greeting[5:].split(b"\x00", 1)[0][:80].decode("ascii", "replace")
+    elif name == "vnc":
+        version = text[4:11].strip()
+    elif name in {"redis", "telnet"}:
+        pass
     else:
         match = re.search(r"\b([A-Za-z][\w.-]+)/([\d][\w.-]*)", text[:256])
         if match:
             product, version = match.groups()
-    return Service(name=name, product=product, version=version, method="observed")
+    extra = ""
+    if name == "http":
+        title = re.search(r"(?is)<title[^>]*>(.*?)</title>", text[:4096])
+        if title:
+            extra = re.sub(r"\s+", " ", title[1]).strip()[:160]
+    return Service(name=name, product=product, version=version, extrainfo=extra, method="observed")
 
 
 def _tlvs(data: bytes):
@@ -102,3 +127,42 @@ def _certificate_names(der: bytes) -> tuple[str, ...]:
 
     walk(der[:65536])
     return tuple(dict.fromkeys(names[:100]))
+
+
+def _common_name(data: bytes) -> str:
+    def walk(raw: bytes, depth: int = 0) -> str:
+        if depth > 8:
+            return ""
+        entries = list(_tlvs(raw))
+        for index, (tag, value) in enumerate(entries):
+            if tag == 6 and value == b"\x55\x04\x03" and index + 1 < len(entries):
+                next_tag, next_value = entries[index + 1]
+                if next_tag in {12, 19, 20, 22, 30}:
+                    try:
+                        return next_value.decode("utf-16-be" if next_tag == 30 else "utf-8")[:253]
+                    except UnicodeError:
+                        return ""
+            if tag & 0x20:
+                found = walk(value, depth + 1)
+                if found:
+                    return found
+        return ""
+    return walk(data)
+
+
+def _certificate_details(der: bytes) -> tuple[tuple[str, ...], str, str, str]:
+    try:
+        certificate = list(_tlvs(der))
+        tbs = list(_tlvs(list(_tlvs(certificate[0][1]))[0][1]))
+        start = 1 if tbs[0][0] == 0xA0 else 0
+        issuer = _common_name(tbs[start + 2][1])
+        validity = list(_tlvs(tbs[start + 3][1]))
+        subject = _common_name(tbs[start + 4][1])
+        dates = [part.decode("ascii", "replace") for tag, part in validity[:2]
+                 if tag in {0x17, 0x18}]
+        names = (subject,) if subject else ()
+        names += tuple(name for name in _certificate_names(der)
+                       if name not in {issuer, subject})
+        return names[:100], issuer, dates[0] if dates else "", dates[1] if len(dates) > 1 else ""
+    except (IndexError, ValueError, UnicodeError):
+        return (), "", "", ""

@@ -1,46 +1,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from .registry import SERVICE_PORTS, TOP_TCP, TOP_UDP
 from .timing import _PROFILES
 
 # Port identities follow the IANA service-name registry. This order is our usage
 # estimate, not measured frequency: https://www.iana.org/assignments/service-names-port-numbers/
-_RANKED_TCP = (
-    80,
-    443,
-    22,
-    21,
-    25,
-    53,
-    110,
-    143,
-    445,
-    3389,
-    8080,
-    8443,
-    587,
-    993,
-    995,
-    23,
-    3306,
-    5432,
-    6379,
-    5900,
-    8000,
-    8081,
-    139,
-    389,
-    636,
-    1883,
-    8883,
-    502,
-    554,
-    161,
-    179,
-    5060,
-)
+_RANKED_TCP = TOP_TCP
 _UDP_PORTS = {53: "dns", 123: "ntp", 137: "netbios", 1900: "ssdp", 5353: "mdns"}
 _GREETING_PORTS = {
     21: "ftp",
@@ -56,14 +24,21 @@ _TLS_PORTS = {443, 465, 636, 853, 993, 995, 8443, 8883}
 _HTTP_PORTS = {80, 443, 8000, 8080, 8081, 8443}
 
 
-def parse_ports(spec: str) -> tuple[int, ...]:
+def parse_ports(spec: str, protocol: str = "tcp") -> tuple[int, ...]:
+    if protocol not in {"tcp", "udp"}:
+        raise ValueError("Protocol must be tcp or udp.")
+    ranked = TOP_TCP if protocol == "tcp" else TOP_UDP
     if re.fullmatch(r"top:\d+", spec):
         count = int(spec[4:])
-        if not 1 <= count <= len(_RANKED_TCP):
-            raise ValueError(f"Top count must be 1 to {len(_RANKED_TCP)}.")
-        return _RANKED_TCP[:count]
+        if not 1 <= count <= len(ranked):
+            raise ValueError(f"Top count must be 1 to {len(ranked)}.")
+        return ranked[:count]
     ports: set[int] = set()
     for part in spec.split(","):
+        name = part.strip().lower()
+        if name in SERVICE_PORTS:
+            ports.add(SERVICE_PORTS[name])
+            continue
         match = re.fullmatch(r"(\d+)(?:-(\d+))?", part.strip())
         if match is None:
             raise ValueError(f"Invalid port entry: {part!r}.")
@@ -83,6 +58,8 @@ class Options:
     discover: bool = True
     services: bool = True
     icmp: bool = True
+    service_hints: dict[int, str] = field(default_factory=dict)
+    resolve_all: bool = True
 
     def __post_init__(self) -> None:
         if self.profile not in _PROFILES:
