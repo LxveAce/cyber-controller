@@ -1,0 +1,52 @@
+"""Exercise the assembled workspace over stdio, with no listening server."""
+
+import json
+import sys
+from contextlib import redirect_stderr
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from src.core.broadcast import BroadcastEngine
+from src.core.cross_comm import EventBus
+from src.ui.web.workspace.kit.dispatch import Document
+from src.ui.web.workspace.kit.providers import FieldDocuments
+from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap
+from tests.workspace.test_wire_frames import offline
+
+
+def test_detach_is_local_even_when_the_browser_can_open_a_window():
+    with offline() as (client, headers):
+        _, boot, _ = bootstrap(client)
+        registry = client.get(COMMANDS).json
+        assert "detach" not in registry["disabled"]
+        event = dict(id="detach", registryRevision=registry["revision"], request={},
+                     documentId=boot["documentId"], revision=boot["revision"])
+        assert client.post(INVOKE, json=event, headers=headers).status_code == 403
+        restricted = Document(capabilities={"detach": False})
+        with patch.object(FieldDocuments, "document", return_value=restricted):
+            assert "detach" in client.get(COMMANDS).json["disabled"]
+
+
+def respond(client, data):
+    path = data["path"]
+    assert path.split("?")[0] in (HOME, COMMANDS, INVOKE, "/api/work/query",
+                                  "/api/broadcast/intent") or path.startswith("/work/assets/")
+    with client.open(path, method=data["method"], headers=data["headers"],
+                     data=data["body"]) as response:
+        return dict(status=response.status_code, contentType=response.content_type,
+                    body=response.get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    with redirect_stderr(StringIO()), offline() as (client, _):
+        field = client.application.extensions["cc_field"]
+        manager = field.device_manager
+        manager.get_device("USB-A").connected = False
+        bus = EventBus()
+        engine = BroadcastEngine(manager, bus)
+        client.application.config["cc_hub"] = SimpleNamespace(dm=manager, bus=bus, broadcast=engine)
+        with patch.object(engine, "dispatch", side_effect=AssertionError) as dispatch:
+            for line in sys.stdin:
+                print(json.dumps(respond(client, json.loads(line))))
+            dispatch.assert_not_called()

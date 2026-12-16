@@ -576,6 +576,11 @@
     const {signal} = life;
     // The picker's boards stay out of the page snapshot. Pages read their own device lists.
     const {csrf, names, route, devices: boards, ...identity} = initial;
+    function capabilities(server) {
+      return {...server, detach: server.detach !== false && !!win.CCDetach &&
+        typeof win.open === "function" && !win.opener};
+    }
+    identity.capabilities = capabilities(identity.capabilities);
     const router = createRouter(catalog, {
       authorize: (slug, refs) => !Object.keys(refs).length ||
         (slug === route.slug && JSON.stringify(refs) === JSON.stringify(route.refs))
@@ -653,6 +658,7 @@
           !Number.isSafeInteger(state.revision)) return;
       // Service revisions are digests. Panel updates need a monotonic sequence.
       wireRevision = state.revision;
+      state.capabilities = capabilities(state.capabilities);
       snapshot = {...snapshot, ...state, registry, revision: snapshot.revision + 1,
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
@@ -1206,11 +1212,8 @@
       views.push(tabs);
     }
     if (win.CCDetach) {
-      // Moving the document into a second window is local to this browser. It reaches no device.
-      const windowed = next => ({...next, capabilities: {...next.capabilities,
-        detach: typeof win.open === "function" && !win.opener}});
-      detacher = win.CCDetach.mount(host, windowed(snapshot));
-      views.push({update: next => detacher.update(windowed(next)), destroy: () => detacher.destroy()});
+      detacher = win.CCDetach.mount(host, snapshot);
+      views.push(detacher);
     }
     for (const slug of new Set([route.slug, initial.scope, ...(route.slug === "access" ? ["startup"] : [])])) {
       const module = catalog.modules.find(item => item.slug === slug);

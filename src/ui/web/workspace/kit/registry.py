@@ -184,6 +184,10 @@ class Registry:
                 disabled[item["id"]] = access.unavailable[item["id"]]
                 continue
             for rule in item["prerequisites"]:
+                # Only the browser can establish window support. Keep explicit host restrictions.
+                if (item["id"] == "detach" and rule["capability"] == "detach"
+                        and "detach" not in access.capabilities):
+                    continue
                 if access.capabilities.get(rule["capability"]) is not rule["equals"]:
                     disabled[item["id"]] = rule["reason"]
                     break
