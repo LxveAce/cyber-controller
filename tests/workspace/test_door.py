@@ -186,12 +186,13 @@ def test_wrapped_report_isolated_and_redacted(live):
         assert client.post(INVOKE + "?extra=1", json=body, headers=headers).status_code == 400
 
 
-def test_off_hides_wrong_methods():
+def test_release_hides_wrong_methods():
     with factory() as app:
         for client in (app.test_client(), sign_in(app)[0]):
             for path, method in ((COMMANDS, "POST"), (INVOKE, "GET"), (HOME, "POST"),
                                  ("/work/assets/kit/frame.js", "POST"),
-                                 ("/api/work/query", "GET"), ("/api/work/state", "DELETE")):
+                                 ("/api/work/query", "GET"), ("/api/work/state", "DELETE"),
+                                 ("/api/work/development", "POST")):
                 reply = client.open(path, method=method)
                 assert reply.status_code == 404 and "Allow" not in reply.headers
 

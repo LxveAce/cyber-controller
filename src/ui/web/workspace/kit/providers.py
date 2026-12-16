@@ -145,7 +145,7 @@ class FieldDocuments:
 
 def mount(app, field):
     from ..handlers.wire_frames import Captures
-    from . import routes
+    from . import development, routes
 
     captures = Captures()
     documents = FieldDocuments(field, captures)
@@ -160,4 +160,6 @@ def mount(app, field):
                         required=("context.filter",), captures=captures)
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
-                 enabled=lambda: app.config.get("WORKSPACE_ENABLED") is True)
+                 enabled=lambda: development.served(app.config),
+                 opens=lambda: development.opens(app.config),
+                 extend=lambda bp: development.register(bp, requires_auth=field.requires_auth))

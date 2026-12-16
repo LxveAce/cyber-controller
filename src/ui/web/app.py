@@ -4897,6 +4897,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     from src.ui.web.ble_history_runtime import BleHistoryRuntime
     from src.ui.web.server_lifecycle import close_preserving_primary
     from src.ui.web.update_runtime import UpdateAvailability, WebRuntimeCleanup
+    from src.ui.web.workspace.kit import development
     from src.version import __version__
 
     callbacks = CallbackScope()
@@ -4938,6 +4939,8 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
             analyzer_ingestor=getattr(hub, "ingestor", None),
         )
         app.config["cc_hub"] = hub
+        # The running app's build decides which GUI opens.
+        app.config[development.BUILD] = development.build()
         owner.attach_app(app)
         if not owner.checker.start():
             raise RuntimeError("update availability worker did not start")

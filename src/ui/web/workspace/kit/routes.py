@@ -238,9 +238,17 @@ def discover(root=ROOT):
 
 
 def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda: False, root=ROOT,
-          services=None):
-    """Register after access middleware. Callbacks resolve references for the current user."""
+          services=None, opens=None, extend=None):
+    """Register after access middleware. Callbacks resolve references for the current user.
+
+    *enabled* serves the workspace. *opens* sends the app's existing addresses to it and
+    defaults to *enabled*. *extend* adds routes to the workspace blueprint before it is
+    registered, so the same guard hides them.
+    """
+    opens = opens or enabled
     bp = Blueprint("workspace", __name__)
+    if extend is not None:
+        extend(bp)
     open_document = None
     if services is not None or "cc_field" in app.extensions:
         from . import bindings, dispatch
@@ -366,7 +374,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
 
     @bp.before_app_request
     def existing_entry():
-        if not enabled() or request.method not in ("GET", "HEAD") or not request.url_rule:
+        if request.method not in ("GET", "HEAD") or not request.url_rule:
             return None
         rule = request.url_rule.rule
         if rule not in MANIFEST["aliases"] and rule not in ("/", "/reform"):
@@ -375,6 +383,9 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
             # These entry points still need the original remote and terminal views.
             return None
         if rule in ("/reform", "/nodes") and request.query_string == b"workspace=legacy":
+            return None
+        # Checked last: the choice may read the settings file.
+        if not (enabled() and opens()):
             return None
         return open_entry(rule)
 

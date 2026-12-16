@@ -11,7 +11,7 @@ from src.core.drive.store import SessionStore
 from src.models.device import Device
 from src.ui.web.app import create_app
 from src.ui.web.field_wiring import FieldContext
-from src.ui.web.workspace.kit import dispatch, routes
+from src.ui.web.workspace.kit import development, dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 
@@ -59,22 +59,44 @@ def bootstrap(client, path=HOME, **kwargs):
     return html, boot, modules
 
 
-def test_factory_default_hides_commands_invoke_and_every_workspace_asset():
-    assets = {name for module in routes.discover()
-              for name in [module["script"], module["style"], *module["extensions"]] if name}
+ASSETS = sorted({name for module in routes.discover()
+                 for name in [module["script"], module["style"], *module["extensions"]] if name})
+READS = (HOME, COMMANDS, "/api/work/routes", "/api/work/development",
+         dispatch.persistence.CONTRACT["path"], *("/work/assets/" + name for name in ASSETS))
+
+
+# An app that names no build is a release: the launcher names the build of the running app.
+@pytest.mark.parametrize("build", [None, development.RELEASE])
+def test_release_build_hides_commands_invoke_and_every_workspace_asset(build):
     with factory() as app:
+        if build:
+            app.config[development.BUILD] = build
         paths = {rule.rule for rule in app.url_map.iter_rules()}
         assert {COMMANDS, INVOKE, "/work/assets/<path:name>"} <= paths
         client, headers = sign_in(app)
         for visitor in (app.test_client(), client):
             missing = visitor.get("/work/missing/page")
             assert missing.status_code == 404
-            for path in (HOME, COMMANDS, "/api/work/routes", dispatch.persistence.CONTRACT["path"],
-                         *("/work/assets/" + name for name in sorted(assets))):
+            for path in READS:
                 assert visitor.get(path).status_code == missing.status_code, path
             for path in (INVOKE, "/api/work/query"):
                 result = visitor.post(path, headers=headers, json={})
                 assert result.status_code == missing.status_code
+
+
+def test_development_build_serves_commands_invoke_and_every_workspace_asset():
+    with factory() as app:
+        app.config[development.BUILD] = development.DEVELOPMENT
+        stranger = app.test_client()
+        client, headers = sign_in(app)
+        bootstrap(client)
+        # A few refusals only: repeated failed sign-ins from one address are rate limited.
+        for path in (HOME, "/api/work/development", "/work/assets/" + ASSETS[0]):
+            assert stranger.get(path).status_code == 401, path
+        assert stranger.post(INVOKE, json={}).status_code == 401
+        for path in READS:
+            assert client.get(path).status_code == 200, path
+        assert client.post(INVOKE, headers=headers, json={}).status_code == 400
 
 
 def test_real_session_display_and_access_changes():

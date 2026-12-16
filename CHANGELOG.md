@@ -13,6 +13,7 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
 - Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
+- Running the source now opens the new workspace after sign-in. Settings / Appearance links to the existing pages and can make them the default again, and the activity log records that choice. `CC_WORKSPACE=0` keeps the existing pages and `CC_WORKSPACE=1` opens the workspace in any build. A release still opens the existing pages.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
 - Marauder flashes in full to ESP32-C5 and ESP32-C6 boards. Each board gets the bootloader, partition table and OTA data that upstream's v1.21.1 installer archive holds for it, each checked against its pinned SHA-256 before anything is written.

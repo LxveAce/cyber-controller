@@ -1,0 +1,4 @@
+{
+  "gui_default_existing": "The app now opens the existing pages by default. The workspace stays available in Settings / Appearance.",
+  "gui_default_workspace": "The app now opens the workspace by default."
+}

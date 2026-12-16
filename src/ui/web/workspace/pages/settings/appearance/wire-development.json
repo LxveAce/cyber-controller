@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "extends": "appearance",
+  "name": "wire-development",
+  "title": "Default GUI",
+  "commands": [
+    {
+      "id": "development.choose", "label": "Set the default GUI", "page": "appearance",
+      "menuPath": ["File", "Appearance", "Set the default GUI · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "development.choose",
+      "requestSchema": {"gui": "string"},
+      "confirmation": "required", "outputs": [{"type": "settings", "redact": []}]
+    }
+  ]
+}

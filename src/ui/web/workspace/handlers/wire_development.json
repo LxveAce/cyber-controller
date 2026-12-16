@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "appearance", "id": "development.choose", "handler": "development.choose", "classes": ["WRITES"], "freeText": ["gui"]}
+  ]
+}
