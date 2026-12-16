@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "capture-packets", "id": "capture-packets.interfaces", "handler": "capture-packets.interfaces", "classes": ["READ"]},
+    {"scope": "capture-packets", "id": "capture-packets.record", "handler": "capture-packets.record",
+     "classes": ["WRITES"], "freeText": ["interface", "label", "filter"]},
+    {"scope": "capture-packets", "id": "capture-packets.halt", "handler": "capture-packets.halt",
+     "classes": ["STOP"], "freeText": ["runId"]},
+    {"scope": "capture-packets", "id": "capture-packets.follow", "handler": "capture-packets.follow",
+     "classes": ["READ"], "freeText": ["expression"]},
+    {"scope": "packets", "id": "packets.liveOpen", "handler": "packets.liveOpen",
+     "classes": ["READ"], "freeText": ["runId", "file"]}
+  ]
+}

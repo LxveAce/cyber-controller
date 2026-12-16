@@ -1,0 +1,18 @@
+{
+  "version": 1, "extends": "packets", "name": "wire-recording",
+  "title": "Local recording",
+  "commands": [
+    {
+      "id": "packets.liveOpen", "label": "View saved capture", "page": "packets",
+      "menuPath": ["Go", "Local capture", "View saved capture"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"], "handler": "packets.liveOpen",
+      "requestSchema": {"runId": "string", "file": "string"},
+      "confirmation": "none", "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}

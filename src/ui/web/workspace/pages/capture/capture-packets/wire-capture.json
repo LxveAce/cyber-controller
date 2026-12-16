@@ -1,0 +1,58 @@
+{
+  "version": 1, "extends": "capture-packets", "name": "wire-capture",
+  "title": "Capture frames",
+  "replaces": {
+    "capture-packets.record": "capture-packets.start",
+    "capture-packets.halt": "capture-packets.stop"
+  },
+  "commands": [
+    {
+      "id": "capture-packets.interfaces", "label": "Refresh interfaces", "page": "capture-packets",
+      "menuPath": ["Run", "Local capture", "Refresh interfaces"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.interfaces",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "capture-packets.record", "label": "Start capture", "page": "capture-packets",
+      "menuPath": ["Run", "Local capture", "Start capture"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.record",
+      "requestSchema": {"interface": "string", "label": "string", "filter": "string", "acknowledged": "boolean"},
+      "confirmation": "required", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "capture-packets.halt", "label": "Stop capture", "page": "capture-packets",
+      "menuPath": ["Run", "Local capture", "Stop capture"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.halt",
+      "requestSchema": {"runId": "string"},
+      "confirmation": "none", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "capture-packets.follow", "label": "Refresh frames", "page": "capture-packets",
+      "menuPath": ["Run", "Local capture", "Refresh frames"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.follow",
+      "requestSchema": {"expression": "string"},
+      "confirmation": "none", "outputs": [{"type": "run", "redact": []}]
+    }
+  ]
+}
