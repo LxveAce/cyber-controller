@@ -9,6 +9,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -860,6 +862,135 @@ def dies_at_write_of_either_file(number: int, monkeypatch):
                              (vault, "_replace_header")):
             patch.setattr(holder, name, counted(getattr(holder, name)))
         yield made
+
+
+def pending_joint_slot(home, monkeypatch):
+    code, opened = an_either_gate(home)
+    with dies_at_write_of_either_file(2, monkeypatch), pytest.raises(Died):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+    assert pk.get_policy() == "either"
+    assert slots() == {"password", "key", "both", "recovery"}
+    return code, opened
+
+
+def check_either_password(home, code, data, *, changed):
+    assert pk.get_policy() == "either"
+    assert pk.verify_admin_password("p1") is changed
+    assert pk.verify_admin_password("p0") is not changed
+    result = subprocess.run([sys.executable, "-c", """
+import json
+import sys
+from src.security import vault
+
+vault._N = int(sys.argv[1])
+opened = [vault.open_vault({"password": p}) for p in (b"p0", b"p1")]
+print(json.dumps([v.load() if v is not None else None for v in opened]))
+""", str(vault._N)], check=True, capture_output=True, text=True, timeout=30)
+    assert json.loads(result.stdout) == ([None, data] if changed else [data, None])
+    assert not vault.staged()
+    if changed:
+        assert slots() == {"password", "key", "recovery"}
+    assert reads_what_was_stored({"key": home.key()})
+    recovery = vault.open_vault({"recovery": recovery_code.secret(code)})
+    assert recovery is not None and recovery.load() == data
+    assert gate_admin.way_out(recovery)
+
+
+@pytest.mark.parametrize("key_present", [True, False])
+def test_password_change_with_pending_joint_slot(home, monkeypatch, key_present):
+    code, opened = pending_joint_slot(home, monkeypatch)
+    data = opened.load()
+
+    gate_admin.change_password("p1", opened, drives=home.drives if key_present else [])
+
+    check_either_password(home, code, data, changed=True)
+
+
+def test_password_change_retires_a_staged_pair_too(home, monkeypatch):
+    code, opened = pending_joint_slot(home, monkeypatch)
+    opened.stage(vault.JOINT, vault.joint_secret(b"p0", home.key()))
+    data = opened.load()
+
+    gate_admin.change_password("p1", opened, drives=[])
+
+    check_either_password(home, code, data, changed=True)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_password_save_failure_with_pending_joint_slot(home, monkeypatch, saved):
+    code, opened = pending_joint_slot(home, monkeypatch)
+    data = opened.load()
+    with monkeypatch.context() as patch:
+        fault = after_the_real(pk.save_config, OSError) if saved else raising(OSError)
+        patch.setattr(pk, "save_config", fault)
+        with contextlib.nullcontext() if saved else pytest.raises(OSError):
+            gate_admin.change_password("p1", opened, drives=home.drives)
+
+    check_either_password(home, code, data, changed=saved)
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_unreadable_gate_after_password_save_keeps_a_way_in(home, monkeypatch, saved):
+    code, opened = pending_joint_slot(home, monkeypatch)
+    data = opened.load()
+    save = pk.save_config
+
+    with monkeypatch.context() as patch:
+        def fail(cfg):
+            if saved:
+                save(cfg)
+            patch.setattr(pk, "_read_config", lambda: ("corrupt", {}))
+            raise OSError("cannot verify the gate write")
+
+        patch.setattr(pk, "save_config", fail)
+        with pytest.raises(gate_admin.Unfinished):
+            gate_admin.change_password("p1", opened, drives=[])
+
+    assert gate_admin.settle("p1" if saved else "p0", drives=[]).load() == data
+    check_either_password(home, code, data, changed=saved)
+
+
+@pytest.mark.parametrize("step", ["stage", "promote"])
+@pytest.mark.parametrize("saved", [False, True])
+def test_header_failure_with_pending_joint_slot(home, monkeypatch, step, saved):
+    code, opened = pending_joint_slot(home, monkeypatch)
+    data = opened.load()
+    save = vault._save_hdr
+
+    def fail_at_step(header):
+        if ("password-next" in header["slots"]) != (step == "stage"):
+            return save(header)
+        if saved:
+            save(header)
+        raise OSError("header write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, "_save_hdr", fail_at_step)
+        if saved:
+            gate_admin.change_password("p1", opened, drives=[])
+        elif step == "stage":
+            with pytest.raises(OSError):
+                gate_admin.change_password("p1", opened, drives=[])
+        else:
+            with pytest.raises(gate_admin.Unfinished):
+                gate_admin.change_password("p1", opened, drives=[])
+            assert reads_what_was_stored({"password": b"p1"})
+
+    if not saved and step == "promote":
+        assert gate_admin.settle("p1", drives=[]).load() == data
+    check_either_password(home, code, data, changed=saved or step == "promote")
+
+
+def test_password_change_after_gate_adopted_both_before_header_conversion(home, monkeypatch):
+    code, opened = an_either_gate(home)
+    with dies_at_write_of_either_file(3, monkeypatch), pytest.raises(Died):
+        gate_admin.set_policy("both", opened, password="p0", drives=home.drives)
+
+    gate_admin.change_password("p1", opened, drives=home.drives)
+
+    assert pk.get_policy() == "both"
+    joint_and_code_only(home, b"p1", code)
+    assert vault.open_vault({"password": b"p0", "key": home.key()}) is None
 
 
 TRANSITIONS = {

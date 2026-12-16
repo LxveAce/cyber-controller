@@ -289,7 +289,7 @@ def _needs_the_vault_open(authority: Optional["vault.Vault"]) -> None:
 
 
 def _joint(authority: Optional["vault.Vault"]) -> bool:
-    """True when the open vault holds the joint slot: a new password or key is then a new pair."""
+    """True when the open vault holds a joint slot, including an unfinished conversion."""
     return authority is not None and vault.JOINT in vault.factors()
 
 
@@ -297,8 +297,8 @@ def _joint(authority: Optional["vault.Vault"]) -> bool:
 def change_password(new: str, authority: Optional["vault.Vault"], *,
                     drives: Optional[list[Path]] = None, alone: bool = False) -> None:
     """Set or replace the admin password. *authority* is the open vault, or None when there is
-    no vault yet. Under the joint slot the new password is paired with the key that is in, on
-    *drives* or the system's key drives.
+    no vault yet. When the gate and vault require both factors, the new password is paired
+    with the key on *drives* or the system's key drives.
 
     *alone* makes the new password the one thing the gate asks for (the policy ``password``)
     in the same write: the way back in for a session opened by the recovery code, when the
@@ -308,6 +308,7 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
     Raises:
         Refused: a vault exists and is not open, the password is empty, or the vault needs the
             key for the new pair and it is not in.
+        Unfinished: the gate write could not be verified or the vault still needs to catch up.
     """
     try:
         secret = pk.password_bytes(new)
@@ -315,9 +316,12 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
         raise Refused(f"That cannot be the password: {unusable}. Nothing was changed.") \
             from unusable
     _needs_the_vault_open(authority)
-    name = "password"
+    cfg = pk.load_config()
+    # A conversion writes the joint slot before the gate adopts the new policy.
+    wanted = _factor_slots(cfg)
     joint = _joint(authority)
-    if joint and not alone:
+    name = "password"
+    if joint and not alone and "password" not in wanted:
         key = pk.present_key_secret(drives)
         if key is None:
             raise Refused(
@@ -325,7 +329,7 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
                 "new password is paired with the key. Put the key in its drive and try again. "
                 "Nothing was changed.")
         name, secret = vault.JOINT, vault.joint_secret(secret, key)
-    if joint and alone:
+    if joint and name == "password":
         authority.beside_joint(name + vault.STAGED, secret)
     elif authority is not None:
         authority.stage(name, secret)
@@ -334,16 +338,30 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
             pk.set_admin_password(new, policy="password")
         else:
             pk.set_admin_password(new)
-    except BaseException:
-        if authority is not None:
-            with contextlib.suppress(Exception):
-                authority.discard(name)
-        raise
+    except Exception as failed:
+        # A failure after the atomic replace must not undo the slot the gate now needs.
+        state, current = pk._read_config()
+        if state != "corrupt" and current.get("password") == cfg.get("password"):
+            if authority is not None:
+                with contextlib.suppress(Exception):
+                    authority.discard(name)
+            raise
+        if (state != "ok" or (alone and current["policy"] != "password")
+                or not pk._check_verifier(pk.password_bytes(new), current.get("password"))):
+            raise Unfinished("The password change could not be verified. Unlock with the "
+                             "password the gate accepts to finish the change.") from failed
     audit_trail.note("access_gate_password_set")
     if alone:
         audit_trail.note("access_gate_policy_set", {"policy": "password"})
-    # A password alone was asked for with its warning that the key no longer opens the vault.
-    _finish(name, secret, authority, ordered=alone)
+    try:
+        if (name == vault.JOINT and wanted == {vault.JOINT}
+                and {"password", "key"}.intersection(vault.factors())):
+            authority.join(secret)
+        else:
+            _finish(name, secret, authority, ordered=alone)
+    except Exception as failed:
+        raise Unfinished("The gate has the new password. The vault may still open with the "
+                         "old one. Unlock with the new password to finish the change.") from failed
 
 
 def _is_scanned(target: Path, drives: Optional[list[Path]]) -> bool:
@@ -412,7 +430,11 @@ def enroll_key(target: str | Path, authority: Optional["vault.Vault"], *,
     except Exception:  # noqa: BLE001 (the key is in place and accepted: settle finishes this)
         log.warning("The new key works. Its verifier will be tidied at the next unlock.",
                     exc_info=True)
-    _finish(name, slot_secret, authority)
+    try:
+        _finish(name, slot_secret, authority)
+    except Exception:  # noqa: BLE001
+        log.warning("The key is changed. The vault will be tidied at the next unlock.",
+                    exc_info=True)
     log.info("Physical key %s is this gate's key, on %s", kid, place)
     return kid
 
@@ -422,15 +444,11 @@ def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"], *,
     """The last step of a change that has taken effect: the vault's side. A failure here leaves
     both slots, which every reader accepts, and :func:`settle` tidies it at the next unlock.
     *ordered* is :func:`_follow_the_gate`'s."""
-    try:
-        if authority is not None:
-            authority.promote(name)
-            _follow_the_gate(authority, ordered=ordered)
-        elif not vault.exists():
-            vault.set_factor(name, secret)
-    except Exception:  # noqa: BLE001
-        log.warning("The %s is changed. The vault will be tidied at the next unlock.", name,
-                    exc_info=True)
+    if authority is not None:
+        authority.promote(name)
+        _follow_the_gate(authority, ordered=ordered)
+    elif not vault.exists():
+        vault.set_factor(name, secret)
 
 
 @_alone

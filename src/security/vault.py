@@ -610,7 +610,11 @@ class Vault:
                     slot not in was.values() for name, slot in hdr["slots"].items()
                     if name in _ONE_FACTOR):
                 raise ValueError(_BESIDE_JOINT)
-            _save_hdr(hdr)
+            try:
+                _save_hdr(hdr)
+            except OSError:
+                if _load_hdr() != hdr:
+                    raise
             return True
 
     def beside_joint(self, name: str, secret: bytes) -> bool:
@@ -630,11 +634,14 @@ class Vault:
         self._edit_slots(lambda slots, wrap: slots.__setitem__(name + STAGED, wrap(secret)))
 
     def promote(self, name: str) -> bool:
-        """The staged slot of *name* takes the place of the one in use. False when none is
-        staged."""
+        """Replace the active slot. A standalone password supersedes any pair that could
+        still open the vault with the previous password. False when nothing was staged."""
         def swap(slots, _wrap_with):
             if name + STAGED in slots:
                 slots[name] = slots.pop(name + STAGED)
+                if name == "password":
+                    slots.pop(JOINT, None)
+                    slots.pop(JOINT + STAGED, None)
         return self._edit_slots(swap)
 
     def discard(self, name: str) -> bool:
