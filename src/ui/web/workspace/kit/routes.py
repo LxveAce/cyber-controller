@@ -125,7 +125,7 @@ def _extensions(root, base, slug, page, listed, commands, replacements):
     folder = _local(root, base)
     if (page or slug == "startup") and folder.is_dir():
         children = {path.name for path in folder.iterdir()}
-        for filename in sorted(children):
+        for filename in sorted(children, key=lambda name: (Path(name).stem, name)):
             path = folder / filename
             if filename.lower().startswith("wire-") and path.suffix.lower() == ".js":
                 if not _valid_name(path.stem) or filename != path.stem + ".js" or (

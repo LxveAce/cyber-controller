@@ -21,6 +21,14 @@ async function withOfflinePage(browser, options, { html, fixtures, mount }, exer
     page.on("console", message => {
       if (message.type() === "error") errors.push(message.text());
     });
+    // Standalone specimens inline their own styles and scripts in the raw shell.
+    // Keep those replacements, but omit the server bootstrap and its template tags.
+    if (html.includes("{% if boot %}")) {
+      html = html.replace(/<head>[^]*?<\/head>/, head => head
+        .replace(/<script id="workspace-config"[^]*?<\/script>/, "")
+        .replace(/<link [^>]*href="[^"]*{{[^>]+>|<script defer [^>]*src="[^"]*{{[^>]+><\/script>/g, "")
+        .replace(/{%[^%]*%}/g, ""));
+    }
     await page.setContent(html);
     const harness = await page.evaluateHandle(createHarness, fixtures);
     await page.evaluate(mount, harness);
