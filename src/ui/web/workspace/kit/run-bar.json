@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "slug": "run-bar",
+  "kind": "kit",
+  "contract": "run request adapter",
+  "entry": "run-bar.js",
+  "styles": "run-bar.css",
+  "descriptor": ["id", "label", "handler", "dangerClass", "qualifiers", "fields"],
+  "field": { "required": ["id", "label"], "optional": ["private", "options", "required"] },
+  "context": ["objects", "scope", "device", "access"],
+  "adapter": {
+    "format": "Optional paired codec. Serialize masked string fields to a single line.",
+    "parse": "Recover exactly those fields from an editable line. Private slots contain the mask.",
+    "validate": "Return true synchronously for an authorized, valid request and registered handler. Recheck at submission.",
+    "submit": "Receive the frozen request and review evidence. Report job updates separately.",
+    "cancel": "Request cancellation by document, revision and run ID. Report the outcome separately."
+  },
+  "events": ["requestChanged", "submit", "cancel"],
+  "identity": ["documentId", "revision"],
+  "job": ["requested", "accepted", "running", "stopping", "completed", "failed", "interrupted", "state unknown"],
+  "stream": {
+    "channels": ["stdout", "stderr", "serial"],
+    "losses": ["gap", "withheld", "truncated"],
+    "data": "Ordered byte frames. For private requests supply only redacted bytes marked redacted or a withheld count."
+  },
+  "keys": {
+    "F5": "start",
+    "Shift+F5": "stop",
+    "Ctrl+Enter": "start",
+    "Ctrl+F": "find",
+    "End": "follow",
+    "Escape": "cancel review",
+    "Ctrl+Shift+F12": "stopAll"
+  }
+}

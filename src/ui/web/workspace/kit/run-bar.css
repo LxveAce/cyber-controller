@@ -1,0 +1,115 @@
+.run-bar {
+    --rb-canvas: #10151B;
+    --rb-pane: #171E26;
+    --rb-head: #202934;
+    --rb-divider: #36414E;
+    --rb-text: #E4EBF2;
+    --rb-secondary: #ABB9C8;
+    --rb-focus: #86C8FF;
+    --rb-selected: #1C405D;
+    --rb-warning: #F4C177;
+    --rb-danger: #FF9696;
+    --rb-control: 24px;
+    color-scheme: dark;
+    color: var(--rb-text);
+    background: var(--rb-pane);
+    font: 400 13px "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 100%;
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+[data-theme="light"] .run-bar {
+    --rb-canvas: #FFFFFF;
+    --rb-pane: #F5F7FA;
+    --rb-head: #E9EEF3;
+    --rb-divider: #BAC5D0;
+    --rb-text: #17212E;
+    --rb-secondary: #495D71;
+    --rb-focus: #005899;
+    --rb-selected: #D5EAFD;
+    --rb-warning: #814800;
+    --rb-danger: #A31E28;
+    color-scheme: light;
+}
+
+[data-density="touch"] .run-bar { --rb-control: 44px; }
+.run-bar * { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.run-bar :where(.rb-form, .rb-command, .rb-tools, .rb-actions, label) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.run-bar :is(.rb-form, .rb-command, .rb-tools) {
+    flex: none;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--rb-divider);
+}
+.run-bar .rb-form { gap: 12px; min-height: 36px; }
+.run-bar .rb-form:empty, .run-bar .rb-message:empty { display: none; }
+.run-bar .rb-command, .run-bar .rb-tools { min-height: 34px; }
+.run-bar .rb-command { background: var(--rb-canvas); }
+.run-bar :is(input, button, select) {
+    background: var(--rb-pane);
+    border: 1px solid var(--rb-secondary);
+    border-radius: 3px;
+    color: inherit;
+    min-height: var(--rb-control);
+    padding: 2px 8px;
+    font: inherit;
+}
+.run-bar input { background: var(--rb-canvas); }
+.run-bar input::placeholder { color: var(--rb-secondary); }
+.run-bar :is(button, select):enabled:hover, .run-bar .rb-match { background: var(--rb-selected); }
+.run-bar :disabled { opacity: 62%; }
+.run-bar :focus-visible { outline: 2px solid var(--rb-focus); outline-offset: 2px; }
+.run-bar strong { font-weight: 600; }
+.run-bar .rb-risk, .run-bar .rb-message { color: var(--rb-danger); font-weight: 650; }
+.run-bar .rb-message { padding: 4px 12px; }
+.run-bar .rb-command input { flex: 1 1 240px; font: 13px Consolas, monospace; }
+.run-bar .rb-command select { width: 144px; }
+.run-bar .rb-tools { background: var(--rb-head); }
+.run-bar .rb-tools strong { color: var(--rb-focus); }
+.run-bar .rb-counts {
+    margin-inline-start: auto;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--rb-secondary);
+}
+.run-bar .rb-output {
+    overflow: auto;
+    flex: 1;
+    min-height: 144px;
+    padding: 8px 12px;
+    background: var(--rb-canvas);
+    font: 13px/20px Consolas, monospace;
+}
+.run-bar .rb-output:focus-visible { outline-offset: -2px; }
+.run-bar .rb-output > div { display: flex; gap: 12px; }
+.run-bar .rb-output span { color: var(--rb-secondary); }
+.run-bar .rb-output code { font: inherit; white-space: pre-wrap; }
+.run-bar .rb-loss { color: var(--rb-warning); }
+.run-bar dialog {
+    background: var(--rb-pane);
+    color: inherit;
+    padding: 16px;
+    font-size: 14px;
+    border: 1px solid var(--rb-secondary);
+    border-radius: 3px;
+}
+.run-bar dialog h2 { font: 600 15px "Segoe UI", system-ui, sans-serif; margin: 12px 0; }
+.run-bar .rb-details { white-space: pre-wrap; }
+.run-bar .rb-actions { justify-content: flex-end; margin-top: 16px; }
+.run-bar .rb-actions button:last-child { color: var(--rb-danger); font-weight: 650; }
+@media (max-width: 640px) {
+    .run-bar .rb-command input, .run-bar .rb-counts { flex-basis: 100%; }
+    .run-bar .rb-form { gap: 8px; }
+}
+@media (forced-colors: active) {
+    .run-bar .rb-match { outline: 2px solid Highlight; }
+    .run-bar :focus-visible { outline-color: Highlight; }
+}
