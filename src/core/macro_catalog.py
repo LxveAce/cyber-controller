@@ -21,6 +21,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any, Iterator
 
 from src.core.macro_recorder import (
+    LEGACY_WARNING,
     MAX_DELAY_MS,
     MAX_STEPS,
     Macro,
@@ -82,9 +83,14 @@ class Entry:
     variables: tuple[str, ...]
     dangerous: bool
     starter: bool
+    warning: str = ""
 
     def to_json(self) -> dict[str, Any]:
-        return {**asdict(self), "variables": list(self.variables)}
+        data = asdict(self)
+        data["variables"] = list(self.variables)
+        if not self.warning:
+            data.pop("warning")
+        return data
 
 
 def _text(value: object, field: str, limit: int, *, required: bool = False,
@@ -153,6 +159,14 @@ def _new_stem(name: str) -> str:
     return stem
 
 
+def _with_inputs(macro: dict[str, Any]) -> dict[str, Any]:
+    saved = Macro.from_dict(macro).to_dict()
+    if saved != macro:
+        # A short value may expand beyond the editor's limit.
+        validate(saved, stored=True)
+    return saved
+
+
 def _revision(blob: bytes) -> str:
     return hashlib.sha256(blob).hexdigest()
 
@@ -210,7 +224,7 @@ class MacroCatalog:
 
         return secure_store.available()
 
-    def _read(self, store: str, stem: str) -> tuple[bytes, dict[str, Any]]:
+    def _read(self, store: str, stem: str) -> tuple[bytes, dict[str, Any], str]:
         """The bytes on disk and the macro they hold. Raises MacroNotFound, MacroLocked, or
         MacroInvalid for a file that does not hold a valid macro."""
         path = self._path(store, stem)
@@ -244,16 +258,18 @@ class MacroCatalog:
         created = data.get("created_at") if isinstance(data, dict) else None
         macro = validate(data, stored=True)
         macro["created_at"] = created if isinstance(created, str) else ""
-        return blob, macro
+        preview = _with_inputs(macro)
+        return blob, preview, LEGACY_WARNING if preview != macro else ""
 
     def _entry(self, store: str, stem: str, blob: bytes, macro: dict[str, Any],
-               starters: set[str]) -> Entry:
+               warning: str, starters: set[str]) -> Entry:
         as_macro = Macro.from_dict(macro)
         return Entry(
             id=f"{store}:{stem}", store=store, revision=_revision(blob), name=macro["name"],
             description=macro["description"], device_protocol=macro["device_protocol"],
             steps=len(macro["steps"]), variables=tuple(missing_variables(as_macro, None)),
             dangerous=is_offensive_macro(as_macro),
+            warning=warning,
             starter=store == "plain" and f"{stem}.json" in starters)
 
     def listing(self) -> tuple[list[Entry], list[dict[str, str]]]:
@@ -284,20 +300,22 @@ class MacroCatalog:
                                 "reason": "The file name is not one the app can use."})
                 continue
             try:
-                blob, macro = self._read(store, stem)
+                blob, macro, warning = self._read(store, stem)
             except MacroInvalid as invalid:
                 where = "" if invalid.field in ("file", "macro") else f" ({invalid.field})"
                 skipped.append({"file": filename, "reason": invalid.message + where})
             except (MacroNotFound, MacroLocked):
                 continue  # gone, or locked, since the folder was listed
             else:
-                entries.append(self._entry(store, stem, blob, macro, starters))
+                entries.append(self._entry(store, stem, blob, macro, warning, starters))
         return entries, skipped
 
     def get(self, entry_id: object) -> tuple[Entry, dict[str, Any]]:
         store, stem = self._split(entry_id)
-        blob, macro = self._read(store, stem)
-        return self._entry(store, stem, blob, macro, self._recorder.seeded_names()), macro
+        blob, macro, warning = self._read(store, stem)
+        if warning:
+            log.warning(LEGACY_WARNING)
+        return self._entry(store, stem, blob, macro, warning, self._recorder.seeded_names()), macro
 
     @contextmanager
     def _held(self, store: str) -> Iterator[None]:
@@ -313,6 +331,7 @@ class MacroCatalog:
                 yield
 
     def _write(self, store: str, stem: str, macro: dict[str, Any]) -> None:
+        macro = _with_inputs(macro)
         if store == "plain":
             _atomic_write(self._path(store, stem), json.dumps(macro, indent=2).encode("utf-8"))
             return
@@ -340,7 +359,7 @@ class MacroCatalog:
     def _unchanged(self, store: str, stem: str, revision: object) -> dict[str, Any]:
         """The macro on disk, if it is still the one with *revision*."""
         try:
-            blob, macro = self._read(store, stem)
+            blob, macro, _warning = self._read(store, stem)
         except MacroInvalid:
             # The file held a valid macro when the caller read it, so it has changed since.
             raise MacroChanged(f"{store}:{stem}") from None

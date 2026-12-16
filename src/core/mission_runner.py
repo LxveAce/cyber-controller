@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 
 from src.config import settings
@@ -33,6 +33,7 @@ from src.core.device_manager import (
     SendRefused,
 )
 from src.core.diagnostics import first_word
+from src.core.macro_recorder import StepInputs
 from src.core.mission_planner import (
     MissionContext,
     MissionPlan,
@@ -200,6 +201,23 @@ def _danger_for(command: str, port: str, firmware_by_port: FirmwareByPort) -> tu
     return safety.worst_of(safety.classify(command), danger), not known
 
 
+def _report_plan(plan: MissionPlan) -> MissionPlan:
+    """Keep the wire commands out of results, including skipped steps and planner errors."""
+    commands = [p.step.command for p in plan.steps]
+    inputs = StepInputs(commands)
+    if commands == inputs.commands:
+        return plan
+    steps = []
+    errors = plan.errors
+    for planned, template in zip(plan.steps, inputs.commands):
+        step = planned.step
+        if errors and step.command != template:
+            errors = tuple(e.replace(repr(step.command), repr(template)) for e in errors)
+        shown = replace(step, command=template, description=inputs.hide_echoes(step.description))
+        steps.append(replace(planned, step=shown))
+    return replace(plan, steps=tuple(steps), errors=errors)
+
+
 class MissionRunner:
     """Executes a :class:`MissionPlan`. All effects (send / arm-check / sleep) are injected."""
 
@@ -246,19 +264,22 @@ class MissionRunner:
         the port did not say it took none of it, and ``not-run`` for every active step not sent;
         then the same exception goes on.
         """
+        report = _report_plan(plan)
+        has_secrets = report is not plan
         if not plan.runnable:
             raise MissionRefused(
-                f"Mission '{plan.mission_name}' is not runnable: {'; '.join(plan.errors)}"
+                f"Mission '{plan.mission_name}' is not runnable: {'; '.join(report.errors)}"
             )
 
         results: list[StepResult] = [] if ends is None else ends
-        active = plan.active_steps
+        active = report.active_steps
         try:
             broken = False
             written: set[str] = set()  # the ports a line was sent to
-            for pstep in active:
-                step = pstep.step
+            for original, pstep in zip(plan.active_steps, active):
+                step = original.step
                 port, command = step.device_port, step.command
+                shown = pstep.step.command
                 if broken:
                     results.append(StepResult(pstep, StepStatus.NOT_RUN, AFTER_BREAK))
                     continue
@@ -276,14 +297,14 @@ class MissionRunner:
                     danger, unknown = self._classify(command), False
                 if danger and not self._is_armed(port):
                     log.info("mission '%s': refusing %s on un-ARMED %s (%s)",
-                             plan.mission_name, danger, port, first_word(command))
+                             plan.mission_name, danger, port, first_word(shown))
                     log.debug("mission '%s': refused command begins: %s",
-                              plan.mission_name, first_word(command))
+                              plan.mission_name, first_word(shown))
                     results.append(
                         StepResult(
                             pstep,
                             StepStatus.REFUSED_UNSAFE,
-                            f"'{command}' is {danger}; "
+                            f"'{shown}' is {danger}; "
                             + ("firmware not known; " if unknown else "")
                             + f"{port} is not ARMED",
                         )
@@ -307,15 +328,19 @@ class MissionRunner:
                                                       STOPPED_SENDING.format(port=port)))
                         raise
                     if nothing:
-                        results.append(
-                            StepResult(pstep, StepStatus.FAILED, f"{type(exc).__name__}: {exc}"))
+                        reason = "Nothing was sent." if has_secrets else str(exc)
+                        results.append(StepResult(pstep, StepStatus.FAILED,
+                                                  f"{type(exc).__name__}: {reason}"))
                     else:
+                        reason = type(exc).__name__ if has_secrets else str(exc).rstrip(".")
                         results.append(StepResult(pstep, StepStatus.NOT_KNOWN, NOT_KNOWN.format(
-                            port=port, error=str(exc).rstrip("."))))
+                            port=port, error=reason)))
                     broken = True  # Stop the remaining steps after a failed send.
                     continue
 
                 written.add(port)
+                if has_secrets and said != FLIPPER_LINE_LOW.format(port=port):
+                    said = ""
                 results.append(StepResult(pstep, StepStatus.SENT, said or ""))
                 if step.delay_after > 0:
                     self._sleep(step.delay_after)
@@ -403,16 +428,17 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
     """
     armed = frozenset(armed_ports)
     selected = firmware_by_port if firmware_by_port is not None else {}
+    report = _report_plan(plan)
     lines = [f"Mission: {plan.mission_name}"]
     if not plan.runnable:
         lines.append("  NOT RUNNABLE:")
-        lines += [f"    - {e}" for e in plan.errors]
+        lines += [f"    - {e}" for e in report.errors]
         return "\n".join(lines)
 
     active = plan.active_steps
     lines.append(f"  {len(active)} active step(s), ~{plan.total_delay:g}s total delay:")
     before = ""  # what becomes of the step before, when it is not sent
-    for i, pstep in enumerate(active, 1):
+    for i, (pstep, shown) in enumerate(zip(active, report.active_steps), 1):
         step = pstep.step
         danger, unknown = _danger_for(step.command, step.device_port, selected)
         identity = ", firmware not known" if unknown else ""
@@ -426,9 +452,9 @@ def format_plan(plan: MissionPlan, *, armed_ports: Iterable[str] = (),
         else:
             mark, before = "send [firmware not known]" if unknown else "send", ""
         delay = f" then wait {step.delay_after:g}s" if step.delay_after > 0 else ""
-        lines.append(f"    {i}. {step.device_port} <- {step.command!r}  [{mark}]{delay}")
+        lines.append(f"    {i}. {step.device_port} <- {shown.step.command!r}  [{mark}]{delay}")
 
-    return "\n".join(lines + _skipped(plan))
+    return "\n".join(lines + _skipped(report))
 
 
 def _skipped(plan: MissionPlan) -> list[str]:
@@ -443,8 +469,9 @@ def _skipped(plan: MissionPlan) -> list[str]:
 def _account(plan: MissionPlan, results: Iterable[StepResult]) -> list[str]:
     """What ``--execute`` says of the steps of the file: how each step that was to run ended,
     then the steps the plan left out."""
-    return [*(f"  {r.status.value:14} {r.port} <- {r.command!r}"
-              + (f"  ({r.detail})" if r.detail else "") for r in results), *_skipped(plan)]
+    lines = [f"  {r.status.value:14} {r.port} <- {r.command!r}"
+             + (f"  ({r.detail})" if r.detail else "") for r in results]
+    return lines + _skipped(_report_plan(plan))
 
 
 def _open_ports(dm: DeviceManager, ports: list[str], baud: int,

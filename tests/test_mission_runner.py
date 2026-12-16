@@ -4,6 +4,7 @@ independent of keyword changes. The safety checks use the default classifier.
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 
 import pytest
 
@@ -14,6 +15,7 @@ from src.core.mission_runner import (
     MissionRefused,
     MissionRunner,
     StepStatus,
+    _account,
     device_manager_sender,
     format_plan,
     run_mission,
@@ -123,7 +125,8 @@ def test_a_refused_command_password_is_absent_from_debug_log(caplog):
 
     run, sends, _naps = _run(mission, classify=lambda _command: "lab-only")
 
-    assert sends.sent == [] and run.refused[0].command == command
+    assert sends.sent == [] and run.refused[0].command == "join -a 3 -p {{SECRET_1}}"
+    assert "hunter2" not in repr(run)
     debug = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
     assert len(debug) == 1 and "hunter2" not in debug[0]
     assert debug == ["mission 'm': refused command begins: join"]
@@ -142,7 +145,8 @@ def test_a_refused_command_with_no_space_before_its_password_is_logged_without_i
 
     run, sends, _naps = _run(mission, classify=lambda _command: "lab-only")
 
-    assert sends.sent == [] and run.refused[0].command == command
+    assert sends.sent == [] and "{{SECRET_1}}" in run.refused[0].command
+    assert "hunter2" not in repr(run)
     assert [record.getMessage() for record in caplog.records] == [
         f"mission 'm': refusing lab-only on un-ARMED COM3 ({begins})",
         f"mission 'm': refused command begins: {begins}"]
@@ -377,3 +381,51 @@ def test_format_plan_reports_non_runnable():
     mission = Mission(name="bad", devices=["COM3"], steps=[MissionStep("COM9", "scan")])
     out = format_plan(plan_mission(mission))
     assert "NOT RUNNABLE" in out
+
+
+@pytest.mark.parametrize("error, status", [
+    (SendRefused, StepStatus.FAILED), (OSError, StepStatus.NOT_KNOWN),
+    (KeyboardInterrupt, StepStatus.NOT_KNOWN),
+])
+def test_preview_and_every_result_hide_values_even_when_sender_echoes_them(error, status):
+    secret = "synthetic-value"
+    command = f"join -a 0 -p {secret}"
+    mission = _mission(
+        MissionStep("fake", "list"),
+        MissionStep("fake", command),
+        MissionStep("fake", "token=another-value"),
+        MissionStep("fake", "apcred Guest skip-value", condition=StepCondition.TARGET_FOUND),
+    )
+    plan = plan_mission(mission)
+    preview = format_plan(plan)
+    assert "-value" not in preview and "skipped" in preview
+    sent, classified, ends = [], [], []
+
+    def send(port, text):
+        sent.append(text)
+        if text == command:
+            raise error(f"could not write {secret}")
+        return f"echo {secret}"
+
+    runner = MissionRunner(send, classify=classified.append)
+    if error is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(plan, ends)
+    else:
+        run = runner.run(plan, ends)
+        assert "-value" not in repr(asdict(run))
+    assert [step.status for step in ends] == [StepStatus.SENT, status, StepStatus.NOT_RUN]
+    assert sent == classified == ["list", command]
+    assert ends[1].command == "join -a 0 -p {{SECRET_1}}"
+    assert ends[1].command in preview
+    assert "-value" not in repr((ends, _account(plan, ends)))
+    assert plan.steps[1].step.command == command
+
+
+def test_invalid_mission_does_not_quote_the_original_secret():
+    plan = plan_mission(_mission(MissionStep("fake", "token=sample-value\nextra")))
+    assert not plan.runnable
+    with pytest.raises(MissionRefused) as exc:
+        MissionRunner(pytest.fail).run(plan)
+    assert "{{SECRET_1}}" in format_plan(plan) and "{{SECRET_1}}" in str(exc.value)
+    assert "sample-value" not in format_plan(plan) + str(exc.value)

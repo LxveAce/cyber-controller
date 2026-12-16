@@ -7,18 +7,34 @@ import logging
 import re
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from src.core.command_secrets import REMOVED, Run, is_hub_command, lines_without_secrets
+from src.core.command_secrets import (
+    REMOVED,
+    Continuation,
+    Echoes,
+    Run,
+    _cut,
+    _fields,
+    _starting,
+    is_hub_command,
+    lines_without_secrets,
+)
 
 log = logging.getLogger(__name__)
 
 _DEFAULT_MACROS_DIR = Path.home() / ".cyber-controller" / "macros"
 
 _VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
+_INPUT = re.compile(r"""(["']?)\{\{\w+\}\}\1\s*""")
+_GENERATED_INPUT = re.compile(r"\{\{(SECRET_\d+)\}\}")
+LEGACY_WARNING = (
+    "This file still contains a secret. The app replaced it with a named input for playback. "
+    "Save the macro to remove the value from the file."
+)
 _REMOVED_STEP = re.compile(r"(?<![A-Za-z0-9])" + re.escape(REMOVED) + r"(?![A-Za-z0-9])")
 REMOVED_STEP_MESSAGE = "A recorded step is missing its secret. Record that step again before playback."
 
@@ -31,6 +47,85 @@ def _builtin_macros_dir() -> Path:
     """Absolute path to the bundled ``cc_*.json`` starter macros (frozen-safe)."""
     from src.core.resources import resource_path
     return resource_path("src", "core", "default_macros")
+
+
+class StepInputs:
+    """Turn secret fields into replay inputs, including echoes before the original field.
+
+    Use the command scanner's cut positions. Its printable [removed] marker can also be
+    literal text in a legacy step, which must still prevent playback.
+    """
+
+    def __init__(self, commands: list[str], replies: tuple[str, ...] = ()) -> None:
+        self._used = {
+            name for line in (*commands, *replies) for name in _VARIABLE_PATTERN.findall(line)
+        }
+        self._names: dict[str, str] = {}
+        self._echoes = Echoes()
+        pending = Continuation()
+        steps = [self._split(command, pending) for command in commands]
+        checks = [self._split(pattern) for pattern in replies]
+        self.commands = [self._command_prefix(cmd, end) + tail
+                         for cmd, (end, tail) in zip(commands, steps)]
+        self.replies = [self.hide_echoes(pattern[:end]) + tail
+                        for pattern, (end, tail) in zip(replies, checks)]
+
+    def _split(self, text: str, pending: Continuation | None = None) -> tuple[int, str]:
+        """The cut position and replacement. Only commands can continue a secret."""
+        cut = _cut(text)
+        at = cut[0] if cut else None
+        if pending is not None:
+            probe = cut or _cut(text + " x")
+            due = probe is not None and not text[probe[0]:].strip()
+            if pending.advance(text, at, due):
+                at = 0
+        if at is None:
+            return len(text), ""
+        value = text[at:]
+        if _REMOVED_STEP.search(value):
+            return at, REMOVED
+        if not value or _INPUT.fullmatch(value):
+            return at, value
+        self._echoes.remember(value, hub=is_hub_command(text))
+        if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0]:
+            return at, value[0] + self._input(value[1:-1]) + value[-1]
+        return at, self._input(value)
+
+    def _command_prefix(self, command: str, end: int) -> str:
+        """Keep the command words even if a password happens to match one of them."""
+        fields = _fields(command)
+        head = max((len(rule[0]) for rule in _starting(fields)), default=0)
+        parts = []
+        after = 0
+        for start, value in fields[head:]:
+            if start + len(value) > end:
+                break
+            parts.extend((command[after:start], self.hide_echoes(value)))
+            after = start + len(value)
+        return "".join(parts) + command[after:end]
+
+    def _input(self, value: str) -> str:
+        if value not in self._names:
+            number = len(self._names) + 1
+            while f"SECRET_{number}" in self._used:
+                number += 1
+            name = f"SECRET_{number}"
+            self._used.add(name)
+            self._names[value] = "{{" + name + "}}"
+        return self._names[value]
+
+    def hide_echoes(self, text: str) -> str:
+        if _INPUT.fullmatch(text) or text == REMOVED:
+            return text
+        parts = []
+        after = 0
+        for start, end in sorted(self._echoes.spans(text), key=lambda span: (span[0], -span[1])):
+            if end <= after:
+                continue
+            start = max(start, after)
+            parts.extend((text[after:start], self._input(text[start:end])))
+            after = end
+        return "".join(parts) + text[after:]
 
 
 def _substitute_variables(command: str, variables: dict[str, str]) -> str:
@@ -47,7 +142,7 @@ def _substitute_variables(command: str, variables: dict[str, str]) -> str:
 
 
 def resolve_macro(macro: Macro, variables: dict[str, str] | None) -> Macro:
-    """Return a detached copy with only step commands expanded.
+    """Expand steps once, treating secret values in reply checks as literal text.
 
     The consent invariant is that the exact strings that will be transmitted are the strings
     that get classified (:func:`is_offensive_macro`) and shown for confirmation. A
@@ -61,7 +156,8 @@ def resolve_macro(macro: Macro, variables: dict[str, str] | None) -> Macro:
         MacroStep(
             command=_substitute_variables(step.command, resolved_vars),
             delay_ms=step.delay_ms,
-            expected_response=step.expected_response,
+            expected_response=_GENERATED_INPUT.sub(
+                lambda m: re.escape(str(resolved_vars.get(m[1], m[0]))), step.expected_response),
         )
         for step in macro.steps
     ]
@@ -80,8 +176,11 @@ def missing_variables(macro: Macro, variables: dict[str, str] | None) -> list[st
     supplied = variables or {}
     missing: list[str] = []
     for step in macro.steps:
-        for name in _VARIABLE_PATTERN.findall(step.command):
-            if name not in missing and not str(supplied.get(name, "")).strip():
+        names = _VARIABLE_PATTERN.findall(step.command)
+        names.extend(_GENERATED_INPUT.findall(step.expected_response))
+        for name in names:
+            value = supplied.get(name)
+            if name not in missing and (value is None or not str(value).strip()):
                 missing.append(name)
     return missing
 
@@ -252,14 +351,16 @@ class Macro:
     )
     device_protocol: str = ""
 
+    def with_inputs(self) -> Macro:
+        inputs = StepInputs([step.command for step in self.steps],
+                            tuple(step.expected_response for step in self.steps))
+        return replace(self, steps=[
+            replace(step, command=cmd, expected_response=reply)
+            for step, cmd, reply in zip(self.steps, inputs.commands, inputs.replies)
+        ])
+
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "steps": [asdict(s) for s in self.steps],
-            "created_at": self.created_at,
-            "device_protocol": self.device_protocol,
-        }
+        return asdict(self.with_inputs())
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Macro:
@@ -432,8 +533,7 @@ class MacroRecorder:
                         if self._record_steps else 0)
             self._last_timestamp = now
             shown, _removed = self._record_run.without_secrets(command)
-            step = MacroStep(command=shown if is_hub_command(command) else command,
-                             delay_ms=delay_ms)
+            step = MacroStep(command=command, delay_ms=delay_ms)
             self._record_steps.append(step)
         log.debug("Macro recorded: %s (delay=%dms)", shown, delay_ms)
         return True
@@ -463,6 +563,7 @@ class MacroRecorder:
             )
             self._record_steps = []
             self._record_run = Run()
+        macro = macro.with_inputs()
         log.info(
             "Macro recording stopped: %s (%d steps)",
             name, len(macro.steps),
@@ -525,6 +626,11 @@ class MacroRecorder:
             # A placeholder can expand to a command that needs arming. Resolve once into a
             # private snapshot so later edits cannot change what the gate approved.
             resolved = resolve_macro(macro, variables)
+            masked = {
+                i for i, step in enumerate(macro.steps)
+                if _GENERATED_INPUT.search(step.command)
+                or _GENERATED_INPUT.search(step.expected_response)
+            }
 
             if has_removed_step(resolved):
                 if complete_callback:
@@ -558,7 +664,7 @@ class MacroRecorder:
                 def run():
                     nonlocal entered
                     entered = True
-                    self._playback_loop(resolved, send_command, speed_multiplier,
+                    self._playback_loop(resolved, masked, send_command, speed_multiplier,
                                         progress_callback, complete_callback, read_response)
 
                 def finalize():
@@ -574,7 +680,7 @@ class MacroRecorder:
                 )
             else:
                 self._playback_loop(
-                    resolved, send_command, speed_multiplier,
+                    resolved, masked, send_command, speed_multiplier,
                     progress_callback, complete_callback, read_response,
                 )
             return True
@@ -600,6 +706,7 @@ class MacroRecorder:
     def _playback_loop(
         self,
         macro: Macro,
+        masked: set[int],
         send_command: Callable[[str], None],
         speed: float,
         progress: PlaybackProgress | None,
@@ -626,10 +733,14 @@ class MacroRecorder:
                 except Exception as exc:
                     log.error("Macro playback could not show its end: %s", type(exc).__name__)
 
+        has_secrets = bool(masked)
         try:
             # A progress message reaches every signed-in tab, so a step is shown as the activity
             # log records the lines of a run, without a password. The board gets it whole.
-            shown, _removed = lines_without_secrets([step.command for step in macro.steps])
+            shown, removed = lines_without_secrets([step.command for step in macro.steps])
+            has_secrets = has_secrets or removed
+            for index in masked:
+                shown[index] = REMOVED
             for i, step in enumerate(macro.steps):
                 if self._stop_playback.is_set():
                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
@@ -660,9 +771,9 @@ class MacroRecorder:
 
                     # A refusal's words are the app's own and name a port. Any other error's
                     # text may repeat the step, password and all.
-                    if isinstance(exc, SendRefused):
+                    if isinstance(exc, SendRefused) and not has_secrets:
                         end(False, f"Send error at step {i + 1}: {exc}")
-                    elif _not_written(exc):
+                    elif isinstance(exc, SendRefused) or _not_written(exc):
                         end(False, f"Send error at step {i + 1}: nothing was sent.")
                     else:
                         end(False, STEP_NOT_KNOWN.format(step=i + 1, total=total, shown=shown[i],
@@ -707,8 +818,8 @@ class MacroRecorder:
         except Exception as exc:
             # The completion callback re-enables Play even when a malformed step stops the
             # worker.
-            log.exception("Macro playback failed: %s", macro.name)
-            end(False, f"Playback error: {exc}")
+            log.error("Macro playback failed: %s", type(exc).__name__, exc_info=not has_secrets)
+            end(False, f"Playback error: {type(exc).__name__ if has_secrets else exc}")
         except BaseException as exc:
             log.error("Macro playback interrupted: %s", type(exc).__name__)
             if not said:
@@ -802,13 +913,12 @@ class MacroRecorder:
             data = secure_store.load_file(path)
             if data is None:
                 raise FileNotFoundError(f"Secure container is locked or entry missing: {path}")
-            macro = Macro.from_dict(data)
-            log.info("Macro loaded from secure container: %s (%d steps)", macro.name, len(macro.steps))
-            return macro
-
-        path = Path(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        macro = Macro.from_dict(data)
+        else:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        original = Macro.from_dict(data)
+        macro = original.with_inputs()
+        if original != macro:
+            log.warning(LEGACY_WARNING)
         log.info("Macro loaded: %s (%d steps)", macro.name, len(macro.steps))
         return macro
 
