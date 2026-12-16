@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "mesh", "id": "mesh.choose", "handler": "mesh.choose", "classes": ["READ"]},
+    {"scope": "mesh", "id": "mesh.refresh", "handler": "mesh.refresh", "classes": ["READ"], "freeText": ["port"]},
+    {"scope": "mesh", "id": "mesh.read", "handler": "mesh.read", "classes": ["READ"], "freeText": ["port"]},
+    {"scope": "mesh", "id": "mesh.history", "handler": "mesh.history", "classes": ["READ"], "freeText": ["recording"]}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "mesh",
+  "name": "wire-topology",
+  "title": "Mesh topology and inbox",
+  "commands": [
+    {
+      "id": "mesh.history", "label": "Read saved topology", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Read saved topology"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open saved recordings on this computer."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.history",
+      "requestSchema": {"recording": "string"}, "confirmation": "none",
+      "outputs": [{"type": "mesh-history", "redact": ["text", "public_key", "position"]}]
+    }
+  ]
+}
