@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "slug": "missions",
+  "commands": [
+    {
+      "id": "missions.review", "label": "Review plan", "page": "missions",
+      "menuPath": ["Tools", "Operate", "Missions", "Review plan"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic mission."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["missions"], "handler": "missions.review",
+      "requestSchema": {"plan": "string"}, "confirmation": "none",
+      "outputs": [{"type": "mission-plan", "redact": ["plan"]}]
+    },
+    {
+      "id": "missions.simulate", "label": "Run simulation", "page": "missions",
+      "menuPath": ["Run", "Run simulation"], "shortcut": "F5",
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic mission."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["missions"], "handler": "missions.simulate",
+      "requestSchema": {"plan": "string"}, "confirmation": "none",
+      "outputs": [{"type": "mission-results", "redact": ["plan"]}]
+    }
+  ]
+}
