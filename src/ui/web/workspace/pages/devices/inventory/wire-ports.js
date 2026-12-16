@@ -7,7 +7,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   const [scan, connect, disconnect] = initial.context === "grid"
     ? ["inventory.scanPorts", "inventory.connectPort", "inventory.disconnectPort"]
     : ["inventory.scan", "inventory.connect", "inventory.disconnect"];
-  let context, grid, pending, refreshingFleet;
+  let context, grid, pending;
   let devices = new Map();
   const buttons = new Map();
 
@@ -34,7 +34,6 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   const notice = add("div", "", "inv-line");
   notice.setAttribute("role", "status");
   const table = add("div", "", "inv-grid");
-  const raw = host.querySelector(".work-results pre");
 
   function controls() {
     const state = grid?.state();
@@ -93,7 +92,6 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   function result({detail}) {
     const ours = detail?.kind === "ports" || detail?.kind === "portChange";
     const fleet = Array.isArray(detail?.devices) && Number.isFinite(detail.expires_s);
-    if (raw) raw.hidden = ours || (fleet && !!refreshingFleet);
     if (fleet && grid) {
       for (const row of detail.devices) {
         const device = devices.get(row.port);
@@ -126,15 +124,10 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
       grid.load();
     }
     const current = context;
-    queueMicrotask(async () => {
+    queueMicrotask(() => {
       if (life.signal.aborted || current !== context || !current.connected ||
           current.registry.reason("inventory.owners", current)) return;
-      refreshingFleet = true;
-      try {
-        await current.invoke("inventory.owners", {});
-      } finally {
-        refreshingFleet = false;
-      }
+      current.invoke("inventory.owners", {});
     });
   }
 
@@ -174,7 +167,6 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     life.abort();
     grid?.destroy();
     for (const id of buttons.keys()) delete context.requests[id];
-    if (raw) raw.hidden = false;
     root.replaceChildren();
   }};
 });
