@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "slug": "library",
+  "page": "library",
+  "commands": [
+    {
+      "id": "library.logs", "label": "Wardrive logs", "page": "library",
+      "menuPath": ["Go","Capture","Library","Wardrive logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.logs",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.trails", "label": "Drive trails", "page": "library",
+      "menuPath": ["Go","Capture","Library","Drive trails"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.trails",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.imports", "label": "Import", "page": "library",
+      "menuPath": ["Go","Capture","Library","Import"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.imports",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.files", "label": "Files", "page": "library",
+      "menuPath": ["Go","Capture","Library","Files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.files",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.previous", "label": "Previous", "page": "library",
+      "menuPath": ["Go","Capture","Library","Previous"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.previous",
+      "requestSchema": {"cursor":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.next", "label": "Next", "page": "library",
+      "menuPath": ["Go","Capture","Library","Next"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.next",
+      "requestSchema": {"cursor":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.file", "label": "Download file", "page": "library",
+      "menuPath": ["File","Capture","Library","Download file"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.file",
+      "requestSchema": {"session":"string","group":"string","file":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.eraseFile", "label": "Delete file…", "page": "library",
+      "menuPath": ["File","Capture","Library","Delete file…"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.eraseFile",
+      "requestSchema": {"session":"string","group":"string","file":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.resume", "label": "Resume", "page": "library",
+      "menuPath": ["Run","Capture","Library","Resume"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.resume",
+      "requestSchema": {"session":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.download", "label": "Download", "page": "library",
+      "menuPath": ["File","Capture","Library","Download"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.download",
+      "requestSchema": {"session":"string","format":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.erase", "label": "Delete…", "page": "library",
+      "menuPath": ["File","Capture","Library","Delete…"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.erase",
+      "requestSchema": {"session":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.browse", "label": "Browse…", "page": "library",
+      "menuPath": ["File","Capture","Library","Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
+      "context": ["document"], "handler": "library.browse",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.open", "label": "Open log", "page": "library",
+      "menuPath": ["File","Capture","Library","Open log"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.open",
+      "requestSchema": {"log":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.analyze", "label": "Analyze WiGLE CSV", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Analyze WiGLE CSV"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.analyze",
+      "requestSchema": {"log":"string","nodes":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.saveKML", "label": "Save KML", "page": "library",
+      "menuPath": ["File","Capture","Library","Save KML"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.saveKML",
+      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.saveGPX", "label": "Save GPX", "page": "library",
+      "menuPath": ["File","Capture","Library","Save GPX"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.saveGPX",
+      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.saveGeoJSON", "label": "Save GeoJSON", "page": "library",
+      "menuPath": ["File","Capture","Library","Save GeoJSON"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.saveGeoJSON",
+      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.list", "label": "List sessions and saved trails", "page": "library",
+      "menuPath": ["Tools","Capture","Library","List sessions and saved trails"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.list",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.snapshot", "label": "Load map snapshot", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Load map snapshot"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.snapshot",
+      "requestSchema": {"session":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.trail", "label": "Open trail", "page": "library",
+      "menuPath": ["File","Capture","Library","Open trail"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.trail",
+      "requestSchema": {"name":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.saveTrail", "label": "Save trail", "page": "library",
+      "menuPath": ["File","Capture","Library","Save trail"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.saveTrail",
+      "requestSchema": {"name":"string","source":"string","replace":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.choose", "label": "Choose files", "page": "library",
+      "menuPath": ["File","Capture","Library","Choose files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.choose",
+      "requestSchema": {"selection":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.folder", "label": "Preview folder", "page": "library",
+      "menuPath": ["File","Capture","Library","Preview folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.folder",
+      "requestSchema": {"folder":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.import", "label": "Save selected as one session", "page": "library",
+      "menuPath": ["File","Capture","Library","Save selected as one session"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.import",
+      "requestSchema": {"name":"string","selection":"string","changed":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.clear", "label": "Clear preview", "page": "library",
+      "menuPath": ["Edit","Capture","Library","Clear preview"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.clear",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.connect", "label": "Connect", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Connect"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.connect",
+      "requestSchema": {"address":"string","port":"integer"}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.unlock", "label": "Unlock and list logs", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Unlock and list logs"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.unlock",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.preview", "label": "Preview import", "page": "library",
+      "menuPath": ["File","Capture","Library","Preview import"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.preview",
+      "requestSchema": {"log":"string"}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.refresh", "label": "Refresh logs", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Refresh logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    },
+    {
+      "id": "library.disconnect", "label": "Disconnect", "page": "library",
+      "menuPath": ["Tools","Capture","Library","Disconnect"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "library.disconnect",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"preview","redact":["path","pin"]}]
+    }
+  ]
+}
