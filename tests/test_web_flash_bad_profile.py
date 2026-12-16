@@ -108,10 +108,12 @@ def test_bad_resolver_params_have_a_refusal_row_without_hiding_healthy_firmware(
 
         healthy = _post_flash(client, token, "Bruce")
         assert healthy.status_code == 200
-        assert engine.flashed == ["Bruce"]
+        assert healthy.get_json()["status"] == "flashing"
     finally:
         client.application.extensions["cc_begin_close"]()
         client.application.extensions["cc_finish_close"]()
+    # Closing waits for the worker that the successful request dispatched.
+    assert engine.flashed == ["Bruce"]
 
 
 @pytest.mark.parametrize("body", CANNOT_BE_READ.values(), ids=CANNOT_BE_READ.keys())
