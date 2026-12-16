@@ -202,6 +202,7 @@ def test_engines_says_what_this_computer_has(rig):
     assert rig.get("/api/recon/engines").get_json() == {
         "nmap": {"available": True, "path": NMAP.path, "version": "7.95"},
         "builtin": {"available": True},
+        "netscan": {"available": True},
         "radio": {"available": False, "boards": [], "services": SERVICES},
         "unsaved_scans": 0}
     rig.nmap = None
