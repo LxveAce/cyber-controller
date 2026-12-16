@@ -1,0 +1,128 @@
+"use strict";
+
+// A headless page on the real workspace, the app's own Socket.IO handlers and simulated boards.
+// The page's requests and its polling socket go over stdio to tests/workspace/test_wire_terminal.py,
+// which answers them with the Flask test client. Nothing reaches a port, a radio or the network.
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+
+const origin = "https://workspace.invalid";
+
+async function open(t, start) {
+  let browser;
+  try {
+    const {chromium} = require("playwright-core");
+    browser = await chromium.launch({channel: "chrome", headless: true,
+      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  } catch (error) {
+    if (error.code === "MODULE_NOT_FOUND" ||
+        /distribution .*not found|executable doesn't exist|ENOENT/i.test(error.message)) {
+      t.skip("The headless browser is unavailable.");
+      return null;
+    }
+    throw error;
+  }
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_terminal", start], {
+    windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
+  });
+  const closed = once(app, "close");
+  const replies = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  let line = Promise.resolve();
+  // One question at a time, in order.
+  function ask(data) {
+    const asked = line.then(async () => {
+      app.stdin.write(JSON.stringify(data) + "\n");
+      const reply = await replies.next();
+      assert.ok(!reply.done);
+      return JSON.parse(reply.value);
+    });
+    line = asked.catch(() => {});
+    return asked;
+  }
+  t.after(async () => {
+    app.stdin.end();
+    await browser.close();
+    assert.deepEqual(await closed, [0, null]);
+  });
+
+  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
+  page.setDefaultTimeout(8000);
+  const errors = [], posts = [];
+  page.on("pageerror", error => errors.push(error.message));
+
+  // Engine.IO long polling, held in this process. Each event the app emits to the test peer
+  // is queued for the page's next poll.
+  const queue = [];
+  let wake = null;
+  const push = (...packets) => {
+    queue.push(...packets);
+    wake?.();
+  };
+  const deliver = reply => {
+    for (const event of reply.events || []) push("42" + JSON.stringify(event));
+    return reply;
+  };
+  async function poll(route) {
+    while (!queue.length) await new Promise(resolve => { wake = resolve; });
+    wake = null;
+    await route.fulfill({status: 200, contentType: "text/plain; charset=UTF-8",
+      body: queue.splice(0).join("\x1e")}).catch(() => {});
+  }
+  async function socket(route, request, url) {
+    const text = body => route.fulfill({status: 200, contentType: "text/plain; charset=UTF-8", body});
+    if (request.method() === "GET" && !url.searchParams.get("sid")) {
+      return text('0{"sid":"peer","upgrades":[],"pingInterval":600000,"pingTimeout":600000,' +
+        '"maxPayload":1000000}');
+    }
+    if (request.method() === "GET") return poll(route);
+    for (const packet of (request.postData() || "").split("\x1e")) {
+      if (packet.startsWith("40")) {
+        const reply = await ask({socket: "connect", auth: JSON.parse(packet.slice(2) || "{}")});
+        push(reply.connected ? '40{"sid":"page"}' : '44{"message":"refused"}');
+        deliver(reply);
+      } else if (packet.startsWith("42")) {
+        const [name, data] = JSON.parse(packet.slice(2));
+        deliver(await ask({socket: "emit", name, data}));
+      }
+    }
+    return text("ok");
+  }
+
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname + url.search;
+    if (url.origin !== origin) {
+      errors.push(url.href);
+      return route.abort();
+    }
+    if (url.pathname === "/socket.io/") return socket(route, request, url);
+    if (!(url.pathname.startsWith("/work/") || url.pathname === "/static/vendor/socket.io.min.js" ||
+        ["/api/work/commands", "/api/work/invoke", "/api/work/boards", "/api/work/query"]
+          .includes(url.pathname))) {
+      errors.push(url.pathname);
+      return route.abort();
+    }
+    const body = request.postData();
+    const event = url.pathname === "/api/work/invoke" && body ? JSON.parse(body) : null;
+    if (event) posts.push(event);
+    const reply = await ask({path, body, headers: request.headers()});
+    if (event && page.lose?.(event)) return route.fulfill({status: 502, body: ""});
+    return route.fulfill(reply);
+  });
+
+  return {
+    page, errors, posts, origin,
+    async say(port, text) {
+      deliver(await ask({say: [port, text]}));
+    },
+    async wire(port) {
+      return (await ask({wire: port})).wire;
+    },
+  };
+}
+
+module.exports = {open};

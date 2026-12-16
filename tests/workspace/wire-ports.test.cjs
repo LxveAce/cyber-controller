@@ -40,7 +40,8 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||
-        ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(path))) {
+        ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query",
+          "/api/work/boards"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
@@ -81,6 +82,8 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
   await row.getByText("Connected", {exact: true}).waitFor();
   const port = ports.getByRole("row").filter({hasText: "COM7"});
   await port.getByText("Connected", {exact: true}).waitFor();
+  // The device picker reads the boards again when a port opens.
+  await page.locator("#device option").filter({hasText: "COM7"}).waitFor({state: "attached"});
   assert.ok(await open.isDisabled());
   assert.ok(await page.locator(".work-results pre").isHidden());
   await page.locator(".ws-raw-toggle").click();
