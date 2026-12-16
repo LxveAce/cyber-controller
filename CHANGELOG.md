@@ -24,7 +24,7 @@ Nothing in this beta has been tried on hardware. Many of the new workspace pages
 
 ### Changed
 
-- A beta now opens the new workspace after sign-in, as running the source does, and so does an alpha or a release candidate. The existing pages are one click away in Settings / Appearance, which can also make them the default again.
+- A beta now opens the new workspace after sign-in, as running the source does, and so does an alpha or a release candidate. The existing pages are one click away in Settings / Appearance, which can also make them the default again. While the workspace is available, the existing pages have a Workspace button that opens that panel, so the choice can be undone from the desktop window. Starting with `CC_WORKSPACE=1` also opens the workspace.
 
 ### Fixed
 

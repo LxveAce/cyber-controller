@@ -133,6 +133,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font-family:var(--ui);font-si
 
 .btn{background:var(--bd2);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 11px;cursor:pointer;font:inherit;font-size:12px}
 .btn:hover{border-color:var(--dim)}
+a.btn{text-decoration:none}
 .btn.acc{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 .btn.green{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
 .btn.danger{border-color:#8b2c26;color:var(--red)}

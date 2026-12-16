@@ -1086,6 +1086,8 @@ def create_app(
     @app.route("/reform")
     @requires_auth
     def reform_page():
+        from src.ui.web.workspace.kit import development
+
         devices = _devices_for_display()
         selected = next((d for d in devices if d.connected), None)
         stored = app_settings.load_settings()
@@ -1110,6 +1112,9 @@ def create_app(
             first_run_text=safety.legal_disclaimer_text(),
             ui="desktop" if desktop_token is not None else "web",
             has_window=close_hold.has_window,
+            # The desktop window has no address bar. While the workspace is served, these pages
+            # link to the panel that chooses which GUI opens.
+            workspace_served=development.served(app.config),
         )
 
     @app.route("/api/system-health")

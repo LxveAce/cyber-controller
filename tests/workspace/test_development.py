@@ -215,6 +215,33 @@ def test_rollback_from_appearance_is_recorded_and_can_be_undone(build):
         assert set(records) <= words.keys()
 
 
+BACK = b'id="open-workspace" href="/work/settings/appearance"'
+
+
+@pytest.mark.parametrize("build", ["development", "prerelease"])
+def test_after_a_rollback_the_existing_pages_link_back_to_appearance(build):
+    """The desktop window has no address bar, so the way back has to be on the page."""
+    with signed_in(build) as (_, client, headers):
+        assert choose(client, headers, "existing").status_code == 200
+        page = client.get("/reform")
+        assert existing(page) and BACK in page.data
+        assert opened(client, APPEARANCE) == "workspace"
+
+
+@pytest.mark.parametrize("build", ["development", "prerelease", "release"])
+def test_the_existing_pages_offer_no_way_to_a_workspace_that_is_not_served(build, monkeypatch):
+    with signed_in(build, WORKSPACE_ENABLED=False) as (_, client, _):
+        assert BACK not in client.get("/reform").data
+    monkeypatch.setenv(development.SWITCH, "0")
+    with signed_in(build) as (_, client, _):
+        assert BACK not in client.get("/reform").data
+    monkeypatch.delenv(development.SWITCH)
+    if build == "release":
+        with signed_in(build) as (_, client, _):
+            page = client.get("/reform")
+            assert existing(page) and BACK not in page.data
+
+
 def test_rollback_refuses_unknown_choices_viewers_and_a_switch_that_decides():
     with signed_in("development") as (app, client, headers):
         assert choose(client, headers, "classic").status_code == 400
