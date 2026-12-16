@@ -77,18 +77,20 @@ class Bench:
 
     *builds* are the release's builds by the part of their name after the release's, with
     their bytes. *table* is what the board holds 0x8000 in, or None for a board whose table
-    esptool cannot read.
+    esptool cannot read. *release* is the tag of the release and the start of its builds'
+    names.
     """
 
-    def __init__(self, monkeypatch, tmp_path, board, builds, table):
+    def __init__(self, monkeypatch, tmp_path, board, builds, table, release=("v1.20.0", RELEASE)):
         self.engine, self.ran, self.said, self.written = FlashEngine(), [], [], {}
         self.fetched, self.downloaded, self.pinned, self.boot_files = 0, [], [], []
-        self.builds = {f"{RELEASE}{part}.bin": data for part, data in builds.items()}
+        tag, start = release
+        self.builds = {f"{start}{part}.bin": data for part, data in builds.items()}
 
         def github_latest(api_url):
             self.fetched += 1
-            return "v1.20.0", [{"name": name, "browser_download_url": (
-                f"https://github.com/justcallmekoko/ESP32Marauder/releases/download/v1.20.0/"
+            return tag, [{"name": name, "browser_download_url": (
+                f"https://github.com/justcallmekoko/ESP32Marauder/releases/download/{tag}/"
                 f"{name}")} for name in self.builds]
 
         def download(variant, cache, on_line):

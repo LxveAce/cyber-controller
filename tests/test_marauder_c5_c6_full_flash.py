@@ -100,10 +100,14 @@ def test_the_esp32_s2_and_s3_builds_carry_no_pinned_boot_files(builds):
     assert len(others) == 20 and not any("boot_files" in b for b in others)
 
 
+#: The release the boot files are pinned for, and how its builds are named before the board.
+V1_21_1 = ("v1.21.1", "esp32_marauder_v1_21_1_20261203_")
+
+
 @pytest.fixture
 def bench(monkeypatch, tmp_path):
-    def make(board, builds):
-        return Bench(monkeypatch, tmp_path, board, builds, DEFAULT_8MB)
+    def make(board, builds, release=V1_21_1):
+        return Bench(monkeypatch, tmp_path, board, builds, DEFAULT_8MB, release)
 
     return make
 
@@ -230,6 +234,50 @@ def test_a_full_flash_to_a_board_that_did_not_say_its_flash_size_is_refused_befo
     assert b.said[-1] == (0, NO_SIZE)
 
 
+#: A release after the one the boot files are pinned for, its builds named the same way.
+V1_22_0 = ("v1.22.0", "esp32_marauder_v1_22_0_20270115_")
+
+
+@pytest.mark.parametrize("suffix", ["v8", "t_dongle_c5", "m5nanoc6"])
+def test_a_build_of_another_release_is_not_written_with_the_pinned_boot_files(
+        bench, monkeypatch, tmp_path, suffix):
+    """The boot files are v1.21.1's. A later release can move or resize a partition, so its app
+    goes over no layout but its own, and nothing is fetched for it."""
+    chip = TARGETS[suffix]["esptoolChip"]
+    size_mb = TARGETS[suffix]["flash"]["sizeBytes"] // MB
+    b = bench(board=(chip, size_mb), builds={suffix: build(CHIP_NUMBER[chip], 0x1000)},
+              release=V1_22_0)
+    archive = Archive(monkeypatch, tmp_path, chip, size_mb)
+
+    outcome = b.flash(flash_mode="full", variant=suffix)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=chip, message=(
+        f"Nothing was written. The boot files the app pins for {suffix} are those of v1.21.1, and "
+        "this build is of v1.22.0. A partition layout of one release is not written with the app "
+        "of another. Flash the app alone to a board already running this firmware."))
+    assert archive.taken == [] and b.writes == [] and b.written == {}
+    assert b.said[-1] == (0, outcome.message)
+
+
+@pytest.mark.parametrize("release", ["v1.21.0", "", None])
+def test_boot_files_are_given_only_for_a_build_of_their_own_release(monkeypatch, tmp_path,
+                                                                    release):
+    """A build of another release gets none, and so does one whose release is not known, as a
+    kept copy from before releases were noted would be."""
+    taken = []
+    monkeypatch.setattr(flash_core, "download_and_extract", lambda *args, **kw: taken.append(args))
+    by_board = flash_core.get_profile("marauder").cfg["support_files"]["by_board"]
+    build_ = {"boot_files": flash_core._pinned_boot_files_of(by_board, "v8", "esp32c5")}
+    if release is not None:
+        build_["release"] = release
+
+    with pytest.raises(flash_core.downloads.Refused, match="are those of v1.21.1, and this build "
+                       + ("is of v1.21.0" if release else "is of a release the app does not know")):
+        flash_core.pinned_boot_files(build_, str(tmp_path), lambda line: None, 8)
+
+    assert taken == []
+
+
 def test_no_mode_named_on_a_c5_is_a_full_flash_with_its_boot_files(bench, monkeypatch, tmp_path):
     """The profile's default is a full flash, which a C5 has now."""
     b = bench(board=("esp32c5", 8), builds={"v8": build(C5, 0x1000)})
@@ -256,7 +304,8 @@ def test_the_boot_files_are_taken_from_what_is_kept_where_nothing_may_be_fetched
     monkeypatch.setattr(flash_core, "download_and_extract", extract)
     monkeypatch.setattr(flash_core, "verify_sha256", lambda *args: None)
     by_board = flash_core.get_profile("marauder").cfg["support_files"]["by_board"]
-    build_ = {"boot_files": flash_core._pinned_boot_files_of(by_board, "v8", "esp32c5")}
+    build_ = {"boot_files": flash_core._pinned_boot_files_of(by_board, "v8", "esp32c5"),
+              "release": "v1.21.1"}
 
     with flash_core.only_what_is_kept():
         support = flash_core.pinned_boot_files(build_, str(tmp_path), lambda line: None)

@@ -2728,9 +2728,22 @@ def pinned_boot_files(build: Dict, cache: str, on_line: Line,
     """Place to path of the boot files *build* carries (``boot_files``), each taken out of the
     archive they are pinned to and held against its SHA-256 before it is handed back.
 
-    Raises ``downloads.Refused`` before anything is fetched when the board's flash is smaller
-    than the flash the files were made for, and for a file that is not the one pinned."""
+    The files are pinned for one release, and a build is written with them only when it is of
+    that release (its ``release``): a later release can move or resize a partition, and its app
+    is not written over the layout of an earlier one.
+
+    Raises ``downloads.Refused`` before anything is fetched for a build of another release, or
+    one whose release is not known, when the board's flash is smaller than the flash the files
+    were made for, and for a file that is not the one pinned."""
     boot = build["boot_files"]
+    release = build.get("release") or ""
+    if release != boot["release"]:
+        of = f"is of {release}" if release else "is of a release the app does not know"
+        raise downloads.Refused(
+            f"Nothing was written. The boot files the app pins for {boot['board']} are those of "
+            f"{boot['release']}, and this build {of}. A partition layout of one release is not "
+            f"written with the app of another. Flash the app alone to a board already running "
+            f"this firmware.")
     needs_mb = _megabytes(boot["flash_size"])
     if flash_mb and flash_mb < needs_mb:
         raise downloads.Refused(

@@ -51,6 +51,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - Passive iBeacon listening appears under Scanning without a transmit warning. Beacon transmit commands keep their warnings.
 - Marauder now warns about network traffic before joining a saved network or running a ping, ARP, service or full port scan.
 - A full flash of firmware made of separate files, such as Marauder, needs the board to report its flash size, and its partition table must fit that size. A board that reports no size is refused before anything is downloaded, and the app alone is offered instead.
+- A full Marauder flash to an ESP32-C5 or ESP32-C6 writes the pinned v1.21.1 boot files only with a v1.21.1 build. A build of a later release, or a kept copy whose release is not known, is refused with the reason, so a new app is never paired with an older partition layout.
 
 ## [2.1.0-beta.1] (2026-12-16)
 
