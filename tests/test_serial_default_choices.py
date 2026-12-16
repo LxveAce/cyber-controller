@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -34,13 +36,20 @@ def workspace(monkeypatch, tmp_path):
         session["authenticated"] = True
         session["cred_gen"] = app.extensions["cc_web_credentials"].generation
         session["csrf"] = "tok"
+
+    def open_connection(port, baud, owner):
+        link = SimpleNamespace(is_connected=True, authenticated_at=1.0)
+        return manager.attach_connection(manager.get_device(port), link, owner=owner)
+
+    monkeypatch.setattr(manager, "open_connection", Mock(side_effect=open_connection))
+    monkeypatch.setattr(manager, "scan_ports", lambda: [Device(port="COM7")])
     yield client, manager, path
     app.extensions["cc_begin_close"]()
     app.extensions["cc_finish_close"]()
 
 
 @pytest.mark.parametrize("rate", RATES)
-def test_serial_rate_is_saved_read_back_and_used_by_connect(workspace, monkeypatch, rate):
+def test_serial_rate_is_saved_read_back_and_used_by_connect(workspace, rate):
     client, manager, path = workspace
     saved = client.post("/api/settings", json={"serial": {"default_baud": rate}}, headers=TOKEN)
     assert saved.status_code == 200
@@ -49,18 +58,13 @@ def test_serial_rate_is_saved_read_back_and_used_by_connect(workspace, monkeypat
     assert json.loads(path.read_text(encoding="utf-8"))["serial"]["default_baud"] == rate
     assert app_settings.load_settings()["serial"]["default_baud"] == rate
 
-    seen = []
-    monkeypatch.setattr(manager, "scan_ports", lambda: [Device(port="COM7")])
-    monkeypatch.setattr(
-        manager, "open_connection", lambda port, baud, owner: seen.append((port, baud, owner))
-    )
     connected = client.post("/api/connect", json={"port": "COM7"}, headers=TOKEN)
     assert connected.status_code == 200
-    assert seen == [("COM7", rate, "web")]
+    manager.open_connection.assert_called_once_with("COM7", baud=rate, owner="web")
 
 
 @pytest.mark.parametrize("bad", ["not a rate", 19200.5, -19200, 74880, 0, None])
-def test_unlisted_or_malformed_rate_is_refused_before_connect(workspace, monkeypatch, bad):
+def test_unlisted_or_malformed_rate_is_refused_before_connect(workspace, bad):
     client, manager, path = workspace
     assert client.post("/api/settings", json={"serial": {"default_baud": 38400}},
                        headers=TOKEN).status_code == 200
@@ -71,11 +75,8 @@ def test_unlisted_or_malformed_rate_is_refused_before_connect(workspace, monkeyp
     assert path.read_bytes() == original
     assert client.get("/api/settings").get_json()["settings"]["serial"]["default_baud"] == 38400
 
-    seen = []
-    monkeypatch.setattr(manager, "scan_ports", lambda: [Device(port="COM7")])
-    monkeypatch.setattr(manager, "open_connection", lambda port, baud, owner: seen.append(baud))
     assert client.post("/api/connect", json={"port": "COM7"}, headers=TOKEN).status_code == 200
-    assert seen == [38400]
+    manager.open_connection.assert_called_once_with("COM7", baud=38400, owner="web")
 
 
 def test_serial_card_has_eight_rates_and_flash_card_is_unchanged(workspace):

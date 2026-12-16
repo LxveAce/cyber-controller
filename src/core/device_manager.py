@@ -1197,16 +1197,25 @@ class DeviceManager:
         names = None if rule is None else rule(port)
         return names or ()
 
+    def connection_ownership(self, port: str, owner: str) -> tuple[bool, bool]:
+        """Read link liveness and the owner's registration together."""
+        with self._lock:
+            conn = self._connections.get(port)
+            return bool(conn and conn.is_connected), owner in self._conn_owners.get(port, ())
+
     def close_connection(self, port: str, owner: str | None = None,
-                         *, clear_gate: bool = False) -> None:
+                         *, clear_gate: bool = False) -> bool:
         """Only the last tagged owner closes the connection so other panels keep their
         link. An untagged release forces it closed on shutdown or unplug.
+        Return whether this call released an owner or closed an untagged connection.
         """
         with self._lock:
+            owners = self._conn_owners.get(port)
+            if owner and (not owners or owner not in owners):
+                return False
             if clear_gate:
                 self._manual_disconnects.add(port)
                 self._arrival_notes.pop(port, None)
-            owners = self._conn_owners.get(port)
             if owner and owners is not None:
                 owners.discard(owner)
                 if owners:
@@ -1215,7 +1224,7 @@ class DeviceManager:
                         wire = self._wires.get(port)
                         if wire is not None:
                             wire.watch.forget_relay_gate_on_close()
-                    return  # other owners still using it -> keep it alive
+                    return True  # other owners still using it -> keep it alive
             ended = self._owed_stops.get(port)
             if ended is not None and ended["state"] == "owed":
                 ended["state"] = "not_sent"
@@ -1242,6 +1251,7 @@ class DeviceManager:
         if dev:
             dev.connected = False
             dev.connection_ended()
+        return conn is not None or bool(owner)
 
     def get_connection(self, port: str) -> SerialConnection | None:
         """Return the active SerialConnection for *port*, if any."""

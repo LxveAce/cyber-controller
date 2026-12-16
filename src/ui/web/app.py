@@ -3178,6 +3178,7 @@ def create_app(
         try:
             # The connection default would ignore the saved serial baud.
             serial_baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
+            _, already_owned = device_manager.connection_ownership(port, "web")
             device_manager.open_connection(port, baud=serial_baud, owner="web")
             device_manager.set_arrival_note(port, "")
         except Exception:  # noqa: BLE001 — surface a clean 400; the OS/serial error text is logged, not leaked
@@ -3197,6 +3198,7 @@ def create_app(
         # before the port opened, and any line could count as a wrong password.
         # The device manager refuses automatic identification unless the user opted in.
         # Otherwise the user can request it through /api/device/identify.
+        _, owned_at_open = device_manager.connection_ownership(port, "web")
         state = device_manager.listen(port)
         # No probe means nothing was written. A probe can leave the board unidentified
         # or count as a gate attempt. If the write outcome is unknown, sent stays None.
@@ -3218,12 +3220,21 @@ def create_app(
                              "note": result.note, "not_sure": result.not_sure,
                              "overtaken": result.note == IDENTIFY_OVERTAKEN}
             state = device_manager.port_state(port)
-        identified = state is PortState.IDENTIFIED
         _audit("device_connect", user=session.get("user"), port=port)
-        return jsonify({"status": "connected", "port": port,
-                        "firmware": _firmware_of(port) if identified else "",
-                        "identified": identified, "state": state.value if state else None,
-                        "gate": _gate_body(port), "probe": probe})
+        # Listening and the optional probe can outlast the connection.
+        connected, web_owned = device_manager.connection_ownership(port, "web")
+        if not connected or (owned_at_open and not web_owned):
+            return jsonify(status="connected" if connected else "disconnected", port=port,
+                           connected=connected, web_owned=web_owned, ownership="lost",
+                           error="The Web connection ended while opening the port.",
+                           firmware="", identified=False, state=None, gate=None, probe=probe), 409
+        identified = state is PortState.IDENTIFIED
+        ownership = "retained" if already_owned else "acquired"
+        return jsonify(status="connected", port=port, connected=True, web_owned=web_owned,
+                       ownership=ownership if web_owned else "unchanged",
+                       firmware=_firmware_of(port) if identified else "",
+                       identified=identified, state=state.value if state else None,
+                       gate=_gate_body(port), probe=probe)
 
     @app.route("/api/device/identify", methods=["POST"])
     @requires_auth
@@ -3410,9 +3421,15 @@ def create_app(
             return jsonify({"error": "port is required"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
-        device_manager.close_connection(port, owner="web", clear_gate=True)
+        released = device_manager.close_connection(port, owner="web", clear_gate=True)
         _audit("device_disconnect", user=session.get("user"), port=port)
-        return jsonify({"status": "disconnected", "port": port})
+        connected, web_owned = device_manager.connection_ownership(port, "web")
+        receipt = dict(status="connected" if connected else "disconnected", port=port,
+                       connected=connected, web_owned=web_owned)
+        if not released:
+            return jsonify(**receipt, ownership="unchanged",
+                           error="Web had no connection to release on this port."), 409
+        return jsonify(**receipt, ownership="released")
 
     def _firmware_of(port: str) -> str:
         """The registered action identity of a port, or empty when none is known."""
