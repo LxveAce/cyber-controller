@@ -1,0 +1,396 @@
+"""Start firmware work on a board from Devices / Firmware / Jobs through the app's own routes.
+
+Every start posts the request the Firmware card of the existing pages posts, to ``/api/flash``,
+``/api/flash-file``, ``/api/backup``, ``/api/restore`` or ``/api/erase``. The checks, refusals,
+consent words, activity log lines, work tracking and progress events stay exactly as those
+routes make them, and the job shows in the job list beside this panel with its Stop.
+
+The review of each start is bound to the board, and to the build, the kept file or the backup
+with its hash. Between the confirmation and the start the handler looks again, and a choice that
+changed meanwhile is refused before the route is asked.
+"""
+
+import hashlib
+import json
+from dataclasses import replace
+from urllib.parse import urlencode
+
+from flask import abort, current_app, make_response
+
+from src.core import firmware_files
+from src.protocols import resolve_protocol_name
+
+from ..kit.dispatch import fixed_view
+
+LOOK = "firmware-jobs.look"
+BUILDS = "firmware-jobs.builds"
+CHIP = "firmware-jobs.chip"
+VERSION = "firmware-jobs.version"
+BACKUP = "firmware-jobs.backup"
+ERASE = "firmware-jobs.erase"
+FLASH = "firmware-jobs.flashBuild"
+UPDATE = "firmware-jobs.update"
+FILE = "firmware-jobs.flashFile"
+RESTORE = "firmware-jobs.restore"
+
+# The words of the existing Firmware card, so both say the same of each choice.
+MODES = {
+    "": "The profile chooses the mode and may erase the whole flash. Settings and user data are "
+        "not guaranteed to remain.",
+    "app": "App only leaves the boot files in place and requests no full erase. It does not "
+           "promise to preserve settings or user data. A profile requiring an erase is refused.",
+    "full": "Full requests the app and boot files where available. It may replace boot files and "
+            "erase settings and user data. A missing boot chain is refused, and so is a full "
+            "write to a board that does not report its flash size.",
+}
+UPDATE_WRITES = ("Writes the build into the app partition that the board's own partition table "
+                 "gives, and empties the data that says which slot to start, so the board starts "
+                 "the new version, even one that last started another slot.")
+UPDATE_KEEPS = ("Not written: the bootloader, the partition table, NVS, the SPIFFS partition "
+                "where Marauder keeps its settings, and the SD card. Marauder adds any setting "
+                "the new version knows of when it starts.")
+BOOT = ("If the board does not enter the bootloader, hold BOOT, tap EN/RST once, then release "
+        "BOOT when the board connects.")
+WARNINGS = ("Keep the board connected until the job's final result. Interrupting a write can "
+            "leave the board unable to boot until it is flashed again. " + BOOT + " After a "
+            "failure, check the board before retrying: hold BOOT and try again, or reconnect "
+            "the cable.")
+PORTLESS = ("This firmware is found by its own tool, not on a serial port. Flash it from the "
+            "existing Firmware card.")
+CHANGED = "The choice changed after the review. Nothing was started. Review it again."
+CHOOSE_BOARD = "Choose a board from the list."
+MARAUDER = "marauder"
+
+
+def _refuse(reason, status=400):
+    abort(status, description=reason)
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _said(data, fallback):
+    """The words a route answered with. A code such as ``confirm_required`` has its message."""
+    if not isinstance(data, dict):
+        return fallback
+    message, error = data.get("message"), data.get("error")
+    if isinstance(error, str) and error and " " not in error and isinstance(message, str):
+        return message
+    return error if isinstance(error, str) and error else fallback
+
+
+def _read(endpoint, path, **query):
+    response = fixed_view(current_app, endpoint, path, query=urlencode(query))
+    return response.status_code, response.get_json(silent=True)
+
+
+def _post(endpoint, path, body):
+    response = fixed_view(current_app, endpoint, path, body=json.dumps(body).encode())
+    data = response.get_json(silent=True)
+    if response.status_code >= 400:
+        reason = _said(data, "Refused.")
+        if isinstance(data, dict) and data.get("why") == "not shown":
+            reason += " Check that you mean to flash firmware no board has shown working yet."
+        _refuse(reason, response.status_code)
+    if response.status_code != 200 or not isinstance(data, dict):
+        # Not a refusal: the route may have started the job. The page says the outcome is unknown.
+        abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
+    return data
+
+
+def _started(kind, port, data):
+    work = data.get("flash") if kind == "flash" else data.get("work")
+    if data.get("port") != port or not isinstance(work, str) or not work:
+        abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
+    return dict(kind="firmware-start", job=kind, port=port, work=work,
+                status=data.get("status"), profile=data.get("profile"))
+
+
+def _firmware(device):
+    return device.firmware or resolve_protocol_name(device.name) or ""
+
+
+def _row_view(row):
+    # Requirements can name a local tool path. The page gets them from Builds, redacted.
+    keep = ("name", "id", "label", "cat", "backend", "danger", "reason", "why", "file", "tool",
+            "tool_found", "boards")
+    return dict({key: row.get(key) for key in keep}, portless=row.get("port") == "none")
+
+
+def bind(services):
+    def devices():
+        return services.field.device_manager
+
+    def boards(call):
+        found = []
+        for device in devices().list_devices():
+            ids = services.subjects(replace(call, request={"port": device.port}))
+            if ids:
+                found.append(dict(id=ids[0], port=device.port, firmware=_firmware(device),
+                                  connected=bool(device.connected)))
+        return found
+
+    def board(call):
+        port = call.request.get("port")
+        if not isinstance(port, str) or not services.subjects(
+                replace(call, request={"port": port})):
+            _refuse(CHOOSE_BOARD, 403)
+        return port, devices().get_device(port)
+
+    def rows():
+        status, data = _read("api_firmware_list", "/api/firmware-list")
+        if status != 200 or not isinstance(data, dict):
+            _refuse("The firmware list could not be read.", 503)
+        return {row["name"]: row for row in data["rows"]}
+
+    def row_of(name):
+        row = rows().get(name) if isinstance(name, str) else None
+        if row is None:
+            _refuse("Choose a firmware from the list.", 404)
+        if row.get("port") == "none":
+            _refuse(PORTLESS, 409)
+        return row
+
+    def marauder():
+        found = [row for row in rows().values() if row.get("id") == MARAUDER]
+        if len(found) != 1 or found[0].get("port") == "none":
+            _refuse("The app lists no Marauder firmware to update with.", 409)
+        return found[0]
+
+    def kept(name):
+        status, data = _read("api_firmware_files", "/api/firmware-files")
+        if status != 200 or not isinstance(data, dict):
+            _refuse(_said(data, "The kept firmware files could not be listed."), 503)
+        listed = [row for row in data["files"] if row["name"] == name]
+        path = firmware_files.path_of(name) if listed else None
+        if path is None:
+            _refuse(f"There is no firmware file called {name}.", 404)
+        digest = hashlib.sha256()
+        try:
+            with open(path, "rb") as source:
+                for piece in iter(lambda: source.read(1 << 20), b""):
+                    digest.update(piece)
+        except OSError:
+            _refuse("The kept file cannot be read. Refresh the list.", 409)
+        row = listed[0]
+        return dict(name=name, size=row["size"], sha256=digest.hexdigest(), kind=row["kind"],
+                    chip=row["chip"], version=row["version"])
+
+    def saved(name):
+        status, data = _read("api_backups", "/api/backups")
+        if status != 200 or not isinstance(data, dict):
+            _refuse(_said(data, "The backups could not be listed."), status if status >= 400
+                    else 503)
+        listed = [row for row in data["backups"] if row["name"] == name]
+        if not listed:
+            _refuse(f"There is no backup called {name}.", 404)
+        row = listed[0]
+        return {key: row[key] for key in ("name", "size", "sha256", "chip", "flash_size",
+                                          "size_detected")}
+
+    def build(call):
+        row = row_of(call.request["profile"])
+        return "build:" + json.dumps(dict(
+            profile=row["name"], firmware=_digest(row), variant=call.request["variant"],
+            mode=call.request["mode"], preBackup=call.request["preBackup"],
+            unproven=call.request["unproven"]), sort_keys=True)
+
+    def update_target(call):
+        port, device = board(call)
+        known = _firmware(device)
+        if known != MARAUDER:
+            _refuse((f"The app knows the board on {port} as {known}, not Marauder"
+                     if known else
+                     f"The app does not know which firmware the board on {port} runs")
+                    + ", so no update is offered. A full flash sets up any board.", 409)
+        row = marauder()
+        return "update:" + json.dumps(dict(
+            profile=row["name"], firmware=_digest(row), variant=call.request["variant"],
+            mode="app", running=MARAUDER), sort_keys=True)
+
+    def file_target(call):
+        return "file:" + json.dumps(kept(call.request["name"]), sort_keys=True)
+
+    def backup_target(call):
+        return "backup:" + json.dumps(saved(call.request["name"]), sort_keys=True)
+
+    def unchanged(call, target):
+        if target not in call.subjects:
+            _refuse(CHANGED, 409)
+
+    # Reads.
+
+    def look(call):
+        status, data = _read("api_firmware_list", "/api/firmware-list")
+        listing = ([_row_view(row) for row in data["rows"]]
+                   if status == 200 and isinstance(data, dict) else None)
+        status, data = _read("api_firmware_files", "/api/firmware-files")
+        files = data["files"] if status == 200 and isinstance(data, dict) else None
+        files_why = None if files is not None else _said(data, "Kept files unavailable.")
+        status, data = _read("api_backups", "/api/backups")
+        backups = data["backups"] if status == 200 and isinstance(data, dict) else None
+        backups_why = None if backups is not None else _said(data, "Backups unavailable.")
+        update = [row["name"] for row in listing or () if row["id"] == MARAUDER
+                  and not row["portless"]]
+        return dict(kind="firmware-look", boards=boards(call), firmware=listing,
+                    firmwareWhy=None if listing is not None else "The firmware list could not "
+                    "be read.", files=files, filesWhy=files_why, backups=backups,
+                    backupsWhy=backups_why, update=update[0] if update else None,
+                    notes=dict(modes=MODES, update=UPDATE_WRITES + " " + UPDATE_KEEPS,
+                               warnings=WARNINGS, boot=BOOT))
+
+    def builds(call):
+        row = row_of(call.request["profile"])
+        status, data = _read("api_variants", "/api/variants", profile=row["name"])
+        if status != 200 or not isinstance(data, dict):
+            _refuse(_said(data, "The build list could not be read."), max(status, 400))
+        status, needs = _read("api_firmware_requirements", "/api/firmware-requirements",
+                              profile_id=row["id"], build="")
+        return dict(kind="firmware-builds", profile=row["name"], **data,
+                    requirements=needs if status == 200 else None)
+
+    def chip(call):
+        port, _ = board(call)
+        response = fixed_view(current_app, "api_board", "/api/board",
+                              body=json.dumps({"port": port}).encode())
+        data = response.get_json(silent=True)
+        if response.status_code != 200 or not isinstance(data, dict):
+            _refuse(_said(data, "The board could not be read."), max(response.status_code, 400))
+        return dict(kind="firmware-board", port=port, chip=data.get("chip") or None,
+                    flashMb=data.get("flash_mb"), notRead=data.get("not_read") or None,
+                    message=data.get("message") or "")
+
+    def version(call):
+        port, _ = board(call)
+        response = fixed_view(current_app, "api_command", "/api/command", body=json.dumps(
+            {"port": port, "command": "protocolinfo", "read_version": True}).encode())
+        data = response.get_json(silent=True)
+        if response.status_code == 429:
+            _refuse("Rate limited.", 429)
+        if response.status_code == 200 and isinstance(data, dict):
+            running = data.get("running")
+            return dict(kind="firmware-version", port=port, running=running, refused=None,
+                        message="" if running else "No matching reply.")
+        known = isinstance(data, dict) and data.get("error") == "not_marauder"
+        # Only a read the board answered offers an update. A refused read offers none.
+        return dict(kind="firmware-version", port=port, running=None,
+                    refused="not_marauder" if known else "read",
+                    message=_said(data, "Check the connection."))
+
+    # Starts.
+
+    def backup(call):
+        port, _ = board(call)
+        return _started("backup", port, _post("api_backup", "/api/backup", {"port": port}))
+
+    def erase(call):
+        port, _ = board(call)
+        # The confirmed review is the word the route asks for before erasing.
+        return _started("erase", port, _post("api_erase", "/api/erase",
+                                             {"port": port, "confirm": True}))
+
+    def flash(call):
+        port, _ = board(call)
+        unchanged(call, build(call))
+        body = {"port": port, "profile_id": call.request["profile"],
+                "variant": call.request["variant"], "pre_backup": call.request["preBackup"],
+                "unproven": call.request["unproven"]}
+        if call.request["mode"]:
+            body["mode"] = call.request["mode"]
+        return _started("flash", port, _post("api_flash", "/api/flash", body))
+
+    def update(call):
+        port, _ = board(call)
+        target = update_target(call)
+        unchanged(call, target)
+        body = {"port": port, "profile_id": json.loads(target[7:])["profile"],
+                "variant": call.request["variant"], "mode": "app"}
+        return _started("flash", port, _post("api_flash", "/api/flash", body))
+
+    def flash_file(call):
+        port, _ = board(call)
+        unchanged(call, file_target(call))
+        return _started("flash-file", port, _post("api_flash_file", "/api/flash-file",
+                                                  {"port": port, "name": call.request["name"]}))
+
+    def restore(call):
+        port, _ = board(call)
+        unchanged(call, backup_target(call))
+        # The route checks the backup's hash, the board's chip and its capacity before writing.
+        return _started("restore", port, _post("api_restore", "/api/restore", {
+            "port": port, "name": call.request["name"], "confirm": True}))
+
+    # Reviews.
+
+    def notes(what):
+        def review(call):
+            port, device = board(call)
+            known = _firmware(device) or "unknown firmware"
+            return "\n\n".join([f"Board: {port}, known to the app as {known}.", what(call),
+                                WARNINGS])
+        return review
+
+    def flash_words(call):
+        words = [f"Flash {call.request['profile']}, build "
+                 f"{call.request['variant'] or 'chosen by the board chip'}.",
+                 MODES[call.request["mode"]]]
+        if call.request["preBackup"]:
+            words.append("First back up the board. A failed backup stops before flashing.")
+        if call.request["unproven"]:
+            words.append("No board has shown this firmware flashed with its tool yet.")
+        words.append("This overwrites the device firmware and cannot be undone mid-write.")
+        return " ".join(words)
+
+    def update_words(call):
+        return (f"Update Marauder on the board to build "
+                f"{call.request['variant'] or 'chosen by the board chip'}, app only. "
+                f"{UPDATE_WRITES}\n\n{UPDATE_KEEPS}\n\nIf the table has no place for the build, "
+                "nothing is written and a full flash is offered.")
+
+    def file_words(call):
+        item = kept(call.request["name"])
+        return (f"Write the kept file {item['name']} ({item['size']} bytes, SHA-256 "
+                f"{item['sha256']}) where its kind puts it. It says it is {item['kind']}"
+                + (f" for {item['chip']}" if item["chip"] else "") + ". This overwrites the "
+                "device firmware and cannot be undone mid-write.")
+
+    def restore_words(call):
+        item = saved(call.request["name"])
+        return (f"Write the backup {item['name']} ({item['size']} bytes, SHA-256 "
+                f"{item['sha256'] or 'not recorded'}, chip {item['chip'] or 'not recorded'}, "
+                f"flash {item['flash_size'] or 'not recorded'}) over everything on the board. "
+                "The app checks the file against its hash, the board's chip and its capacity "
+                "before writing, and refuses a backup that fails any of them.")
+
+    def flash_class(call):
+        request = call.request
+        if (request["mode"] in MODES and len(request["variant"]) <= 120
+                and request["variant"].isprintable()):
+            row_of(request["profile"])
+            return {"WRITES", "ERASES"}, set()
+        return set(), set()
+
+    def update_class(call):
+        if len(call.request["variant"]) <= 120 and call.request["variant"].isprintable():
+            update_target(call)
+            return {"WRITES", "ERASES"}, set()
+        return set(), set()
+
+    def builds_class(call):
+        row_of(call.request["profile"])
+        return {"READ"}, set()
+
+    builds.classify = builds_class
+    backup.review = notes(lambda call: (
+        "Read the whole flash of the board into the backup store. The board is reset into its "
+        "bootloader to be read."))
+    erase.review = notes(lambda call: "Erase everything on the board. It cannot be taken back.")
+    flash.classify, flash.review = flash_class, notes(flash_words)
+    flash.subjects = lambda call: (build(call),)
+    update.classify, update.review = update_class, notes(update_words)
+    update.subjects = lambda call: (update_target(call),)
+    flash_file.review, flash_file.subjects = notes(file_words), lambda call: (file_target(call),)
+    restore.review, restore.subjects = notes(restore_words), lambda call: (backup_target(call),)
+    return {LOOK: look, BUILDS: builds, CHIP: chip, VERSION: version, BACKUP: backup,
+            ERASE: erase, FLASH: flash, UPDATE: update, FILE: flash_file, RESTORE: restore}

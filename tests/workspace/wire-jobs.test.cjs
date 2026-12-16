@@ -51,6 +51,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   const origin = "https://workspace.invalid";
   const path = "/work/devices/firmware?pane=jobs";
   const posts = [];
+  let last;
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
@@ -67,7 +68,11 @@ test("review current work and request one safe stop through the mounted Jobs pan
     const headers = req.headers();
     const response = await app.request({path: pagePath, headers, body});
     // Other panels on the Firmware page send their own reads; count only this panel's.
-    if (body && String(JSON.parse(body).id || "").startsWith("firmware-jobs.")) posts.push({event: JSON.parse(body), headers, reply: JSON.parse(response.body)});
+    const id = body && JSON.parse(body).id;
+    if (["firmware-jobs.refresh", "firmware-jobs.stop", "firmware-jobs.cancel"].includes(id)) {
+      posts.push({event: JSON.parse(body), headers, reply: JSON.parse(response.body)});
+    }
+    if (body) last = JSON.parse(response.body);
     await route.fulfill(response);
   });
 
@@ -93,13 +98,18 @@ test("review current work and request one safe stop through the mounted Jobs pan
   await page.locator(".ws-raw-toggle").click();
   const raw = page.locator(".work-results pre");
   const report = page.getByRole("table", {name: "Port review"});
+  const jobs = page.locator(".firmware-jobs").filter({has: report});
   const events = page.getByLabel("Raw progress");
   const hint = page.getByRole("status").filter({hasText: /Progress connected/});
   await report.waitFor();
   await hint.first().waitFor();
   assert.equal(await report.count(), 1);
   assert.equal(posts.length, 1);
-  assert.deepEqual(JSON.parse(await raw.textContent()), posts[0].reply.result);
+  // The panel that starts work reads the boards and firmware beside this one. The raw reply
+  // is the last reply the page drew.
+  await page.getByRole("combobox", {name: "Board"}).locator("option", {hasText: "USB-A"})
+    .waitFor({state: "attached"});
+  assert.deepEqual(JSON.parse(await raw.textContent()), last.result);
   assert.deepEqual(posts[0].reply.result.ports.map(row => row.busy), [true, true, false]);
   assert.match(await report.textContent(), /reading.*WRITES.*ERASES/);
   assert.equal(await raw.evaluate(node => node.getBoundingClientRect().bottom <=
@@ -126,7 +136,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(sent.event.id, "firmware-jobs.stop");
   assert.deepEqual(sent.event.request, {port: "USB-B", work: "1234abcd"});
   assert.deepEqual(JSON.parse(await raw.textContent()), sent.reply.result);
-  assert.match(await page.locator(".firmware-jobs").textContent(), /Stop requested.*unknown/);
+  assert.match(await jobs.textContent(), /Stop requested.*unknown/);
   const counts = await app.request({counts: true});
   assert.equal(counts.cancel, 1);
   assert.equal(counts.stop, true);
@@ -139,7 +149,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   await events.filter({hasText: /verified/}).waitFor();
   assert.deepEqual(JSON.parse((await events.textContent()).split("\n")[1]).data,
     {...exit, message: "[withheld]", path: "[withheld]"});
-  assert.match(await page.locator(".firmware-jobs").textContent(), /Board state unknown/);
+  assert.match(await jobs.textContent(), /Board state unknown/);
   assert.equal(await button.isDisabled(), true);
   await progress(52);
   await events.filter({hasText: /"percent":52/}).waitFor();

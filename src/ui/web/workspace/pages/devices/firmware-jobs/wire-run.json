@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "extends": "firmware-jobs",
+  "name": "wire-run",
+  "title": "Start firmware work",
+  "commands": [
+    {
+      "id": "firmware-jobs.look",
+      "label": "Reload boards and firmware",
+      "page": "firmware",
+      "menuPath": [
+        "Tools",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Reload boards and firmware"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "READ"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.look",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "firmware-choices",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.builds",
+      "label": "Look up builds",
+      "page": "firmware",
+      "menuPath": [
+        "Tools",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Look up builds"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "READ"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.builds",
+      "requestSchema": {
+        "profile": "string"
+      },
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "firmware-builds",
+          "redact": [
+            "path",
+            "source"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.version",
+      "label": "Read running version",
+      "page": "firmware",
+      "menuPath": [
+        "Tools",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Read running version"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "READ"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.version",
+      "requestSchema": {
+        "port": "string"
+      },
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "firmware-version",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.flashBuild",
+      "label": "Flash build",
+      "page": "firmware",
+      "menuPath": [
+        "Run",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Flash build \u00b7 WRITES \u00b7 ERASES"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "WRITES",
+        "ERASES"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.flashBuild",
+      "requestSchema": {
+        "port": "string",
+        "profile": "string",
+        "variant": "string",
+        "mode": "string",
+        "preBackup": "boolean",
+        "unproven": "boolean"
+      },
+      "confirmation": "required",
+      "outputs": [
+        {
+          "type": "firmware-start",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.update",
+      "label": "Update Marauder",
+      "page": "firmware",
+      "menuPath": [
+        "Run",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Update Marauder \u00b7 WRITES \u00b7 ERASES"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "WRITES",
+        "ERASES"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.update",
+      "requestSchema": {
+        "port": "string",
+        "variant": "string"
+      },
+      "confirmation": "required",
+      "outputs": [
+        {
+          "type": "firmware-start",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.flashFile",
+      "label": "Flash kept file",
+      "page": "firmware",
+      "menuPath": [
+        "Run",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Flash kept file \u00b7 WRITES \u00b7 ERASES"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "WRITES",
+        "ERASES"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.flashFile",
+      "requestSchema": {
+        "port": "string",
+        "name": "string"
+      },
+      "confirmation": "required",
+      "outputs": [
+        {
+          "type": "firmware-start",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "firmware-jobs.restore",
+      "label": "Restore backup",
+      "page": "firmware",
+      "menuPath": [
+        "Run",
+        "Devices",
+        "Firmware",
+        "Jobs",
+        "Restore backup \u00b7 WRITES \u00b7 ERASES"
+      ],
+      "shortcut": null,
+      "dangerClass": [
+        "WRITES",
+        "ERASES"
+      ],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": [
+        "operator"
+      ],
+      "hosts": [
+        "browser",
+        "webview",
+        "qtwebengine"
+      ],
+      "context": [
+        "document"
+      ],
+      "handler": "firmware-jobs.restore",
+      "requestSchema": {
+        "port": "string",
+        "name": "string"
+      },
+      "confirmation": "required",
+      "outputs": [
+        {
+          "type": "firmware-start",
+          "redact": []
+        }
+      ]
+    }
+  ]
+}

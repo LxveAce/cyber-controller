@@ -1,0 +1,173 @@
+"use strict";
+
+// Devices / Firmware / Jobs: a person chooses a board and a build, reads the board, and starts a
+// reviewed flash that then shows in the job list with its Stop. The app runs in a Python process
+// with its flash engine faked at the boundary: no tool starts and no board is written.
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+const {chromium} = require("playwright-core");
+
+const MINE = new Set(["firmware-jobs.look", "firmware-jobs.builds", "firmware-jobs.chip",
+  "firmware-jobs.version", "firmware-jobs.backup", "firmware-jobs.erase",
+  "firmware-jobs.flashBuild", "firmware-jobs.update", "firmware-jobs.flashFile",
+  "firmware-jobs.restore"]);
+
+function flask() {
+  const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_firmware_run"], {
+    windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
+  });
+  const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
+  const exit = once(child, "exit");
+  let queue = Promise.resolve();
+  return {
+    request(data) {
+      queue = queue.then(async () => {
+        child.stdin.write(JSON.stringify(data) + "\n");
+        const line = await lines.next();
+        assert.ok(!line.done, "Flask client ended");
+        return JSON.parse(line.value);
+      });
+      return queue;
+    },
+    async close() {
+      child.stdin.end();
+      assert.equal((await exit)[0], 0);
+    }
+  };
+}
+
+test("choose a board and a build, read the board, and start a reviewed flash that shows in the job list", async t => {
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  const app = flask();
+  t.after(async () => {
+    await browser.close();
+    await app.close();
+  });
+  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
+  const origin = "https://workspace.invalid";
+  const path = "/work/devices/firmware?pane=jobs";
+  const posts = [];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const pagePath = url.pathname + url.search;
+    if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
+        [path, "/static/vendor/socket.io.min.js", "/api/work/commands", "/api/work/invoke"]
+          .includes(pagePath))) {
+      errors.push(url.pathname);
+      return route.abort();
+    }
+    const body = req.postData();
+    const headers = req.headers();
+    const response = await app.request({path: pagePath, headers, body});
+    // The job list beside this panel sends its own reads; count only this panel's.
+    if (body && MINE.has(JSON.parse(body).id)) {
+      posts.push({event: JSON.parse(body), headers, status: response.status,
+        reply: JSON.parse(response.body)});
+    }
+    await route.fulfill(response);
+  });
+  await page.routeWebSocket("**/*", socket => {
+    socket.onMessage(async message => {
+      if (!message.startsWith("40")) return;
+      await app.request({auth: JSON.parse(message.slice(2))});
+      socket.send('40{"sid":"offline"}');
+    });
+    socket.send('0{"sid":"offline","upgrades":[],"pingInterval":60000,"pingTimeout":60000}');
+  });
+
+  await page.goto(origin + path);
+  const panel = page.locator(".firmware-jobs").filter({has: page.getByLabel("Board", {exact: true})});
+  const board = page.getByLabel("Board", {exact: true});
+  await board.locator("option", {hasText: "USB-A"}).waitFor({state: "attached"});
+  assert.deepEqual(posts.map(post => post.event.id), ["firmware-jobs.look"]);
+  const look = posts[0].reply.result;
+  assert.deepEqual(look.boards.map(item => item.port), ["USB-A", "USB-B"]);
+  assert.doesNotMatch(JSON.stringify(look), /private-number/);
+
+  // Nothing can start before a board and a firmware are chosen, and each start says why.
+  const flash = page.getByRole("button", {name: /^Flash build/});
+  assert.equal(await flash.isDisabled(), true);
+  const reasons = page.getByRole("list", {name: "Why a command cannot run"});
+  assert.match(await reasons.textContent(), /Backup: Choose a board\./);
+  assert.equal(await page.getByRole("button", {name: /^Update Marauder/}).isHidden(), true);
+
+  await board.selectOption("USB-A");
+  const facts = page.getByRole("status", {name: "On the board"});
+  assert.match(await facts.textContent(), /Known as marauder · Not connected/);
+  await page.getByRole("button", {name: "Detect chip"}).click();
+  await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
+
+  await page.getByRole("combobox", {name: "Firmware", exact: true}).selectOption("ESP32 Marauder");
+  await page.getByRole("button", {name: "Look up builds"}).click();
+  const build = page.getByLabel("Build", {exact: true});
+  await build.locator("option", {hasText: "Old hardware"}).waitFor({state: "attached"});
+  await build.selectOption("esp32_marauder_v1_22_0_old_hardware.bin");
+  await page.getByLabel("Mode").selectOption("app");
+  assert.match(await panel.textContent(), /App only leaves the boot files in place/);
+  assert.match(await panel.textContent(), /hold BOOT, tap EN\/RST once/);
+
+  // The board answers no version: no update is offered.
+  await page.getByRole("button", {name: "Read running version"}).click();
+  const offer = page.getByLabel("Marauder update");
+  await offer.filter({hasText: "Version not read."}).waitFor();
+  assert.equal(await page.getByRole("button", {name: /^Update Marauder/}).isHidden(), true);
+
+  // An erase reviewed and then cancelled starts nothing.
+  await page.getByRole("button", {name: /^Erase Flash/}).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /Erase everything on the board\. It cannot be taken back\./);
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  const notice = page.getByRole("status", {name: "Firmware work"});
+  await notice.filter({hasText: "Not started."}).waitFor();
+  assert.deepEqual(await app.request({asked: true}), [["board", "USB-A"]]);
+
+  assert.equal(await flash.isEnabled(), true);
+  await flash.click();
+  await dialog.waitFor();
+  const review = await dialog.textContent();
+  assert.match(review, /WRITES · ERASES/);
+  assert.match(review, /Board: USB-A, known to the app as marauder\./);
+  assert.match(review, /Flash ESP32 Marauder, build esp32_marauder_v1_22_0_old_hardware\.bin\./);
+  assert.match(review, /Keep the board connected.*unable to boot.*hold BOOT/s);
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await notice.filter({hasText: /^Started flash on USB-A · job [0-9a-f]{8}\./}).waitFor();
+
+  const starts = posts.filter(post => post.event.id === "firmware-jobs.flashBuild");
+  assert.deepEqual(starts.map(post => post.status), [428, 200]);
+  assert.deepEqual(starts[1].event.request, {port: "USB-A", profile: "ESP32 Marauder",
+    variant: "esp32_marauder_v1_22_0_old_hardware.bin", mode: "app", preBackup: false,
+    unproven: false});
+  assert.deepEqual(starts[1].event.request, starts[0].event.request);
+  assert.ok(starts[1].headers["x-workspace-decision"]);
+  const work = starts[1].reply.result.work;
+
+  // The job list selects the job it started, with its Stop.
+  await page.waitForFunction(id => document.querySelector(".firmware-jobs input.ws-data")?.value === id, work);
+  assert.equal(await page.getByLabel("Job port").inputValue(), "USB-A");
+  assert.match(await page.getByRole("table", {name: "Port review"}).textContent(), /flash/);
+  assert.equal(await page.getByRole("button", {name: /Request safe stop/}).isEnabled(), true);
+  assert.equal(await facts.filter({hasText: "Chip esp32"}).count(), 0);
+
+  // The confirmed request replayed with its decision is refused, and nothing more starts.
+  const replay = await app.request({path: "/api/work/invoke", headers: starts[1].headers,
+    body: JSON.stringify(starts[1].event)});
+  assert.equal(replay.status, 403);
+  assert.equal(JSON.parse(replay.body).error, "Decision expired or changed.");
+  const asked = await app.request({asked: true});
+  assert.deepEqual(asked, [["board", "USB-A"], ["flash", "USB-A", "ESP32 Marauder",
+    "esp32_marauder_v1_22_0_old_hardware.bin", "app", false]]);
+  if (process.env.WIRE_FIRMWARE_RUN_PROOF) {
+    await page.screenshot({path: process.env.WIRE_FIRMWARE_RUN_PROOF, fullPage: true});
+  }
+  await app.request({release: true});
+  assert.deepEqual(errors, []);
+});

@@ -59,7 +59,8 @@ def event_for(desk):
     snapshot = desk.client.get(COMMANDS).json
     assert boot["scope"] == "firmware-jobs" and not boot["capabilities"].get("fixture")
     assert {REFRESH, CANCEL, STOP}.isdisjoint(snapshot["disabled"])
-    assert {"firmware-jobs.flash", "firmware-jobs.erase"} <= snapshot["disabled"].keys()
+    # Starts have their own tests (test_wire_firmware_run.py). The queue is still unbound.
+    assert {"firmware-jobs.flash", "firmware-jobs.queue"} <= snapshot["disabled"].keys()
     return dict(id=REFRESH, request={}, documentId=boot["documentId"],
                 revision=boot["revision"], registryRevision=snapshot["revision"])
 
