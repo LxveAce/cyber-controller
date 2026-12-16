@@ -1,6 +1,7 @@
 """Inventory uses the same discovery, guarded connection and owner release as the web UI."""
 
 import json
+from dataclasses import replace
 
 from flask import abort, current_app, session
 
@@ -39,8 +40,11 @@ def bind(services):
                 continue
             tags = owners.get(canonical_port(port), [])
             busy = arbiter.is_reserved(port) or any(tag != "Web" for tag in tags)
+            # A registered board's workspace ID opens its Firmware jobs from the row.
+            known = services.subjects(replace(call, request={"port": port}))
             rows.append(dict({key: device[key] for key in _DISPLAY},
-                             owner=", ".join(tags) or None, busy=busy))
+                             owner=", ".join(tags) or None, busy=busy,
+                             device=known[0] if known else None))
         return {"kind": "ports", "devices": rows}
 
     def change(call, endpoint, path):

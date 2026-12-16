@@ -77,6 +77,13 @@ def test_scan_merges_live_and_registered_devices_and_marks_busy_ports():
         assert rows["COM7"]["board_type"] == "esp32-s3"
         assert (rows["COM7"]["vid"], rows["COM7"]["pid"]) == ("303A", "1001")
         assert rows["COM8"]["busy"] and not rows["COM7"]["busy"]
+        # A registered board's row opens its Firmware jobs; an unregistered port's does not.
+        assert rows["COM7"]["device"] is None and len(rows["COM9"]["device"]) == 64
+        firmware = desk.client.get("/work/devices/firmware?pane=jobs&device="
+                                   + rows["COM9"]["device"])
+        assert firmware.status_code == 200
+        assert desk.client.get("/work/devices/firmware?pane=jobs&device=" + "0" * 64
+                               ).status_code == 404
         desk.scan.assert_called_once()
         assert desk.manager.get_device("COM7") is None
         desk.manager.open_connection.assert_not_called()

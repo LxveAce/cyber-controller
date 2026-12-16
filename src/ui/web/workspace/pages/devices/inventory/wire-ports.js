@@ -30,6 +30,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     button.addEventListener("click", () => run(id), {signal: life.signal});
     buttons.set(id, button);
   }
+  const firmware = add("a", "Firmware jobs", "", bar);
+  firmware.hidden = true;
   add("div", "Opening a port can restart the board. If automatic identification is enabled, " +
     "a probe may count as a password attempt.", "inv-line");
   const notice = add("div", "", "inv-line");
@@ -39,6 +41,12 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   function controls() {
     const state = grid?.state();
     const selected = state?.actionable && state.keys.length === 1 && devices.get(state.keys[0]);
+    // Firmware jobs for the selected board, which must be one the app has registered.
+    firmware.hidden = !selected?.device;
+    if (selected?.device) {
+      firmware.href = "/work/devices/firmware?pane=jobs&device=" + encodeURIComponent(selected.device);
+      firmware.title = "Back up, flash, restore or erase " + selected.port;
+    } else firmware.removeAttribute("href");
     for (const [id, button] of buttons) {
       const why = pending ? "Waiting for a reply." : !context.connected ? "Offline." :
         context.registry.reason(id, context) || (id === scan ? "" :

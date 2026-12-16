@@ -75,6 +75,14 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
   assert.match(await ports.textContent(), /esp32-s3/);
   assert.ok(await page.locator(".work-results pre").isHidden());
   assert.equal(await open.getAttribute("title"), "Port busy.");
+  // Only a board the app has registered links to its Firmware jobs.
+  const jobs = page.getByRole("link", {name: "Firmware jobs"});
+  assert.equal(await jobs.count(), 0);
+  await cell("COM9").click();
+  assert.match(await jobs.getAttribute("href"),
+    /^\/work\/devices\/firmware\?pane=jobs&device=[0-9a-f]{64}$/);
+  await cell("COM8").click();
+  assert.equal(await jobs.count(), 0);
   await page.keyboard.press("ArrowUp");
   await ports.locator('[aria-selected="true"]').filter({hasText: "COM7"}).waitFor();
   await open.click();

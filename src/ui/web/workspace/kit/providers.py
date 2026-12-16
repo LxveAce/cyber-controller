@@ -104,7 +104,7 @@ class FieldDocuments:
                 "device" not in refs or any(d["id"] == refs["device"] for d in self._devices()))
         if page == "packets" and "file" in refs:
             return refs.keys() == {"file"} and self._capture(refs["file"]) is not None
-        if page == "inventory" and refs.keys() <= {"device", "pane"}:
+        if page in {"inventory", "firmware"} and refs.keys() <= {"device", "pane"}:
             return "device" not in refs or any(d["id"] == refs["device"] for d in self._devices())
         if page in {"drive", "library"} and refs.keys() <= {"run", "pane"}:
             return "run" not in refs or any(s.id == refs["run"] for s in self._sessions())
@@ -142,7 +142,8 @@ class FieldDocuments:
                 return None
             table = capture.table(refs["file"])
             return Document(table.revision, "grid", (refs["file"],), table)
-        if page == "remote":
+        if page in {"remote", "firmware"}:
+            # Firmware opened for one board, as Inventory links it, reaches that board alone.
             rows = [d for d in self._devices() if refs.get("device", d["id"]) == d["id"]]
             if "device" in refs and not rows:
                 return None
