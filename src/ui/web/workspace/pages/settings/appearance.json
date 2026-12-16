@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "slug": "appearance",
+  "commands": [
+    {
+      "id": "appearance.reload", "label": "Reload appearance", "page": "appearance",
+      "menuPath": ["View", "Appearance", "Reload appearance"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.reload", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view","redact":[]}]
+    },
+    {
+      "id": "appearance.save", "label": "Save appearance", "page": "appearance",
+      "menuPath": ["File", "Appearance", "Save appearance · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.save", "requestSchema": {"theme":"string","density":"string"},
+      "confirmation": "required", "outputs": [{"type":"view","redact":[]}]
+    },
+    {
+      "id": "appearance.preferences", "label": "Preferences", "page": "appearance",
+      "menuPath": ["Tools", "Appearance", "Preferences"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.preferences", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view","redact":[]}]
+    },
+    {
+      "id": "appearance.folders", "label": "Reload folder", "page": "appearance",
+      "menuPath": ["Tools", "Appearance", "Reload folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.folders", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path"]}]
+    },
+    {
+      "id": "appearance.edit", "label": "Edit folder", "page": "appearance",
+      "menuPath": ["Tools", "Appearance", "Edit folder"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.edit", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path"]}]
+    },
+    {
+      "id": "appearance.browse", "label": "Browse…", "page": "appearance",
+      "menuPath": ["Tools", "Appearance", "Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"picker","equals":true,"reason":"Type a folder path or use the desktop picker."}],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.browse", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"settings","redact":["path"]}]
+    },
+    {
+      "id": "appearance.folder", "label": "Save folder", "page": "appearance",
+      "menuPath": ["File", "Appearance", "Save folder · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["appearance"], "handler": "appearance.folder", "requestSchema": {"path":"string"},
+      "confirmation": "required", "outputs": [{"type":"settings","redact":["path"]}]
+    }
+  ]
+}

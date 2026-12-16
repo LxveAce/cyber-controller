@@ -1,0 +1,110 @@
+.appearance {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-list-min)), 1fr));
+  align-items: start;
+  gap: var(--ws-gap-md);
+  padding: var(--ws-pane-inset);
+  overflow-wrap: anywhere;
+}
+
+.appearance > section,
+.appearance > details {
+  min-inline-size: 0;
+  border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.appearance > section > h2,
+.appearance summary {
+  background: var(--ws-header);
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  min-block-size: var(--ws-header-height);
+}
+
+.appearance summary {
+  cursor: pointer;
+  min-block-size: var(--ws-control-height);
+  font-weight: var(--ws-heading-weight);
+}
+
+.appearance-fields,
+.appearance details p {
+  padding: var(--ws-pane-inset);
+  font-size: var(--ws-control-size);
+}
+
+.appearance-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--ws-gap-sm);
+}
+
+.appearance p {
+  margin: 0;
+}
+
+.appearance details p + p {
+  padding-block-start: 0;
+}
+
+.appearance-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  inline-size: 100%;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-form-height);
+}
+
+.appearance-field label {
+  flex: 1 1 var(--ws-host-index);
+}
+
+.appearance-field :is(input, select) {
+  flex: 1 1 var(--ws-pane-min);
+  inline-size: 100%;
+}
+
+.appearance-field input {
+  font-family: var(--ws-font-data);
+}
+
+.appearance-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  flex-wrap: wrap;
+  min-block-size: var(--ws-command-height);
+}
+
+.appearance button {
+  white-space: normal;
+}
+
+.appearance-vault {
+  grid-column: 1 / -1;
+}
+
+.appearance-vault .appearance-field input {
+  flex-grow: 4;
+}
+
+.appearance dialog {
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  inline-size: min(100%, calc(var(--ws-pane-min) + var(--ws-list-min)));
+}
+
+.appearance dialog .appearance-actions {
+  justify-content: space-between;
+}
+
+.appearance dialog > :last-child {
+  justify-content: end;
+}
+
+.appearance dialog > :nth-child(2) {
+  margin-block: var(--ws-gap-md);
+}
