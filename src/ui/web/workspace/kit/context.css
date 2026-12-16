@@ -1,0 +1,37 @@
+[data-workspace] .ws-context {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--ws-gap-xs);
+  inline-size: var(--ws-pane-min);
+  max-inline-size: 100vw;
+  max-block-size: 100vh;
+  overflow: auto;
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  border-radius: var(--ws-radius);
+}
+
+[data-workspace] .ws-context button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  text-align: start;
+  inline-size: 100%;
+  min-block-size: var(--ws-menu-control-height);
+  padding: var(--ws-unit) var(--ws-control-inset);
+  border: 0;
+  border-radius: 0;
+}
+
+[data-workspace] .ws-context button:focus {
+  background: var(--ws-selection);
+  outline: var(--ws-focus-width) solid var(--ws-focus);
+  outline-offset: calc(-1 * var(--ws-focus-width));
+}
+
+[data-workspace] .ws-context .ws-status {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}

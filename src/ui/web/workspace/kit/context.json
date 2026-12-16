@@ -1,0 +1,46 @@
+{
+  "slug": "context",
+  "version": 1,
+  "commands": [
+    {
+      "id": "context.filter", "label": "Filter by this value", "page": "context",
+      "menuPath": ["Edit", "Filter by this value"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "tree", "bytes"], "handler": "context.filter",
+      "requestSchema": {"expression": "string"}, "confirmation": "none",
+      "outputs": [{"type": "filter", "redact": []}]
+    },
+    {
+      "id": "context.add", "label": "Add to filter", "page": "context",
+      "menuPath": ["Edit", "Add to filter"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "tree", "bytes"], "handler": "context.add",
+      "requestSchema": {"expression": "string"}, "confirmation": "none",
+      "outputs": [{"type": "filter", "redact": []}]
+    },
+    {
+      "id": "context.copy", "label": "Copy field value", "page": "context",
+      "menuPath": ["Edit", "Copy field value"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "clipboard", "equals": true, "reason": "Clipboard unavailable."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "tree"], "handler": "context.copy",
+      "requestSchema": {"text": "string"}, "confirmation": "none",
+      "outputs": [{"type": "clipboard", "redact": []}]
+    },
+    {
+      "id": "context.bytes", "label": "Copy selected bytes", "page": "context",
+      "menuPath": ["Edit", "Copy selected bytes"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "clipboard", "equals": true, "reason": "Clipboard unavailable."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["bytes"], "handler": "context.bytes",
+      "requestSchema": {"text": "string"}, "confirmation": "none",
+      "outputs": [{"type": "clipboard", "redact": []}]
+    }
+  ]
+}
