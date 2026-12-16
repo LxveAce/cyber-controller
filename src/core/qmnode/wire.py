@@ -14,6 +14,14 @@ class Frame:
     origin: str | None
     seq: int | None
 
+    @property
+    def relay_origin(self) -> str | None:
+        """A damaged payload can still have an intact relay envelope."""
+        if (self.sum_ok and self.type == "R" and self.origin
+                and re.fullmatch(r"[0-9a-f]{12}", self.origin)):
+            return self.origin
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class Hello:

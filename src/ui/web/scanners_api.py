@@ -25,6 +25,21 @@ def _result(answer):
     return answer, 200 if answer["ok"] else 409
 
 
+def _boards(registry, version):
+    stats = {}
+    rows = []
+    for node in registry.snapshot(stats=stats):
+        row = node.to_json()
+        health = row.get("health")
+        if health and health["last_sweep_ms"] is None:
+            for key in ("uptime_ms", "sweeps", "networks", "devices", "board_dropped"):
+                health[key] = None
+        row["stats"] = stats.get(node.id)
+        row["firmware_status"] = registry.firmware_status(node.id, version)
+        rows.append(row)
+    return rows
+
+
 def _body(view):
     @wraps(view)
     def read(**params):
@@ -98,13 +113,11 @@ def register(app, ctx):
     def scanners_state():
         offer = firmware.offered()
         run = ctx.service("scanners") if registry is not None else None
-        nodes = [] if registry is None else registry.snapshot()
         return {
             "available": links is not None, "loaded": registry is not None,
             "links": links.links() if links is not None else [],
             "candidates": links.candidates() if links is not None else [],
-            "nodes": [node.to_json() | {"firmware_status": registry.firmware_status(
-                node.id, offer["version"])} for node in nodes],
+            "nodes": [] if registry is None else _boards(registry, offer["version"]),
             "run": run.status() if run is not None else None,
             "firmware": offer,
         }

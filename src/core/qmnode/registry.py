@@ -10,7 +10,7 @@ from ..field.codec import integer
 from ..field.node import NodeHealth, ScannerNode
 from ..field.source import SourceRef
 from . import wire
-from .feed import AIR_LATE_MS
+from .feed import filter_reason
 
 _LIMITS = {"wired": 8, "wireless": 17, "total": 20}
 _ID = re.compile(r"[0-9a-f]{12}")
@@ -121,6 +121,19 @@ def _health():
 
 
 @dataclass
+class _Delivery:
+    sightings: int = 0
+    replays: int = 0
+    invalid_signal: int = 0
+    invalid_time: int = 0
+    last_heard: float | None = None
+    member: wire.Member | None = None
+    route_heard: float | None = None
+    cluster: wire.Cluster | None = None
+    ended: float | None = None
+
+
+@dataclass
 class _Link:
     port: str
     hello: wire.Hello | None = None
@@ -133,25 +146,57 @@ class _Link:
     hops: int | None = None
     rssi: int | None = None
     state: str = "found"
+    delivery: _Delivery = field(default_factory=_Delivery)
+
+    def stats(self, now):
+        d, h = self.delivery, self.health
+        if d.ended is not None:
+            now = d.ended
+
+        def age(when):
+            return None if when is None else max(0, round((now - when) * 1000))
+
+        return {
+            "age_ms": age(d.last_heard),
+            "via": self.via, "hops": self.hops, "route_age_ms": age(d.route_heard),
+            "frames": d.member.frames if d.member else None,
+            "retries": d.member.resent if d.member else None,
+            "hub_relayed": d.cluster.relayed if d.cluster else None,
+            "hub_dropped": d.cluster.dropped if d.cluster else None,
+            "board_suppressed": None,  # Protocol 1 reports drops only.
+            "sightings": d.sightings, "replays": d.replays,
+            "seq_lost": h.seq_lost, "bad_lines": h.bad_lines,
+            "host_filtered": h.late + d.invalid_signal + d.invalid_time,
+            "late": h.late, "invalid_signal": d.invalid_signal, "invalid_time": d.invalid_time,
+        }
 
     def forget_plan(self):
         self.health = replace(self.health, plan_version=None, plan_state="none")
 
-    def report(self, record, at):
-        self.heard, self.activity = at, time.monotonic()
+    def report(self, record, at, *, parent_state=None) -> bool:
         h = self.health
-        if isinstance(record, wire.Hello):
-            self.hello = record
-            self.health = replace(h, plan_version=_reported_version(h, record), run_state=record.state)
-            return
-        if self.expected is not None:
+        state = self.state if parent_state is None else parent_state
+        if self.expected is not None and not isinstance(record, wire.Hello):
             gap, restart = wire.seq_gap(self.expected, record.seq)
+            if restart and isinstance(record, (
+                wire.WifiSeen, wire.BleSeen, wire.Member, wire.Cluster,
+            )):
+                self.delivery.replays += 1
+                return False
             if restart and record.seq != ((self.expected - 1) & 0xFFFFFFFF):
                 h = replace(_health(), seq_lost=h.seq_lost, bad_lines=h.bad_lines,
                             late=h.late, last_note="Node restarted")
-                self.state = "found"
+                self.delivery.cluster = None
+                state = "found"
             elif gap:
                 h = replace(h, seq_lost=h.seq_lost + gap)
+        self.heard, self.activity = at, time.monotonic()
+        self.delivery.last_heard = self.activity
+        self.state = state
+        if isinstance(record, wire.Hello):
+            self.hello = record
+            self.health = replace(h, plan_version=_reported_version(h, record), run_state=record.state)
+            return True
         self.expected = (record.seq + 1) & 0xFFFFFFFF
         if isinstance(record, wire.Status):
             h = replace(
@@ -165,9 +210,19 @@ class _Link:
             h = _acknowledged(h, record, at)
         elif isinstance(record, wire.Note):
             h = replace(h, last_note=record.text)
-        elif isinstance(record, (wire.WifiSeen, wire.BleSeen)) and self.wireless and record.age_ms > AIR_LATE_MS:
-            h = replace(h, late=h.late + 1)
+        elif isinstance(record, wire.Cluster):
+            self.delivery.cluster = record
+        elif isinstance(record, (wire.WifiSeen, wire.BleSeen)):
+            self.delivery.sightings += 1
+            match filter_reason(record, self.wireless, at):
+                case "late":
+                    h = replace(h, late=h.late + 1)
+                case "invalid_signal":
+                    self.delivery.invalid_signal += 1
+                case "invalid_time":
+                    self.delivery.invalid_time += 1
         self.health = h
+        return True
 
     def snapshot(self, key, entry):
         identity = self.hello
@@ -309,9 +364,16 @@ class NodeRegistry:
             nodes = [link.snapshot(key, {}) for key, link in self._seen.items() if key not in self._saved]
             return [node for node in nodes if node.link_state not in ("lost", "unplugged")]
 
-    def snapshot(self) -> list[ScannerNode]:
+    def snapshot(self, *, stats=None) -> list[ScannerNode]:
+        """Read optional delivery counters under the same lock as the board identities."""
         with self._lock:
-            return self.found() + self.saved()
+            nodes = self.found() + self.saved()
+            if stats is not None:
+                now = time.monotonic()
+                for node in nodes:
+                    if link := self._seen.get(node.id):
+                        stats[node.id] = link.stats(now)
+            return nodes
 
     def _persist(self, entries):
         self._patch({"scanners": {"nodes": deepcopy(list(entries.values()))}})
@@ -352,6 +414,9 @@ class NodeRegistry:
                 try:
                     record = wire.decode(record)
                 except ValueError:
+                    child = self._seen.get(record.relay_origin)
+                    if child and child.wireless and child.port == port:
+                        link = child
                     link.health = replace(link.health, bad_lines=link.health.bad_lines + 1)
                     return None
             if isinstance(record, wire.Hello):
@@ -363,18 +428,26 @@ class NodeRegistry:
                 child = self._child(port, link, record.origin)
                 if child is None:
                     return None
+                if not child.report(record.record, received_at, parent_state=link.state):
+                    return None
                 link.activity = time.monotonic()
-                child.state = link.state
-                child.report(record.record, received_at)
                 return SourceRef("qm_node", record.origin, child.via, child.hops, True)
-            link.report(record, received_at)
+            if not link.report(record, received_at):
+                return None
             if isinstance(record, wire.Member):
-                child = self._child(port, link, record.node_id)
+                child = self._child(port, link, record.node_id, lost=record.link == "lost")
                 if child:
-                    age = (record.heard_ms or 0) / 1000
+                    child.delivery.member = record
+                    child.delivery.route_heard = None
+                    child.activity = time.monotonic()
                     if record.heard_ms is not None:
-                        child.heard = received_at - age
-                    child.activity = time.monotonic() - age
+                        age = record.heard_ms / 1000
+                        child.activity -= age
+                        child.delivery.route_heard = child.activity
+                        previous = child.delivery.last_heard
+                        if previous is None or child.activity > previous:
+                            child.delivery.last_heard = child.activity
+                            child.heard = received_at - age
                     child.state = {"lost": "lost", "new": "connecting", "up": link.state}[record.link]
                     if child.state == "lost":
                         child.forget_plan()
@@ -385,13 +458,13 @@ class NodeRegistry:
                 return SourceRef("qm_node", link.hello.node_id, "", None, False)
             return None
 
-    def _child(self, port, parent, key):
+    def _child(self, port, parent, key, *, lost=False):
         if not parent.hello:
             return None
         child = self._seen.get(key)
         if child and not child.wireless and child.port:
             return None
-        if not child or child.port != port:
+        if not child or child.port != port or (child.state == "lost" and not lost):
             child = self._seen[key] = _Link(port, wireless=True, via=parent.hello.node_id)
         return child
 
@@ -400,6 +473,7 @@ class NodeRegistry:
             self._ports.pop(port, None)
             for link in self._seen.values():
                 if link.port == port:
+                    link.delivery.ended = time.monotonic()
                     link.port = ""
                     link.forget_plan()
                     if updating and not link.wireless:

@@ -49,6 +49,16 @@ def _band(mhz: int) -> str:
     return ""
 
 
+def filter_reason(record: WifiSeen | BleSeen, air: bool, received_at: float) -> str | None:
+    if air and record.age_ms > AIR_LATE_MS:
+        return "late"
+    if isinstance(record, BleSeen) and record.rssi == 127:
+        return "invalid_signal"
+    if received_at < record.age_ms / 1000:
+        return "invalid_time"
+    return None
+
+
 class NodeFeed:
     def __init__(self, hub, position):
         self._hub = hub
@@ -70,14 +80,10 @@ class NodeFeed:
             return
         if source.family != "qm_node" or not re.fullmatch(r"[0-9a-f]{12}", source.id or ""):
             return
-        if source.air and record.age_ms > AIR_LATE_MS:
-            return
-        if isinstance(record, BleSeen) and record.rssi == 127:
+        if filter_reason(record, source.air, received_at):
             return
 
         heard_at = received_at - record.age_ms / 1000
-        if heard_at < 0:
-            return
         fix = self._position.nearest(heard_at) if self._position is not None else None
         if fix and (not fix.sure or fix.quality == "none" or fix.lat is None or fix.lon is None):
             fix = None
