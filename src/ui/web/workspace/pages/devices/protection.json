@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "slug": "protection",
+  "page": "protection",
+  "entry": "CCProtection.mount",
+  "commands": [
+    {
+      "id": "protection.ordinary", "label": "Continue with ordinary flash", "page": "protection",
+      "menuPath": ["Tools", "Devices", "Protection", "Continue with ordinary flash"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "protection.ordinary",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "protection.steps", "label": "Show setup preparation steps", "page": "protection",
+      "menuPath": ["Tools", "Devices", "Protection", "Show setup preparation steps"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "protection.steps",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "protection.setup", "label": "Dead Man's Switch Setup", "page": "protection",
+      "menuPath": ["Tools", "Devices", "Protection", "Dead Man's Switch Setup"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "protection.setup",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "protection.provision", "label": "Provision Bundle", "page": "protection",
+      "menuPath": ["Tools", "Devices", "Protection", "Provision Bundle"], "shortcut": null,
+      "dangerClass": ["ADMIN", "WRITES", "ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "protection.provision",
+      "requestSchema": {
+        "chip": "string", "flash_size": "string", "variant": "string",
+        "arm_pin": "integer", "arm_level": "integer", "max_att": "integer",
+        "armed": "boolean", "brick": "boolean", "build_dir": "string",
+        "out_dir": "string", "password": "string"
+      }, "confirmation": "required",
+      "outputs": [{"type": "bundle", "redact": ["password", "out_dir", "build_dir"]}]
+    }
+  ]
+}
