@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "extends": "inventory",
+  "name": "wire-protection-status",
+  "title": "Device identity and firmware",
+  "commands": [
+    {
+      "id": "inventory.identityHistory", "label": "Read identification history",
+      "page": "inventory", "shortcut": null,
+      "menuPath": ["Tools", "Devices", "Inventory", "Read identification history"],
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use the local workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "document"], "handler": "inventory.identityHistory",
+      "requestSchema": {"device": "string"}, "confirmation": "none",
+      "outputs": [{"type": "identity", "redact": ["banner", "password", "serial_number"]}]
+    }
+  ]
+}

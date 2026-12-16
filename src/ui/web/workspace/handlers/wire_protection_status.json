@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "inventory", "id": "inventory.identityHistory",
+      "handler": "inventory.identityHistory", "classes": ["READ"], "freeText": ["device"]
+    }
+  ]
+}
