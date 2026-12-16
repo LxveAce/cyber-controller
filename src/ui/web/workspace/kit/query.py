@@ -225,8 +225,8 @@ class _Parser:
         try:
             if kind == "number":
                 unit = field["unit"]
-                if unit and token.endswith(unit):
-                    token = token[:-len(unit)]
+                if unit:
+                    token = token.removesuffix(unit)
                 if len(token) > 128 or not _NUMBER.fullmatch(token):
                     raise self.error("Use a decimal number in the field's unit.")
                 value = json.loads(token)
