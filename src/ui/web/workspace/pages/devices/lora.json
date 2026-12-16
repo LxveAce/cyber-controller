@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "slug": "lora",
+  "page": "lora",
+  "commands": [
+    {
+      "id": "lora.refresh", "label": "Refresh", "page": "lora",
+      "menuPath": ["Tools", "Devices", "LoRa", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.refresh", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "lora.listen", "label": "Listen", "page": "lora",
+      "menuPath": ["Run", "Devices", "LoRa", "Listen"], "shortcut": "F5",
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.listen",
+      "requestSchema": {"radio_id": "string", "country": "string", "plan": "string", "lorawan": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "lora.stop", "label": "Stop listening", "page": "lora",
+      "menuPath": ["Run", "Devices", "LoRa", "Stop listening"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.stop", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    }
+  ]
+}
