@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "slug": "packets",
+  "page": "packets",
+  "commands": [
+    {
+      "id": "packets.view",
+      "label": "View packets",
+      "page": "packets",
+      "menuPath": ["View", "Packets", "View packets"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"],
+      "handler": "packets.view",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "document",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "packets.focus",
+      "label": "Display filter",
+      "page": "packets",
+      "menuPath": ["Edit", "Packets", "Display filter"],
+      "shortcut": "/",
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"],
+      "handler": "packets.focus",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "focus",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "packets.apply",
+      "label": "Apply",
+      "page": "packets",
+      "menuPath": ["Edit", "Packets", "Apply"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"],
+      "handler": "packets.apply",
+      "requestSchema": {
+        "expression": "string"
+      },
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "document",
+          "redact": []
+        }
+      ]
+    },
+    {
+      "id": "packets.clear",
+      "label": "Clear",
+      "page": "packets",
+      "menuPath": ["Edit", "Packets", "Clear"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"],
+      "handler": "packets.clear",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [
+        {
+          "type": "document",
+          "redact": []
+        }
+      ]
+    }
+  ]
+}
