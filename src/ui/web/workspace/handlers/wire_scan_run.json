@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "hosts", "id": "hosts.run", "handler": "hosts.run", "classes": ["TX"], "freeText": ["scope", "line"]},
+    {"scope": "hosts", "id": "hosts.runFollow", "handler": "hosts.runFollow", "classes": ["READ"], "freeText": ["runId"]},
+    {"scope": "hosts", "id": "hosts.runStop", "handler": "hosts.runStop", "classes": ["STOP"], "freeText": ["runId"]}
+  ]
+}

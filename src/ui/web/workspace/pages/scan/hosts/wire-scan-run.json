@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "extends": "hosts",
+  "name": "wire-scan-run",
+  "title": "Run a scan",
+  "replaces": {"hosts.run": "hosts.scan", "hosts.runStop": "hosts.stop"},
+  "commands": [
+    {
+      "id": "hosts.run", "label": "Run scan", "page": "hosts",
+      "menuPath": ["Run", "Hosts & services", "Run scan · TX · lab-only"], "shortcut": "F5",
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["hosts"], "handler": "hosts.run",
+      "requestSchema": {"scope": "string", "line": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "hosts.runFollow", "label": "Follow scan", "page": "hosts",
+      "menuPath": ["Run", "Hosts & services", "Follow scan"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["hosts"], "handler": "hosts.runFollow",
+      "requestSchema": {"runId": "string", "offset": "integer"},
+      "confirmation": "none",
+      "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "hosts.runStop", "label": "Stop scan", "page": "hosts",
+      "menuPath": ["Run", "Hosts & services", "Stop scan"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["hosts"], "handler": "hosts.runStop",
+      "requestSchema": {"runId": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "run", "redact": []}]
+    }
+  ]
+}
