@@ -1221,7 +1221,10 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("gps -g <field>", "GPS",
                         "Query one GPS field (fix/sat/lon/lat/alt/date/accuracy/text/nmea)",
                         "field"),
-            CommandInfo("gpspoi -s", "GPS", "GPS POI marker: -s start / -m mark / -e end", "s|m|e"),
+            # gpspoi takes -s, -m or -e alone (CommandLine.cpp:1654-1699 of v1.21.1).
+            CommandInfo("gpspoi -s", "GPS", "Start logging GPS points of interest"),
+            CommandInfo("gpspoi -m", "GPS", "Log the board's position as a point of interest"),
+            CommandInfo("gpspoi -e", "GPS", "Stop logging points of interest"),
             CommandInfo("wardrivepoi <label>", "GPS", "Tag a GPS POI during a wardrive", "label"),
             # gpstracker logs the DEVICE's own path to GPX (distinct from the POI markers above).
             CommandInfo("gpstracker -c <start|stop>", "GPS",

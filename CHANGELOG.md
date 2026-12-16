@@ -17,7 +17,7 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
 - Marauder flashes in full to ESP32-C5 and ESP32-C6 boards. Each board gets the bootloader, partition table and OTA data that upstream's v1.21.1 installer archive holds for it, each checked against its pinned SHA-256 before anything is written.
 - A Marauder board running an older release is offered "Update to" the listed release first, on the Firmware card and the workspace Firmware page. The update writes the app alone and says what it leaves: the bootloader, the partition table, NVS, the SPIFFS settings and the SD card. A board on the listed release is up to date, and one whose version is unknown is offered the update and the full flash.
-- Marauder gains the listen-only commands of v1.21.1 for recon, Remote ID, CSI motion, fox hunts by index, AirTag, Flipper, probe, Pineapple and multi-SSID lists, station selection, geofences and GPS output. The device menu gains sniffers, lists, selection, clearing, tracking and GPS entries, and the parser reads their start lines, GPS answers and listings only behind the echo of a command the app sent.
+- Marauder gains the listen-only commands of v1.21.1 for recon, Remote ID, CSI motion, fox hunts by index, AirTag, Flipper, probe, Pineapple and multi-SSID lists, station selection, geofences, GPS output and points of interest. The device menu gains sniffers, lists, selection, clearing, tracking and GPS entries, and the parser reads their start lines, GPS answers and listings only behind the echo of a command the app sent.
 
 ### Fixed
 

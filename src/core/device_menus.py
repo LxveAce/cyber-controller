@@ -115,6 +115,8 @@ def marauder_menu() -> "list[MenuNode]":
             M("Altitude", command="gps -g alt"),
             M("Wardrive", command="wardrive"),
             M("Start POI log", command="gpspoi -s"),
+            M("Log a POI here", command="gpspoi -m"),
+            M("Stop POI log", command="gpspoi -e"),
             M("Geofences", command="geofence list"),
             M("Stop", command="stopscan"),
         ]),
