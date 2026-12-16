@@ -9,7 +9,7 @@ const {bindings} = require("../../src/ui/web/workspace/handlers/wire_ports.json"
 
 const portCommands = new Set(bindings.map(binding => binding.id));
 
-test("Scan, connect and release a port from the Inventory grid", {timeout: 45000}, async t => {
+async function inventoryPage(t, scenario) {
   let browser;
   try {
     const {chromium} = require("playwright-core");
@@ -21,7 +21,7 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
     }
     throw error;
   }
-  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_ports"], {
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_ports", scenario], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
   const closed = once(app, "close");
@@ -35,10 +35,19 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
   page.setDefaultTimeout(8000);
   const origin = "https://workspace.invalid";
   const errors = [], posts = [];
+  let release, stopped = false;
+  const held = new Promise(resolve => { release = resolve; });
+  let completed;
+  const serverDone = new Promise(resolve => { completed = resolve; });
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
+    if (site === origin && path === "/api/broadcast/intent") {
+      assert.equal(request.postDataJSON().verb, "stop_all");
+      stopped = true;
+      return route.fulfill({json: {boards: []}});
+    }
     if (site !== origin || !(path.startsWith("/work/assets/") ||
         ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query",
           "/api/work/boards"].includes(path))) {
@@ -53,7 +62,16 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
     app.stdin.write(JSON.stringify({path, body, headers: request.headers()}) + "\n");
     const reply = await replies.next();
     assert.ok(!reply.done);
-    return route.fulfill(JSON.parse(reply.value));
+    const response = JSON.parse(reply.value);
+    if (path === "/api/work/invoke" && response.status === 200) {
+      const id = JSON.parse(body).id;
+      if (id === "inventory.connectPort" && ["stop", "newer"].includes(scenario)) {
+        completed();
+        await held;
+      }
+      if (id === "inventory.disconnectPort" && scenario !== "owners") return route.abort();
+    }
+    return route.fulfill(response);
   });
 
   await page.goto(origin + "/work/devices/inventory");
@@ -85,25 +103,77 @@ test("Scan, connect and release a port from the Inventory grid", {timeout: 45000
   assert.equal(await jobs.count(), 0);
   await page.keyboard.press("ArrowUp");
   await ports.locator('[aria-selected="true"]').filter({hasText: "COM7"}).waitFor();
-  await open.click();
-  const row = fleet.getByRole("row").filter({hasText: "COM7"});
+  const confirm = page.getByRole("dialog").getByRole("button", {name: "Confirm"});
+  const change = async button => {
+    await button.click();
+    await confirm.click();
+  };
+  if (scenario === "owners") {
+    await cell("COM9").click();
+    assert.ok(await close.isDisabled());
+    await cell("COM11").click();
+    await change(close);
+    await page.getByText(/Web released COM11.*port is connected/).waitFor();
+    const shared = ports.getByRole("row").filter({hasText: "COM11"});
+    await shared.getByText("Busy · Terminal", {exact: true}).waitFor();
+    assert.ok(await close.isDisabled());
+    assert.match(await shared.textContent(), /Connected/);
+    await cell("COM10").click();
+    assert.ok(await open.isDisabled() && await close.isDisabled());
+    assert.match(await ports.getByRole("row").filter({hasText: "COM10"}).textContent(), /Reserved/);
+    assert.match(await fleet.getByRole("row").filter({hasText: "COM10"}).textContent(), /Reserved/);
+    assert.deepEqual(errors, []);
+    return;
+  }
+  const target = scenario === "stop" ? "COM7" : "COM9";
+  if (target === "COM9") await cell(target).click();
+  await change(open);
+  if (scenario === "stop" || scenario === "newer") {
+    await serverDone;
+    if (scenario === "stop") await page.locator("#stop-all").click();
+    else await page.evaluate(() => window.workspace.invoke("inventory.owners", {}));
+    release();
+    await page.getByText(/No identification command sent/).first().waitFor();
+    assert.equal(stopped, scenario === "stop");
+  }
+  const row = fleet.getByRole("row").filter({hasText: target});
   await row.getByText("Connected", {exact: true}).waitFor();
-  const port = ports.getByRole("row").filter({hasText: "COM7"});
+  const port = ports.getByRole("row").filter({hasText: target});
   await port.getByText("Connected", {exact: true}).waitFor();
   // The device picker reads the boards again when a port opens.
-  await page.locator("#device option").filter({hasText: "COM7"}).waitFor({state: "attached"});
+  await page.locator("#device option").filter({hasText: target}).waitFor({state: "attached"});
+  const main = inventory.getByRole("row").filter({hasText: target});
+  await main.getByText("true", {exact: true}).waitFor();
+  assert.equal(await jobs.getAttribute("href"),
+    "/work/devices/firmware?pane=jobs&device=" + await row.getAttribute("data-id"));
+  assert.match(await page.locator("#device option:checked").textContent(), new RegExp(target + ".*Web"));
+  assert.match(await page.locator("#device-list").textContent(), new RegExp(target + ".*Connected"));
   assert.ok(await open.isDisabled());
   assert.ok(await page.locator(".work-results pre").isHidden());
   await page.locator(".ws-raw-toggle").click();
-  await close.click();
+  await change(close);
   await row.getByText("Disconnected", {exact: true}).waitFor();
   await port.getByText("Disconnected", {exact: true}).waitFor();
+  await main.getByText("false", {exact: true}).waitFor();
+  await page.getByText(/Disconnect.*reply lost/i).first().waitFor();
+  assert.match(await page.locator("body").textContent(), /No identification command sent/);
   assert.ok(await close.isDisabled());
+  assert.notEqual(posts[1].revision, posts[3].revision);
   assert.deepEqual(posts.map(p => [p.id, p.request]), [
-    ["inventory.scanPorts", {}], ["inventory.connectPort", {port: "COM7"}],
-    ["inventory.disconnectPort", {port: "COM7"}]
+    ["inventory.scanPorts", {}], ["inventory.connectPort", {port: target}],
+    ["inventory.connectPort", {port: target}], ["inventory.disconnectPort", {port: target}],
+    ["inventory.disconnectPort", {port: target}]
   ]);
   assert.deepEqual(errors, []);
   assert.ok(await page.locator(".work-results pre").isVisible());
   assert.doesNotMatch(await page.locator("body").textContent(), /private-id|Extension failed/);
-});
+}
+
+test("Keep a completed Connect receipt across STOP ALL and reconcile a lost release",
+  {timeout: 45000}, t => inventoryPage(t, "stop"));
+test("Refresh the Inventory grid, picker and panels together after changing a saved port",
+  {timeout: 45000}, t => inventoryPage(t, "saved"));
+test("Keep a late Connect receipt after a newer request updates the document",
+  {timeout: 45000}, t => inventoryPage(t, "newer"));
+test("Only offer Web release and retain other owners and reservations after refresh",
+  {timeout: 45000}, t => inventoryPage(t, "owners"));

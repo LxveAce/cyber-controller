@@ -8,6 +8,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     ? ["inventory.scanPorts", "inventory.connectPort", "inventory.disconnectPort", "inventory.terminalPort"]
     : ["inventory.scan", "inventory.connect", "inventory.disconnect", "inventory.terminal"];
   let context, grid, pending;
+  let checking = false;
   let devices = new Map();
   const buttons = new Map();
 
@@ -36,6 +37,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     "a probe may count as a password attempt.", "inv-line");
   const notice = add("div", "", "inv-line");
   notice.setAttribute("role", "status");
+  const receipts = add("div", "", "inv-receipts");
+  receipts.setAttribute("role", "log");
   const table = add("div", "", "inv-grid");
 
   function controls() {
@@ -50,8 +53,9 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     for (const [id, button] of buttons) {
       const why = pending ? "Waiting for a reply." : !context.connected ? "Offline." :
         context.registry.reason(id, context) || (id === scan ? "" :
+          checking ? "Refresh port owners to check the current state." :
           !selected ? "Select one port." :
-          id === disconnect ? (selected.connected ? "" : "Already disconnected.") :
+          id === disconnect ? (selected.web_owned ? "" : "Web does not own this port.") :
           id === terminal ? (selected.connected ? "" : "Connect the port first.") :
           selected.busy ? "Port busy." : selected.connected ? "Already connected." : "");
       button.disabled = !!why;
@@ -68,7 +72,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
       ...CCInventory.row(device),
       "device.description": device.description || null,
       "device.board": device.detected_chip || device.board_type || null,
-      "device.owner": device.busy ? "Busy" + (device.owner ? " · " + device.owner : "") :
+      "device.owner": device.busy ? (device.reserved ? "Reserved" : "Busy") +
+        (device.owner ? " · " + device.owner : "") :
         device.owner || "Free"
     }));
     const order = sort[0];
@@ -102,13 +107,22 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   function result({detail}) {
     const ours = detail?.kind === "ports" || detail?.kind === "portChange";
     const fleet = Array.isArray(detail?.devices) && Number.isFinite(detail.expires_s);
+    if (fleet && checking) notice.textContent = "";
+    if (fleet || detail?.kind === "ports") checking = false;
     if (fleet && grid) {
+      const registered = new Set(detail.devices.map(row => row.port));
+      for (const [port, device] of devices) {
+        if (!registered.has(port) && (device.connected || device.web_owned)) devices.delete(port);
+      }
       for (const row of detail.devices) {
         const device = devices.get(row.port);
         if (!device) continue;
+        device.device = row.id;
         device.connected = row.connected;
+        device.web_owned = row.web_owned;
+        device.reserved = row.reserved;
         device.owner = row.owners?.join(", ") || null;
-        device.busy = !row.owners || row.owners.some(owner => owner !== "Web");
+        device.busy = row.reserved || !row.owners || row.owners.some(owner => owner !== "Web");
         device.firmware = row.firmware;
       }
       grid.load();
@@ -120,24 +134,16 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
         "No ports found. Attach a board and scan again.";
       return;
     }
-    const port = detail.port;
-    const released = detail.status === "disconnected";
-    notice.textContent = released && detail.connected
-      ? "Released " + port + ". Another owner is still connected."
-      : CCInventory.result(released ? "disconnect" : "connect", port, detail);
-    const device = devices.get(port);
-    if (device) {
-      device.connected = detail.connected;
-      device.owner = released ? null : "Web";
-      device.busy = released && detail.connected;
-      if (detail.firmware) device.firmware = detail.firmware;
-      grid.load();
-    }
-    const current = context;
-    queueMicrotask(() => {
-      if (life.signal.aborted || current !== context || !current.connected ||
-          current.registry.reason("inventory.owners", current)) return;
-      current.invoke("inventory.owners", {});
+    add("div", CCInventory.result(detail.action, detail.port, detail), "inv-line", receipts);
+    checking = true;
+    controls();
+    notice.textContent = "Refreshing port owners…";
+    queueMicrotask(async () => {
+      if (life.signal.aborted) return;
+      const report = context.connected && !context.registry.reason("inventory.owners", context) &&
+        await context.invoke("inventory.owners", {});
+      if (life.signal.aborted) return;
+      if (!report && checking) notice.textContent = "Port state unknown. Refresh port owners or scan again.";
     });
   }
 
@@ -151,10 +157,10 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
     notice.textContent = id === scan ? "Scanning ports…" : "Checking " + request.port + "…";
     try {
       const reply = await current.attempt(id, request);
-      if (current === context && !life.signal.aborted && reply.state !== "done") {
+      if (current === context && !life.signal.aborted && reply.state === "refused") {
         notice.textContent = id === scan ? "Scan failed. Try again." :
-          "Check the command message and scan again to verify the connection.";
-        show([]);
+          "Port change cancelled or refused. Check the command message.";
+        if (id === scan) show([]);
       }
     } finally {
       if (current === context && !life.signal.aborted) {
@@ -187,6 +193,10 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
   function update(next) {
     context = next;
     pending = null;
+    if (next.connected && next.devices && grid) {
+      controls();
+      return;
+    }
     show([]);
     notice.textContent = next.connected ? "Choose Scan Ports to find boards." :
       "Offline. Reconnect to scan ports.";

@@ -510,7 +510,7 @@
       picker.disabled = !online || !devices.length;
       get("device-list").replaceChildren();
       for (const item of devices) {
-        const label = item.label || item.id;
+        const label = (item.label || item.id) + (item.link ? " · " + item.link : "");
         const option = make("option", label + (item.owner ? " · " + item.owner : ""));
         option.value = item.id;
         picker.append(option);

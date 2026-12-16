@@ -93,7 +93,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-fleet", (root, initial) => 
       add(row, "th", device.port).scope = "row";
       add(row, "td", device.firmware || "Unknown");
       add(row, "td", device.connected ? "Connected" : "Disconnected");
-      add(row, "td", device.owners?.join(", ") || "No owner reported");
+      add(row, "td", [...(device.owners || []), ...(device.reserved ? ["Reserved"] : [])]
+        .join(", ") || "No owner reported");
       add(row, "td", device.reason || "Available", device.reason ? "ws-warning" : "");
     }
     expired = false;
@@ -160,11 +161,12 @@ WorkspaceRoutes.registerExtension("inventory", "wire-fleet", (root, initial) => 
   }, options);
 
   function update(next) {
+    const receivingFleet = context.devices !== next.devices;
     context = next;
     context.requests[refreshId] = {};
     pending = null;
     expire(next.connected ? "Refresh port owners." : "Offline. Reconnect to refresh devices.");
-    if (next.connected && next.scope === "inventory") {
+    if (next.connected && next.scope === "inventory" && !receivingFleet) {
       // The shell installs its new revision after all views have updated.
       queueMicrotask(() => { if (context === next) invoke(refreshId); });
     }

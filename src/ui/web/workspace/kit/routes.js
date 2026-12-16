@@ -344,7 +344,12 @@
       chosen = boards.some(item => item.port === port) ? port
         : boards.length === 1 ? boards[0].port : null;
     }
-    try { keep(storage?.getItem(key) || null); } catch { keep(null); }
+    let explicit = false;
+    try {
+      const saved = storage?.getItem(key);
+      keep(saved);
+      explicit = chosen !== null && chosen === saved;
+    } catch { keep(null); }
 
     // What the stream says of a port: the app's own acknowledgement of each subscription.
     // The bracketed lines the app sends with it arrive as board output and decide nothing.
@@ -388,18 +393,24 @@
       const found = boards.find(item => item.id === id || item.port === id);
       if (!found || closed) return false;
       chosen = found.port;
+      explicit = true;
       try { storage?.setItem(key, chosen); } catch { /* The choice then lasts for this page. */ }
       notify();
       return true;
     }
 
-    async function refresh() {
+    async function refresh(opened) {
       const ticket = ++reading;
       try {
         const response = await fetch("/api/work/boards");
         const data = response.ok ? await response.json() : null;
         if (ticket !== reading || closed || !Array.isArray(data?.devices)) return;
+        // A newly opened port can replace an automatic choice of an idle board.
+        // Leave the user's selection and a live terminal on their own board.
+        const idle = !explicit && !state().board?.connected;
         boards = data.devices.filter(valid);
+        if (idle && boards.some(item => item.port === opened && item.connected)) chosen = opened;
+        if (!boards.some(item => item.port === chosen)) explicit = false;
         keep(chosen);
         notify();
       } catch {
@@ -605,7 +616,20 @@
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
-    const unwatch = live.watch(({boards: listed, board}) => frame.setDevices?.(listed, board?.id ?? null));
+    function drawBoards({boards: listed, board}) {
+      // Owner reports can cover just one device. Keep the full picker and its gate state.
+      if (route.slug === "inventory" && snapshot.devices) {
+        const fleet = new Map(snapshot.devices.map(row => [row.id, row]));
+        listed = listed.map(item => {
+          const row = fleet.get(item.id);
+          if (!row || row.connected !== item.connected) return item;
+          const owner = [...(row.owners || []), ...(row.reserved ? ["Reserved"] : [])].join(", ");
+          return {...item, owner};
+        });
+      }
+      frame.setDevices?.(listed, board?.id ?? null);
+    }
+    const unwatch = live.watch(drawBoards);
     doc.addEventListener("deviceChanged", ({detail}) => {
       if (detail?.documentId === snapshot.documentId) live.choose(detail.deviceId);
     }, {signal});
@@ -786,6 +810,15 @@
       // typed for a board that the app reads as safe.
       let ran = !reviewed && (!command.dangerClass.every(name => name === "READ") ||
         command.outputs?.some(output => output.type === "serial-line"));
+      const interrupted = () => {
+        if (!signal.aborted && ["inventory.connect", "inventory.disconnect"].includes(command.handler)) {
+          host.dispatchEvent(new win.CustomEvent("result", {detail: {
+            kind: "portChange", action: command.handler.split(".")[1], port: event.request.port,
+            unknown: true
+          }}));
+        }
+        return lost();
+      };
       let response, reply;
       try {
         response = await send();
@@ -798,7 +831,7 @@
           reply = await response.json().catch(() => ({}));
         }
       } catch {
-        if (ran) return lost();
+        if (ran) return interrupted();
         if (current()) {
           status.textContent = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
         }
@@ -813,7 +846,7 @@
         // timeout with a reason of its own, is unknown.
         if (ran && (reply?.interrupted ||
             reply?.refused !== true && ![401, 428].includes(response.status))) {
-          return lost();
+          return interrupted();
         }
         const reason = given || "Command unavailable.";
         if (reply?.reopen) {
@@ -828,7 +861,16 @@
         return REFUSED;
       }
       if (reply.documentId !== event.documentId || reply.id !== event.id ||
-          (reviewed && reply.revision !== revision)) return ran ? lost() : REFUSED;
+          (reviewed && reply.revision !== revision)) return ran ? interrupted() : REFUSED;
+      if (event.id === "inventory.owners" && route.slug === "inventory") {
+        snapshot = {...snapshot, devices: reply.result.devices};
+        drawBoards(live.state());
+        if (reply.revision !== wireRevision) {
+          try { await refresh(current); }
+          catch { return lost(); }
+          if (reply.revision !== wireRevision) return lost();
+        }
+      }
       if (!quiet) render(reply.result, event.id, own);
       return {state: "done", result: reply.result};
     }
@@ -1120,12 +1162,21 @@
         apply();
       };
       filterInput.onkeydown = e => { if (e.key === "Enter" && !e.repeat) apply(); };
+      // The grid orders view revisions, but the server uses unordered document digests.
+      const inventoryQuery = async (url, request) => {
+        const revision = wireRevision;
+        const reply = await query(url, {...request, revision});
+        return reply.revision === revision ? {...reply, revision: request.revision} : reply;
+      };
       grid = win.CCGrid.mount(output, {documentId: snapshot.documentId, table: snapshot.documentId,
         schemaVersion: 1, rowKey: initial.rowKey, fields: initial.columns, revision: initial.revision,
-        label: page.label, density: doc.body.dataset.density, post: query, emit: gridEvent});
+        label: page.label, density: doc.body.dataset.density,
+        post: route.slug === "inventory" ? inventoryQuery : query, emit: gridEvent});
       output.insertBefore(grid.root || output.lastElementChild, raw);
       snapshot.grid = {state: () => grid.state()};
-      views.push({update() {}, destroy: () => grid.destroy()});
+      views.push({update(next) {
+        if (route.slug === "inventory") grid.load({revision: next.revision});
+      }, destroy: () => grid.destroy()});
       views.push(win.CCContext.mount(output, snapshot));
     }
     showStatus({});
@@ -1200,7 +1251,7 @@
     // terminal on its board.
     host.addEventListener("result", async ({detail: result}) => {
       if (!["portChange", "terminal"].includes(result?.kind)) return;
-      await live.refresh();
+      await live.refresh(result.action === "connect" && result.web_owned ? result.port : null);
       if (result.kind === "terminal" && !signal.aborted && live.choose(result.port)) {
         dock.open("terminal", doc.activeElement);
       }
