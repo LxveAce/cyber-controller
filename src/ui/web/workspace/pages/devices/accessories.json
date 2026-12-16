@@ -1,0 +1,133 @@
+{
+  "slug": "accessories",
+  "page": "accessories",
+  "version": 1,
+  "commands": [
+    {
+      "id": "accessories.flipper.status", "label": "Check qFlipper", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Check qFlipper"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.status",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "tools", "redact": []}]
+    },
+    {
+      "id": "accessories.flipper.install", "label": "Get qFlipper-cli", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Get qFlipper-cli"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.install",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "tools", "redact": ["cli"]}]
+    },
+    {
+      "id": "accessories.flipper.update", "label": "Update/Repair (official firmware)", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Update/Repair (official firmware)"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.update",
+      "requestSchema": {"op":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": []}]
+    },
+    {
+      "id": "accessories.flipper.backup", "label": "Backup internal storage", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Backup internal storage"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Choose a folder on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.backup",
+      "requestSchema": {"op":"string","path":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": ["path"]}]
+    },
+    {
+      "id": "accessories.flipper.restore", "label": "Restore internal storage", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Restore internal storage"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Choose a folder on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.restore",
+      "requestSchema": {"op":"string","path":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": ["path"]}]
+    },
+    {
+      "id": "accessories.flipper.erase", "label": "Erase internal storage", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Erase internal storage"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.erase",
+      "requestSchema": {"op":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": []}]
+    },
+    {
+      "id": "accessories.flipper.wipe", "label": "Wipe MCU flash", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Wipe MCU flash"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.flipper.wipe",
+      "requestSchema": {"op":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": []}]
+    },
+    {
+      "id": "accessories.orbic.status", "label": "Check status", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Check status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.status",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "accessories.orbic.refresh", "label": "Check again", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Check again"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "accessories.orbic.dashboard", "label": "open dashboard", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "open dashboard"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.dashboard",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "dashboard", "redact": []}]
+    },
+    {
+      "id": "accessories.orbic.snapshot", "label": "Live view", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Live view"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.snapshot",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "recording", "redact": []}]
+    },
+    {
+      "id": "accessories.orbic.install", "label": "Install rayhunter", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Install rayhunter"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.install",
+      "requestSchema": {"admin_password":"string"}, "confirmation": "required",
+      "outputs": [{"type": "operation", "redact": ["admin_password"]}]
+    },
+    {
+      "id": "accessories.orbic.report", "label": "Report", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Report"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.report",
+      "requestSchema": {"name":"string"}, "confirmation": "none",
+      "outputs": [{"type": "report", "redact": ["events"]}]
+    },
+    {
+      "id": "accessories.orbic.export", "label": "Export HTML", "page": "accessories",
+      "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Export HTML"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "accessories.orbic.export",
+      "requestSchema": {"name":"string"}, "confirmation": "none",
+      "outputs": [{"type": "html", "redact": ["events"]}]
+    }
+  ]
+}
