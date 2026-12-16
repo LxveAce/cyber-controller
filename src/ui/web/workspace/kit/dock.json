@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "slug": "dock",
+  "kind": "kit",
+  "entry": "CCDock.mount",
+  "raw": "CCDock.raw.mount",
+  "panes": ["Log", "Tasks", "Alerts", "Terminal"],
+  "inputs": ["streams", "tasks", "device"],
+  "events": ["find", "follow", "returnToRow"],
+  "identity": ["documentId", "revision"],
+  "snapshot": {
+    "streams": "Run bar exports keyed by runId. Mount one raw document per run.",
+    "tasks": "Current task summaries with runId, device, state and updated.",
+    "log": "Application messages in display order.",
+    "alerts": "Current faults with id, severity, message and acknowledged. Quiet and acknowledgment change on the next snapshot.",
+    "device": "Resolved device ID for the initial serial selection.",
+    "bindings": "Authorized terminals with a unique id per connection, kind (serial or host), link, and for serial, device and port."
+  },
+  "receive": {
+    "serial_output": ["documentId", "revision", "bindingId", "port", "line"],
+    "serial_notice": ["documentId", "revision", "bindingId", "port", "message"],
+    "host_shell_output": ["documentId", "revision", "bindingId", "text"]
+  },
+  "review": "The dialog receives a frozen registry event, descriptor, validity check, opener and optional consequence. Revalidate before accepting. The dock never executes a request.",
+  "commands": [
+    {
+      "id": "terminal.send", "label": "Send", "page": "inventory",
+      "menuPath": ["Run", "Send serial command"], "shortcut": null,
+      "dangerClass": ["TX", "WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "serial", "equals": true, "reason": "Serial input unavailable."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["terminal"], "handler": "terminal.serial",
+      "requestSchema": {"bindingId": "string", "device": "string", "port": "string", "line": "string"},
+      "confirmation": "required", "outputs": [{"type": "serial_output", "redact": ["line"]}]
+    },
+    {
+      "id": "terminal.run", "label": "Run", "page": "inventory",
+      "menuPath": ["Run", "Run host command"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability": "hostShell", "equals": true, "reason": "Host shell unavailable."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["terminal"], "handler": "terminal.host",
+      "requestSchema": {"bindingId": "string", "line": "string"},
+      "confirmation": "required", "outputs": [{"type": "host_shell_output", "redact": ["line"]}]
+    },
+    {
+      "id": "terminal.reopen", "label": "Reopen shell", "page": "inventory",
+      "menuPath": ["Run", "Reopen shell"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability": "hostShell", "equals": true, "reason": "Host shell unavailable."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["terminal"], "handler": "terminal.reopen",
+      "requestSchema": {"bindingId": "string"},
+      "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": []}]
+    },
+    {
+      "id": "terminal.exclude", "label": "Exclude earlier serial lines", "page": "inventory",
+      "menuPath": ["File", "Exclude earlier serial lines"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "localOnly", "equals": true, "reason": "Requires local-only access."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["terminal"], "handler": "terminal.exclude",
+      "requestSchema": {"scope": "string"},
+      "confirmation": "required", "outputs": [{"type": "reportHistory", "redact": []}]
+    }
+  ]
+}

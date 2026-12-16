@@ -1,0 +1,643 @@
+(function (root, factory) {
+  "use strict";
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.CCDock = factory();
+})(globalThis, function () {
+  "use strict";
+
+  const labels = { log: "Log", tasks: "Tasks", alerts: "Alerts", terminal: "Terminal" };
+  const links = { connected: "Connected", stale: "Stale", lost: "Link lost", closed: "Shell closed" };
+
+  function add(parent, tag, text = "", className = "") {
+    const el = parent.ownerDocument.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+
+  function button(parent, label, click) {
+    const el = add(parent, "button", label);
+    el.type = "button";
+    el.onclick = click;
+    return el;
+  }
+
+  function disable(el, reason) {
+    el.disabled = !!reason;
+    el.title = reason || "";
+    el.setAttribute("aria-description", el.title);
+  }
+
+  function identity({ documentId, revision }) {
+    return { documentId, revision };
+  }
+
+  function newer(next, snapshot) {
+    return next.documentId === snapshot.documentId && Number.isSafeInteger(next.revision)
+      && next.revision > snapshot.revision;
+  }
+
+  function runOutput(streams, runId) {
+    const output = streams?.find(stream => stream.runId === runId);
+    if (runId && output?.frames.every(f => ["stdout", "stderr", "serial"].includes(f.channel))) {
+      return output;
+    }
+  }
+
+  function mountRaw(root, context) {
+    const { runId, save, emit } = context;
+    const panel = add(root, "section", "", "ws-output");
+    const tools = add(panel, "div", "", "dock-line");
+    add(tools, "strong", "Raw output");
+    add(tools, "span", runId, "ws-data");
+    const find = add(tools, "input");
+    find.type = "search";
+    find.placeholder = "Find";
+    find.setAttribute("aria-label", "Find in raw output");
+    const next = button(tools, "Find next", search);
+    const pause = button(tools, "Pause scroll", () => setPaused(!paused));
+    const saveButton = button(tools, "Save output", async () => {
+      const source = output;
+      saveButton.disabled = true;
+      try {
+        await save(source);
+        if (source === output) message.textContent = "Output saved";
+      } catch {
+        if (source === output) message.textContent = "Save failed. Try again.";
+      } finally {
+        if (source === output) saveButton.disabled = false;
+      }
+    });
+    const status = add(panel, "div", "", "dock-line ws-status");
+    const mode = add(status, "span");
+    const counts = add(status, "span");
+    const message = add(status, "span");
+    message.setAttribute("role", "status");
+    const view = add(panel, "div", "", "ws-raw");
+    view.tabIndex = 0;
+    view.setAttribute("role", "region");
+    view.setAttribute("aria-label", "Raw output");
+    let snapshot = context;
+    let output;
+    let paused = false;
+    let match = -1;
+
+    function setPaused(value) {
+      paused = value;
+      mode.textContent = paused ? "Paused" : "Following";
+      pause.textContent = paused ? "Follow" : "Pause scroll";
+      if (!paused) {
+        view.scrollTop = view.scrollHeight;
+        emit?.("follow", { ...identity(snapshot), runId });
+      }
+    }
+
+    function resetMatch() {
+      view.children[match]?.classList.remove("dock-match");
+      match = -1;
+      message.textContent = "";
+    }
+
+    function search() {
+      const query = find.value.toLowerCase();
+      const start = match + 1;
+      resetMatch();
+      if (!query || !output) return find.focus();
+      emit?.("find", { ...identity(snapshot), runId, query });
+      const { frames } = output;
+      for (let i = 0; i < frames.length; i++) {
+        const index = (start + i) % frames.length;
+        if (!frames[index].text.toLowerCase().includes(query)) continue;
+        match = index;
+        setPaused(true);
+        const row = view.children[index];
+        row.classList.add("dock-match");
+        row.scrollIntoView({ block: "nearest" });
+        message.textContent = "Frame " + (index + 1);
+        return;
+      }
+      message.textContent = "No matches";
+    }
+
+    find.oninput = resetMatch;
+    panel.onkeydown = e => {
+      if (e.altKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      if (e.ctrlKey && e.key.toLowerCase() === "f") find.focus();
+      else if (!e.ctrlKey && e.key === "Enter" && e.target === find) search();
+      else if (!e.ctrlKey && e.key === "End" && e.target === view && output) setPaused(false);
+      else return;
+      e.preventDefault();
+    };
+
+    function render() {
+      const previous = output;
+      output = runOutput(snapshot.streams, runId);
+      disable(saveButton, !output ? "Output unavailable" : !save && "Save unavailable");
+      disable(next, !output && "Output unavailable");
+      disable(pause, !output && "Output unavailable");
+      if (previous !== output && match === -1) message.textContent = "";
+      if (!output) {
+        resetMatch();
+        counts.textContent = "";
+        mode.textContent = "Output unavailable. Reopen the run.";
+        view.replaceChildren();
+        return;
+      }
+      const { frames, losses } = output;
+      if (previous && !previous.frames.every((f, i) => f.channel === frames[i]?.channel &&
+          f.text === frames[i].text && f.loss === frames[i].loss)) {
+        resetMatch();
+        view.replaceChildren();
+      }
+      for (let i = view.childElementCount; i < frames.length; i++) {
+        const frame = frames[i];
+        const row = add(view, "div", "", "dock-frame");
+        add(row, "span", frame.channel, frame.channel === "stderr" ? "ws-danger" : "ws-secondary");
+        add(row, "code", frame.text, frame.loss ? "ws-warning" : "");
+      }
+      mode.textContent = paused ? "Paused" : "Following";
+      const link = snapshot.link === "lost" || snapshot.link === "stale" ? links[snapshot.link] : "";
+      counts.textContent = [link, (losses.gap ?? "Unknown") + " lost",
+        (losses.withheld ?? "Unknown") + " withheld", (losses.truncated ?? "Unknown") + " truncated (bytes)",
+        frames.length ? "" : "No output yet"].filter(Boolean).join(" · ");
+      counts.classList.toggle("ws-warning", !!link);
+      if (!paused) view.scrollTop = view.scrollHeight;
+    }
+
+    render();
+    return {
+      update(next) {
+        if (!newer(next, snapshot) || next.runId !== runId) return false;
+        snapshot = next;
+        render();
+        return true;
+      },
+      destroy() { panel.remove(); }
+    };
+  }
+
+  function createTerminals(limit = 20000) {
+    let terminals = new Map();
+
+    function sync(bindings) {
+      const next = new Map();
+      for (const binding of bindings) {
+        const { id, device, port, kind } = binding;
+        if (!id || (kind !== "host" && !(kind === "serial" && device && port)) || next.has(id)) {
+          throw new TypeError("Invalid terminal binding");
+        }
+        const prior = terminals.get(id);
+        const same = prior && prior.kind === kind && prior.device === device && prior.port === port;
+        const state = same ? prior : { id, device, port, kind, text: "", draft: "",
+          removed: 0, following: true, top: 0 };
+        state.link = binding.link;
+        next.set(id, state);
+      }
+      terminals = next;
+    }
+
+    function receive(event) {
+      const term = terminals.get(event.bindingId);
+      if (term?.link !== "connected") return false;
+      let chunk;
+      if (term.kind === "host") {
+        if (event.type !== "host_shell_output" || typeof event.text !== "string") return false;
+        chunk = event.text;
+      } else {
+        if (event.port !== term.port) return false;
+        if (event.type === "serial_output" && typeof event.line === "string") chunk = event.line + "\n";
+        else if (event.type === "serial_notice" && typeof event.message === "string") {
+          chunk = "Notice · " + event.message + "\n";
+        } else return false;
+      }
+      const text = term.text + chunk;
+      term.text = text.slice(-limit);
+      term.removed += text.length - term.text.length;
+      return true;
+    }
+
+    function clear(id) {
+      Object.assign(terminals.get(id), { text: "", removed: 0, following: true, top: 0 });
+    }
+    return { sync, receive, clear, read: id => terminals.get(id) };
+  }
+
+  function terminal(panel, context, current) {
+    const terms = createTerminals();
+    const tools = add(panel, "div", "", "dock-line");
+    const select = add(tools, "select");
+    select.setAttribute("aria-label", "Terminal binding");
+    const status = add(tools, "span");
+    status.setAttribute("role", "status");
+    const clear = button(tools, "Clear", () => {
+      terms.clear(select.value);
+      display();
+    });
+    const follow = button(tools, "Follow", resume);
+    const extra = button(tools, "", () => request(extra));
+    const notice = add(tools, "span", "", "ws-warning");
+    notice.setAttribute("role", "status");
+    const view = add(panel, "pre", "", "dock-history");
+    view.tabIndex = 0;
+    const line = add(panel, "div", "", "dock-line ws-command");
+    const input = add(line, "input");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    const send = button(line, "", () => request(send));
+    let selected;
+    let generation = 0;
+
+    function display() {
+      const term = terms.read(selected);
+      view.textContent = term?.text || "";
+      notice.textContent = term?.removed ? "Older output removed · " + term.removed + " characters" : "";
+      follow.hidden = !term || term.following;
+      view.scrollTop = term?.following ? view.scrollHeight : term?.top || 0;
+    }
+
+    function resume() {
+      const term = terms.read(selected);
+      if (!term) return;
+      term.following = true;
+      display();
+      context.emit?.("follow", { ...identity(current()), bindingId: selected });
+    }
+
+    view.onscroll = () => {
+      const term = terms.read(selected);
+      if (!term || !view.clientHeight) return;
+      term.top = view.scrollTop;
+      term.following = Math.ceil(view.scrollTop) + view.clientHeight >= view.scrollHeight;
+      follow.hidden = term.following;
+    };
+    view.onkeydown = e => {
+      if (e.key === "End" && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey) {
+        resume();
+        e.preventDefault();
+      }
+    };
+
+    function action(el, id, reason) {
+      const registry = context.registry;
+      const item = registry?.commands.find(c => c.id === id);
+      el.dataset.command = id;
+      el.textContent = item ? [item.label, ...item.dangerClass, ...item.qualifiers].join(" · ") : "Unavailable";
+      const blocked = !current().access || !context.review || item?.confirmation !== "required"
+        ? "Review unavailable" : registry.reason(id, { ...current().access, context: "terminal" });
+      disable(el, blocked || reason);
+    }
+
+    function request(el) {
+      if (el.disabled || panel.hidden) return;
+      const { registry, review } = context;
+      const term = terms.read(selected);
+      const id = el.dataset.command;
+      let data = { bindingId: selected };
+      if (el === send) {
+        data.line = term.draft;
+        if (term.kind === "serial") Object.assign(data, { device: term.device, port: term.port });
+      } else if (term.kind === "serial") data = { scope: "all_ports" };
+      const event = Object.freeze({ ...identity(current()), id, registryRevision: registry.revision,
+        request: Object.freeze(data) });
+      const descriptor = registry.resolve(event, {
+        ...current().access, ...identity(current()), context: "terminal"
+      });
+      const token = ++generation;
+      const valid = () => token === generation && panel.isConnected && !panel.closest("[hidden]");
+      const consequence = id === "terminal.exclude"
+        ? "Exclude all earlier serial lines on every port from future reports. You cannot undo this. " +
+          "Existing reports, logs and displays stay unchanged."
+        : undefined;
+      review(event, descriptor, valid, panel.ownerDocument.activeElement, consequence);
+    }
+
+    function updateSend(term) {
+      const id = term.kind === "host" ? "terminal.run" : "terminal.send";
+      action(send, id, input.title || (!input.value.trim() && "Enter a command"));
+    }
+
+    function bind() {
+      generation++;
+      selected = select.value;
+      const term = terms.read(selected);
+      const host = term?.kind === "host";
+      const link = links[term?.link] || "Link unknown";
+      status.textContent = term ? link : "Select a connected device";
+      status.className = term?.link === "connected" ? "" : "ws-warning";
+      line.hidden = clear.hidden = extra.hidden = view.hidden = !term;
+      if (input.value !== (term?.draft || "")) input.value = term?.draft || "";
+      if (term) {
+        const label = host ? "Host command" : "Command for " + term.port;
+        input.placeholder = label;
+        input.setAttribute("aria-label", label);
+        view.setAttribute("aria-label", host ? "Host shell output" : term.port + " serial output");
+        disable(input, term.link !== "connected" && link);
+        updateSend(term);
+        action(extra, host ? "terminal.reopen" : "terminal.exclude",
+          host && term.link !== "closed" && "Reopen after the shell closes");
+      }
+      display();
+    }
+
+    select.onchange = bind;
+    input.oninput = () => {
+      generation++;
+      const term = terms.read(selected);
+      term.draft = input.value;
+      updateSend(term);
+    };
+    input.onkeydown = e => {
+      if (e.key === "Enter" && !e.repeat && !e.isComposing && !e.ctrlKey && !e.shiftKey &&
+          !e.altKey && !e.metaKey && !send.disabled) {
+        e.preventDefault();
+        request(send);
+      }
+    };
+
+    function update({ bindings = [], device, terminalStatus }) {
+      const previous = terms.read(selected);
+      terms.sync(bindings);
+      select.replaceChildren();
+      add(select, "option", "Select terminal").value = "";
+      for (const binding of bindings) {
+        const label = binding.kind === "host" ? "Local (host shell)" : binding.port + " · " + binding.device;
+        add(select, "option", label).value = binding.id;
+      }
+      if (selected === undefined) {
+        selected = bindings.find(b => b.kind === "serial" && b.device === device)?.id;
+      } else if (previous !== terms.read(selected)) selected = "";
+      select.value = terms.read(selected) ? selected : "";
+      bind();
+      if (terminalStatus) status.textContent += " · " + terminalStatus;
+    }
+
+    return {
+      update, display, invalidate() { generation++; },
+      receive(event) {
+        if (!terms.receive(event)) return false;
+        if (event.bindingId === selected && !panel.hidden) display();
+        return true;
+      }
+    };
+  }
+
+  function splitter(panel) {
+    const handle = add(panel, "div", "", "dock-split");
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-label", "Resize dock");
+    handle.setAttribute("aria-orientation", "horizontal");
+    const style = getComputedStyle(panel);
+    const pixels = name => parseFloat(style.getPropertyValue("--ws-" + name));
+    const min = pixels("dock-open");
+    const step = pixels("splitter-step");
+    let origin;
+
+    function resize(value) {
+      const max = Math.max(min, panel.ownerDocument.documentElement.clientHeight - pixels("pane-min"));
+      const size = Math.round(Math.max(min, Math.min(max, value)));
+      handle.setAttribute("aria-valuemin", min);
+      handle.setAttribute("aria-valuemax", max);
+      handle.setAttribute("aria-valuenow", size);
+      panel.style.setProperty("--dock-height", size + "px");
+    }
+    handle.onkeydown = e => {
+      const height = panel.offsetHeight;
+      const sizes = { ArrowUp: height + step, ArrowDown: height - step, Home: min, End: Infinity };
+      if (Object.hasOwn(sizes, e.key)) {
+        e.preventDefault();
+        resize(sizes[e.key]);
+      }
+    };
+    handle.onpointerdown = e => {
+      handle.setPointerCapture(e.pointerId);
+      origin = panel.offsetHeight + e.clientY;
+    };
+    handle.onpointermove = e => {
+      if (handle.hasPointerCapture(e.pointerId)) resize(origin - e.clientY);
+    };
+    handle.ondblclick = () => resize(min);
+    resize(min);
+    return handle;
+  }
+
+  function mount(root, context) {
+    const doc = root.ownerDocument;
+    const shell = add(root, "section", "", "ws-dock");
+    shell.setAttribute("aria-label", "Output dock");
+    const handle = splitter(shell);
+    const header = add(shell, "div", "", "dock-line dock-head");
+    const list = add(header, "div");
+    list.setAttribute("role", "tablist");
+    list.setAttribute("aria-label", "Dock panes");
+    const search = add(header, "input");
+    search.type = "search";
+    search.hidden = true;
+    search.placeholder = "Find in pane";
+    search.setAttribute("aria-label", search.placeholder);
+    const result = add(header, "span");
+    result.setAttribute("role", "status");
+    const toggle = button(header, "Close", () => handle.hidden ? open(active) : close());
+    const panes = {};
+    const tabs = {};
+    const names = Object.keys(labels);
+    let snapshot = context;
+    let active = "log";
+    let opener = context.opener;
+    const emit = (name, detail) => context.emit?.(name, { ...identity(snapshot), ...detail });
+
+    for (const name of names) {
+      const tab = tabs[name] = button(list, labels[name], () => open(name));
+      const pane = panes[name] = add(shell, "div", "", "dock-pane");
+      tab.id = (root.id || "dock") + "-tab-" + name;
+      pane.id = tab.id + "-pane";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", pane.id);
+      pane.setAttribute("role", "tabpanel");
+      pane.setAttribute("aria-labelledby", tab.id);
+      pane.tabIndex = 0;
+    }
+    const terminalPane = terminal(panes.terminal, context, () => snapshot);
+    const actions = add(panes.alerts, "div", "", "dock-line");
+    const quiet = button(actions, "", () => emit("quiet", { minutes: snapshot.quiet ? 0 : 10 }));
+    const faults = add(panes.alerts, "div");
+
+    function find() {
+      if (handle.hidden) open(active, doc.activeElement);
+      search.hidden = false;
+      search.focus();
+      search.select();
+    }
+
+    function endSearch() {
+      if (search.hidden) return;
+      search.hidden = true;
+      search.value = result.textContent = "";
+      doc.getSelection().removeAllRanges();
+    }
+
+    search.oninput = () => { result.textContent = ""; };
+    search.onkeydown = e => {
+      if (e.key !== "Enter" || e.isComposing || !search.value) return;
+      e.preventDefault();
+      const query = search.value;
+      const matches = [];
+      for (const el of panes[active].querySelectorAll("pre, strong, span")) {
+        const text = el.textContent;
+        for (let i = text.indexOf(query); i !== -1; i = text.indexOf(query, i + query.length)) {
+          matches.push({ el, i });
+        }
+      }
+      emit("find", { pane: active, query });
+      const selection = doc.getSelection();
+      const previous = matches.findIndex(({ el, i }) =>
+        el.firstChild === selection.anchorNode && i === selection.anchorOffset);
+      selection.removeAllRanges();
+      if (!matches.length) {
+        result.textContent = "No matches";
+        return;
+      }
+      const index = (previous + 1) % matches.length;
+      const { el, i } = matches[index];
+      const range = doc.createRange();
+      range.setStart(el.firstChild, i);
+      range.setEnd(el.firstChild, i + query.length);
+      selection.addRange(range);
+      el.scrollIntoView({ block: "nearest" });
+      el.scrollTop += range.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      result.textContent = (index + 1) + " of " + matches.length;
+    };
+
+    function summaries() {
+      const { log, tasks, alerts, quiet: muted } = snapshot;
+      panes.log.replaceChildren();
+      if (log?.length) add(panes.log, "pre", log.join("\n"));
+      else add(panes.log, "div", log ? "No messages" : "Log unavailable");
+      panes.tasks.replaceChildren();
+      if (!tasks?.length) add(panes.tasks, "div", tasks ? "No tasks" : "Tasks unavailable");
+      for (const task of tasks || []) {
+        const row = add(panes.tasks, "div", "", "dock-line");
+        add(row, "strong", task.runId);
+        add(row, "span", task.device ?? "Unknown device");
+        const state = task.state === "interrupted" ? "Interrupted · state unknown" : task.state || "Unknown";
+        add(row, "span", state, state.includes("unknown") ? "ws-warning" : "");
+        add(row, "span", task.updated ?? "Update unknown", "ws-secondary");
+      }
+      quiet.textContent = muted ? "Resume" : "Quiet 10 min";
+      disable(quiet, !context.emit && "Notifications unavailable");
+      const focused = doc.activeElement?.dataset.fault;
+      faults.replaceChildren();
+      if (!alerts?.length) add(faults, "div", alerts ? "No current alerts" : "Alerts unavailable");
+      for (const fault of alerts || []) {
+        const row = add(faults, "div", "", "dock-line");
+        add(row, "strong", fault.severity || "Unknown", "ws-warning");
+        add(row, "span", fault.message);
+        if (fault.acknowledged) add(row, "span", "Acknowledged", "ws-secondary");
+        else {
+          const dismiss = button(row, "Dismiss", () => emit("acknowledge", { id: fault.id }));
+          dismiss.dataset.fault = fault.id;
+          disable(dismiss, !context.emit && "Acknowledgment unavailable");
+          if (focused === fault.id) dismiss.focus();
+        }
+      }
+      if (focused && !faults.contains(doc.activeElement)) tabs.alerts.focus();
+    }
+
+    function show(collapsed) {
+      shell.classList.toggle("dock-closed", collapsed);
+      handle.hidden = collapsed;
+      toggle.textContent = collapsed ? "Open" : "Close";
+      toggle.setAttribute("aria-expanded", !collapsed);
+      for (const name of names) {
+        const chosen = name === active;
+        tabs[name].tabIndex = chosen ? 0 : -1;
+        tabs[name].setAttribute("aria-selected", chosen && !collapsed);
+        panes[name].hidden = !chosen || collapsed;
+      }
+      if (!panes.terminal.hidden) terminalPane.display();
+      else terminalPane.invalidate();
+    }
+
+    function open(name, from) {
+      if (!names.includes(name)) return;
+      endSearch();
+      if (from && !shell.contains(from)) opener = from;
+      active = name;
+      show(false);
+      tabs[active].focus();
+    }
+
+    function close() {
+      if (handle.hidden) return;
+      endSearch();
+      show(true);
+      const target = opener;
+      opener = null;
+      emit("returnToRow", { pane: active });
+      if (target?.isConnected) target.focus();
+      else tabs[active].focus();
+    }
+
+    function openDock({ detail }) {
+      if (detail?.documentId === snapshot.documentId && detail.revision === snapshot.revision) {
+        open(detail.pane, doc.activeElement);
+      }
+    }
+    doc.addEventListener("openDock", openDock);
+    shell.addEventListener("focusin", e => {
+      if (!opener && e.relatedTarget && !shell.contains(e.relatedTarget)) opener = e.relatedTarget;
+    });
+    shell.onkeydown = e => {
+      if (e.altKey || e.metaKey || e.shiftKey || e.isComposing || e.defaultPrevented) return;
+      const key = e.key;
+      const index = names.indexOf(active);
+      if (e.ctrlKey && key.toLowerCase() === "f") find();
+      else if (e.ctrlKey) return;
+      else if (key === "Escape" && !search.hidden) {
+        endSearch();
+        tabs[active].focus();
+      } else if (key === "Escape" && !handle.hidden) close();
+      else if (e.target.matches("input, select, textarea, [contenteditable]")) return;
+      else if (list.contains(e.target) && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(key)) {
+        const step = key === "ArrowRight" ? 1 : -1;
+        open(key === "Home" ? names[0] : key === "End" ? names.at(-1)
+          : names[(index + step + names.length) % names.length]);
+      } else if (key.toLowerCase() === "a") open("alerts");
+      else if (active === "alerts" && !handle.hidden && key.toLowerCase() === "q" && !quiet.disabled) {
+        if (!e.repeat) quiet.click();
+      } else if (active === "alerts" && !handle.hidden && (key === "Delete" || key === "Backspace")) {
+        const dismiss = faults.contains(e.target) ? e.target : faults.querySelector("button:enabled");
+        if (!dismiss) return;
+        if (!e.repeat) dismiss.click();
+      } else return;
+      e.preventDefault();
+    };
+
+    terminalPane.update(snapshot);
+    summaries();
+    if (names.includes(context.pane)) open(context.pane, context.opener);
+    else show(!!context.file);
+    return {
+      open, close, find,
+      receive(event) {
+        return event.documentId === snapshot.documentId && event.revision === snapshot.revision &&
+          terminalPane.receive(event);
+      },
+      update(next) {
+        if (!newer(next, snapshot)) return false;
+        snapshot = next;
+        terminalPane.update(next);
+        summaries();
+        return true;
+      },
+      destroy() {
+        doc.removeEventListener("openDock", openDock);
+        terminalPane.invalidate();
+        shell.remove();
+      }
+    };
+  }
+
+  return { version: 1, mount, raw: { version: 1, mount: mountRaw }, runOutput, createTerminals };
+});
