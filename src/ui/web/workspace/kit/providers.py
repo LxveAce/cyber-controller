@@ -94,7 +94,7 @@ class FieldDocuments:
         """A capture this operator opened, while its document is open at the same revision."""
         user = session.get("user")
         found = self.captures and self.role() == "operator" and self.captures.find(user, ref)
-        if not found:
+        if not found or found[1].fields_unavailable:
             return None
         owner, _ = found
         _, key, revision = owner

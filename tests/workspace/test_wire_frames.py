@@ -217,6 +217,22 @@ def test_temporary_indexes_are_bounded_and_empty_captures_are_explicit(opened):
     assert post(dict(request(), data="!")).status_code == 400
 
 
+def test_large_capture_keeps_paging_without_offering_an_unusable_table(opened):
+    client, post = opened
+    data = classic(0, 0) + bytes(16 * 10001)
+    ref = ""
+    for offset in range(0, len(data), 46080):
+        final = offset + 46080 >= len(data)
+        result = post(request(data[offset:offset + 46080], ref=ref, offset=offset,
+                              final=final)).json["result"]
+        ref = result["fileRef"]
+    assert result["total"] == 10001
+    assert "10,000" in result["fieldsUnavailable"]
+    assert client.get(f"{PAGE}?file={ref}").status_code == 404
+    last = post(request(ref=ref, row=10001)).json["result"]
+    assert last["selected"] == 10001 and last["fieldsUnavailable"] == result["fieldsUnavailable"]
+
+
 def test_frame_limit_never_publishes_a_partial_index(opened):
     _, post = opened
     data = classic(0, 0) + bytes(16 * 32769)

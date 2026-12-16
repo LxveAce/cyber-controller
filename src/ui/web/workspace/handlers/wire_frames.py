@@ -25,7 +25,7 @@ from src.core.toolkit.frame_model import FramePacket
 from src.core.toolkit.packet_index import PacketIndex
 from src.core.toolkit.packet_session import PacketSession
 
-from ..kit.query import Table
+from ..kit.query import MAX_TABLE_ROWS, Table, table_fits
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 32768
@@ -83,6 +83,7 @@ class Capture:
     row: int = 1
     byte_offset: int = 0
     last_used: float = 0
+    fields_unavailable: str = ""
     _typed: tuple | None = field(default=None, repr=False)
 
     @classmethod
@@ -154,7 +155,7 @@ class Capture:
             self.last_used = monotonic()
             return dict(
                 kind="capture", readOnly=True, fileRef=ref, format=self.format,
-                total=capture.count(),
+                total=capture.count(), fieldsUnavailable=self.fields_unavailable,
                 reportedDrops=None if self.drops is None else str(self.drops),
                 selected=row if detail else None, byteOffset=byte_offset,
                 capturedHex=data.hex(), remaining=length - byte_offset - len(data),
@@ -274,6 +275,14 @@ def bind(services):
             return {"error": f"Cannot open this capture. {error}."}
         except ValueError:
             return {"error": "Check the capture format and the 32,768-frame limit."}
+        if len(capture.frames) > MAX_TABLE_ROWS:
+            capture.fields_unavailable = (
+                f"Decoded tables support up to {MAX_TABLE_ROWS:,} frames. "
+                "You can still page through the frames and bytes here.")
+        elif not table_fits(capture.table(ref)):
+            capture.fields_unavailable = (
+                "The decoded fields exceed the table limits. "
+                "You can still page through the frames and bytes here.")
         result = capture.select(ref, 1, 0)
         if len(captures) >= CACHE_SIZE:
             current.pop(owner, None)

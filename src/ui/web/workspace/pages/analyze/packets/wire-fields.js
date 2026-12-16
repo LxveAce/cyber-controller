@@ -152,6 +152,10 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
   function offer(result) {
     if (capture() || !result.fileRef || !Array.isArray(result.frames)) return;
     fields.replaceChildren();
+    if (result.fieldsUnavailable) {
+      status.textContent = result.fieldsUnavailable;
+      return;
+    }
     const link = add(fields, "a", "Open decoded fields of this capture");
     link.href = context.router.resolve("/work/analyze/packets").href + "?file=" +
       encodeURIComponent(result.fileRef);

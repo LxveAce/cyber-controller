@@ -1257,7 +1257,8 @@
       }
     }, {signal});
     host.addEventListener("result", ({detail: result}) => {
-      if (result?.kind !== "capture" || !result.fileRef || !Array.isArray(result.frames)) return;
+      if (result?.kind !== "capture" || result.fieldsUnavailable ||
+          !result.fileRef || !Array.isArray(result.frames)) return;
       const href = "/work/analyze/packets?file=" + encodeURIComponent(result.fileRef);
       const files = [{name: picked || result.fileRef.slice(0, 12), href},
         ...readFiles().filter(item => item.href !== href)].slice(0, 12);

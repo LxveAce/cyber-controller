@@ -12,11 +12,13 @@ from datetime import datetime
 from ipaddress import ip_address
 
 from flask import abort, jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge, UnprocessableEntity
 
 from src.core.toolkit.display_query import DisplayQuery, QueryError
 
 type Row = Mapping[str, object]
 type Predicate = Callable[[Row], bool | None]
+MAX_TABLE_ROWS = 10_000
 
 
 @dataclass(frozen=True)
@@ -304,7 +306,7 @@ def _cursor(body, table, offset):
 
 def _matching_rows(table, parser, test):
     budget = 1_000_000
-    if len(table.rows) > 10000:
+    if len(table.rows) > MAX_TABLE_ROWS:
         abort(413)
     if table.row_key not in parser.fields:
         abort(422)
@@ -335,6 +337,17 @@ def _matching_rows(table, parser, test):
                 abort(422)
         if test(row) is True:
             yield row
+
+
+def table_fits(table: Table) -> bool:
+    """Check the same limits as the first, unfiltered page before offering a table."""
+    parser = _Parser("", table.fields)
+    try:
+        for _ in _matching_rows(table, parser, parser.parse()):
+            pass
+    except (RequestEntityTooLarge, UnprocessableEntity):
+        return False
+    return True
 
 
 def _page(body, table, parser, test):
