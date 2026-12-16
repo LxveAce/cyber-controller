@@ -101,7 +101,10 @@ test("keyboard and form deliver once, show a lost link and refuse an expired doc
   await filter.fill("connected == true");
   await filter.press("Enter");
   await page.locator(".work-results").getByRole("gridcell", {name: "USB-A"}).waitFor();
-  assert.ok(posts.some(post => post.event.id === "context.filter" && post.status === 200));
+  // The row can show before the filter's own reply is back.
+  const filtered = () => posts.some(post => post.event.id === "context.filter" && post.status === 200);
+  for (let tries = 0; tries < 140 && !filtered(); tries += 1) await new Promise(done => setTimeout(done, 50));
+  assert.ok(filtered());
   await file.setInputFiles(capture(2));
   await page.getByText("Search covers redacted text only.").waitFor();
   await menu(page);
