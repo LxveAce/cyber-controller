@@ -21,8 +21,10 @@ CAPABILITIES = {
     "clipboard", "detach", "hostShell", "local", "localOnly", "madeHere", "owed",
     "picker", "serial", "fixture",
 }
-# Commands that act inside this browser only: the palette and the second document window.
-LOCAL = {"palette", "detach", "redock"}
+# Commands that act inside this browser only: the palette, the second document window and the
+# Packets view's own focus and display filter, which read the capture through the table reader.
+LOCAL = {"palette", "detach", "redock",
+         "packets.view", "packets.focus", "packets.apply", "packets.clear"}
 RESERVED = {"stop-all": "frame", "palette": "palette"}
 
 
