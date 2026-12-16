@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "slug": "drive-report",
+  "page": "drive-report",
+  "commands": [
+    {
+      "id": "drive-report.view", "label": "Report", "page": "drive-report",
+      "menuPath": ["View", "Reports", "Drive", "Report"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic drive fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive-report"], "handler": "drive-report.view",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location"]}]
+    },
+    {
+      "id": "drive-report.read", "label": "Read report", "page": "drive-report",
+      "menuPath": ["Statistics", "Reports", "Drive", "Read report"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic drive fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive-report"], "handler": "drive-report.read",
+      "requestSchema": {"session": "string", "part": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location"]}]
+    },
+    {
+      "id": "drive-report.compare", "label": "Compare sessions", "page": "drive-report",
+      "menuPath": ["Statistics", "Reports", "Drive", "Compare sessions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic drive fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive-report"], "handler": "drive-report.compare",
+      "requestSchema": {"a": "string", "b": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location"]}]
+    },
+    {
+      "id": "drive-report.refresh", "label": "Refresh sessions", "page": "drive-report",
+      "menuPath": ["Tools", "Reports", "Drive", "Refresh sessions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic drive fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive-report"], "handler": "drive-report.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location"]}]
+    },
+    {
+      "id": "drive-report.cancel", "label": "Cancel", "page": "drive-report",
+      "menuPath": ["Tools", "Reports", "Drive", "Cancel"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic drive fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["drive-report"], "handler": "drive-report.cancel",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location"]}]
+    }
+  ]
+}
