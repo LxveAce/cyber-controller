@@ -2,16 +2,18 @@
 
 import hashlib
 import json
+from dataclasses import replace
 
 from flask import abort, session
 
 from src.core.redaction import Known, redact
 from src.ui.web import gate_api
 
-from .decisions import Decisions
 from .dispatch import Document, Services
+from .place_resources import Places, Reviews
 from .query import Table
-from .routes import PAGES
+from .registry import read_manifest
+from .routes import PAGES, ROOT
 
 
 def _digest(value):
@@ -43,6 +45,40 @@ class FieldDocuments:
     def __init__(self, field, captures=None):
         self.field = field
         self.captures = captures
+        self.places = Places(self)
+        self.local_reads = {}
+
+    def map_bindings(self):
+        """Only installed local map handlers can opt a READ into offline delivery."""
+        panels = ["view", "time", "walk", "layers", "base", "exchange", "picture", "plan",
+                  "fence", "repeat", "mission", "area", "online"]
+        splits = ["wifi", "ble", "targets", "sensing", "spectrum", "aircraft", "lora",
+                  "hosts", "drive", "packets"]
+        for name in panels + ["split_" + page for page in splits]:
+            path = ROOT / "handlers" / f"wire_place_{name}.json"
+            if not path.is_file():
+                continue
+            for binding in read_manifest(path)["bindings"]:
+                if binding["classes"] == ["READ"]:
+                    scope = binding["scope"]
+                    self.local_reads.setdefault(scope, {})["placeRead." + binding["id"]] = True
+                elif name == "online" and binding["scope"] == "map-files":
+                    self.places.online_commands.add(binding["id"])
+
+    def _map(self, refs):
+        if "pane" in refs and refs["pane"] not in PAGES["map"][1]["panes"]:
+            return None
+        versions = {}
+        for kind, token in refs.items():
+            if kind == "pane":
+                continue
+            ref = self.places.resolve(kind, token)
+            if ref is None:
+                return None
+            versions[kind] = ref.version
+        revision = int(_digest(["map", refs, versions])[:13], 16)
+        return Document(revision, "document" if "pane" in refs else "map",
+                        tuple(refs[key] for key in sorted(versions)))
 
     def role(self):
         if not self.field.local_only or not gate_api.made_here(self.field.behind_proxy):
@@ -127,6 +163,8 @@ class FieldDocuments:
             return False
         if "pane" in refs and refs["pane"] not in PAGES[page][1].get("panes", {}):
             return False
+        if page == "map":
+            return self._map(refs) is not None
         if page == "remote":
             return self.role() in REMOTE_ROLES and refs.keys() <= {"device"} and (
                 "device" not in refs or any(d["id"] == refs["device"] for d in self._devices()))
@@ -143,6 +181,16 @@ class FieldDocuments:
     def document(self, user, page, refs):
         if user != session.get("user"):
             return None
+        document = self._document(page, refs)
+        scope = PAGES[page][1].get("panes", {}).get(refs.get("pane"))
+        reads = {**self.local_reads.get(page, {}), **self.local_reads.get(scope, {})}
+        if reads and document:
+            return replace(document, capabilities={**document.capabilities, **reads})
+        return document
+
+    def _document(self, page, refs):
+        if page == "map":
+            return self._map(refs)
         if page == "inventory":
             rows = [d for d in self._devices() if refs.get("device", d["id"]) == d["id"]]
             for row in rows:
@@ -218,6 +266,11 @@ def mount(app, field):
 
     captures = Captures()
     documents = FieldDocuments(field, captures)
+    app.extensions["cc_places"] = documents.places
+
+    def extend(bp):
+        development.register(bp, requires_auth=field.requires_auth)
+        documents.places.register(bp, field)
 
     def host():
         if session.get("desktop") and field.local_only and gate_api.made_here(field.behind_proxy):
@@ -225,11 +278,12 @@ def mount(app, field):
         return "browser"
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
-                        decisions=Decisions(), subjects=documents.subjects,
+                        decisions=Reviews(), subjects=documents.subjects,
                         required=("context.filter",), captures=captures, boards=documents.boards,
                         open_files=documents.open_files)
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: development.served(app.config),
                  opens=lambda: development.opens(app.config),
-                 extend=lambda bp: development.register(bp, requires_auth=field.requires_auth))
+                 extend=extend)
+    documents.map_bindings()

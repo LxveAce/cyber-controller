@@ -53,9 +53,9 @@
     extensions.set(key, mount);
   }
 
-  function loadScript(doc, path, nonce) {
-    if (scripts.has(path)) return scripts.get(path);
-    const src = "/work/assets/" + path;
+  function loadScript(doc, path, nonce, base = "/work/assets/") {
+    const src = base + path;
+    if (scripts.has(src)) return scripts.get(src);
     if (Array.from(doc.scripts).some(node => node.getAttribute("src") === src)) return;
     const loaded = new Promise(resolve => {
       const script = doc.createElement("script");
@@ -63,14 +63,33 @@
       script.src = src;
       script.onload = () => resolve();
       script.onerror = () => {
-        scripts.delete(path);
+        scripts.delete(src);
         script.remove();
         resolve();
       };
       doc.head.append(script);
     });
-    scripts.set(path, loaded);
+    scripts.set(src, loaded);
     return loaded;
+  }
+
+  const mapAssets = "/api/work/maps/assets/";
+  let libre;
+  async function loadMap(doc, nonce) {
+    await loadScript(doc, "place-fallback.js", nonce, mapAssets);
+    await loadScript(doc, "place-gl.js", nonce, mapAssets);
+    await loadScript(doc, "pages/analyze/map/wire-place-view.js", nonce);
+  }
+
+  function loadLibre(doc) {
+    if (!libre) {
+      const style = doc.createElement("link");
+      style.rel = "stylesheet";
+      style.href = mapAssets + "libre/maplibre-gl.css";
+      doc.head.append(style);
+      libre = import("/api/work/maps/assets/libre/maplibre-gl.mjs");
+    }
+    return libre;
   }
 
   function inlineSection(root, title) {
@@ -583,7 +602,9 @@
     identity.capabilities = capabilities(identity.capabilities);
     const fileHref = ref => "/work/analyze/packets?file=" + encodeURIComponent(ref);
     const allowedFiles = new Set((initial.openFiles || []).map(fileHref));
+    const nonce = doc.querySelector("script[nonce]")?.nonce;
     const router = createRouter(catalog, {
+      nonce,
       authorize: (slug, refs) => !Object.keys(refs).length ||
         (slug === "packets" && Object.keys(refs).length === 1 &&
           refs.file && allowedFiles.has(fileHref(refs.file))) ||
@@ -601,6 +622,8 @@
     const requests = Object.create(null);
     const model = {readOnly: initial.readOnly, result: null};
     const views = [];
+    const resultViews = [];
+    let grid, resultGrid;
     const status = get("command-announcement");
     const host = get("document");
     const stage = catalog.stages.find(item => item.id === route.stage);
@@ -622,6 +645,28 @@
       fetch: path => win.fetch(path,
         {credentials: "same-origin", cache: "no-store", headers, signal})});
     snapshot.live = live;
+
+    let mapRead, viewport;
+    let resources = new AbortController();
+    let mapUsed = false;
+    function subscribe(type, listener) {
+      const handler = event => listener(event.detail);
+      host.addEventListener(type, handler, {signal});
+      return () => host.removeEventListener(type, handler);
+    }
+    const places = Object.freeze({
+      load: () => loadMap(doc, nonce),
+      libre: () => loadLibre(doc),
+      assets: mapAssets,
+      select: selectRow,
+      onSelection: listener => subscribe("workspace-row", listener),
+      onResult: listener => subscribe("workspace-map", listener),
+      resource, interactive, close: closeMap
+    });
+    snapshot.places = places;
+    doc.addEventListener("visibilitychange", () => {
+      if (doc.visibilityState === "hidden") closeMap();
+    }, {signal});
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
@@ -661,6 +706,7 @@
       if (!valid() || state?.documentId !== snapshot.documentId ||
           !Number.isSafeInteger(state.revision)) return;
       // Service revisions are digests. Panel updates need a monotonic sequence.
+      closeMap();
       wireRevision = state.revision;
       state.capabilities = capabilities(state.capabilities);
       snapshot = {...snapshot, ...state, registry, revision: snapshot.revision + 1,
@@ -684,7 +730,9 @@
 
     function destroy() {
       if (signal.aborted) return;
+      closeMap();
       life.abort();
+      for (const view of resultViews.splice(0)) view.destroy();
       pending?.close();
       for (const view of views.reverse()) view.destroy();
       host.replaceChildren();
@@ -730,6 +778,7 @@
       // STOP ALL and edits drop open reviews, reviews still being asked for, and READs. The
       // reply of a command that may have run is still shown.
       if (name === "cancelConfirmation") {
+        closeMap();
         ++serial;
         pending?.close();
       }
@@ -749,6 +798,94 @@
 
     function attempt(id, data = requests[id] || {}) {
       return settle(addressed(id, data));
+    }
+
+    function closeMap() {
+      mapRead?.abort();
+      viewport?.abort();
+      viewport = null;
+      resources.abort();
+      resources = new AbortController();
+      if (!mapUsed) return;
+      mapUsed = false;
+      win.fetch("/api/work/maps/close", {method: "POST", credentials: "same-origin",
+        mode: "same-origin", redirect: "error", keepalive: true,
+        headers: {...headers, "X-CSRF-Token": csrf}}).catch(() => {});
+    }
+
+    function local() {
+      return !signal.aborted && snapshot.capabilities.local === true &&
+        snapshot.role === "operator";
+    }
+
+    async function resource(kind, lease) {
+      if (!local() || !["raster", "vector", "projection"].includes(kind) ||
+          typeof lease !== "string" || !/^[A-Za-z0-9_-]{32}$/.test(lease)) unavailable();
+      mapUsed = true;
+      const active = resources.signal;
+      const response = await win.fetch("/api/work/maps/" + kind, {
+        credentials: "same-origin", mode: "same-origin", redirect: "error", cache: "no-store",
+        signal: active, headers: {...headers, "X-Workspace-Revision": String(wireRevision),
+          "X-Map-Lease": lease}
+      });
+      const mime = response.headers.get("Content-Type")?.split(";")[0];
+      const allowed = {raster: ["image/png", "image/jpeg"], projection: ["application/json"],
+        vector: ["application/vnd.mapbox-vector-tile"]};
+      if (!response.ok || !allowed[kind].includes(mime)) unavailable();
+      const result = kind === "projection" ? await response.json() : await response.arrayBuffer();
+      if (active.aborted) unavailable();
+      return result;
+    }
+
+    async function interactive(batch) {
+      if (!local() || !win.navigator.onLine || route.slug !== "map" ||
+          snapshot.scope !== "map-files" || doc.visibilityState !== "visible" ||
+          !doc.hasFocus() || batch?.foreground !== true || batch.manual !== true) unavailable();
+      mapUsed = true;
+      viewport?.abort();
+      viewport = new AbortController();
+      const active = viewport.signal;
+      const response = await win.fetch("/api/work/maps/interactive", {
+        method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",
+        referrerPolicy: "origin", cache: "no-store", signal: active, body: JSON.stringify(batch),
+        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf,
+          "X-Workspace-Revision": String(wireRevision)}
+      });
+      if (!response.ok) unavailable();
+      const result = await response.json();
+      if (active.aborted || result.view !== batch.view) unavailable();
+      return result;
+    }
+
+    async function readMap(event) {
+      if (!local() || event.revision !== snapshot.revision) return REFUSED;
+      mapUsed = true;
+      mapRead?.abort();
+      mapRead = new AbortController();
+      const active = mapRead.signal;
+      const revision = wireRevision;
+      try {
+        const response = await win.fetch("/api/work/invoke", {
+          method: "POST", credentials: "same-origin", cache: "no-store",
+          mode: "same-origin", redirect: "error", signal: active,
+          body: JSON.stringify({...event, revision}),
+          headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf}
+        });
+        const reply = await response.json();
+        if (active.aborted || reply.stale || (response.ok && reply.revision !== revision)) {
+          return {state: "stale"};
+        }
+        if (reply.interrupted) return UNKNOWN;
+        if (!response.ok || reply.id !== event.id || reply.documentId !== event.documentId) {
+          return REFUSED;
+        }
+        const detail = Object.freeze({documentId: event.documentId, revision: event.revision,
+          id: event.id, result: reply.result});
+        host.dispatchEvent(new win.CustomEvent("workspace-map", {detail}));
+        return {state: "done", result: reply.result};
+      } catch {
+        return active.aborted ? {state: "stale"} : UNKNOWN;
+      }
     }
 
     // Older panels request these specific reports. Other URLs have no adapter.
@@ -789,13 +926,20 @@
         for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
         return {state: "done", result: await frame.requestStop()};
       }
+      const mapCommand = snapshot.capabilities["placeRead." + event.id] === true;
       let command;
       try {
         command = snapshot.registry.resolve(event, snapshot);
       } catch {
+        if (mapCommand) return REFUSED;
         status.textContent = snapshot.registry.reason(event.id, snapshot) ||
           "Check the command inputs and reopen the menu.";
         return REFUSED;
+      }
+      if (mapCommand) {
+        if (command.page !== route.slug || command.confirmation !== "none" ||
+            command.dangerClass.length !== 1 || command.dangerClass[0] !== "READ") return REFUSED;
+        return readMap(event);
       }
       if (command.id === "palette") return {state: "done", result: palette.open()};
       if (command.id === "detach" || command.id === "redock") {
@@ -921,7 +1065,6 @@
     const results = add(output, "div");
     results.className = "ws-result-grids";
     let filterInput;
-    let grid;
     const shown = {};
     // Whether panels wired to the app are drawn in the document.
     const panelled = catalog.modules.some(item =>
@@ -1011,7 +1154,39 @@
       if (event?.type === "invoke" && event.command) return emit(event, undefined, false);
     }
 
+    function rowIndex(view, key) {
+      const state = view.state();
+      if (state.status !== "ready" || state.revision !== snapshot.revision) return -1;
+      const field = snapshot.rowKey || "id";
+      const index = state.page.findIndex(row => row[field] === key);
+      return index < 0 ? -1 : state.start + index;
+    }
+
+    function selectRow({documentId, revision, key}) {
+      if (signal.aborted || documentId !== snapshot.documentId ||
+          revision !== snapshot.revision) return false;
+      for (const view of [resultGrid, grid]) {
+        if (!view) continue;
+        const index = rowIndex(view, key);
+        if (index < 0) continue;
+        view.select(index);
+        return true;
+      }
+      return false;
+    }
+
+    function rowEvent(view, event) {
+      if (signal.aborted || (view !== grid && view !== resultGrid) || event.type !== "select" ||
+          event.hidden || event.keys.length !== 1) return;
+      const {documentId, revision, keys: [key]} = event;
+      if (rowIndex(view, key) < 0) return;
+      host.dispatchEvent(new win.CustomEvent("workspace-row", {
+        detail: Object.freeze({documentId, revision, key})
+      }));
+    }
+
     function gridEvent(event) {
+      rowEvent(grid, event);
       if (event.type === "status") {
         showStatus({shown: event.matched, total: event.total, selected: event.selected});
       } else if ((event.type === "filterByValue" || event.type === "addToFilter") && filterInput) {
@@ -1051,8 +1226,8 @@
       };
     }
 
-    const resultViews = [];
     function tables(result, id, own) {
+      resultGrid = undefined;
       for (const view of resultViews.splice(0)) view.destroy();
       results.replaceChildren();
       if (!result || typeof result !== "object" || !own) return;
@@ -1063,8 +1238,10 @@
         const ids = [...new Set(value.slice(0, 64).flatMap(Object.keys))].filter(name =>
           value.every(row => row[name] == null || typeof row[name] !== "object" ||
             (Array.isArray(row[name]) && row[name].every(item => typeof item !== "object"))));
-        const keyed = ids.includes("id") && new Set(value.map(row => row.id)).size === value.length &&
-          value.every(row => typeof row.id === "string" ? row.id.length : Number.isSafeInteger(row.id));
+        const field = key === "page" ? snapshot.rowKey || "id" : "id";
+        const keys = value.map(row => row[field]);
+        const keyed = ids.includes(field) && new Set(keys).size === keys.length &&
+          keys.every(id => typeof id === "string" ? id.length : Number.isSafeInteger(id));
         const rows = keyed ? value : value.map((row, index) => ({"#": index + 1, ...row}));
         const fields = (keyed ? ids : ["#", ...ids]).map(name => {
           const sample = rows.find(row => row[name] != null)?.[name];
@@ -1075,9 +1252,13 @@
         const section = add(results, "section");
         section.className = "ws-result";
         add(section, "h2", title + " · " + words(key) + " · " + value.length).className = "ws-header";
-        resultViews.push(win.CCGrid.mount(section, {documentId: snapshot.documentId, table: key,
-          schemaVersion: 1, rowKey: keyed ? "id" : "#", fields, revision: snapshot.revision,
-          label: words(key), density: doc.body.dataset.density, post: localTable(rows), emit: () => {}}));
+        const linked = key === "page" && keyed;
+        const view = win.CCGrid.mount(section, {documentId: snapshot.documentId, table: key,
+          schemaVersion: 1, rowKey: keyed ? field : "#", fields, revision: snapshot.revision,
+          label: words(key), density: doc.body.dataset.density, post: localTable(rows),
+          emit: event => { if (linked && event.type === "select") rowEvent(view, event); }});
+        resultViews.push(view);
+        if (linked) resultGrid = view;
       }
     }
 
@@ -1351,6 +1532,7 @@
             !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;
         pending?.close();
         ++serial;
+        closeMap();
         wireRevision = next.revision;
         const updated = {...snapshot, ...next};
         for (const view of views) view.update(updated);
