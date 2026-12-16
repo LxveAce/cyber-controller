@@ -3,6 +3,18 @@
 All notable changes to Cyber Controller are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev) after the [v2.1.0-beta.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1). Some have no controls in the app yet.
+
+### Added
+
+- Recon records results from a new network inventory scanner in its history. Offline reports compare saved results with an expected inventory.
+- Packet records preserve exact timestamps. Readers and writers handle both PCAP and PCAPNG files. Display filters can test whether a field exists, compare values and match ranges.
+- New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
+- Offline audio decoding converts recorded AM and FM signals to WAV files.
+- The first parts of a new workspace include a command bar with history and tables that support sorting, column selection and paging.
+
 ## [2.1.0-beta.1] — 2026-12-16
 
 ### Added

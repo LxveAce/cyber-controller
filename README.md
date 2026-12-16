@@ -2,6 +2,10 @@
 
 Cyber Controller is a desktop and browser app for people who test firmware and radio equipment. When you have several boards on the bench, the dashboard shows which one is on each port. You can read what an ESP32 prints over USB and back it up before trying a different build.
 
+**[Download v2.1.0-beta.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1)**, a prerelease published on December 16, 2026. [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is still the latest final release.
+
+The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev), is newer than the beta. See [what changed](#in-the-source-not-yet-in-a-release) or [choose a download](#download-cyber-controller).
+
 ![Device dashboard with connection controls and an empty Device Health table](assets/dashboard.png)
 
 Use only equipment, networks and data you own or have explicit permission to test. Read the [disclaimer](DISCLAIMER.md) before connecting hardware.
@@ -36,7 +40,20 @@ With a board connected, start in **Device → Dashboard**. If **Identify** gets 
 
 </details>
 
+## In the source, not yet in a release
+
+These changes are on `dev`. Some have no controls in the app yet.
+
+- Recon saves results from a new network inventory scanner in its scan history.
+- The capture code reads and writes PCAP and PCAPNG files. Packet records keep exact timestamps. Display filters match packets by field value.
+- New readers summarize saved UNO Q and StackChan surveys and separate optical and radio events in XIAO logs.
+- The first parts of a new workspace include a command bar with history and tables with sortable columns.
+
+See the [changelog](CHANGELOG.md#unreleased) for more detail.
+
 ## Hardware and firmware
+
+The counts below describe the catalog on `dev`.
 
 The catalog has [**53 firmware profiles** across several board families][firmware%20profiles-53-catalog]. It pairs ESP boards with esptool, Flipper Zero with qFlipper and the Realtek BW16 with ImageTool. The Orbic RC400L has a separate RayHunter installer.
 
@@ -129,12 +146,23 @@ Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU and dfu-util has yet to be va
 <!-- STATUS-ROADMAP:START -->
 ## Download Cyber Controller
 
-| Version | Which one to choose |
-| --- | --- |
-| [2.0.1 stable](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) | Download this version for regular use. Some controls shown here are newer. |
-| 2.1.0-beta.1 prerelease | This is the workspace pictured here. Look for `v2.1.0-beta.1` in [Releases](https://github.com/LxveAce/cyber-controller/releases). If it's absent, run this checkout from source. |
+### v2.1.0-beta.1 prerelease
 
-Open **Assets** on the release page and pick the file for your operating system and processor. Check its SHA-256 against that release's `SHA256SUMS.txt`. On Windows, see the [download checks](docs/WINDOWS-SECURITY.md) for scan reports and SmartScreen warnings.
+| Platform | Beta download |
+| --- | --- |
+| Windows x64 installer | [cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/cyber-controller-v2.1.0-beta.1-windows-x64-setup.exe) |
+| Windows x64 portable | [cyber-controller-v2.1.0-beta.1-windows-x64.exe](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/cyber-controller-v2.1.0-beta.1-windows-x64.exe) |
+| Linux x64 | [cyber-controller-v2.1.0-beta.1-linux-x64](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/cyber-controller-v2.1.0-beta.1-linux-x64) |
+| Linux ARM64 | [cyber-controller-v2.1.0-beta.1-linux-arm64](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/cyber-controller-v2.1.0-beta.1-linux-arm64) |
+| macOS on Apple Silicon | [cyber-controller-v2.1.0-beta.1-macos-arm64](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/cyber-controller-v2.1.0-beta.1-macos-arm64) |
+
+Before running the beta, compare the SHA-256 of your download with the entry for that filename in [SHA256SUMS.txt](https://github.com/LxveAce/cyber-controller/releases/download/v2.1.0-beta.1/SHA256SUMS.txt).
+
+**Both Windows builds are unsigned.** See [how to check a Windows download](docs/WINDOWS-SECURITY.md) if you get a warning.
+
+### v2.0.1 stable
+
+For the latest final release, choose your platform under **Assets** on the [v2.0.1 release page](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1). Check your download against that release's `SHA256SUMS.txt`.
 
 On Linux, make the downloaded file executable. Here's how to start the stable x64 build.
 
@@ -147,6 +175,8 @@ Linux x64 needs glibc 2.35 or later. ARM64 needs glibc 2.39 or later. See [host 
 <!-- STATUS-ROADMAP:END -->
 
 ## Run from source
+
+A default checkout uses `dev`. To match a download, check out the [v2.1.0-beta.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1) or the [v2.0.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.0.1) before installing.
 
 Use Python 3.12 or later. In a virtual environment, run these commands from the repository root to open the workspace in your browser.
 

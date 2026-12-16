@@ -1,8 +1,21 @@
 # Development status
 
-This page covers the 2.1.0-beta.1 source. None of the new features in this beta has been verified on hardware. If you use [2.0.1 stable](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1), check the [changelog](../CHANGELOG.md) before looking for these controls.
+The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev), is ahead of the [v2.1.0-beta.1 prerelease](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1). [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is the latest final release. For the code behind each download, use the [beta tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1) or the [final tag](https://github.com/LxveAce/cyber-controller/tree/v2.0.1).
 
-## What you can check in the app
+## In the source, not yet in a release
+
+| Area | What changed on `dev` since the beta |
+| --- | --- |
+| Recon | A new network inventory scanner records results in Recon history. Offline reports compare a planned inventory with saved scan results. |
+| Packet captures | Readers and writers handle PCAP and PCAPNG files. Packet records keep exact timestamps. Display filters can match fields by value or range. |
+| Saved logs | Readers summarize UNO Q surveys in CSV or JSON, count missing GPS fixes in StackChan surveys and distinguish optical from radio events in XIAO logs. |
+| Workspace | The first parts of a new workspace include a command bar with history and tables with sorting, column controls and pages of results. |
+
+Some of this code has no controls in the app yet. The [changelog](../CHANGELOG.md#unreleased) separates these changes from the beta.
+
+## What you can check in the beta
+
+None of the new features in this beta has been verified on hardware.
 
 | Area | Current behavior | Limit |
 |---|---|---|
