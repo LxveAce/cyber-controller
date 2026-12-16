@@ -369,11 +369,12 @@
     }
     win.addEventListener("pagehide", destroy, {signal, once: true});
 
-    function review(command, data) {
+    function review(command, data, consequences) {
       pending?.close();
       const dialog = pending = add(doc.body, "dialog");
       add(dialog, "h2", command.label);
-      add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" ? "));
+      add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" · "));
+      add(dialog, "pre", consequences);
       add(dialog, "pre", JSON.stringify(data, null, 2));
       const cancel = add(dialog, "button", "Cancel");
       const accept = add(dialog, "button", "Confirm");
@@ -442,8 +443,8 @@
         let reply = await response.json();
         if (!valid()) return;
         if (response.status === 428 && command.confirmation === "required" && reply.decision) {
-          if (!await review(command, event.request) || !valid()) return;
-          response = await send({"X-Workspace-Decision": reply.decision});
+          if (!await review(command, event.request, reply.consequences) || !valid()) return;
+          response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json();
           if (!valid()) return;
         }

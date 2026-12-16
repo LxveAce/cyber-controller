@@ -1,0 +1,9 @@
+{
+  "src/ui/web/workspace/kit/decisions.py": {
+    "Decisions.issue": {
+      "reason": "WORKING_STATE",
+      "counts": {"popitem(last=False)": 1},
+      "why": "Expiring an unanswered in-memory review challenge only requires a new confirmation."
+    }
+  }
+}

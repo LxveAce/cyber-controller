@@ -877,20 +877,6 @@ def create_app(
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    try:
-        from src.ui.web.workspace.kit import frame, routes
-    except ModuleNotFoundError as exc:
-        if exc.name not in {"src.ui.web.workspace", "src.ui.web.workspace.kit"}:
-            raise
-    else:
-        routes.mount(
-            app, requires_auth=requires_auth,
-            render=lambda route, catalog: frame.render_shell(
-                csp_nonce=_csp_nonce(), asset_root="/work/assets/kit"),
-            authorize=lambda slug, refs: slug != "remote" and set(refs) <= {"pane"},
-            resolve_port=lambda port: None,
-        )
-
     def _observe_tail(payload: dict) -> None:
         # Only BLE devices and client stations count. A stationary access point isn't a follower.
         try:
@@ -1080,6 +1066,7 @@ def create_app(
         session.clear()
         session["authenticated"] = True
         session["user"] = "cc-desktop"
+        session["desktop"] = True
         session["csrf"] = new_csrf_token()
         # The token is spent. Bind this session to the current generation so a restart
         # or password change revokes it too.
@@ -3066,6 +3053,10 @@ def create_app(
     field_wiring.register_field_routes(app, field_ctx)
     map_cache_api.register(app, field_ctx)
 
+    from src.ui.web.workspace.kit import providers
+
+    providers.mount(app, field_ctx)
+
     @app.route("/api/gps")
     @requires_auth
     def api_gps():
@@ -4933,13 +4924,21 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
 def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, *,
                           audit=None, desktop_token=None):
     """Build an owned local server; its assigned port is used for the exact origin allowlist."""
+    import sys
+
     from src.ui.web.server_lifecycle import OwnedWebServer
+
+    # Both shells use this server. The direct Qt launcher loads WebEngine before
+    # building it, including on fallback from a failed pywebview launch.
+    qt = "src.ui.web.desktop_qt" in sys.modules and "PyQt5.QtWebEngineWidgets" in sys.modules
+    host = "qtwebengine" if qt else "webview"
 
     def build(port):
         app, _socketio, begin_close, finish_close = _build_web_runtime(
             device_manager, flash_engine, event_bus, target_pool,
             host="127.0.0.1", port=port, audit=audit, desktop_token=desktop_token,
         )
+        app.extensions["cc_workspace_host"] = host
         return app, begin_close, finish_close
 
     return OwnedWebServer(build)

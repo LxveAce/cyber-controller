@@ -134,12 +134,17 @@ def test_refused_inventory_read_does_not_change_settings_write_state(desktop, mo
 
 def test_factory_mount_is_private_and_keeps_the_existing_entry(desktop):
     client, dm, _ = desktop
+    assert client.get(REPORT).status_code == 401
+    assert client.get(SCRIPT).status_code == 404
+    client.application.config["WORKSPACE_ENABLED"] = True
     for url in (REPORT, SCRIPT, "/api/work/routes", "/work/assets/kit/frame.js",
                 "/work/devices/inventory"):
         assert client.get(url).status_code == 401
+    client.application.config["WORKSPACE_ENABLED"] = False
     sign_in(client)
     assert client.get("/").location == "/reform"
     assert client.get("/work/devices/inventory").status_code == 404
+    client.application.config["WORKSPACE_ENABLED"] = True
     response = client.get("/api/work/routes")
     assert response.cache_control.no_store
     modules = {m["slug"]: m for m in response.json["modules"]}

@@ -15,6 +15,7 @@ from src.ui.web.gate_api import made_here
 
 from . import persistence, query
 from .bindings import LOCAL
+from .decisions import Decisions, consequences
 from .registry import Access, _unique_keys
 from .routes import PAGES
 
@@ -36,7 +37,7 @@ class Services:
     host: Callable = lambda: "browser"
     recovery: Callable = lambda user: ()
     storage: Path | None = None
-    decisions: object | None = None
+    decisions: Decisions | None = None
     required: tuple[str, ...] = ()
 
 
@@ -53,7 +54,7 @@ class Invocation:
     def decision_key(self, revision):
         return json.dumps([
             self.user, self.document_id, self.document.objects, self.document.revision,
-            self.scope, self.command, self.request, revision,
+            self.scope, self.command, self.request, revision, session["cred_gen"], session["csrf"],
         ], sort_keys=True, allow_nan=False)
 
 
@@ -168,6 +169,9 @@ def register(app, bp, book, services, requires_auth, authorize):
     def invoke():
         if not request.is_json or not 0 < (request.content_length or 0) <= 65536:
             abort(400)
+        decisions = services.decisions
+        token = request.headers.get("X-Workspace-Decision")
+        challenge = decisions.take(token) if decisions and token is not None else None
         try:
             event = json.loads(request.get_data(), object_pairs_hook=_unique_keys)
             if not isinstance(event, dict) or not isinstance(event.get("id"), str):
@@ -182,19 +186,23 @@ def register(app, bp, book, services, requires_auth, authorize):
         if handler is None:
             return jsonify(error=unavailable + "Local action only."), 403
         if call.command["confirmation"] == "required":
-            decisions = services.decisions
             if decisions is None:
                 return jsonify(error=unavailable + "No decision service."), 403
             key = call.decision_key(event["registryRevision"])
-            token = request.headers.get("X-Workspace-Decision")
-            if not token:
-                return jsonify(decision=decisions.issue(key)), 428
-            if decisions.consume(token, key) is not True:
+            if token is None:
+                return jsonify(decision=decisions.issue(key),
+                               consequences=consequences(call.command)), 428
+            if (request.headers.get("X-Workspace-Confirm") != "true"
+                    or not decisions.accepts(challenge, key)):
                 return jsonify(error="Decision expired or changed."), 403
             try:
                 call = resolve(event)
             except ValueError:
                 abort(409)
+            if call.decision_key(event["registryRevision"]) != key:
+                abort(409)
+        elif token is not None:
+            abort(403)
         try:
             result = handler(call)
             if event["id"] == "stop-all":

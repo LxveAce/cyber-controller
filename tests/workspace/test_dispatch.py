@@ -1,39 +1,46 @@
 import json
 import re
+import sys
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.ui.web.app import create_app
+from src.core.device_manager import DeviceManager
+from src.core.drive.store import SessionStore
+from src.models.device import Device
+from src.ui.web.app import create_app, create_desktop_server
 from src.ui.web.field_wiring import FieldContext
-from src.ui.web.workspace.kit import dispatch, query, routes
+from src.ui.web.workspace.kit import dispatch, routes
+from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 
 HOME = "/work/devices/inventory"
 INVOKE = "/api/work/invoke"
 COMMANDS = "/api/work/commands"
-TABLE = query.Table(1, 7, "value", [
-    dict(id="value", label="Value", type="number", unit=None, cardinality="one", nullable=False),
-], [{"value": i, "private": "withhold"} for i in range(4)])
 
 
 class OfflineField(FieldContext):
     def service(self, name):
-        return None
+        return self._services.get(name)
 
 
 @contextmanager
 def factory():
+    devices = DeviceManager()
+    devices._devices = {port: Device(port, firmware="demo", connected=port == "USB-A")
+                        for port in ("USB-A", "USB-B")}
+    devices.scan_ports = MagicMock(side_effect=AssertionError)
     with patch("src.security.win_acl._run_icacls", return_value=False):
-        app, _ = create_app(*(MagicMock() for _ in range(4)), desktop_token="one-use",
+        app, _ = create_app(devices, *(MagicMock() for _ in range(3)), desktop_token="one-use",
                             host_shell_loopback=True, field=OfflineField)
-    try:
-        yield app
-    finally:
-        app.extensions["cc_begin_close"]()
-        app.extensions["cc_finish_close"]()
+        try:
+            yield app
+        finally:
+            app.extensions["cc_begin_close"]()
+            app.extensions["cc_finish_close"]()
+            devices.scan_ports.assert_not_called()
 
 
 def sign_in(app):
@@ -44,19 +51,8 @@ def sign_in(app):
     return client, headers
 
 
-def connect(app, tmp_path, *, root=routes.ROOT, enabled=True, decisions=None):
-    field = app.extensions["cc_field"]
-    state = [dispatch.Document(TABLE.revision, "grid", ("row-1",), TABLE)]
-    services = dispatch.Services(field, role=lambda: "operator", storage=tmp_path,
-                                 decisions=decisions,
-                                 document=lambda *_: state[0])
-    routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
-                 enabled=lambda: enabled, authorize=lambda *_: True, resolve_port=None, root=root)
-    return state
-
-
-def bootstrap(client):
-    response = client.get(HOME)
+def bootstrap(client, path=HOME, **kwargs):
+    response = client.get(path, **kwargs)
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     config = re.search(r'id="workspace-config"[^>]*>(.*?)</script>', html, re.S)[1]
@@ -64,22 +60,27 @@ def bootstrap(client):
     return html, boot, modules
 
 
-def test_factory_default_exposes_nothing(tmp_path):
-    for registered in [False, True]:
-        with factory() as app:
-            if registered:
-                connect(app, tmp_path, enabled=False)
-            client, headers = sign_in(app)
-            for path in (HOME, COMMANDS, "/api/work/routes", "/work/assets/kit/routes.js",
-                         dispatch.persistence.CONTRACT["path"]):
-                assert client.get(path).status_code == 404
-            for path in (INVOKE, "/api/work/query"):
-                assert client.post(path, headers=headers, json={}).status_code == 404
-
-
-def test_real_session_display_and_access_changes(tmp_path):
+def test_factory_default_hides_commands_invoke_and_every_workspace_asset():
+    assets = {name for module in routes.discover()
+              for name in [module["script"], module["style"], *module["extensions"]] if name}
     with factory() as app:
-        state = connect(app, tmp_path)
+        paths = {rule.rule for rule in app.url_map.iter_rules()}
+        assert {COMMANDS, INVOKE, "/work/assets/<path:name>"} <= paths
+        client, headers = sign_in(app)
+        for visitor in (app.test_client(), client):
+            missing = visitor.get("/work/missing/page")
+            assert missing.status_code == 404
+            for path in (HOME, COMMANDS, "/api/work/routes", dispatch.persistence.CONTRACT["path"],
+                         *("/work/assets/" + name for name in sorted(assets))):
+                assert visitor.get(path).status_code == missing.status_code, path
+            for path in (INVOKE, "/api/work/query"):
+                result = visitor.post(path, headers=headers, json={})
+                assert result.status_code == missing.status_code
+
+
+def test_real_session_display_and_access_changes():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
         assert app.test_client().get(COMMANDS).status_code == 401
         client, headers = sign_in(app)
         html, boot, _ = bootstrap(client)
@@ -91,39 +92,86 @@ def test_real_session_display_and_access_changes(tmp_path):
         item = next(c for c in snapshot["commands"] if c["id"] == "context.filter")
         event = dict(id=item["id"], registryRevision=snapshot["revision"],
                      documentId=boot["documentId"], revision=boot["revision"],
-                     request={"expression": "value >= 2"})
+                     request={"expression": "connected == true"})
 
         def submit(**changes):
             return client.post(INVOKE, json=event | changes, headers=headers)
 
         assert client.post(INVOKE, json=event).status_code == 403
         result = submit().json["result"]
-        assert result["page"] == [{"value": 2}, {"value": 3}]
-        smaller = submit(request={"expression": "value < 1"})
-        assert smaller.json["result"]["page"] == [{"value": 0}]
+        assert [row["port"] for row in result["page"]] == ["USB-A"]
+        other = submit(request={"expression": 'port == "USB-B"'})
+        assert [row["port"] for row in other.json["result"]["page"]] == ["USB-B"]
         assert "Not available in this build" in submit(id="help.guide", request={}).json["error"]
         for changes in [dict(module="other"), dict(request={"path": "other"}),
                         dict(documentId="unknown"), dict(revision=True),
                         dict(registryRevision="old")]:
             assert submit(**changes).status_code == 409
-        original = state[0]
-        for change in (dict(revision=8), dict(objects=("row-2",)), dict(context="tree")):
-            state[0] = replace(original, **change)
-            assert submit().status_code == 409
-        state[0] = original
+        devices = app.extensions["cc_field"].device_manager
+        devices.get_device("USB-A").connected = False
+        assert submit().status_code == 409
+        devices.get_device("USB-A").connected = True
+        devices._firmware_generation["USB-A"] = 2
+        assert submit().status_code == 409
         with client.session_transaction() as session:
             session["user"] = "someone else"
         assert submit().status_code == 403
 
 
-class Decisions:
-    def issue(self, key):
-        self.key = key
-        return "fresh"
+@pytest.mark.parametrize("host", ["qtwebengine", "webview"])
+def test_desktop_server_carries_the_launcher_host(host, monkeypatch):
+    # Run the builder in memory without starting a listener or a GUI.
+    for name in ("src.ui.web.desktop_qt", "PyQt5.QtWebEngineWidgets"):
+        if host == "qtwebengine":
+            monkeypatch.setitem(sys.modules, name, MagicMock())
+        else:
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    with factory() as app, patch("src.ui.web.app._build_web_runtime",
+                                 return_value=(app, None, None, None)), patch(
+        "src.ui.web.server_lifecycle.OwnedWebServer", side_effect=lambda build: build(0)
+    ):
+        built, _, _ = create_desktop_server(None, None, None, None)
+        built.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(built)
+        assert bootstrap(client)[1]["host"] == host
 
-    def consume(self, token, key):
-        saved, self.key = self.key, None
-        return token == "fresh" and saved == key
+
+def test_gate_and_desktop_host_are_server_owned():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(app)
+        headers = {"User-Agent": "QtWebEngine", "X-Workspace-Host": "webview"}
+        assert bootstrap(client, headers=headers)[1]["host"] == "browser"
+        for host in ("webview", "qtwebengine"):
+            app.extensions["cc_workspace_host"] = host
+            boot = bootstrap(client)[1]
+            assert boot["host"] == host and boot["role"] == "operator"
+        remote = bootstrap(client, headers={"X-Forwarded-For": "192.0.2.1"})[1]
+        assert remote["role"] == "viewer" and remote["host"] == "browser"
+        assert not remote["capabilities"]["madeHere"]
+        with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
+            assert bootstrap(client)[1]["role"] == "viewer"
+
+
+def test_drive_references_are_checked_against_current_storage(tmp_path):
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        store = SessionStore(tmp_path)
+        app.extensions["cc_field"]._services["drive_store"] = store
+        recording = store.create("live", "Example")
+        client, headers = sign_in(app)
+        for page in ("drive", "library"):
+            path = f"/work/{routes.PAGES[page][0]}/{page}?run="
+            assert client.get(path + "missing").status_code == 404
+            boot = bootstrap(client, path + recording.id)[1]
+            revision = client.get(COMMANDS).json["revision"]
+            event = dict(id="context.filter", registryRevision=revision,
+                         documentId=boot["documentId"], revision=boot["revision"],
+                         request={"expression": 'name == "Example"'})
+            result = client.post(INVOKE, json=event, headers=headers).json["result"]
+            assert [row["id"] for row in result["page"]] == [recording.id]
+            with patch.object(store, "list", return_value=[]):
+                assert client.post(INVOKE, json=event, headers=headers).status_code == 403
 
 
 @pytest.mark.parametrize("available", [True, False])
@@ -133,24 +181,50 @@ def test_review_is_specific_and_consumed(installed, available):  # noqa: F811
     data = json.loads(path.read_text())
     data["commands"][0].update(context=["grid"], requestSchema={"value": "integer"})
     path.write_text(json.dumps(data))
-    with factory() as app:
-        connect(app, installed, root=installed, decisions=Decisions() if available else None)
+    clock = [0]
+    mount = routes.mount
+
+    def temporary_package(app, *, services, **kwargs):
+        review = Decisions(lambda: clock[0]) if available else None
+        services = replace(services, required=(), decisions=review)
+        mount(app, root=installed, services=services, **kwargs)
+
+    with patch.object(routes, "mount", temporary_package), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
         client, headers = sign_in(app)
         _, boot, _ = bootstrap(client)
         event = dict(id="review", registryRevision=client.get(COMMANDS).json["revision"],
-                     documentId=boot["documentId"], revision=7, request={"value": 1})
+                     documentId=boot["documentId"], revision=boot["revision"])
 
-        def submit(token=None, value=1):
-            event["request"]["value"] = value
-            extra = {"X-Workspace-Decision": token} if token else {}
-            return client.post(INVOKE, json=event, headers=headers | extra)
+        def submit(token=None, value=1, confirm="true"):
+            extra = {"X-Workspace-Decision": token, "X-Workspace-Confirm": confirm} if token else {}
+            body = dict(event, request={"value": value})
+            return client.post(INVOKE, json=body, headers=headers | extra)
 
         if not available:
             assert submit().status_code == 403
             assert submit("invented").status_code == 403
             return
-        assert submit().status_code == 428
-        assert submit("fresh", 2).status_code == 403
+        challenge = submit()
+        assert challenge.status_code == 428
+        assert "Share" in challenge.json["consequences"]
+        token = challenge.json["decision"]
+        assert submit(token, 2).status_code == 403
+        assert submit(token).status_code == 403
+        assert submit(submit().json["decision"], confirm="false").status_code == 403
+        expired = submit().json["decision"]
+        clock[0] += 60
+        assert submit(expired).status_code == 403
         decision = submit().json["decision"]
         assert submit(decision).json["result"] == {"value": "review"}
         assert submit(decision).status_code == 403
+        other_session = submit().json["decision"]
+        with client.session_transaction() as session:
+            session["csrf"] = "replacement"
+        headers["X-CSRF-Token"] = "replacement"
+        assert submit(other_session).status_code == 403
+        stale = submit().json["decision"]
+        app.extensions["cc_field"].device_manager.get_device("USB-A").connected = False
+        assert submit(stale).status_code == 409
+        app.extensions["cc_field"].device_manager.get_device("USB-A").connected = True
+        assert submit(stale).status_code == 403
