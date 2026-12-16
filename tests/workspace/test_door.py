@@ -6,7 +6,7 @@ import pytest
 
 import build
 from src.ui.web.workspace.kit import bindings, routes
-from tests.workspace.test_dispatch import factory
+from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, factory, sign_in
 
 
 def test_same_installed_file_under_alias():
@@ -46,3 +46,28 @@ def test_launcher_explicit_host_and_restricted_fallback():
             assert app.extensions["cc_workspace_host"] == host
         create_desktop_server(None, None, None, None)
         assert app.extensions["cc_workspace_host"] == "browser"
+
+
+@pytest.fixture
+def live():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        yield client, headers, app.extensions["cc_field"]
+
+
+def test_off_hides_wrong_methods():
+    with factory() as app:
+        for client in (app.test_client(), sign_in(app)[0]):
+            for path, method in ((COMMANDS, "POST"), (INVOKE, "GET"), (HOME, "POST"),
+                                 ("/work/assets/kit/frame.js", "POST"),
+                                 ("/api/work/query", "GET"), ("/api/work/state", "DELETE")):
+                reply = client.open(path, method=method)
+                assert reply.status_code == 404 and "Allow" not in reply.headers
+
+
+@pytest.mark.parametrize("path", ["/device/USB-A", "/terminal/USB-A",
+                                  "/terminal/USB-A?workspace=legacy"])
+def test_unwired_alias_keeps_original_view(live, path):
+    client, _, _ = live
+    assert client.get(path).status_code == 200

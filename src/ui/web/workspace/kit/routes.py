@@ -5,6 +5,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode
 
 from flask import Blueprint, abort, make_response, redirect, request, send_file
+from werkzeug.exceptions import MethodNotAllowed
 
 from .registry import read_manifest, validate_command
 
@@ -295,9 +296,19 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         response.cache_control.no_store = True
         return response
 
-    @bp.before_request
+    @bp.before_app_request
     def guard():
-        if not enabled():
+        # A method mismatch has no blueprint. Check ownership using an allowed
+        # method so separate preview endpoints keep their own access rules.
+        if not request.path.startswith(("/work/", "/api/work/")) or enabled():
+            return
+        error = request.routing_exception
+        if isinstance(error, MethodNotAllowed) and error.valid_methods:
+            adapter = app.url_map.bind_to_environ(request.environ)
+            endpoint, _ = adapter.match(method=error.valid_methods[0])
+            if endpoint.startswith(bp.name + "."):
+                abort(404)
+        elif request.blueprint == bp.name:
             abort(404)
 
     @bp.after_request
@@ -359,6 +370,9 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
             return None
         rule = request.url_rule.rule
         if rule not in MANIFEST["aliases"] and rule not in ("/", "/reform"):
+            return None
+        if rule in ("/device/<port>", "/terminal/<port>") and services is not None:
+            # These entry points still need the original remote and terminal views.
             return None
         if rule in ("/reform", "/nodes") and request.query_string == b"workspace=legacy":
             return None
