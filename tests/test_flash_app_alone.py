@@ -99,11 +99,11 @@ class Bench:
 
         def boot_file(url, cache, name, on_line):
             """A file of the boot chain, from the firmware's tree: a bootloader for a classic
-            ESP32, a table, or the data that says which slot is started."""
+            ESP32, a table for a 4MB flash, or the data that says which slot is started."""
             self.boot_files.append(url)
             path = tmp_path / name
             path.write_bytes(esp_image_bytes(kind="bootloader", chip_id=ESP32, flash_size_code=2)
-                             if "bootloader" in name else DEFAULT_8MB if "partitions" in name
+                             if "bootloader" in name else MIN_SPIFFS if "partitions" in name
                              else b"\x01\x00\x00\x00" + b"\xff" * 0x1FFC)
             return str(path)
 
@@ -525,6 +525,43 @@ def test_a_full_flash_on_a_classic_esp32_writes_the_boot_chain_and_the_build(ben
         ["MarauderV4", "esp32_marauder.ino.bootloader.bin"],
         ["MarauderV4", "esp32_marauder.ino.partitions.bin"],
         ["FlipperZeroMultiBoardS3", "boot_app0.bin"]]
+
+
+def test_a_full_flash_to_a_classic_esp32_that_did_not_say_its_flash_size_fetches_nothing(bench):
+    b = bench(board=("esp32", None), builds={"old_hardware": build(ESP32, 0x1000)})
+
+    outcome = b.flash(flash_mode="full", variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", try_mode="app",
+                                   message=(
+        "Nothing was written. The board did not say how much flash it has, so the app cannot tell "
+        "whether the partition table of a full flash fits it, and a table that reaches past the "
+        "end of the flash leaves a board that does not start. Reconnect the board and try again, "
+        "or flash the app alone to a board already running this firmware."))
+    assert b.fetched == 0 and b.downloaded == [] and b.boot_files == [] and b.ran == []
+
+
+def test_a_table_from_the_tree_that_reaches_past_the_boards_flash_is_not_written(
+        bench, monkeypatch, tmp_path):
+    """The table the firmware's tree gives is held against the size the board said, before the
+    write, as the table of a whole image is."""
+    b = bench(board=("esp32", 4), builds={"old_hardware": build(ESP32, 0x1000)})
+    tree = flash_core.download_to
+
+    def table_for_8mb(url, cache, name, on_line):
+        path = tree(url, cache, name, on_line)
+        if "partitions" in name:
+            Path(path).write_bytes(DEFAULT_8MB)
+        return path
+
+    monkeypatch.setattr(flash_core, "download_to", table_for_8mb)
+
+    outcome = b.flash(flash_mode="full", variant="old_hardware")
+
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
+        "Nothing was written. This build needs 8MB of flash and the board has 4MB, so it would "
+        "not boot. Choose a build made for a 4MB board."))
+    assert len(b.boot_files) == 3 and b.writes == [] and b.written == {}
 
 
 @pytest.mark.parametrize("profile, chip, has", [

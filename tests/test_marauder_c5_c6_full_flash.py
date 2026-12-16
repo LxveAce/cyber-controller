@@ -33,6 +33,11 @@ SIZE_CODE = {4: 2, 8: 3, 16: 4}
 MB = 1024 * 1024
 #: The check of a file against its pin, before any test stands in for it.
 REAL_VERIFY = flash_core.verify_sha256
+NO_SIZE = (
+    "Nothing was written. The board did not say how much flash it has, so the app cannot tell "
+    "whether the partition table of a full flash fits it, and a table that reaches past the end "
+    "of the flash leaves a board that does not start. Reconnect the board and try again, or "
+    "flash the app alone to a board already running this firmware.")
 
 
 def boot_segments(target: dict) -> list:
@@ -208,6 +213,21 @@ def test_a_board_with_less_flash_than_its_boot_files_are_made_for_is_refused_bef
         "board has 4MB, so it would not start. Choose the build for this board, or flash the app "
         "alone to a board already running this firmware."))
     assert archive.taken == [] and b.writes == []
+
+
+@pytest.mark.parametrize("chip, suffix", [("esp32c5", "v8"), ("esp32c6", "m5nanoc6")])
+def test_a_full_flash_to_a_board_that_did_not_say_its_flash_size_is_refused_before_a_fetch(
+        bench, monkeypatch, tmp_path, chip, suffix):
+    """esptool can name the chip and not the size. The boot files' table may not fit then."""
+    b = bench(board=(chip, None), builds={suffix: build(CHIP_NUMBER[chip], 0x1000)})
+    archive = Archive(monkeypatch, tmp_path, chip, 8 if chip == "esp32c5" else 4)
+
+    outcome = b.flash(flash_mode="full", variant=suffix)
+
+    assert outcome == FlashOutcome(False, wrote=False, chip=chip, mode="full", try_mode="app",
+                                   message=NO_SIZE)
+    assert b.fetched == 0 and b.downloaded == [] and archive.taken == [] and b.ran == []
+    assert b.said[-1] == (0, NO_SIZE)
 
 
 def test_no_mode_named_on_a_c5_is_a_full_flash_with_its_boot_files(bench, monkeypatch, tmp_path):

@@ -999,6 +999,13 @@ _NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed wit
                         "erased first. Ask for a full flash, or leave the erase out.")
 
 
+_NO_SIZE_FOR_A_FULL_FLASH = (
+    "Nothing was written. The board did not say how much flash it has, so the app cannot tell "
+    "whether the partition table of a full flash fits it, and a table that reaches past the end "
+    "of the flash leaves a board that does not start. Reconnect the board and try again, or "
+    "flash the app alone to a board already running this firmware.")
+
+
 def _no_full_flash(chip: str) -> str:
     return (f"Nothing was written. The profile has no boot files for {flash_core.chip_label(chip)}. "
             "App only requires a board already running this firmware. "
@@ -1648,6 +1655,13 @@ class FlashEngine:
         if mode == "full" and not core.has_boot_chain(chip):
             return self._refused(progress, _no_full_flash(chip), chip=chip, mode="full",
                                  try_mode="app")
+        # A full write in separate files puts down a partition table, which has to fit the
+        # board's flash. Without the size there is nothing to hold it against.
+        in_files = getattr(core, "image_model", None) == flash_core.IMAGE_MULTI
+        if mode == "full" and in_files and not flash_mb:
+            on_line("[error] the board did not say how much flash it has")
+            return self._refused(progress, _NO_SIZE_FOR_A_FULL_FLASH, chip=chip, mode="full",
+                                 try_mode="app")
 
         # A requested full erase is part of the write. Refusal here or by esptool leaves the
         # flash intact.
@@ -1811,7 +1825,11 @@ class FlashEngine:
 
         # An oversized merged image can verify and still boot-loop. Refuse before writing when
         # the board size is known. Otherwise report the mismatch as a failure after the write.
-        image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
+        # Boot files in their own files are held against the board as such an image would be.
+        if in_files:
+            image = flash_core.read_boot_files(support or {}, chip)
+        else:
+            image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
         outcome = self._flash_with_size_warning(
             image, on_line, progress,
             lambda capture: core.flash_assets(

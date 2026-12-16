@@ -314,6 +314,29 @@ def read_merged_image(head: bytes, chip: str) -> MergedImage:
                        bounds.end, bounds.invalid_table)
 
 
+def read_boot_files(support: Dict[str, str], chip: str) -> MergedImage:
+    """What the boot files of a full write in separate files ask of a board's flash, read as
+    the merged image of them would be (``read_merged_image``): *support* is place to path.
+
+    Each file goes at its place in the first ``MERGED_IMAGE_HEAD`` bytes, so the partition
+    table is read 0x8000 in and the bootloader at the chip's place for it. esptool sets the
+    size in the header of a bootloader it writes there (``--flash_size detect``), so that
+    header binds only where esptool says it left it. A file that cannot be read adds nothing:
+    the write refuses it before it begins."""
+    head = bytearray(b"\xff" * MERGED_IMAGE_HEAD)
+    for place, path in sorted(support.items(), key=lambda item: int(item[0], 16)):
+        at = int(place, 16)
+        if at >= MERGED_IMAGE_HEAD:
+            continue
+        try:
+            with open(path, "rb") as file:
+                data = file.read(MERGED_IMAGE_HEAD - at)
+        except OSError:
+            continue
+        head[at:at + len(data)] = data
+    return read_merged_image(bytes(head), chip)._replace(header_is_set_in_the_write=True)
+
+
 def flash_needed_mb(image: Optional[MergedImage], *, header_kept: bool = False) -> Optional[int]:
     """The flash in MB a board must have for *image*, as far as the image says, or None.
 
