@@ -448,7 +448,14 @@ def _finish(name: str, secret: bytes, authority: Optional["vault.Vault"], *,
         authority.promote(name)
         _follow_the_gate(authority, ordered=ordered)
     elif not vault.exists():
-        vault.set_factor(name, secret)
+        try:
+            vault.set_factor(name, secret)
+        except StorageBusy:
+            raise
+        except StorageUnavailable:
+            if vault.exists():
+                raise
+            log.warning("The gate was set without a vault because the store cannot be locked.")
 
 
 @_alone
