@@ -1,0 +1,128 @@
+.firmware-jobs {
+  color: var(--ws-text);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+  background: var(--ws-canvas);
+}
+
+.firmware-jobs :where(h2, .fj-notice:not(:empty)) {
+  padding: var(--ws-unit) var(--ws-pane-inset);
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+}
+
+.firmware-jobs .fj-inset,
+.firmware-jobs dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+}
+
+.firmware-jobs .fj-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+}
+
+.firmware-jobs .fj-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-inline-size: min(100%, var(--ws-dock-open));
+  color: var(--ws-secondary);
+  gap: var(--ws-gap-xs);
+}
+
+.firmware-jobs select {
+  color: var(--ws-text);
+  inline-size: 100%;
+}
+
+.firmware-jobs button {
+  white-space: normal;
+}
+
+.firmware-jobs input.ws-data {
+  flex: 1 1 var(--ws-list-min);
+}
+
+.firmware-jobs summary {
+  cursor: pointer;
+  color: var(--ws-secondary);
+  min-block-size: var(--ws-control-height);
+}
+
+.firmware-jobs .fj-split {
+  display: grid;
+  grid-template-columns: minmax(var(--ws-list-min), var(--ws-inventory-details)) minmax(0, 1fr);
+}
+
+.firmware-jobs .fj-split > section + section {
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.firmware-jobs ol {
+  padding-inline-start: var(--ws-list-indent);
+  margin: 0;
+}
+
+.firmware-jobs ol:empty { display: none; }
+
+.firmware-jobs li,
+.firmware-jobs article {
+  padding-block: var(--ws-gap-xs);
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.firmware-jobs li span,
+.firmware-jobs article button {
+  flex: 1 1 var(--ws-dock-open);
+  text-align: start;
+  justify-content: flex-start;
+}
+
+.firmware-jobs article [aria-pressed="true"] {
+  background: var(--ws-selection);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+}
+
+.firmware-jobs progress {
+  max-inline-size: 100%;
+  inline-size: var(--ws-dock-open);
+  block-size: var(--ws-control-size);
+}
+
+.firmware-jobs article [role="status"] {
+  padding-block-start: var(--ws-gap-xs);
+}
+
+.firmware-jobs textarea.ws-raw {
+  color: var(--ws-text);
+  font: var(--ws-data-size)/var(--ws-raw-line) var(--ws-font-data);
+  min-block-size: var(--ws-dock-open);
+  inline-size: 100%;
+  resize: vertical;
+}
+
+.firmware-jobs dialog[open] {
+  padding: var(--ws-dialog-inset);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  max-inline-size: min(100%, 640px);
+}
+
+.firmware-jobs dialog p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 980px) {
+  .firmware-jobs .fj-split { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .firmware-jobs .fj-field { flex-basis: 100%; }
+}
