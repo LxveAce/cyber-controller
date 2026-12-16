@@ -53,3 +53,16 @@ def test_the_matrix_summary_counts_marauder_among_the_c5_builds():
                 if line.startswith("- **Untested but compatible:**"))
 
     assert "all **C5** builds," in line and "app update only" not in line
+
+
+def test_the_beta_2_changelog_says_where_the_real_update_runs_and_what_slot_data_it_blanks():
+    """The update writes a board from the Firmware card of the existing pages. The workspace
+    Firmware page only replays sample answers, so it is not said to offer the update."""
+    log = read("CHANGELOG.md")
+    beta_2 = log[log.index("## [2.1.0-beta.2]"):log.index("## [2.1.0-beta.1]")]
+    offer = next(line for line in beta_2.splitlines() if "is offered \"Update to\"" in line)
+
+    assert "on the Firmware card of the existing pages (Device → Firmware)" in offer
+    assert "the workspace Firmware page." not in offer
+    assert "OTA data partition, the record of which app slot the board starts" in offer
+    assert "only as a replay of sample answers and writes nothing to a board" in offer
