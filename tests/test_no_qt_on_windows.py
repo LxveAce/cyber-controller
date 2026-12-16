@@ -38,7 +38,7 @@ def test_no_module_of_the_windows_path_names_a_qt_binding(name):
     assert named == []
 
 
-def test_the_module_that_decides_reaches_the_qt_dialogs_only_inside_its_two_functions():
+def test_the_module_that_decides_imports_the_dialogs_only_inside_functions():
     reached = {module: top for module, top in _imports(ROOT / "src/ui/dialogs.py")
                if module.startswith("src.ui")}
 
@@ -86,6 +86,8 @@ if sys.platform == "win32":
     told["chosen"] = dialogs.select_ui()
     gate_dialog.unlock_native = lambda: (False, None)
     told["unlock"] = list(dialogs.unlock_gui())
+    gate_dialog.recovery_input_native = lambda words: "native " + words
+    told["recovery"] = dialogs.recovery_input("prompt")
 told["qt"] = sorted(name for name in sys.modules if name.split(".")[0] in ("PyQt5", "qtpy"))
 print(json.dumps(told))
 """
@@ -102,9 +104,10 @@ def test_the_default_path_runs_with_every_qt_binding_unimportable():
         assert told["titles"] == ["Cyber Controller — Select Interface"]
         assert told["chosen"] == "web"
         assert told["unlock"] == [False, None]
+        assert told["recovery"] == "native prompt"
 
 
-def test_off_windows_the_two_dialogs_are_still_qt_s(monkeypatch):
+def test_off_windows_the_dialogs_are_still_qt_s(monkeypatch):
     import types
 
     from src.ui import dialogs
@@ -113,7 +116,9 @@ def test_off_windows_the_two_dialogs_are_still_qt_s(monkeypatch):
     monkeypatch.setitem(sys.modules, "src.ui.launcher",
                         types.SimpleNamespace(select_ui=lambda: "from the Qt chooser"))
     monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
-                        types.SimpleNamespace(unlock_gui=lambda: (True, "from the Qt prompt")))
+                        types.SimpleNamespace(unlock_gui=lambda: (True, "from the Qt prompt"),
+                                              recovery_input=lambda words: "Qt " + words))
 
     assert dialogs.select_ui() == "from the Qt chooser"
     assert dialogs.unlock_gui() == (True, "from the Qt prompt")
+    assert dialogs.recovery_input("prompt") == "Qt prompt"

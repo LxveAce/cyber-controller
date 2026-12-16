@@ -48,11 +48,8 @@ def recovery_input(words: str) -> str | None:
     if sys.platform == "win32":
         from src.ui.native.gate_dialog import recovery_input_native
         return recovery_input_native(words)
-    from PyQt5.QtWidgets import QApplication, QInputDialog, QLineEdit
-    app = QApplication.instance() or QApplication(sys.argv)
-    answer, ok = QInputDialog.getText(app.activeWindow(), "Recover the access gate",
-                                      words, QLineEdit.Password)
-    return answer if ok else None
+    from src.ui.qt.access_gate_dialog import recovery_input as recovery_input_qt
+    return recovery_input_qt(words)
 
 
 def unlock_gui() -> tuple[bool, str | None]:

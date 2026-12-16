@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QApplication,
     QDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -108,6 +109,13 @@ class _GateDialog(QDialog):
             # No attempt is left, or this one set the duress wipe off. After a wipe the start
             # that follows says what happened.
             self.reject()
+
+
+def recovery_input(words: str) -> str | None:
+    app = QApplication.instance() or QApplication(sys.argv)
+    answer, ok = QInputDialog.getText(app.activeWindow(), "Recover the access gate",
+                                      words, QLineEdit.Password)
+    return answer if ok else None
 
 
 def ask_after_unlock(words: str, yes_words: str = "Yes, go on without a recovery code") -> bool:
