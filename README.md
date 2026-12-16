@@ -1,6 +1,6 @@
 # Cyber Controller
 
-Cyber Controller is a desktop and browser app for people who test firmware and radio equipment. When you have several boards on the bench, the dashboard shows which one is on each port. You can read what an ESP32 prints over USB and back it up before trying a different build.
+Cyber Controller helps you test firmware and radio equipment. With several boards on the bench, you can see which board is on each port, read an ESP32's USB output and back up its flash before trying another build. The same workspace runs on the desktop and in a browser.
 
 **[Download v2.1.0-beta.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1)**, a prerelease published on December 16, 2026. [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is still the latest final release.
 
@@ -47,15 +47,13 @@ These changes are on `dev`. Some have no controls in the app yet.
 - Recon saves results from a new network inventory scanner in its scan history.
 - The capture code reads and writes PCAP and PCAPNG files. Packet records keep exact timestamps. Display filters match packets by field value.
 - New readers summarize saved UNO Q and StackChan surveys and separate optical and radio events in XIAO logs.
-- The first parts of a new workspace include a command bar with history and tables with sortable columns.
+- Work on the new workspace has started. The command bar keeps a history, and you can sort tables by column.
 
 See the [changelog](CHANGELOG.md#unreleased) for more detail.
 
 ## Hardware and firmware
 
-The counts below describe the catalog on `dev`.
-
-The catalog has [**53 firmware profiles** across several board families][firmware%20profiles-53-catalog]. It pairs ESP boards with esptool, Flipper Zero with qFlipper and the Realtek BW16 with ImageTool. The Orbic RC400L has a separate RayHunter installer.
+The `dev` catalog has [**53 firmware profiles** across several board families][firmware%20profiles-53-catalog]. It pairs ESP boards with esptool, Flipper Zero with qFlipper and the Realtek BW16 with ImageTool. The Orbic RC400L has a separate RayHunter installer.
 
 [firmware%20profiles-53-catalog]: site-data.json
 
@@ -245,7 +243,7 @@ Cyber Controller is a LxveLabs project by LxveAce. Copyright © 2026 LxveAce. [M
 
 Firmware and tools belong to their respective authors. Their inclusion does not imply endorsement. See [third-party credits and licenses](CREDITS.md). Trademarks belong to their owners.
 
-ESP Terminator helped shape the ESP32 firmware list. JustCallMeKoko maintains ESP32 Marauder and documents its boards and commands. RedneckNetrunner (GOS Discord) requested M5 and Cardputer support and tested real devices. PCBWay supported the hardware work.
+Thanks to ESP Terminator for helping shape the ESP32 firmware list and to JustCallMeKoko for maintaining ESP32 Marauder and documenting its boards and commands. RedneckNetrunner from GOS Discord asked for M5 and Cardputer support and tested real devices. PCBWay supported the hardware work.
 
 LxveLabs credits wirebits' nrfBlueNullifier (GPL-3.0) as a source for BlueStress and smoochiee's Noisy-boy as a reference for behavior and pin assignments.
 

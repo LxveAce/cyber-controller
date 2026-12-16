@@ -1,6 +1,6 @@
 # Historical flash tests
 
-These results describe an earlier run with Python 3.12 and esptool v5.3.0. The test checked the flash tool's output and the board's boot response separately. It did not exercise today's workspace. The [board matrix](HARDWARE-FIRMWARE-MATRIX.md) covers additional work.
+These tests used Python 3.12 and esptool v5.3.0. The run recorded the flash tool's output separately from the board's response at boot. The tests predate today's workspace. The [board matrix](HARDWARE-FIRMWARE-MATRIX.md) covers additional work.
 
 ## Release lookup for 14 profiles
 

@@ -4,7 +4,9 @@ Use only hardware, networks and data you own or have explicit permission to test
 
 ## Find a tool
 
-The desktop and browser open the same workspace. Use Ctrl+K to find a page or command and Ctrl+M to change between Simple and Pro. Settings lets you choose startup tools, restore the full layout, and adjust text size, colors and touch controls. Pop out a view to work beside the main window and use Redock to bring it back.
+The desktop and browser share a workspace. Press Ctrl+K to find a page or command. Ctrl+M switches between Simple and Pro. In Settings you can choose startup tools, restore the full layout and adjust text size, colors and touch controls.
+
+To work beside the main window, pop out a view. Select Redock to bring it back.
 
 For a browser on the same computer, run `cyber-controller --ui web`. For an interactive serial console, run `cyber-controller --ui terminal` and type `/help`. A phone has fewer controls. See [mobile access](MOBILE-REMOTE.md).
 

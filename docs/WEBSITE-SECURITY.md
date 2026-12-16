@@ -1,6 +1,6 @@
 # Website security checks
 
-Static pages can still expose secrets, render unsafe remote data or load compromised dependencies. Review the source and the deployed response separately: a tag in an HTML file does not prove that the server sends a security header.
+Static pages can still expose secrets, render unsafe remote data or load compromised dependencies. Check both the source and the response from the deployed site. An HTML tag alone can't tell you which security headers the server sends.
 
 - Render release names and other remote text safely. Validate download links before placing them in the page.
 - Keep credentials out of browser code, generated files and source maps. Public release lists should not need a personal access token.

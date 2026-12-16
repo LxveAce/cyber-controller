@@ -1,6 +1,6 @@
 # Hardware and firmware matrix
 
-These are historical observations for the boards and builds listed, including the [earlier flash tests](FLASH-TEST-MATRIX.md). They do not qualify current downloads or other board variants. The earlier checks used Python 3.12 and esptool v5.3.0. No result here establishes a hardware flash with cc2538-bsl, HackRF, nRF DFU or dfu-util.
+These results, including the [earlier flash tests](FLASH-TEST-MATRIX.md), apply only to the boards and builds listed. The tests used Python 3.12 and esptool v5.3.0. They can't establish whether current downloads or other board variants work. No result here establishes a hardware flash with cc2538-bsl, HackRF, nRF DFU or dfu-util.
 
 Tested means the recorded build was flashed and booted. Compatible means a potential match without a bench result. Blocked means the image or hardware was unavailable. N/A indicates the wrong chip or board class.
 

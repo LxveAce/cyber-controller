@@ -1,6 +1,6 @@
 # Use Cyber Controller from a phone
 
-A phone browser connects to Cyber Controller on your computer. The desktop window's private server accepts local connections only. Use web mode for a phone. There is no native phone app in this distribution.
+Run Cyber Controller in web mode on your computer and connect through your phone's browser. The desktop window's private server accepts only local connections. This distribution has no native phone app.
 
 > A signed-in browser can control real attack hardware and expose private reports. Use a trusted, isolated network and HTTPS. Never expose the development server to the internet. Use only equipment and networks you own or have permission to test.
 

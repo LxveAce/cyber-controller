@@ -1,6 +1,6 @@
 # Check a Windows download
 
-Windows SmartScreen may show “Windows protected your PC”. A browser may flag a file as uncommon, and antivirus software may quarantine it. Leave the file unopened while you check it. Treat a warning about the installer separately from a warning about the portable executable.
+If SmartScreen says "Windows protected your PC", leave the file unopened while you check it. Do the same if your browser flags an uncommon download or your antivirus quarantines it. Check the installer and the portable executable separately.
 
 The portable Windows build uses PyInstaller to extract files at startup. The [installer](../installer/cyber-controller.iss) uses a folder build and offers separate Bluetooth LE, USB radio and Wi-Fi tool components. The program accesses serial ports and the network and can write to removable drives. Packaging and an unknown publisher may contribute to warnings. None of these facts establishes why a scanner flagged a particular file.
 

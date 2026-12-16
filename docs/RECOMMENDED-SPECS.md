@@ -1,6 +1,6 @@
 # Choose a host and interface
 
-The host runs Cyber Controller and connects to the boards. A phone can act as its browser. For target boards, see the [hardware matrix](HARDWARE-FIRMWARE-MATRIX.md). These are setup notes, not benchmark results or guaranteed minimums.
+The host is the computer that runs Cyber Controller and connects to your boards. You can open the workspace in a phone browser. See the [hardware matrix](HARDWARE-FIRMWARE-MATRIX.md) for board details. These setup notes give no benchmark results or guaranteed minimums.
 
 ## Choose how to start
 
@@ -22,11 +22,11 @@ python -m pip install -e ".[desktop]"
 python -m pip install -e ".[desktop,radio]"
 ```
 
-The base install includes the web server, serial support and esptool. Secure storage requires `cryptography` and authenticated AES-256-GCM. There is no fallback cipher. The desktop extra adds pywebview and platform dependencies. The radio extra adds Bleak and PyUSB. An extra does not provide a physical adapter or guarantee a driver.
+The base install includes the web server, serial support and esptool. Secure storage requires `cryptography` and authenticated AES-256-GCM. There is no fallback cipher. The desktop extra adds pywebview and platform dependencies. The radio extra adds Bleak and PyUSB. You'll still need the adapter. Check that your system has a driver for it.
 
 ## Use a packaged build
 
-Choose a download for the host architecture. The Linux x64 build needs glibc 2.35 or later. Linux ARM64 needs glibc 2.39 or later. Check the OS on a Raspberry Pi before choosing ARM64. A compatible processor alone is insufficient. On Windows, the installer offers separate radio and tool components. See [Windows download checks](WINDOWS-SECURITY.md).
+Choose a download for the host architecture. The Linux x64 build needs glibc 2.35 or later. Linux ARM64 needs glibc 2.39 or later. On a Raspberry Pi, check that the operating system also supports the ARM64 build. On Windows, the installer offers separate radio and tool components. See [Windows download checks](WINDOWS-SECURITY.md).
 
 ## Connect equipment
 

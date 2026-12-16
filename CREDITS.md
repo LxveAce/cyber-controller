@@ -1,24 +1,22 @@
 # Credits & Acknowledgments
 
-Cyber Controller is a controller and flasher. It writes, drives, and coordinates
-hardware, but it does not author the firmware that hardware runs. Every device profile,
-flash backend, parser, and feature here builds on the work of upstream
-firmware authors, tool maintainers, OS projects, and library developers who did the
-hard parts first. This file thanks them by name.
+I built Cyber Controller to flash and control hardware. The firmware comes from
+the projects below. Thanks to the firmware authors, tool maintainers, OS projects
+and library developers whose work makes the profiles, flash backends and parsers
+in this app possible.
 
 **None of the projects, people, or organizations listed below endorse, sponsor, or are
-affiliated with Cyber Controller.** Cyber Controller is an independent, self-taught hobby
-project by the author (LxveAce). All firmware, tools, distributions, trademarks, logos,
+affiliated with Cyber Controller.** I'm LxveAce, a self-taught developer. Cyber Controller is my independent hobby
+project. All firmware, tools, distributions, trademarks, logos,
 and copyrights named here belong to their respective owners. Firmware and OS images are normally
 downloaded from their upstream sources rather than bundled with the app. Profiles with known SHA-256
-pins enforce them; signature and checksum coverage varies by image. A locally computed download hash
+pins enforce them. Signature and checksum coverage varies by image. A locally computed download hash
 alone does not establish upstream authenticity. Bundled tools and dependencies retain their own
 licenses and acknowledgments.
 
-Licenses below were checked against each project's published license metadata where
-possible. Anything that could not be confirmed is marked **`verify:`** rather than
-asserted. If you are the author and a marking is wrong, please tell us (see
-[Notes](#notes)) and it will be corrected.
+I checked the licenses against each project's published metadata where I could.
+I marked unconfirmed entries with **`verify:`**. If I got your project's license
+wrong, [let me know](#notes) and I'll correct it.
 
 ---
 
@@ -103,8 +101,8 @@ names has to match theirs so that their files and hardware work with Cyber Contr
 
 ## Flashing & tooling
 
-The actual byte-level flashing is done by these tools. Cyber Controller orchestrates
-them; it does not reimplement them.
+These tools write the bytes to the device. Cyber Controller calls them directly
+instead of implementing its own versions.
 
 | Tool | Author / Org | Link | License |
 |------|-------------|------|---------|
@@ -116,8 +114,8 @@ them; it does not reimplement them.
 
 ## Python libraries
 
-Cyber Controller is written in Python and depends on the following open-source libraries
-(from `pyproject.toml`). Deep gratitude to their authors and maintainers.
+I wrote Cyber Controller in Python. Thanks to the authors and maintainers of these
+open-source libraries listed in `pyproject.toml`.
 
 ### Runtime dependencies
 
@@ -159,39 +157,38 @@ verified a signature, matched only a checksum, or could not verify the image. Cy
 
 ## Community contributions & feedback
 
-Beyond the upstream authors above, Cyber Controller grows from the ideas, feature requests,
-and real-device field testing of its community. Named here with thanks:
+Thanks to **RedneckNetrunner** from GOS Discord for telling me which firmware he
+carries every day, asking for support and testing it on his own hardware. His
+reports helped me decide which profiles and controls to add.
 
-- **RedneckNetrunner** (GOS Discord): firmware-coverage requests and hands-on field testing
-  that directly shaped the firmware-expansion work:
-  - **M5PORKCHOP** and **M5Gotchi** profiles, from his daily-carry firmware list.
-  - **Evil-M5** family support (Evil Cardputer / EvilM5Core / EvilM5Project).
-  - **GhostESP** and **ESP32 Marauder** on **M5Cardputer / M5StickC**, including flagging that
-    Marauder-on-Cardputer had "until recently been extremely rough," and testing GhostESP on his
-    own M5StickC and reporting back that it ran fine.
-  - **ESP32 Bus Pirate** and **Bruce** raised as daily-carry firmwares to keep well-supported.
-  - Proposed **Cardputer-control-from-the-PC** (a qFlipper-style control surface for the Cardputer)
-    and championed the **pop-out / focus-in firmware-menu** direction (blowing up the connect/operate
-    panels to focus on them), realized in the aspect-locked Device-View pop-out (**DV1**: the window holds
-    the firmware skin's native ratio on resize instead of letterboxing dead-space), its crisp-zoom modes
-    (**DV2**: Fit / integer 1×/2×/3× nearest-neighbor / 1:1, so blowing the skin up stays sharp), and
-    per-firmware palettes (**DV3**: each skin reads its own colour scheme so Marauder / GhostESP / ESP32-DIV
-    look like their real firmware instead of one shared theme; honest reconstructions, not pixel captures),
-    and the **Bruce** skin he flagged as daily-carry (**DV4**: a reconstructed Bruce menu whose every leaf is
-    a real Bruce serial command, with the argument-taking ones marked so they don't fire a broken command).
-  - Proposed **Cardputer control**: groundwork in per-board Device-View sizing (**CP1**: a skin can now be
-    shaped to its real board, e.g. Cardputer 240×135 landscape / M5StickC 135×240, instead of a fixed portrait
-    frame; the aspect-lock, zoom, and hit-testing all follow the board's resolution), then the **Cardputer
-    Remote** itself (**CP2**: that Cardputer-shaped skin plus a raw CLI console, two input lanes that both drive
-    the device through the one guarded send path, so a raw line gets the same firmware-match, safety-confirm, and
-    write validation as a menu tap).
-  - His firmware-menu direction now reaches every frontend equally (**DV-tk**: the reconstructed skins that
-    started as the Qt pop-out are now a navigable Device View on the plain-Tkinter build too, driven by the same
-    UI-agnostic menu model; leaves fire the real serial command through the same guarded write + safety-confirm,
-    so the lightweight GUI has full parity with the Qt/web views).
+- His daily firmware list led to the **M5PORKCHOP** and **M5Gotchi** profiles.
+- He asked for **Evil-M5** support (Evil Cardputer, EvilM5Core and EvilM5Project).
+- He reported on **GhostESP** and **ESP32 Marauder** on **M5Cardputer** and
+  **M5StickC**. He said Marauder on Cardputer had "until recently been extremely
+  rough" and confirmed GhostESP ran well on his M5StickC.
+- He also uses **ESP32 Bus Pirate** and **Bruce** daily and asked me to keep
+  supporting both.
+- He wanted to control a Cardputer from a PC, much like qFlipper, and to open
+  the connection and operation panels in a larger window. That led to these
+  changes in Device View.
 
-  These suggestions and test reports made the firmware coverage broader and better grounded in how
-  the hardware actually behaves. Thank you.
+The pop-out keeps the firmware skin's aspect ratio as you resize it, without
+letterboxing (DV1). Zoom options include Fit, nearest-neighbor scaling at
+1×, 2× and 3×, and 1:1 (DV2). The Marauder, GhostESP and ESP32-DIV skins each
+use their own colors. Each skin is a reconstruction (DV3). None is a screen capture.
+He also uses Bruce. Each final menu item in the reconstructed Bruce skin maps
+to a real serial command. Items that need arguments are marked to prevent an
+incomplete command (DV4).
+
+His Cardputer request also changed how the app sizes each view. Aspect ratio,
+zoom and hit testing follow the board's resolution, such as 240×135 landscape
+for Cardputer and 135×240 for M5StickC (CP1). Cardputer Remote combines the
+skin with a raw CLI console (CP2). Both inputs go through the same firmware
+match, safety confirmation and write checks.
+
+The menus started in the Qt pop-out. The plain Tkinter build now uses the same
+menu model and offers the same Device View controls as Qt and the web app
+(DV-tk). Menu selections use the same guarded serial writes and safety checks.
 
 ## Notes
 
@@ -207,8 +204,5 @@ and real-device field testing of its community. Named here with thanks:
 - **Licenses marked `verify:`** could not be confidently confirmed from published metadata
   at the time of writing and should be checked against the upstream project before you rely
   on them. Corrections are welcome.
-- **Attribution changes / removal.** If you are an upstream author and would like your
-  project's attribution corrected, expanded, or removed, that will be honored. Please open
-  an issue at https://github.com/LxveAce/cyber-controller/issues and it will be addressed.
-
-_With genuine thanks to everyone above. Cyber Controller would not exist without your work._
+- If you're an upstream author, open an issue at https://github.com/LxveAce/cyber-controller/issues
+  and I'll correct, expand or remove your project's attribution as requested.

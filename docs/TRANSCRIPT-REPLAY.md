@@ -1,9 +1,8 @@
 # Deterministic transcript replay
 
-Cyber Controller's transcript replayer is a parser-level simulator for repeatable
-tests. It consumes a strictly validated JSON scenario, advances only when the test
-drives its manual clock, and delivers already-framed text lines to ordinary
-connection callbacks.
+Use replay to run the same parser test more than once. The simulator strictly
+validates the JSON scenario and passes complete text lines to the usual
+connection callbacks. Time advances only when the test moves the clock.
 
 It never opens serial ports, sockets, subprocesses, Docker, or hardware. A replay
 snapshot is marked `parser_level_simulation`, `simulated=true`, and
@@ -16,7 +15,7 @@ In Offline Data, choose Transcript replay (simulated). Open a trusted JSON file 
 
 ## Safe use
 
-Load fixtures only from a deliberate trusted root:
+Choose a directory you trust. Load fixtures only from that directory.
 
 ```python
 from pathlib import Path

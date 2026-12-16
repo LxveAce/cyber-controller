@@ -27,10 +27,10 @@ None of the new features in this beta has been verified on hardware.
 | Drive and Map | Sessions leave files and reports. Map displays fixes, tracks and local survey data. | Check the time and confidence of each position. Offline tiles cover only saved areas. |
 | Scanner Nodes | Check which boards belong to the USB-connected hub and how each board responded to a survey plan. | Flashing the scanner firmware clears the node's settings. |
 | Device → Mesh → Provisioned Nodes | The app explains why the [wireless sensors](../firmware/README.md) cannot exchange messages. | The app cannot put a key into a node. The sensor firmware and the app use different keys. |
-| Offline Data | Saved samples and simulated transcripts can be inspected without a board. | Replays cannot demonstrate physical behavior. |
+| Offline Data | You can review saved samples and simulated transcripts without a board. | Replays cannot demonstrate physical behavior. |
 
 ## Evidence and limits
 
-The [earlier bench records](HARDWARE-FIRMWARE-MATRIX.md) apply only to the operations and versions listed. Flashing with cc2538-bsl, HackRF, nRF DFU and dfu-util remains unproven on real hardware. Tool detection, file validation and simulated tests do not qualify a board or a packaged build.
+Check the operation and version in the [earlier bench records](HARDWARE-FIRMWARE-MATRIX.md). Each result applies only to that combination. Flashing with cc2538-bsl, HackRF, nRF DFU and dfu-util remains unproven on real hardware. Tool detection, file validation and simulated tests do not qualify a board or a packaged build.
 
 See the [how-to guide](HOWTO.md) for current controls and the [remote access guide](MOBILE-REMOTE.md) for tasks unavailable from a phone.

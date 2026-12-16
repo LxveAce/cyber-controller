@@ -1,7 +1,6 @@
 # Changelog
 
-All notable changes to Cyber Controller are documented here. This project adheres to
-[Semantic Versioning](https://semver.org/).
+This log covers notable changes to Cyber Controller. Releases follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
@@ -13,7 +12,7 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - Packet records preserve exact timestamps. Readers and writers handle both PCAP and PCAPNG files. Display filters can test whether a field exists, compare values and match ranges.
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
-- The first parts of a new workspace include a command bar with history and tables that support sorting, column selection and paging.
+- Work has started on a new workspace. The command bar remembers previous commands. You can sort tables, choose columns and page through results.
 - The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
 - The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
 
@@ -239,8 +238,7 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 
 ## [2.0.1] — 2026-09-04
 
-A patch release on top of 2.0.0: a batch of connection and validation fixes, plus the additions below.
-Nothing was removed.
+This patch fixes connection and validation issues in 2.0.0. It keeps all existing features and adds the ones listed below.
 
 ### Workspace and installation updates
 - Keep the firmware catalog and flash output in separate scroll areas, with a readable status row on short screens. The Cross-Comm target list can be collapsed.
@@ -254,8 +252,8 @@ Nothing was removed.
 - A flash reads esptool's own complete write and hash lines for verification. An ESP32-S2 or S3 write that ends with exit 1 at the USB reset step counts as complete only after esptool said it wrote and verified the image.
 - A Realtek flash says the bundle was verified only after ImageTool prints its bundle checksum line and final `done.` line. If those lines are missing, the app cannot tell what is on the board.
 - A restore writes the same private copy of the backup that it checked against the recorded SHA-256, even if the stored backup changes while the board is read.
-- When a started flashing tool ends with an error, the workspace says so and says that what is on the board is not known. A tool the app cancelled keeps its previous outcome and words.
-- A temporary refusal to move an unreadable settings file no longer leaves later changes held only until the app closes. Once the file can be moved or read, the next save writes those changes and keeps settings already saved in a readable file.
+- If a flash tool starts and then fails, the workspace reports the error and warns that the board's contents are unknown. Canceled jobs keep their previous result and message.
+- If the app temporarily can't move an unreadable settings file, it keeps your changes in memory. Once it can move or read the file, the next save writes those changes and preserves any settings it can read.
 
 ### Added
 - **Flipper Zero: qFlipper is now provisioned and driven by CC.** The Device dashboard has a Flipper card
@@ -308,13 +306,10 @@ Nothing was removed.
 
 ## [2.0.0] — 2026-09-02
 
-The 2.0 line graduates from beta. This is the first stable cut of the reformed single-window GUI, and the
-first release the in-app updater offers to everyone on 1.8.0. See `[2.0.0-beta]` below for the reform's full
-scope; the items here are what landed on top of it.
+2.0.0 is the first stable release of the single-window interface and the first update offered to everyone on 1.8.0. See `[2.0.0-beta]` below for the earlier changes.
 
-### Fixed — 2026-09-03 re-cut (binaries rebuilt)
-A live-hardware session plus two deep red-team passes (whole-project, then firmware-by-firmware and
-feature-by-feature) turned up and fixed a batch of real issues; the 2.0.0 binaries were rebuilt to include them.
+### Fixes in the September 3 rebuild (2026-09-03)
+Hardware tests and two rounds of security review found the issues below. The first review covered the project as a whole. The second checked individual firmware builds and features. The rebuilt 2.0.0 binaries include these fixes.
 - **A board already flashed with firmware now shows it on connect.** The web/Normal GUI opened the serial port
   but never ran the detection probe, so a CYD running Marauder read as "no firmware." It now probes on connect.
 - **The web password is discoverable.** Settings ▸ Remote Access shows the username, LAN URL, and the generated
@@ -583,10 +578,7 @@ feature-by-feature) turned up and fixed a batch of real issues; the 2.0.0 binari
 
 ## [1.9.0] — 2026-08-01
 
-The 1.9 stable release. Consolidates the work previously staged under the `2.0.0-beta` prerelease — that
-2.0 label was cut early; **2.0 is now reserved for the full feature set + the GUI overhaul** (built and
-integrated first, overhaul last). Backend/serial control only: CC issues firmware CLI commands and never
-authors radio frames.
+This stable release includes work first published under `2.0.0-beta`. I used the 2.0 label too early. I reserved it for the full feature set and the interface overhaul, in that order. Cyber Controller sends firmware CLI commands over the serial connection. It never constructs radio frames.
 
 ### Added
 - **Spade v2 P2b — `OpPanel` (`src/ui/qt/op_panel.py`): the OperationDetail-backed op atom wired to the
@@ -722,21 +714,23 @@ authors radio frames.
   duplicates AND their orphan event-tap connections (a real crash risk: signals into destroyed widgets on
   teardown). `build_operate_home` returns just the OperateHome; `_on_home_navigate` routes wifi→Wi-Fi Analyzer,
   ble→BLE Analyzer. safety.py untouched; the guarded send is unaffected.
-- **Spade v2 P1c — floating primary action + touch-density pass (P1 now code-complete).**
-  `PageLayout.set_primary_action(widget)` docks a surface's Start/Stop bottom-RIGHT (the right-thumb arc),
-  shown only on the rail/bottombar deck (inline in the surface on a full sidebar). `set_touch_density(pt)`
-  applies a reversible `min-height` floor (`layout_profile.min_target_qss`) so a touch deck's controls are
-  >=44px, driven from `_apply_shell_layout` off `profile.min_target_pt`. Apply-tested. P1 (deck chrome) is
-  code-complete; final sign-off waits on a hardware walkthrough on the real 800x480 deck.
-- **Spade v2 P1b — a real icon-over-label rail render (`PageLayout.set_nav_mode`).** The shell now renders the
-  surface nav three ways from the P0 profile axis: the full labeled `sidebar`, a 64px icon-OVER-label `rail`
-  (the 7" touch deck — a legible cell that keeps the label under the icon, replacing the old icon-only 44px
-  collapse), and `bottombar` (phone, interim rail-rendered). `main_window._apply_shell_layout` drives it off
-  `profile.nav_mode`; `set_collapsed` stays as a back-compat shim. Apply-tested across all three modes.
-- **Spade v2 P1a — the app shell drives off `nav_mode`, not `is_compact`.** `main_window._apply_shell_layout`
-  now collapses the sidebar to an icon rail whenever the nav chrome isn't a full sidebar and docks the terminal
-  per `terminal_docked` — so a 7" touch deck (~800x480, which classifies as "regular") finally gets deck chrome
-  instead of a desktop sidebar (the old `is_compact`-only gate missed it). Relayout debounces on `nav_mode`.
+- **Touch controls (Spade v2 P1c).** On decks with a rail or bottom bar,
+  `PageLayout.set_primary_action(widget)` puts Start/Stop at the bottom right
+  within thumb reach. With the full sidebar, it stays inline.
+  `_apply_shell_layout` reads `profile.min_target_pt`. The reversible
+  `set_touch_density(pt)` rule uses `layout_profile.min_target_qss` to set a
+  minimum height of 44px for touch controls. The P1 layout code was complete and tested with these settings applied. It still needs a walkthrough on the 800x480 deck.
+- **Navigation layouts (Spade v2 P1b).** `PageLayout.set_nav_mode` supports
+  three layouts from the P0 profile. The full `sidebar` shows labels. The
+  7" deck uses a 64px `rail` with labels below the icons, replacing the 44px
+  icon-only strip. The phone's `bottombar` temporarily uses the rail layout.
+  `main_window._apply_shell_layout` reads `profile.nav_mode` and retains
+  `set_collapsed` for compatibility. Tests applied all three modes.
+- **Deck sizing (Spade v2 P1a).** The 7" deck at about 800x480 counts as
+  "regular", so the old `is_compact` check gave it a desktop sidebar.
+  `main_window._apply_shell_layout` now shows the icon rail for layouts
+  without a full sidebar. It docks the terminal according to `terminal_docked`
+  and debounces layout changes by `nav_mode`.
 - **Whole-app timer perf verified complete + the regression lock broadened (Grand-Overhaul).** Audited all 19
   `QTimer`s in `ui/qt`: every always-on repeating refresh/poll timer already starts in `showEvent` and stops in
   `hideEvent` (lazy-armed, no hidden-tab firing), and the remaining timers are single-shot event-driven debouncers
@@ -1610,7 +1604,7 @@ CC issues firmware CLI commands and never authors radio frames.
   timing. (Found and fixed via an adversarial red-team of the new pipeline.)
 
 ## [1.7.1] — 2026-07-12
-Patch release: two fixes for regressions found during live 1.7.0 QA. No feature changes.
+Live tests of 1.7.0 caught two regressions. This patch fixes both and leaves the feature set unchanged.
 - **Fixed: the Devices-tab Connect/Disconnect buttons did nothing.** The buttons act on the selected device,
   but the list never auto-selected a row after a scan — so the active port stayed empty and clicking
   Connect/Disconnect silently no-opped. The list now auto-selects the first device when nothing is active,
@@ -1666,8 +1660,7 @@ Patch release: two fixes for regressions found during live 1.7.0 QA. No feature 
   correctly; esptool variants keep chip auto-detect untouched. (Physical drag-drop still HW-gated.)
 
 ### Not everything in 1.7 is 100% yet — and that's on purpose
-The core is solid and the suite is green (2107 passing), so 1.7.0 ships now. A few things are still being sharpened and
-land in follow-up releases — we'd rather ship the working core and keep rolling out improvements than sit on it:
+1.7.0 shipped with 2107 tests passing. I chose to release the core while work continued on these items.
 - **The Flock offline map** rides along behind a "work in progress" banner. The scanning → Targets → network-graph flow
   is done; the map's polish is what's next.
 - **Native cracking covers WPA/WPA2-PSK.** WPA3/SAE (and the AES-CMAC handshakes) route to hashcat for now — native
@@ -1871,8 +1864,7 @@ list, macros, Cross-Comm and the live network graph, and Dead Man's Switch provi
 
 ## [1.6.8] — 2026-07-08
 
-A reliability patch for the one-click in-app updater. "Download & install" verified the new build but often came back on
-the old version because the app didn't fully exit for the swap helper; it now installs and relaunches as intended.
+The one-click updater could verify a build and still relaunch the old version. The app now exits fully so the helper can replace it and restart the updated version when you choose "Download & install".
 
 ### Fixed
 - **In-app updater now actually installs and relaunches.** "Download & install" downloaded and verified the new
@@ -1929,10 +1921,7 @@ Cheap-Yellow-Display's screen.
 
 ## [1.6.6] — 2026-07-08
 
-A performance + quality patch driven by hands-on use of the v1.6.5 Flock map. With a large camera set the map now
-stays smooth, frees its memory when you leave the tab, and scroll-to-zoom works again — plus a command-line check for
-firmware updates. (The one-click in-app updater — download & install a new release in place, keeping your data — is
-already built; this is the first release you can update *to* with it.)
+Testing the 1.6.5 Flock map led to fixes for scroll-to-zoom and performance with large camera sets. It frees memory when you leave the tab. You can also check for firmware updates from the command line. This is the first release the existing one-click updater can download and install in place while keeping your data.
 
 ### Added
 - **Check your cached firmware for updates from the command line.** `cyber-controller --check-firmware-updates` looks up
@@ -2121,13 +2110,13 @@ issues found by connecting real devices — including a Marauder AP scan that wa
 
 ## [1.6.4] — 2026-07-07
 
-A ten-round exhaustive adversarial debug and hardening pass on top of the 1.6.1–1.6.3 security reviews. Where
-those reviews swept the security surface, these rounds went over the whole tool one failure class at a time —
-round 1 correctness, round 2 silent failures, round 3 concurrency and resource handling, round 4 security,
-round 5 integration wiring, round 6 the flash/serial path, round 7 edge cases and junk input, round 8
-state-persistence durability, round 9 honest functionality (every advertised control actually does something),
-and round 10 test quality — and folded in a hardware-validated CYD connect fix and a single canonical Flock data
-folder. Every fix is guarded by a test. No firmware changes; no breaking changes to profiles or the CLI.
+After the 1.6.1 to 1.6.3 security reviews, I checked the whole app in ten rounds.
+In order, they covered correctness, silent failures, concurrency and resource handling,
+security, integration, flash and serial behavior, edge cases and malformed input,
+saved state, whether the advertised controls worked, and test quality.
+This release also fixes a CYD connection problem verified on hardware and gives
+Flock data one home. Each fix has a test. Firmware stayed the same, and existing
+profiles and CLI commands still work.
 
 ### Security
 - **Changing the admin password no longer locks you out of the vault.** A password change committed the new
@@ -2308,9 +2297,7 @@ folder. Every fix is guarded by a test. No firmware changes; no breaking changes
 
 ## [1.6.3] — 2026-07-06
 
-Four more adversarial review passes after 1.6.2 (six in total), each verifying the last. They closed a few
-more security/safety gaps — including two that *completed* fixes shipped in 1.6.2 and one regression the
-convergence checks caught before it could ship. No firmware changes; no breaking changes.
+Four more security reviews followed 1.6.2, bringing the total to six. Each checked the previous round's fixes. The reviews closed additional safety and security gaps, completed two fixes from 1.6.2 and caught a regression before release. No firmware or breaking changes.
 
 ### Security
 - **A gate clear now disarms the opt-in duress wipe.** `--clear-gate` removed the password/key but left the
@@ -2389,8 +2376,7 @@ unaffected in practice.
 
 ## [1.6.1] — 2026-07-06
 
-A stability, correctness, and privacy release. Real flashing bugs surfaced by hardware testing and a full
-adversarial code review of the app, plus two PII fixes in the bug reporter.
+Hardware tests and a full code review uncovered flashing bugs. This release fixes those bugs and two privacy issues involving personal information in the bug reporter.
 
 ### Added
 - **CYD board detection** — a "Detect board" button on the Flash tab flashes a tiny probe to read the
@@ -2775,8 +2761,7 @@ Major feature + reliability release.
 
 ## [1.1.0] — 2026-06-12
 
-A large feature + hardening release. Every change below was validated against the test suite
-(green) and, where noted, on real hardware. New capabilities are backward-compatible.
+This release adds features and tightens security while keeping backward compatibility. The test suite passed for every change below. Entries that also passed hardware tests say so.
 
 ### Added
 - **Unified Action Broadcast** — one intent verb (e.g. *Find APs*, *BLE Scan*, *Deauth All*) fans
@@ -2819,8 +2804,7 @@ A large feature + hardening release. Every change below was validated against th
 
 ## [1.0.0] — 2026-06-11
 
-First official release: flash-core overhaul, web remote + security baseline, and the initial
-firmware/profile set.
+The first official release included a rebuilt flash engine, the web remote, baseline security controls and the first set of firmware and profiles.
 
 [2.1.0-beta.1]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1
 [2.0.0-beta]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.0-beta
