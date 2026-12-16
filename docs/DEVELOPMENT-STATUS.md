@@ -1,6 +1,6 @@
 # Development status
 
-This source identifies itself as `2.1.0-beta.1`. The [2.1.0-beta.1 entry of the changelog](../CHANGELOG.md) describes this tree, and the [v2.1.0-beta.1 prerelease](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1) is built from it. The published 2.0.1 package has its own release notes. A source change does not update an installed program.
+This page covers the 2.1.0-beta.1 source. None of the new features in this beta has been verified on hardware. If you use [2.0.1 stable](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1), check the [changelog](../CHANGELOG.md) before looking for these controls.
 
 ## What you can check in the app
 
@@ -12,7 +12,8 @@ This source identifies itself as `2.1.0-beta.1`. The [2.1.0-beta.1 entry of the 
 | Hunt | BLE history can stay in memory or persist to disk after consent and restart. | Disk history is plaintext. Full history refuses more reports. A nearby transmitter can supply misleading names. |
 | Device → Mesh | The Meshtastic view shows status, channels, peers, topology and messages. | A reported link says who heard whom. Delivery is unconfirmed. The inbox lasts for this run only. |
 | Drive and Map | Sessions leave files and reports. Map displays fixes, tracks and local survey data. | Check the time and confidence of each position. Offline tiles cover only saved areas. |
-| Scanner Nodes | The Quartermaster view shows boards and hub membership and reports survey plan results. | The separate wireless sensor firmware under `firmware/node` cannot exchange messages with the app using its current keys. |
+| Scanner Nodes | The Quartermaster view shows wired hub membership and survey plan results. | Installing Quartermaster Node clears the board's settings. |
+| Device → Mesh → Provisioned Nodes | The app explains why the [wireless sensors](../firmware/README.md) cannot exchange messages. | The app cannot put a key into a node. The sensor firmware and the app use different keys. |
 | Offline Data | Saved samples and simulated transcripts can be inspected without a board. | Replays cannot demonstrate physical behavior. |
 
 ## Evidence and limits
