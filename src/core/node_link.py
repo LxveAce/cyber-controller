@@ -32,10 +32,10 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from src.core.node_crypto import (
     ESP_NOW_MTU,
+    KEY_LEN,
+    VERSION,
     AuthenticationError,
     FrameSealer,
-    KEY_LEN,
-    ReplayError,
     ReplayWindow,
     max_plaintext,
     unseal,
@@ -130,6 +130,7 @@ class NodeLink:
         self._error_callbacks: list[Callable[[Exception], None]] = []
         self._rx_advance_cb: Callable[[], None] | None = None
         self._authenticated_at: float | None = None
+        self._retired = False
 
         self._attach_to_gateway()
 
@@ -139,7 +140,17 @@ class NodeLink:
 
     @property
     def is_connected(self) -> bool:
-        return bool(getattr(self._gateway, "is_connected", False))
+        return not self._retired and bool(getattr(self._gateway, "is_connected", False))
+
+    @property
+    def retired(self) -> bool:
+        return self._retired
+
+    def retire(self) -> None:
+        """Permanently invalidate this link when its node key changes."""
+        self._retired = True
+        self.forget_authentication()
+        self.close()
 
     @property
     def gateway_port(self) -> str:
@@ -153,7 +164,7 @@ class NodeLink:
         """``time.monotonic()`` of the last frame this link authenticated on its gateway as that
         gateway is connected now, else ``None``. Only the node holding the link's key can produce
         such a frame, so it shows what is on the far end of the gateway's port."""
-        return self._authenticated_at
+        return None if self._retired else self._authenticated_at
 
     def forget_authentication(self) -> None:
         """Drop proof of the far end after its selected firmware changes."""
@@ -233,6 +244,8 @@ class NodeLink:
                     pass
 
     def connect(self) -> None:
+        if self._retired:
+            raise RuntimeError("Node key retired. Open a new link.")
         # Disconnect removes both callbacks. A reused link could appear connected without
         # receiving frames or state changes.
         self._attach_to_gateway()
@@ -271,6 +284,9 @@ class NodeLink:
                 f"fragmentation is not implemented yet"
             ), len(payload))
         with self._io_lock:
+            if self._retired:
+                error = RuntimeError("Node key retired. Open a new link.")
+                raise nothing_written(error, len(payload))
             frame = self._sealer.seal(payload)
             line = base64.b64encode(frame).decode("ascii")  # control-char-free -> passes the gateway guard
             self._gateway.write(line)
@@ -280,6 +296,8 @@ class NodeLink:
         before notifying line subscribers. Bad frames must never inject commands or fake
         targets.
         """
+        if self._retired:
+            return
         text = (line or "").strip()
         if not text:
             return
@@ -289,17 +307,19 @@ class NodeLink:
             log.debug("NodeLink %s: dropped non-base64 line", self.port)
             return
         try:
-            _, plaintext = unseal(self._open_key, frame, replay=self._window)
+            header, plaintext = unseal(self._open_key, frame)
         except AuthenticationError:
             log.debug("NodeLink %s: dropped unauthenticated (forged/tampered) frame", self.port)
-            return
-        except ReplayError:
-            log.debug("NodeLink %s: dropped replayed/stale frame", self.port)
             return
         except Exception:  # noqa: BLE001 — any malformed frame is dropped, never surfaced/raised
             log.debug("NodeLink %s: dropped malformed frame", self.port)
             return
 
+        if header.version != VERSION or header.node_id != self.node_id:
+            return
+        if not self._window.check_and_update(header.epoch, header.counter):
+            log.debug("NodeLink %s: dropped replayed/stale frame", self.port)
+            return
         self._authenticated_at = time.monotonic()
         # Periodic saves limit how far the replay window can roll back after a crash.
         cb = self._rx_advance_cb
@@ -317,6 +337,8 @@ class NodeLink:
 
     def _emit_line(self, line: str) -> None:
         for cb in list(self._line_callbacks):
+            if self._retired:
+                return
             try:
                 cb(line)
             except Exception:

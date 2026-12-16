@@ -1,8 +1,8 @@
 """Provision per-node AES-256 keys and monotonic nonce state for NodeLink. Keep both only in
 ``~/.cyber-controller/vault.enc`` under the access gate, encrypted with AES-256-GCM and
 restricted to the owner (0600 or owner ACL). The vault stays outside the repository and is
-gitignored. Never commit keys or return them from list_nodes. Only NodeLink receives key
-bytes at connect time.
+gitignored. Never commit keys or return them from list_nodes. Enrollment delivers a wrapped
+key through a trusted local adapter. NodeLink receives key bytes at connect time.
 
 GCM requires a unique nonce per key. A random sender epoch alone can collide. Each open
 reserves tx_epoch for counters starting at zero and persists tx_epoch + 1 before returning
@@ -17,14 +17,17 @@ rotate the key instead of entering the next reserved epoch.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import os
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any, Optional
 
-from src.core.node_crypto import KEY_LEN, NonceExhaustedError, _MAX_U16, _MAX_U32
+from src.core.node_crypto import _MAX_U16, _MAX_U32, KEY_LEN, NonceExhaustedError
+from src.core.node_enrollment import EnrollmentAdapter, deliver_key
 from src.core.node_link import NodeLink
 
 log = logging.getLogger(__name__)
@@ -33,6 +36,7 @@ log = logging.getLogger(__name__)
 # changes against other threads and other app instances.
 _RES_LOCK = threading.RLock()
 _LOCK_NAME = "node_provision.lock"
+_OPEN_LINKS: weakref.WeakKeyDictionary[NodeLink, bytes] = weakref.WeakKeyDictionary()
 
 
 def _lock_dir() -> Path:
@@ -143,6 +147,7 @@ __all__ = [
     "VaultLockedError",
     "NodeExistsError",
     "NodeNotFoundError",
+    "enroll_node",
     "provision_node",
     "rotate_key",
     "deprovision_node",
@@ -210,6 +215,67 @@ def _redact(node_id: str, rec: dict) -> dict:
     }
 
 
+def _fresh_record(key: bytes, role: str, label: str) -> dict:
+    return {
+        "key": key.hex(),
+        "role": role,
+        "label": str(label),
+        "tx_epoch": 0,
+        "tx_counter": 0,
+        "rx_epoch": None,
+        "rx_highest": -1,
+    }
+
+
+def enroll_node(
+    node_id: int, adapter: EnrollmentAdapter, *, label: str = "", rotate: bool = False,
+) -> dict:
+    """Enroll an empty sensor or rotate an existing pair under the current gate session."""
+    from src.security import access_gate
+
+    nid = _nid(node_id)
+    with _reservation_lock(), access_gate.vault_session() as vault:
+        table = _table(vault)
+        prior = table.get(nid)
+        if rotate:
+            if prior is None:
+                raise NodeNotFoundError(f"node {nid} is not provisioned")
+            if prior["role"] != "host":
+                raise NodeProvisionError("Only a host can enroll a sensor.")
+            label = prior["label"]
+        elif prior is not None:
+            raise NodeExistsError(f"node {nid} already provisioned")
+
+        previous = bytes.fromhex(prior["key"]) if prior else None
+        key = os.urandom(KEY_LEN)
+        record = _fresh_record(key, "host", label)
+        record["enrolled"] = True
+        writing = False
+        try:
+            with deliver_key(adapter, node_id, key, previous):
+                writing = True
+                _write_table(vault, {**table, nid: record})
+        except BaseException as exc:
+            # A save can fail after replacing the vault, or the adapter can fail on exit.
+            try:
+                if writing and _table(vault) != table:
+                    _write_table(vault, table)
+            except Exception:
+                raise NodeProvisionError(
+                    "Could not verify the prior node key. Check the vault."
+                ) from None
+            if not isinstance(exc, Exception):
+                raise
+            raise NodeProvisionError("Enrollment failed. The prior pairing is unchanged.") from None
+
+        if previous is not None:
+            fingerprint = hashlib.sha256(previous).digest()
+            for link, digest in list(_OPEN_LINKS.items()):
+                if link.node_id == node_id and digest == fingerprint:
+                    link.retire()
+        return _redact(nid, record)
+
+
 def provision_node(
     vault: Any,
     node_id: int,
@@ -232,24 +298,19 @@ def provision_node(
     elif not isinstance(key, (bytes, bytearray)) or len(key) != KEY_LEN:
         raise ValueError(f"key must be exactly {KEY_LEN} bytes")
 
-    key_hex = bytes(key).hex()
     with _reservation_lock():
         table = _table(vault)
         existing = table.get(nid)
+        if existing and existing.get("enrolled"):
+            raise NodeExistsError("Use the enrollment adapter to rotate this node key.")
         if existing is not None and not overwrite:
             raise NodeExistsError(f"node {nid} already provisioned; pass overwrite=True or rotate_key()")
         # Only a new key gets fresh cursors. Resetting them on a label or role change would
         # reuse AES-GCM nonces.
-        keep = existing is not None and existing.get("key") == key_hex
-        table[nid] = {
-            "key": key_hex,
-            "role": role,
-            "label": str(label),
-            "tx_epoch": int(existing.get("tx_epoch", 0)) if keep else 0,
-            "tx_counter": int(existing.get("tx_counter", 0)) if keep else 0,
-            "rx_epoch": existing.get("rx_epoch") if keep else None,
-            "rx_highest": int(existing.get("rx_highest", -1)) if keep else -1,
-        }
+        if existing is not None and existing.get("key") == key.hex():
+            table[nid] = {**existing, "role": role, "label": str(label)}
+        else:
+            table[nid] = _fresh_record(key, role, label)
         _write_table(vault, table)
     log.info("provisioned node %s (role=%s)", nid, role)
     return _redact(nid, table[nid])
@@ -263,11 +324,10 @@ def rotate_key(vault: Any, node_id: int) -> dict:
         rec = table.get(nid)
         if rec is None:
             raise NodeNotFoundError(f"node {nid} is not provisioned")
-        rec["key"] = os.urandom(KEY_LEN).hex()
-        rec["tx_epoch"] = 0
-        rec["tx_counter"] = 0
-        rec["rx_epoch"] = None
-        rec["rx_highest"] = -1
+        if rec.get("enrolled"):
+            raise NodeProvisionError("Use the enrollment adapter to rotate this node key.")
+        rec = _fresh_record(os.urandom(KEY_LEN), rec["role"], rec["label"])
+        table[nid] = rec
         _write_table(vault, table)
     log.info("rotated key for node %s", nid)
     return _redact(nid, rec)
@@ -322,13 +382,13 @@ def open_node_link(vault: Any, node_id: int, gateway: Any, **link_kw: Any) -> No
         rx_epoch = rec.get("rx_epoch")
         rx_highest = int(rec.get("rx_highest", -1))
 
-    # The vault protects the key at rest. Clearing this reference cannot scrub immutable bytes
-    # or the directional keys NodeLink already holds.
-    return NodeLink(
-        gateway, key, int(nid),
-        role=role, epoch=reserved_epoch, counter=0,
-        rx_epoch=rx_epoch, rx_highest=rx_highest, **link_kw,
-    )
+        link = NodeLink(
+            gateway, key, int(nid),
+            role=role, epoch=reserved_epoch, counter=0,
+            rx_epoch=rx_epoch, rx_highest=rx_highest, **link_kw,
+        )
+        _OPEN_LINKS[link] = hashlib.sha256(key).digest()
+        return link
 
 
 def persist_rx_state(vault: Any, node_id: int, link: NodeLink) -> None:
@@ -343,6 +403,12 @@ def persist_rx_state(vault: Any, node_id: int, link: NodeLink) -> None:
         rec = table.get(nid)
         if rec is None:
             raise NodeNotFoundError(f"node {nid} is not provisioned")
+        # A different process may have rotated the key since this link was opened.
+        if link.retired or (
+            rec.get("enrolled")
+            and _OPEN_LINKS.get(link) != hashlib.sha256(bytes.fromhex(rec["key"])).digest()
+        ):
+            return
         rec["rx_epoch"] = link.rx_epoch
         rec["rx_highest"] = int(link.rx_highest)
         _write_table(vault, table)
