@@ -101,3 +101,12 @@ test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks
   const disabled = page.getByRole("menuitem", {name: /^Detach\b/});
   assert.equal(await disabled.getAttribute("aria-disabled"), "true");
 });
+
+test("Targets does not claim an unloaded pool is empty", async t => {
+  const app = await workspace(t);
+  if (!app) return;
+  const {page} = app;
+  await page.goto(inventory);
+  await page.locator("[data-list=targets]").click();
+  assert.equal(await page.locator("#target-list").innerText(), "Targets not loaded yet.");
+});

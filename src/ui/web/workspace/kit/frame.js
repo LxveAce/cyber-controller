@@ -920,7 +920,7 @@
       }, { signal: life.signal });
     }
     filter.addEventListener("input", narrow, { signal: life.signal });
-    make(lists.targets, "p", "No targets in this session.", "ws-empty");
+    make(lists.targets, "p", "Targets not loaded yet.", "ws-empty");
     function drawFiles(items) {
       lists.files.replaceChildren();
       if (!items.length) make(lists.files, "p", "No files opened in this session.", "ws-empty");
