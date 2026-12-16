@@ -137,6 +137,22 @@ def test_list_expected_prints_five_names(capsys):
     assert capsys.readouterr().out.split() == FIVE
 
 
+@pytest.mark.parametrize("installer", [True, False])
+def test_optional_installer_lists_only_present_binaries_on_one_draft(capsys, installer):
+    expected = FIVE if installer else [n for n in FIVE if not n.endswith("-setup.exe")]
+    assets = [*expected, "notes.txt", "SHA256SUMS.txt", "other-setup.exe"]
+    args = ["--list-attached", "--allow-missing-installer", "--require-checksums"]
+    assert _run([[_release(assets=assets)]], *args) == 0
+    assert capsys.readouterr().out.splitlines() == expected
+    for required in [*expected, "SHA256SUMS.txt"]:
+        if not required.endswith("-setup.exe"):
+            assert _run([_release(assets=set(assets) - {required})], *args) == 1
+    assert _run([_release(draft=False, assets=assets)], *args) == 1
+    assert _run([_release(assets=assets)] * 2, *args) == 1
+    assert capsys.readouterr().out == ""
+    assert _run([_release(assets=assets)], "--list-attached") == (0 if installer else 1)
+
+
 def test_list_expected_rejects_bad_tag():
     assert PF.main(["--list-expected", "junk"]) == 1
 

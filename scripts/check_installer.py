@@ -24,7 +24,7 @@ So run it against the real installer only on a machine with no Cyber Controller 
 such as a release runner. Anywhere else, build an installer with an identity of its own
 (``installer/README.md``). The build receipt must match the setup executable.
 
-Nothing appears on screen: installer, uninstaller and app run on a desktop of their own. If a step
+Unless --visible-desktop is set, installer, uninstaller and app run on a desktop of their own. If a step
 fails after the install, the uninstall is still attempted. Exit 0 only when every step passed.
 """
 from __future__ import annotations
@@ -49,6 +49,13 @@ APP_ID = installer_receipt.APP_ID
 EXE = "CyberController.exe"
 UNINSTALL_KEYS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 PLANTED = ("left_by_an_older_version.py", "old_package/old_module.pyd")
+SETUP_SECONDS = 180
+REFUSAL_SECONDS = 60
+START_SECONDS = 60
+
+
+def progress(stage: str) -> None:
+    print(f"{time.strftime('%H:%M:%S')} Starting {stage}", flush=True)
 
 
 def installed_entry(app_id: str) -> dict | None:
@@ -92,7 +99,9 @@ def refusal(directory: Path, app_id: str) -> str | None:
 
 def setup_command(setup: Path, directory: Path, log: Path, shortcuts: bool) -> list[str]:
     """A silent install for the current user that asks nothing and shows nothing."""
+    # Never let Restart Manager close or relaunch another process during the check.
     command = [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER",
+               "/NOCLOSEAPPLICATIONS", "/NORESTARTAPPLICATIONS",
                f"/DIR={directory}", f"/LOG={log}"]
     return command if shortcuts else [*command, "/NOICONS"]
 
@@ -116,6 +125,15 @@ def run_to_the_end(command: list[str], seconds: float, visible: bool) -> dict:
         process.close()
     return {"command": command, "exit_code": code, "ended_by_itself": ended,
             "seconds": round(time.monotonic() - started, 1)}
+
+
+def setup_problems(program: str, ran: dict) -> list[str]:
+    # A launcher may have returned zero before we had to stop its child.
+    if not ran["ended_by_itself"]:
+        return [f"the {program} timed out after {SETUP_SECONDS} seconds"]
+    if ran["exit_code"] != 0:
+        return [f"the {program} ended with exit code {ran['exit_code']}"]
+    return []
 
 
 def _shortcut_folder(entry: dict | None) -> Path | None:
@@ -165,11 +183,11 @@ class Check:
         return problems
 
     def install(self, name: str) -> bool:
+        progress(name)
         log = self.logs / (name.replace(" ", "-") + ".log")
         ran = run_to_the_end(setup_command(self.setup, self.directory, log, self.shortcuts),
-                             900, self.visible)
-        problems = ([] if ran["exit_code"] == 0 else
-                    [f"the installer ended with exit code {ran['exit_code']}"])
+                             SETUP_SECONDS, self.visible)
+        problems = setup_problems("installer", ran)
         problems += self._files_in_place()
         entry = installed_entry(self.identity.app_id)
         if entry is None:
@@ -189,6 +207,7 @@ class Check:
         return self.step(name, problems, **ran, entry=entry)
 
     def resources(self) -> bool:
+        progress("installed resource check")
         assert self.source is not None
         found = check_built_resources.check(self.source, self.directory, strict=True,
                                             system="windows")
@@ -201,13 +220,16 @@ class Check:
                          files_checked=found["files_checked"])
 
     def serves(self, name: str) -> bool:
+        progress(name)
         found = smoke_web.smoke([str(self.directory / EXE)], self.identity.version,
-                                visible=self.visible)
+                                wait=START_SECONDS, visible=self.visible)
         return self.step(name, found["problems"], probes=found["probes"],
                          seconds_to_serve=found.get("seconds_to_serve"))
 
     def opens_its_window(self) -> bool:
-        found = smoke_window.smoke([str(self.directory / EXE)], visible=self.visible)
+        progress("installed window check")
+        found = smoke_window.smoke([str(self.directory / EXE)], wait=START_SECONDS,
+                                   visible=self.visible)
         outcome = ("inconclusive" if found["cannot_tell"] else
                    "passed" if found["ok"] and not found["problems"] else "failed")
         return self.step("the installed app opens its window", found["problems"],
@@ -215,6 +237,7 @@ class Check:
                          windows=found["windows"], seconds=found.get("seconds"))
 
     def upgrade(self) -> bool:
+        progress("upgrade preparation")
         inner = self.directory / "_internal"
         for name in PLANTED:
             (inner / name).parent.mkdir(parents=True, exist_ok=True)
@@ -222,6 +245,7 @@ class Check:
         before = sum(1 for _ in inner.rglob("*"))
         if not self.install("install again over the first install"):
             return False
+        progress("upgrade cleanup check")
         left = [name for name in PLANTED if (inner / name).exists()]
         left += [name for name in ("old_package",) if (inner / name).exists()]
         return self.step("nothing of the first install is left in _internal",
@@ -229,6 +253,7 @@ class Check:
                          entries_before=before, entries_after=sum(1 for _ in inner.rglob("*")))
 
     def refuses_while_running(self) -> bool:
+        progress("app for refusal checks")
         problems: list[str] = []
         detail: dict = {}
         with tempfile.TemporaryDirectory(prefix="cc-running-", ignore_cleanup_errors=True) as home:
@@ -239,7 +264,7 @@ class Check:
                 dict(smoke_web.own_home(home), CC_WEB_USER="check", CC_WEB_PASS="check-only"),
                 home, visible=self.visible)
             try:
-                if smoke_web.wait_for_address(log, app, 90) is None:
+                if smoke_web.wait_for_address(log, app, START_SECONDS) is None:
                     problems.append("the installed app did not start, so nothing was tried")
                 else:
                     exe = self.directory / EXE
@@ -250,9 +275,12 @@ class Check:
                             ("installer", setup_command(self.setup, self.directory, refused,
                                                         self.shortcuts)),
                             ("uninstaller", uninstall_command(self.directory, kept))):
-                        ran = run_to_the_end(command, 180, self.visible)
+                        progress(f"{name} refusal check")
+                        ran = run_to_the_end(command, REFUSAL_SECONDS, self.visible)
                         detail[name] = ran
-                        if ran["exit_code"] == 0 or not ran["ended_by_itself"]:
+                        if not ran["ended_by_itself"]:
+                            problems.append(f"the {name} timed out after {REFUSAL_SECONDS} seconds")
+                        elif ran["exit_code"] == 0:
                             problems.append(f"the {name} did not refuse while the app was running "
                                             f"(exit code {ran['exit_code']})")
                     problems += self._files_in_place()
@@ -266,11 +294,11 @@ class Check:
         return self.step("installer and uninstaller refuse while the app runs", problems, **detail)
 
     def uninstall(self, data_before: tuple[bool, int]) -> bool:
+        progress("uninstall")
         folder = _shortcut_folder(installed_entry(self.identity.app_id))
         ran = run_to_the_end(uninstall_command(self.directory, self.logs / "uninstall.log"),
-                             600, self.visible)
-        problems = ([] if ran["exit_code"] == 0 else
-                    [f"the uninstaller ended with exit code {ran['exit_code']}"])
+                             SETUP_SECONDS, self.visible)
+        problems = setup_problems("uninstaller", ran)
         if self.directory.exists():
             left = sorted(path.relative_to(self.directory).as_posix()
                           for path in self.directory.rglob("*"))[:10]
@@ -285,6 +313,7 @@ class Check:
         return self.step("uninstall", problems, **ran, data_folder_exists=data_before[0])
 
     def run(self) -> dict:
+        progress("installation safety checks")
         why = refusal(self.directory, self.identity.app_id)
         if why:
             self.step("this computer is free for the check", [why])
@@ -304,6 +333,7 @@ class Check:
             if installed or (self.directory / "unins000.exe").is_file():
                 removed = self.uninstall(data_before)
             else:
+                progress("partial install cleanup")
                 removed = True
                 shutil.rmtree(self.directory, ignore_errors=True)
         self.report["ok"] = bool(passed and removed)
@@ -327,6 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--logs", type=Path, help="where the installer's own logs go")
     parser.add_argument("--out", type=Path, help="write the report here as JSON")
     args = parser.parse_args(argv)
+    progress("installer receipt check")
     if sys.platform != "win32":
         print("INSTALLER CHECK FAIL: a Windows installer can only be checked on Windows")
         return 1

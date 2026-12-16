@@ -128,7 +128,8 @@ def test_test_identity_needs_its_own_name_and_folder(tmp_path, monkeypatch):
                          "--dir", str(tmp_path / "absent")]) == 1
 
 
-def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ended", [True, False])
+def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monkeypatch, ended):
     test_id = "{11111111-2222-3333-4444-555555555555}"
     identity = checker.installer_receipt.Identity(test_id, "Cyber Controller Test",
                                                    "CyberControllerTest", "2.1.0-beta.1")
@@ -156,15 +157,19 @@ def test_test_identity_is_used_for_installed_entry_and_uninstall(tmp_path, monke
             import shutil
             shutil.rmtree(directory)
             entry = None
-        return {"command": command, "exit_code": 0, "ended_by_itself": True}
+        # A launcher can exit successfully while its child times out.
+        return {"command": command, "exit_code": 0, "ended_by_itself": ended}
 
     monkeypatch.setattr(checker, "installed_entry", installed)
     monkeypatch.setattr(checker, "run_to_the_end", run)
     monkeypatch.setattr(checker, "_data_folder", lambda: (False, 0))
     check = checker.Check(setup, directory, identity, logs=tmp_path)
 
-    assert check.install("install") is True
-    assert check.uninstall((False, 0)) is True
+    assert check.install("install") is ended
+    assert check.uninstall((False, 0)) is ended
+    if not ended:
+        for step in check.report["steps"]:
+            assert "timed out" in " ".join(step["problems"])
     assert asked == [test_id, test_id, test_id]
 
 
@@ -204,7 +209,7 @@ def test_installed_window_has_three_outcomes(tmp_path, monkeypatch, found, outco
     assert check.report["steps"][0]["outcome"] == outcome
 
 
-def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
+def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch, capsys):
     setup = tmp_path / "setup.exe"
     directory = tmp_path / "installed"
     logs = tmp_path / "logs"
@@ -220,6 +225,10 @@ def test_hidden_desktop_sequence_records_the_evidence(tmp_path, monkeypatch):
     def run(command, seconds, visible):
         nonlocal entry
         assert visible is False
+        assert 0 < seconds <= (60 if running else 180)
+        stage = ("install", "install again", "installer refusal", "uninstaller refusal",
+                 "uninstall")[len(commands)]
+        assert f"Starting {stage}" in capsys.readouterr().out
         commands.append(command)
         if running:
             return {"command": command, "exit_code": 1, "ended_by_itself": True}
@@ -353,6 +362,7 @@ def test_the_install_is_silent_for_this_user_and_asks_nothing(tmp_path):
     assert command[0] == "setup.exe"
     for switch in ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS"):
         assert switch in command
+    assert "/NOCLOSEAPPLICATIONS" in command and "/NORESTARTAPPLICATIONS" in command
     assert f"/DIR={tmp_path / 'to here'}" in command and f"/LOG={tmp_path / 'i.log'}" in command
     with_shortcuts = checker.setup_command(Path("setup.exe"), tmp_path, tmp_path / "i.log", True)
     assert "/NOICONS" not in with_shortcuts and "/VERYSILENT" in with_shortcuts
@@ -402,6 +412,18 @@ def test_a_command_is_run_to_the_end_of_everything_it_started(tmp_path):
 
     assert ran["exit_code"] == 0 and ran["ended_by_itself"] is True
     assert marker.read_text() == "done", "it returned before the second process had finished"
+
+
+@windows_only
+def test_a_successful_launcher_cannot_hide_a_stuck_child():
+    first = ("import subprocess, sys; "
+             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+             "creationflags=subprocess.CREATE_NO_WINDOW)")
+
+    ran = checker.run_to_the_end([sys.executable, "-c", first], 3, visible=False)
+
+    assert ran["exit_code"] == 0 and not ran["ended_by_itself"]
+    assert checker.setup_problems("installer", ran)
 
 
 @windows_only

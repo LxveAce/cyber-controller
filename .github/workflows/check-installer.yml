@@ -1,0 +1,70 @@
+name: Check Windows installer
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+      artifact_id:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Start diagnostics
+        shell: pwsh
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        run: |
+          $dir = New-Item -ItemType Directory -Path "$Env:RUNNER_TEMP/diagnostics"
+          "Source $Env:SOURCE_REF, tools $Env:GITHUB_SHA, artifact $Env:ARTIFACT_ID" |
+            Set-Content "$dir/progress.txt"
+          if ($Env:ARTIFACT_ID -notmatch '^[0-9]+$') { throw "Missing installer artifact ID" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref }}
+          submodules: recursive
+          persist-credentials: false
+      # The caller's dispatch commit supplies the checker and its sibling imports.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: checking-tools
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ inputs.artifact_id }}
+          merge-multiple: true
+          path: candidate
+      # Leave time for artifact upload even if the checker stops responding.
+      - name: Install, start, upgrade and uninstall the installer
+        timeout-minutes: 22
+        shell: pwsh
+        run: |
+          $dir = "$Env:RUNNER_TEMP/diagnostics"
+          $ver = python -c "from src.version import __version__; print(__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = "candidate/cyber-controller-v$ver-windows-x64-setup.exe"
+          python -u checking-tools/scripts/check_installer.py $setup --expect-version $ver --source . `
+            --with-shortcuts --visible-desktop --dir "$Env:RUNNER_TEMP/cc-installed" `
+            --logs "$dir/inno" --out "$dir/report.json" 2>&1 | Tee-Object -FilePath "$dir/progress.txt" -Append
+          exit $LASTEXITCODE
+      - name: Keep installer diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installer-diagnostics-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/diagnostics
+          if-no-files-found: error

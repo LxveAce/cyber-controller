@@ -2,7 +2,7 @@ name: Linux Build Qualification
 
 # Run manually for a single commit. Build and inspect Linux bundles
 # without publishing them or changing a release, tag, branch or deployment.
-# The only upload is an Actions artifact for this run.
+# Uploads are limited to Actions artifacts for this run.
 #
 # Record the source commit and runner before installing dependencies.
 # Keep the dependency logs, build identity and inspection results even
@@ -38,6 +38,10 @@ on:
       source_commit:
         description: "REVIEWED full 40-hex commit SHA containing the resource checker and manifest generator. No tag or branch."
         required: true
+      installer:
+        description: "Build and check the Windows installer, including upgrade and uninstall"
+        type: boolean
+        default: false
       smoke:
         description: "Also run frozen Linux UI and Windows WebView2 checks and verify the app serves on all three runners"
         type: boolean
@@ -294,10 +298,17 @@ jobs:
           retention-days: 14
 
   build-windows:
-    if: inputs.smoke
+    if: inputs.smoke || inputs.installer
+    outputs:
+      installer: ${{ steps.candidate.outputs.artifact-id }}
+    env:
+      # Pin the compiler and verify its download. The runner image and
+      # Chocolatey can change Inno Setup versions between builds.
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
     needs: validate-source
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -323,12 +334,14 @@ jobs:
       - name: Check that every resource the app looks up is in the folder
         run: python scripts/check_built_resources.py --source . --bundle dist/CyberController --strict
       - name: Start the folder build and ask it for its pages
+        if: inputs.smoke
         shell: bash
         run: |
           version=$(python -c 'from src.version import __version__; print(__version__)')
           python scripts/smoke_web.py dist/CyberController/CyberController.exe --expect-version "$version"
       # Keep WebView2 and its parent window on the hosted runner's desktop.
       - name: Start the folder build as a person does (window, then chooser)
+        if: inputs.smoke
         shell: bash
         run: |
           if ! python scripts/smoke_window.py dist/CyberController/CyberController.exe --visible-desktop; then
@@ -336,3 +349,48 @@ jobs:
             exit 1
           fi
           python scripts/smoke_window.py dist/CyberController/CyberController.exe --chooser
+      - name: Get Inno Setup at the pinned version
+        if: inputs.installer
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $setup = Join-Path $Env:RUNNER_TEMP "innosetup.exe"
+          Invoke-WebRequest -Uri $Env:INNO_URL -OutFile $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          if ($hash -ne $Env:INNO_SHA256) { throw "Inno Setup download has SHA-256 $hash, not $Env:INNO_SHA256" }
+          # For this user, into a folder of its own, with no entry in Installed apps.
+          $dir = Join-Path $Env:RUNNER_TEMP "innosetup"
+          $done = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/PORTABLE=1", "/NOICONS", "/DIR=$dir")
+          if ($done.ExitCode -ne 0) { throw "Inno Setup's installer ended with $($done.ExitCode)" }
+          "ISCC=$dir\ISCC.exe" | Out-File -FilePath $Env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build installer
+        if: inputs.installer
+        shell: pwsh
+        run: |
+          $ver = python -c "from src.version import __version__; print(__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts\build_installer.py --iscc $Env:ISCC --version $ver
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save installer and receipt
+        if: inputs.installer
+        id: candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installer-candidate-${{ github.run_attempt }}
+          path: |
+            installer/Output/*-setup.exe
+            installer/Output/*-setup.exe.receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  check-installer:
+    if: inputs.installer
+    needs: [validate-source, build-windows]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check-installer.yml
+    with:
+      source_ref: ${{ inputs.source_commit }}
+      artifact_id: ${{ needs.build-windows.outputs.installer }}
