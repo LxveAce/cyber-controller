@@ -12,7 +12,11 @@ Use only equipment, networks and data you own or have explicit permission to tes
 
 ## Try the workspace
 
-You can try the beta without a board. Open **Offline Data**, choose **Transcript replay (simulated)** and load the [sample transcript](tests/fixtures/transports/lxveos-passive-v1.json) from this checkout. Select **Replay**. You'll see two incoming lines and a disconnect. The app sends the transcript to its own server. Keep secrets out of it.
+To try the beta without a board, open **Offline Data** and choose **Transcript replay (simulated)**.
+Load the [sample transcript](tests/fixtures/transports/lxveos-passive-v1.json) from this checkout and select **Replay**.
+You'll see two incoming lines and a disconnect.
+
+Keep secrets out of transcripts. The app sends them to its server.
 
 <details>
 <summary>See the five events in the simulated replay</summary>
@@ -183,7 +187,9 @@ python -m pip install -e .
 cyber-controller --ui web
 ```
 
-The default address is `127.0.0.1:5000`. Read the authorized-use notice on first launch. To start the server without opening a browser, run `cyber-controller --ui web --no-browser`. Check the startup console for sign-in details. Read [phone access and TLS](docs/MOBILE-REMOTE.md) before allowing connections from another device.
+On first launch, read the authorized-use notice and check the startup console for sign-in details.
+The default address is `127.0.0.1:5000`. To leave the browser closed, run `cyber-controller --ui web --no-browser`.
+Before allowing another device to connect, read [phone access and TLS](docs/MOBILE-REMOTE.md).
 
 For a desktop window, install the desktop dependencies and start the same workspace.
 

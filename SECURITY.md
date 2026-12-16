@@ -6,8 +6,8 @@ authorized security testing, education, and CTF use only (see the
 
 ## Reporting a vulnerability
 
-Email **lxveace@proton.me** with details and reproduction steps. Please do **not** open public
-issues for security-sensitive reports. You will receive an acknowledgement. Coordinated disclosure is appreciated.
+Email **lxveace@proton.me** with the details and steps to reproduce the problem.
+I'll confirm that I received your report. Keep security issues private and coordinate disclosure with me.
 
 ## Hardening summary
 
@@ -195,7 +195,9 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
 
 ### Other files and reports
 
-Application Logs is separate. The app keeps up to 32 files of 1 MiB each. At capacity it counts missed lines until you remove an old file. Request logs omit queries and session tokens. Diagnostics holds up to four report previews in memory for 30 minutes. Inspect the redacted text before saving or sharing it. Clearing terminal output does not remove serial history from diagnostics.
+Application Logs keeps up to 32 separate files of 1 MiB each. When they're full, the app counts the lines it misses until you remove an old file. Request logs omit queries and session tokens.
+
+Diagnostics keeps up to four report previews in memory for 30 minutes. Clearing terminal output leaves the serial history in diagnostics. Read the redacted text before saving or sharing a report.
 
 Persistent BLE history is optional and unencrypted. Location logs, captures and recovered keys can remain on disk across restarts. Local display restrictions do not encrypt the underlying files. Original Nmap XML can include passwords. A RuView recording stays on its server after you close this app.
 

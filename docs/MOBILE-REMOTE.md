@@ -53,4 +53,4 @@ The controls use `POST /api/command`. Commands that need values cannot run from 
 
 Open the HTTPS workspace in a browser. Choose Add to Home Screen in Safari or Install app or Add to Home screen in Chrome if available. Installation depends on browser support and a secure context. A plain HTTP LAN address does not qualify.
 
-The app provides `/manifest.webmanifest` and 192- and 512-pixel icons. The service worker at `/sw.js` caches selected public files, including the local Socket.IO client. It excludes signed-in pages, API responses and the serial stream. You still need the running server to open the workspace and use devices.
+The home-screen shortcut uses `/manifest.webmanifest` and icons at 192 and 512 pixels. The service worker at `/sw.js` caches selected public files, including the local Socket.IO client. It leaves out signed-in pages, API responses and the serial stream. The server must still be running to open the workspace and use devices.

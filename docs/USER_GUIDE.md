@@ -2,7 +2,9 @@
 
 ## Current workspace
 
-Start with [How to use Cyber Controller](HOWTO.md) or [Workspace guide](WORKSPACE_GUIDE.md). In Settings, Help opens the local guides. Use Ctrl+K to find pages. Device replaces RIG, and Drive handles surveys. Device → Firmware offers profiles and local firmware files. The old custom JSON picker and the Qt layout below do not apply.
+For the current controls, start with [How to use Cyber Controller](HOWTO.md) or the [Workspace guide](WORKSPACE_GUIDE.md). You can also read the local guides under Settings → Help.
+
+Press Ctrl+K to find a page. Device replaces RIG, and Drive handles surveys. Under Device → Firmware you can choose a profile or a local firmware file. The old custom JSON picker and Qt layout below no longer apply.
 
 ## Earlier Qt interface
 

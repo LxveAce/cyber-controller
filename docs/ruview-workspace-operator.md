@@ -1,6 +1,6 @@
 # Use the RuView workspace
 
-The RuView view shows what your own RuView sensing server reports and works its recorder. RuView is a Wi-Fi sensing server that you run yourself, on this computer or on your network. The view reads it and starts and stops its recordings. It can also request calibration and read the server's capabilities.
+RuView is a Wi-Fi sensing server you run on this computer or your own network. In the RuView workspace you can read its measurements and capabilities, request calibration and start or stop a recording.
 
 ## Connect to your server
 
@@ -8,15 +8,15 @@ The RuView view shows what your own RuView sensing server reports and works its 
 2. If the server was started with a token, enter it in **Token, if the server wants one**.
 3. Select **Save**.
 
-The app keeps the token and shows it masked. The page is never sent the token itself. An empty address removes the server and its token. A token is not carried over to another address.
+The app stores the token. The page receives only a masked value. Saving an empty address removes both the server and its token. If you change the address, the old token doesn't follow it.
 
 Save a named profile to switch between servers. Check the selected profile and its available operations before starting work.
 
 ## Read what the server reports
 
-The view asks the server every two seconds while it is shown. It says which source the server reads from: "Simulation" for generated data, "Live" only when the server calls its source live and verified, and "Unknown" with the server's own word for a source state the app does not know.
+While the page is open, it checks the server every two seconds. "Simulation" means generated data. You'll see "Live" only if the server reports a verified live source. For an unfamiliar source state, the page shows "Unknown" alongside the server's wording.
 
-A value the server did not report is shown as unknown, not as zero. When the server stops answering, the last values stay, and after ten seconds they are marked stale. A stale value is not a new reading. Vital signs, when the server gives them, are the server's estimates. They are not a diagnosis.
+Missing readings appear as unknown. They don't count as zero. If the server stops answering, the page keeps the last values and marks them stale after ten seconds. Don't treat those values as new readings. Vital signs are estimates from the server. They are not a diagnosis.
 
 Check the age of pose and training results. The catalog shows the selected model and LoRA profiles when the server reports them. A calibration request and the measured calibration state are separate. Check the state after requesting a start or stop.
 
@@ -25,13 +25,15 @@ Check the age of pose and training results. The catalog shows the selected model
 1. Type a name in **Name for a new recording**. It starts with a letter or a digit and has letters, digits, dots, underscores or hyphens. Blanks at the ends are removed before it is sent.
 2. Select **Start**.
 
-The app adds `_` and six characters that no recording on the server's list has, so `walk` is started as a name like `walk_3f9a2c`. The answer names the recording as it was started. With these seven characters a name can have up to 57 characters. The app reads the server's list just before the start. A recording another program starts under the same name between that look and the start can still be written over, and only the server could rule that out. If the list cannot be read, or holds a row the app cannot read, the start still goes and the answer says the name was not checked.
+Type up to 57 characters. The app adds `_` and six characters that no recording on the server's list has. For example, `walk` might become `walk_3f9a2c`. The reply gives you the actual name.
+
+The app checks the list just before recording starts. If another program starts a recording with that name in the meantime, its recording can still be written over, and only the server could rule that out. If the list is unavailable or holds a row the app cannot read, the start still goes and the answer says the name was not checked.
 
 To send the name as typed, tick **Use this exact name**. The name can then have up to 64 characters, and a name already on the server's list is refused. So is the start when the list cannot be read whole. If another program records under that name at the same moment, the server writes over that recording and still answers that it started. The box is unticked with every start, so each tick is for one start.
 
 Review the proposed name before sending it. The app checks the name again at start. The local history holds up to 1,024 Start requests, including unanswered requests. A name in this history does not prove that a file exists on the server.
 
-The server records one recording at a time. If it is already recording, the answer names that recording and nothing new is started.
+The server records one session at a time. If a recording is in progress, the server returns its name and leaves it running.
 
 ## Stop a recording
 
@@ -39,7 +41,9 @@ Select the Stop button. It reads **Stop recording**, or Stop with the name of th
 
 ## When the app cannot tell what happened
 
-A start or a stop can end with no answer the app can read: the connection broke, the server did not answer in time, or the reply was not one a RuView server sends. The server may have done what was asked. The app does not send the request again by itself. The page says the same when it gets no answer it can read from the app itself: nothing is known about what the server did. It then names the exact name it sent, or the typed name the app adds `_` and six characters to.
+A dropped connection, a timeout or an unexpected reply can leave the app unsure whether the server started or stopped a recording. The request may have succeeded. The app doesn't retry automatically.
+
+The page reports the same uncertainty if it gets no answer it can read from the app itself. It shows the exact name it sent or the name you typed before the app added `_` and six characters.
 
 - After a start, the answer says that the app cannot tell whether the server began recording, and names the recording as it was sent. Select **Refresh list** and look for that name before you start again. A recording that is still being written is on the list too.
 - After a stop, the answer says that the app cannot tell whether the recording stopped. The list cannot tell you either, since a recording still being written is listed as well. If nothing should be recording, select **Stop recording** again. The server then stops whatever it is recording, which can be a recording another program started in the meantime. If it is recording nothing, it says so, and that is not an error.

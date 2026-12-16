@@ -9,4 +9,4 @@ Static pages can still expose secrets, render unsafe remote data or load comprom
 - Check publishing workflows and generated output for backup files, private notes and other unintended content.
 - Repeat these checks after changes to release rendering, third-party scripts, hosting or deployment.
 
-Record the URL, deployment revision, date and evidence for each live check. Earlier source reviews do not establish the current deployed state. See [the application security review checklist](RED-TEAM.md).
+For each live check, save the URL, deployment revision, date and evidence. A source review can't tell you what the site serves today. See [the application security review checklist](RED-TEAM.md).

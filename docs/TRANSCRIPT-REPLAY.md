@@ -49,7 +49,7 @@ wired in version 1.
 
 ## Version 1 contract
 
-The exact top-level shape is:
+A version 1 transcript has this structure.
 
 ```json
 {
@@ -83,19 +83,22 @@ a BOM, escaped surrogate code points, controls, unbalanced lifecycle events, and
 all configured byte/count/time limit violations. There are no includes, imports,
 URLs, output paths, environment expansion, YAML, or executable expressions.
 
-Events use contiguous one-based `seq` values and nondecreasing integer `at_ms`
-values. The first event is a connect barrier at 0 ms. The final event is a
-`scripted_end` disconnect. Receive and expected-write events may occur only while
-the scripted connection is connected. A later connect after `link_loss` or
-`device_reset` begins a new numbered incarnation; `scripted_end` is terminal and
-is rejected anywhere except the last event.
+Number the events consecutively with `seq` starting at 1. Use integer `at_ms`
+times. Two events can share a time, but time can't go backwards.
 
-`connect()` and an expected write are action barriers. `advance_to()` retains the
-requested virtual time but never crosses either barrier. `drain()` advances only
-as far as needed through receive/disconnect events and also stops at a barrier.
-There are no sleeps, timers, or background threads.
-Relative clock advances acquire exclusive drive ownership before deriving their
-target, so overlapping calls fail closed instead of silently losing a delta.
+Start with a connect event at 0 ms. Receive and expected-write events require
+an open connection. A new connection after `link_loss` or `device_reset` gets
+a new incarnation number. End with a `scripted_end` disconnect. The loader
+rejects `scripted_end` anywhere else.
+
+Both `connect()` and an expected write pause the clock until the test acts.
+`advance_to()` remembers the requested time and stops at either barrier.
+`drain()` advances only far enough to process receive and disconnect events.
+It stops at the same barriers.
+
+Replay uses no sleeps, timers or background threads. A relative advance takes
+exclusive control before it calculates the target time. An overlapping call
+fails so neither time increment can silently replace the other.
 
 Text writes use the same command normalization as the real text connection:
 trailing CR/LF characters are removed and exactly the fixture-pinned terminator is
@@ -114,25 +117,25 @@ observer-error locations, and a domain-separated deterministic run checksum. It
 contains no command, line, payload, exception message/type, wall time, filesystem
 path, or physical delivery claim.
 
-The run checksum is explicitly `integrity_model=unauthenticated_checksum`. It
-detects ordinary serialization differences and makes repeatable test comparisons
-easy; it is not a signature, tamper-proof record, or attestation boundary against
-code running in the same Python process. Frozen dataclasses and admission
-revalidation defend normal use and accidental mutation, not a caller deliberately
-using private attributes or `object.__setattr__`. Obtain independently signed
-artifacts outside the process for an actual attestation design.
+The run uses `integrity_model=unauthenticated_checksum`. Compare checksums
+to spot serialization differences between test runs. A checksum can't
+authenticate a run or prove that nobody changed it. Frozen dataclasses and
+validation on admission protect against accidental changes. Code in the same
+process can still use private attributes or `object.__setattr__`. For
+attestation, obtain independently signed artifacts outside the process.
 
-An optional `basis` object is preserved as declared provenance with
-`verification=declared_unverified`. Its digest is not independently verified by
-the replayer.
+The replayer keeps the optional `basis` object and labels it
+`verification=declared_unverified`. It doesn't check the supplied digest.
 
-A run passes only after every event is consumed, the final scripted disconnect is
-reached, and no callback failed or runtime input was rejected. Ordinary callback
-exceptions are isolated so the next observer still runs, but make PASS impossible.
-Rejected inputs settle as `input_rejected` if the valid transcript is later fully
-consumed. A `BaseException`, concurrent drive, re-entrant drive, unexpected write,
-cancellation, or manual early disconnect settles a terminal non-PASS state while
-retaining partial evidence.
+To pass, a run must consume every event through the final scripted disconnect.
+Every callback must succeed and the replayer must accept all runtime input.
+If a callback raises an ordinary exception, the next observer still runs,
+but the test can't pass. If the run finishes the valid transcript after
+rejecting input, the result is `input_rejected`.
+
+A `BaseException`, a concurrent or nested drive, an unexpected write,
+cancellation or an early manual disconnect ends the run without a pass.
+You can still inspect the partial evidence.
 
 Mismatch evidence records only the reason and expected/observed byte lengths. It
 therefore distinguishes different lengths in the run hash while intentionally
@@ -144,14 +147,13 @@ Snapshots are point-in-time records. A snapshot taken by a callback reports
 `blocked_on=settling` and `complete=false` until callback fanout and final status
 calculation finish.
 
-An RX outcome is named `simulated_emission_claimed`, not `delivered`: it means the
-replay claimed the scripted line for callback fanout. Replay PASS proves complete
-transcript progression and that no callback exception reached the replay. It does
-not prove that a parser, event bus, router, or model update succeeded because a
-downstream component may contain its own errors. Integration tests must assert the
-expected downstream state separately.
+An RX result of `simulated_emission_claimed` means the replayer claimed the
+scripted line for callbacks. It doesn't mean `delivered`. PASS confirms that
+replay reached the end and no callback exception reached the replayer.
+A parser, event bus, router or model update can still handle an error internally.
+Check the resulting state separately in integration tests.
 
-## Intentional non-goals
+## What version 1 leaves out
 
 Version 1 does not emulate incremental byte decoding, invalid UTF-8 replacement,
 CR/LF coalescing, empty-line dropping, the real 64 KiB framing buffer, raw/binary

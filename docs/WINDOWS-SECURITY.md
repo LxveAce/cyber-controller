@@ -16,7 +16,7 @@ If the hashes differ, do not run the file. A match means the bytes agree with th
 
 ## Read the scan report
 
-Use the report for that file in the release notes if available, or [search VirusTotal by SHA-256](https://www.virustotal.com/gui/home/search). Searching a hash avoids uploading the file. Check which engines flagged it and what they reported. A generic label can be a false positive. A low count alone cannot settle that question.
+Look for a report on that exact file in the release notes. If there isn't one, [search VirusTotal by SHA-256](https://www.virustotal.com/gui/home/search) to avoid uploading the file. Check which engines flagged it and what they reported. Generic labels can be false positives, but a low count alone doesn't tell you whether a file is safe.
 
 ### Historical results for v1.4.0
 

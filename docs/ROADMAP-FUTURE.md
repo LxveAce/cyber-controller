@@ -1,6 +1,6 @@
 # Open questions and hardware coverage
 
-See [development status](DEVELOPMENT-STATUS.md) for what's in the source today. There's no release date for the work below. The [catalog counts](../site-data.json) tell you how many firmware profiles (53), protocol parsers (15) and core flash backends (5) the app lists. They don't tell you which boards passed a hardware test.
+The [catalog](../site-data.json) lists 53 firmware profiles, 15 protocol parsers and 5 core flash backends. Those counts don't tell you which boards passed a hardware test. See [development status](DEVELOPMENT-STATUS.md) for what's in the source today. There's no release date for the work below.
 
 ## Which writes still need hardware evidence?
 

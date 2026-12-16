@@ -22,7 +22,9 @@ python -m pip install -e ".[desktop]"
 python -m pip install -e ".[desktop,radio]"
 ```
 
-The base install includes the web server, serial support and esptool. Secure storage requires `cryptography` and authenticated AES-256-GCM. There is no fallback cipher. The desktop extra adds pywebview and platform dependencies. The radio extra adds Bleak and PyUSB. You'll still need the adapter. Check that your system has a driver for it.
+The base install includes the web server, serial support and esptool. Secure storage requires `cryptography` and authenticated AES-256-GCM. There is no fallback cipher.
+
+The desktop extra installs pywebview and its platform dependencies. The radio extra installs Bleak and PyUSB. You'll still need the adapter and a driver for your system.
 
 ## Use a packaged build
 
