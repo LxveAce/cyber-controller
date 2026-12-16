@@ -1,5 +1,14 @@
 {
   "version": 1,
+  "extension": {
+    "manifest": ["version", "extends", "name", "title"],
+    "optional": ["commands"],
+    "registerExtension": ["slug", "name", "mount"],
+    "mount": ["root", "context"],
+    "update": ["snapshot"],
+    "unmount": [],
+    "mountPage": ["slug", "component", "root", "context", "dock"]
+  },
   "component": {
     "mount": ["root", "context"],
     "update": ["snapshot"],
@@ -68,7 +77,8 @@
         "version": 1,
         "createRouter": "function(1)",
         "bindHistory": "function(3)",
-        "mountComponent": "function(3)"
+        "mountComponent": "function(3)",
+        "registerExtension": "function(3)"
       }
     },
     "tokens": {

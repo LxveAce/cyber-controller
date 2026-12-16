@@ -2,6 +2,7 @@
   "version": 1,
   "slug": "contract",
   "kind": "kit",
+  "guide": "contract.md#extensions",
   "commands": [],
   "route": "/work/kit/contract",
   "entry": "CCWorkspaceContract.mount",

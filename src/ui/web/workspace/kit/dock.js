@@ -447,17 +447,20 @@
     let opener = context.opener;
     const emit = (name, detail) => context.emit?.(name, { ...identity(snapshot), ...detail });
 
-    for (const name of names) {
-      const tab = tabs[name] = button(list, labels[name], () => open(name));
+    function addPane(name, title) {
+      const tab = tabs[name] = button(list, title, () => open(name));
       const pane = panes[name] = add(shell, "div", "", "dock-pane");
       tab.id = (root.id || "dock") + "-tab-" + name;
-      pane.id = tab.id + "-pane";
+      pane.id = Object.hasOwn(labels, name) ? tab.id + "-pane" :
+        (root.id || "dock") + "-panel-" + name;
       tab.setAttribute("role", "tab");
       tab.setAttribute("aria-controls", pane.id);
       pane.setAttribute("role", "tabpanel");
       pane.setAttribute("aria-labelledby", tab.id);
       pane.tabIndex = 0;
+      return pane;
     }
+    for (const name of names) addPane(name, labels[name]);
     const terminalPane = terminal(panes.terminal, context, () => snapshot);
     const actions = add(panes.alerts, "div", "", "dock-line");
     const quiet = button(actions, "", () => emit("quiet", { minutes: snapshot.quiet ? 0 : 10 }));
@@ -620,6 +623,32 @@
     else show(!!context.file);
     return {
       open, close, find,
+      addExtension(key, title) {
+        const name = "extension-" + key;
+        if (names.includes(name)) throw new Error("Duplicate dock pane");
+        names.push(name);
+        const pane = addPane(name, title);
+        pane.hidden = true;
+        tabs[name].tabIndex = -1;
+        tabs[name].setAttribute("aria-selected", "false");
+        return {
+          root: pane,
+          remove() {
+            const focused = pane.contains(doc.activeElement) || tabs[name] === doc.activeElement;
+            tabs[name].remove();
+            pane.remove();
+            delete tabs[name];
+            delete panes[name];
+            names.splice(names.indexOf(name), 1);
+            if (active === name) {
+              endSearch();
+              active = "log";
+              show(handle.hidden);
+              if (focused) tabs.log.focus();
+            }
+          }
+        };
+      },
       receive(event) {
         return event.documentId === snapshot.documentId && event.revision === snapshot.revision &&
           terminalPane.receive(event);

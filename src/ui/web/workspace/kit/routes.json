@@ -1,6 +1,15 @@
 {
   "version": 1,
   "slug": "routes",
+  "extension": {
+    "manifest": ["version", "extends", "name", "title"],
+    "optional": ["commands"],
+    "registerExtension": ["slug", "name", "mount"],
+    "mount": ["root", "context"],
+    "update": ["snapshot"],
+    "unmount": [],
+    "mountPage": ["slug", "component", "root", "context", "dock"]
+  },
   "component": {
     "mount": ["root", "context"],
     "update": ["snapshot"],

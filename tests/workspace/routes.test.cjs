@@ -3,9 +3,95 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const manifest = require("../../src/ui/web/workspace/kit/routes.json");
-const {createRouter, bindHistory, mountComponent} = require("../../src/ui/web/workspace/kit/routes.js");
+const {createRouter, bindHistory, mountComponent, registerExtension} =
+  require("../../src/ui/web/workspace/kit/routes.js");
 
 const home = "/work/devices/inventory";
+
+test("a late extension failure cannot replace a newer revision or a closed pane", async () => {
+  const modules = [{slug: "inventory", page: "inventory", panels: [{name: "summary", title: "Summary"}]}];
+  const router = createRouter({...manifest, modules});
+  const root = {};
+  const dock = {addExtension: () => ({root, remove() { root.textContent = ""; }})};
+  const component = {version: 1, mount: () => ({update() {}, destroy() {}})};
+  registerExtension("inventory", "summary", node => ({
+    update({revision}) {
+      if (revision % 2) return Promise.reject(new Error("late"));
+      node.textContent = String(revision);
+    },
+    unmount() {}
+  }));
+  const context = {documentId: "devices", revision: 0};
+  const page = await router.mountPage("inventory", component, {}, context, dock);
+  page.update({...context, revision: 1});
+  page.update({...context, revision: 2});
+  await Promise.resolve();
+  assert.equal(root.textContent, "2");
+  page.update({...context, revision: 3});
+  page.destroy();
+  await Promise.resolve();
+  assert.equal(root.textContent, "");
+});
+
+test("a page owns listed scripts and only the kit mounts declared panels", async () => {
+  const calls = [];
+  const panels = [{name: "bad", title: "Broken"}, {name: "stats", title: "Statistics"}];
+  const paths = ["bad", "legacy", "stats"].map(name => "pages/devices/health/" + name + ".js");
+  const modules = [{slug: "health", page: "inventory", extensions: paths, panels}];
+  const router = createRouter({...manifest, modules});
+  const loaded = [];
+  const root = {ownerDocument: {
+    scripts: [], createElement: () => ({}),
+    head: {append(script) { loaded.push(script.src); script.onload(); }}
+  }};
+  const regions = {};
+  const dock = {addExtension(key, title) {
+    regions[title] = {};
+    return {root: regions[title], remove() { delete regions[title]; }};
+  }};
+  const context = {documentId: "health-2", revision: 4, device: "sample"};
+  const legacy = () => calls.push("legacy");
+  registerExtension("health", "legacy", legacy);
+  registerExtension("health", "bad", node => {
+    node.textContent = "partial";
+    throw new Error("private detail");
+  });
+  registerExtension("health", "stats", (node, initial) => {
+    calls.push("stats");
+    assert.deepEqual(initial, context);
+    assert.equal(node, regions.Statistics);
+    assert.ok(Object.isFrozen(initial));
+    return {
+      update(next) { calls.push(next.revision); },
+      unmount() { calls.push("unmount"); }
+    };
+  });
+  assert.throws(() => registerExtension("health", "stats", legacy), /duplicate/);
+  const component = {version: 1, mount() {
+    calls.push("page");
+    legacy();
+    let ready = 4;
+    return {
+      get ready() { return ready; },
+      async update(next) { ready = next.revision; return "updated"; },
+      destroy() { calls.push("destroy"); }
+    };
+  }};
+  const page = await router.mountPage("health", component, root, context, dock);
+  assert.deepEqual(calls, ["page", "legacy", "stats"]);
+  assert.equal(regions.Broken.textContent, "Extension failed. Reopen the page to try again.");
+  for (const next of [context, {...context, revision: 2}, {...context, revision: 4.5},
+    {documentId: "other", revision: 9}]) assert.equal(page.update(next), false);
+  assert.equal(await page.update({...context, revision: 5}), "updated");
+  assert.equal(page.ready, 5);
+  page.destroy();
+  page.destroy();
+  assert.equal(page.update({...context, revision: 6}), false);
+  assert.deepEqual(regions, {});
+  assert.deepEqual(calls, ["page", "legacy", "stats", 5, "unmount", "destroy"]);
+  (await router.mountPage("health", component, root, context, dock)).destroy();
+  assert.deepEqual(loaded, paths.map(path => "/work/assets/" + path));
+});
 const options = {
   resolvePort: port => port === "demo" ? "D" : null,
   authorize: (slug, refs) => Object.entries(refs).every(([key, value]) =>

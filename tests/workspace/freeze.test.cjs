@@ -13,6 +13,31 @@ const contract = require(path.join(workspace, "kit/contract.json"));
 
 require("./proof-review.test.cjs");
 
+test("contract 1 now adds self-declared extensions while retaining the page lifecycle", () => {
+  assert.deepEqual(routes.extension, frozen.extension);
+  const api = require(path.join(workspace, "kit/routes.js"));
+  assert.equal(api.createRouter(routes).mountPage.length, frozen.extension.mountPage.length);
+  const file = path.join(workspace, "kit", contract.guide.split("#")[0]);
+  const guide = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+  assert.match(guide, /^## Extensions$/m);
+  const example = JSON.parse(guide.match(/```json\n([^]+?)\n```/)[1]);
+  assert.deepEqual(Object.keys(example), frozen.extension.manifest);
+  let registered;
+  vm.runInNewContext(guide.match(/```js\n([^]+?)\n```/)[1], {
+    WorkspaceRoutes: {registerExtension(...args) { registered = args; }}
+  });
+  const [slug, name, mount] = registered;
+  assert.equal(slug, example.extends);
+  assert.equal(name, example.name);
+  const root = {};
+  const view = mount(root, {devices: [{connected: true}, {connected: false}]});
+  assert.equal(root.textContent, "1 connected");
+  view.update({devices: []});
+  assert.equal(root.textContent, "0 connected");
+  view.unmount();
+  assert.equal(root.textContent, "");
+});
+
 test("contract 1 fixes the lifecycle, event identity and all ten kit signatures", () => {
   assert.equal(frozen.version, 1);
   assert.equal(routes.version, frozen.version);
