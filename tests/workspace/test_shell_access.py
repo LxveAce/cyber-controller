@@ -24,9 +24,14 @@ def test_detach_is_local_even_when_the_browser_can_open_a_window():
         event = dict(id="detach", registryRevision=registry["revision"], request={},
                      documentId=boot["documentId"], revision=boot["revision"])
         assert client.post(INVOKE, json=event, headers=headers).status_code == 403
-        restricted = Document(capabilities={"detach": False})
-        with patch.object(FieldDocuments, "document", return_value=restricted):
-            assert "detach" in client.get(COMMANDS).json["disabled"]
+
+
+def test_explicit_window_restriction_is_preserved():
+    restricted = Document(capabilities={"detach": False})
+    # The app binds its document provider when the routes are installed.
+    with patch.object(FieldDocuments, "document", return_value=restricted), offline() as (client, _):
+        bootstrap(client)
+        assert "detach" in client.get(COMMANDS).json["disabled"]
 
 
 def respond(client, field, data):
