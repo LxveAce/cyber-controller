@@ -1160,7 +1160,7 @@ def joined(rig):
 
 
 def sweeping(rig, body=PING, sent=2):
-    scan = joined(rig).start(body)["scan"]
+    scan = joined(rig).start({**body, "confirm": True})["scan"]
     wait_until(lambda: rig.boards.watched() == 1 and len(rig.boards.sent) >= sent)
     return scan
 
@@ -1216,7 +1216,7 @@ def test_every_port_of_an_address_is_started_from_the_board_s_list(rig):
 
 def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
     joined(rig)
-    scan = rig.start({**PORTS, "address": "192.168.1.99"})["scan"]
+    scan = rig.start({**PORTS, "address": "192.168.1.99", "confirm": True})["scan"]
     wait_until(lambda: scan["id"] not in rig.service._live)
 
     done = rig.get(f"/api/recon/scans/{scan['id']}").get_json()["scan"]
@@ -1232,8 +1232,19 @@ def test_an_address_the_board_does_not_list_fails_the_scan_with_what_to_do(rig):
     (PORTS, [recon_api.JOINED_NOTE, recon_api.PORTS_NOTE]),
 ], ids=["ping", "arp", "service", "ports"])
 def test_the_check_of_a_scan_by_a_board_says_what_the_board_will_do(rig, body, notes):
-    assert rig.post("/api/recon/check", body).get_json() == {
-        "level": "routine", "reasons": [], "notes": notes}
+    checked = rig.post("/api/recon/check", body).get_json()
+    assert checked["level"] == "intrusive" and checked["notes"] == notes
+    assert "network traffic" in " ".join(checked["reasons"])
+    assert "SIM7" in " ".join(checked["reasons"])
+    assert body.get("address", body.get("service", "")) in " ".join(checked["reasons"])
+
+
+def test_board_network_traffic_needs_acknowledgement_even_with_warnings_muted(rig, settings):
+    settings["safety"]["suppress_all_warnings"] = True
+    joined(rig)
+    reply = rig.post("/api/recon/scans", PING)
+    assert reply.status_code == 409 and reply.get_json()["error"] == "confirm_required"
+    assert not rig.boards.sent and not rig.service.list()
 
 
 @pytest.mark.parametrize("change, field", [
@@ -1274,16 +1285,17 @@ def test_an_address_is_taken_with_spaces_round_it_and_a_sweep_takes_a_length(rig
     asked = []
     start = rig.service.start_radio_net
 
-    def noted(port, plan, seconds):
+    def noted(port, plan, seconds, *, confirmed):
+        assert confirmed is True
         asked.append((port, plan.kind, plan.service, plan.address, seconds))
-        return start(port, plan, seconds)
+        return start(port, plan, seconds, confirmed=confirmed)
 
     monkeypatch.setattr(rig.service, "start_radio_net", noted)
     joined(rig)
 
     for body in ({**PORTS, "address": " 192.168.1.20 "}, {**PING, "seconds": 30},
                  {**SSH, "seconds": 7.5}, {**PING, "mode": "arp"}):
-        scan = rig.start(body)["scan"]
+        scan = rig.start({**body, "confirm": True})["scan"]
         stopped(rig, scan["id"])
 
     assert asked == [("SIM7", "ports", "", "192.168.1.20", None), ("SIM7", "ping", "", "", 30.0),
@@ -1294,7 +1306,7 @@ def test_a_board_that_listens_takes_no_scan_of_its_network_and_the_other_way(rig
     survey = listening(rig)
     joined(rig)
 
-    refused = rig.post("/api/recon/scans", PING)
+    refused = rig.post("/api/recon/scans", {**PING, "confirm": True})
 
     assert refused.status_code == 409 and refused.get_json()["error"] == "board"
     stopped(rig, survey["id"])

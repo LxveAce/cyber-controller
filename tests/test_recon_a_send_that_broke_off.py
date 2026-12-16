@@ -213,7 +213,7 @@ def test_a_command_that_waits_for_its_confirmation_is_refused_with_the_send_s_wo
 def _answered(status, body):
     """What AppBoards makes of a send that answers *status* and *body*: None for a command
     sent, else the kind and the words of what it raises."""
-    boards = AppBoards(None, lambda _port, _command: (status, body), lambda: None)
+    boards = AppBoards(None, lambda _port, _command, _confirmed: (status, body), lambda: None)
     try:
         boards.send("COM3", "scanall")
     except RadioRefused as raised:
@@ -363,7 +363,7 @@ class Answering(FakeBoards):
     def __init__(self, command: str, status, body) -> None:
         super().__init__()
         self.command = command
-        self.app = AppBoards(None, lambda _port, _command: (status, body), lambda: None)
+        self.app = AppBoards(None, lambda _port, _command, _confirmed: (status, body), lambda: None)
         self.tried: list[str] = []
 
     def send(self, port: str, command: str) -> None:

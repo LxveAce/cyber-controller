@@ -197,7 +197,8 @@ def _radio_plan(data: dict) -> _Plan:
                      seconds=length)
     net = radio_net.NetScan(mode, service=_net_service(data) if mode == "service" else "",
                             address=_net_address(data) if mode == "ports" else "")
-    return _Plan("radio", net.label, "", "routine", [], [JOINED_NOTE, _NET_NOTES[mode]],
+    reason = f"{net.label} will send network traffic on the network that {board} has joined."
+    return _Plan("radio", net.label, "", "intrusive", [reason], [JOINED_NOTE, _NET_NOTES[mode]],
                  board=board, mode=mode, seconds=length, net=net)
 
 
@@ -463,8 +464,11 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         data = body()
         plan = _plan(data, starting=True, made_here=gate_api.made_here(behind_proxy))
         confirmed = isinstance(data, dict) and data.get("confirm") is True
-        if (plan.level != "routine" and not confirmed
-                and safety.confirmation_required(safety.LAB_ONLY, load_settings())):
+        # A joined-network job needs its own acknowledgement before any board activity.
+        needs_confirmation = plan.net is not None or (
+            plan.level != "routine" and safety.confirmation_required(safety.LAB_ONLY, load_settings())
+        )
+        if needs_confirmation and not confirmed:
             return jsonify({"error": "confirm_required", "level": plan.level,
                             "reasons": plan.reasons, "notes": plan.notes}), 409
         nmap = None
@@ -481,7 +485,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                 if plan.engine == "nmap":
                     scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap)
                 elif plan.net is not None:
-                    scan = service.start_radio_net(plan.board, plan.net, plan.seconds)
+                    scan = service.start_radio_net(plan.board, plan.net, plan.seconds,
+                                                   confirmed=confirmed)
                 elif plan.engine == "radio":
                     scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds)
                 else:

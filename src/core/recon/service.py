@@ -267,14 +267,16 @@ class ReconService:
             boards, board, chosen, seconds,
             take=lambda event_type, data: self._take(live, event_type, data), **hooks))
 
-    def start_radio_net(self, port: str, plan: NetScan, seconds: float | None) -> Scan:
+    def start_radio_net(self, port: str, plan: NetScan, seconds: float | None, *,
+                        confirmed: bool = False) -> Scan:
         """Have the board on *port* scan the network it has joined: a sweep, or every port of
         one address. Returns the scan at once.
 
         Raises:
             RadioRefused: no such board is connected, or it already has a radio job.
         """
-        boards, board, live = self._begin_on_board(port, plan.label, plan.command, plan.targets)
+        boards, board, live = self._begin_on_board(
+            port, plan.label, plan.command, plan.targets, approved=plan if confirmed is True else None)
         # The board reports an address first and its open ports later, so a host comes more
         # than once. The service's own hook for hosts only adds.
         return self._launch(live, lambda on_host, **hooks: self._run_net(
@@ -282,7 +284,8 @@ class ReconService:
             on_host=lambda host: self._put_host(live, host), **hooks))
 
     def _begin_on_board(self, port: str, label: str, command: str,
-                        targets: list[str] | None = None) -> tuple[Boards, BoardInfo, _Live]:
+                        targets: list[str] | None = None, *,
+                        approved: NetScan | None = None) -> tuple[Boards, BoardInfo, _Live]:
         """A new scan of the radio engine that holds the board on *port*. One board takes one
         job at a time. *targets* is what the scan is pointed at, when that is known before the
         board has said anything."""
@@ -297,7 +300,8 @@ class ReconService:
                                         board.scanner)
             live.port = port
         bind = getattr(self._boards, "for_job", None)
-        boards = bind(live.scan.id, count(1)) if bind else self._boards
+        consent = (port, approved) if approved is not None else None
+        boards = bind(live.scan.id, count(1), consent=consent) if bind else self._boards
         return boards, board, live
 
     def _begin(self, engine, label, command, targets, scanner):

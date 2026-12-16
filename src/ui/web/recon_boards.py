@@ -15,6 +15,7 @@ from typing import Any, Callable
 from flask import current_app, has_app_context
 
 from src.core.recon.radio import SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNotKnown
+from src.core.recon.radio_net import NetScan
 from src.core.serial_handler import WriteDisposition
 from src.protocols import resolve_protocol_name
 
@@ -29,19 +30,19 @@ class AppBoards:
     """*send* is the app's gated send for one command, returning its status and body. *hub*
     gives the running hub, or None before it is there and after it is gone."""
 
-    def __init__(self, device_manager: Any, send: Callable[[str, str], tuple[int, dict]],
+    def __init__(self, device_manager: Any, send: Callable[[str, str, bool], tuple[int, dict]],
                  hub: Callable[[], Any], *,
                  record_line: Callable[[str, str], None] | None = None) -> None:
         self._devices = device_manager
         self._send = send
         self._hub = hub
         self._record_line = record_line
+        self._consent: tuple[str, NetScan] | None = None
 
-    def for_job(self, scan_id: str, lines: Iterator[int]) -> AppBoards:
-        # The worker has no request context. Bind only this app's recorder before it starts.
+    def for_job(self, scan_id: str, lines: Iterator[int], *,
+                consent: tuple[str, NetScan] | None = None) -> AppBoards:
+        # Bind the recorder and any approval to this job before leaving the request context.
         record = current_app.extensions.get("cc_activity_record") if has_app_context() else None
-        if record is None:
-            return self
 
         def record_line(port: str, disposition: str) -> None:
             try:
@@ -50,7 +51,24 @@ class AppBoards:
             except Exception:
                 log.warning("Could not record the board write in the activity log")
 
-        return AppBoards(self._devices, self._send, self._hub, record_line=record_line)
+        job = AppBoards(self._devices, self._send, self._hub,
+                        record_line=record_line if record is not None else None)
+        job._consent = consent
+        return job
+
+    def _take_consent(self, port: str, command: str) -> bool:
+        """One acknowledgement covers only this job's network action on the reviewed board."""
+        if self._consent is None or port != self._consent[0]:
+            return False
+        plan = self._consent[1]
+        if plan.kind == "ports":
+            # The job resolves the approved address to a board list index after it starts.
+            if not re.fullmatch(r"portscan -a -t [0-9]+", command):
+                return False
+        elif command != plan.command:
+            return False
+        self._consent = None
+        return True
 
     def _ingestor(self):
         hub = self._hub()
@@ -85,7 +103,7 @@ class AppBoards:
         a person reads only when it is text; else the survey says it in its own words."""
         went = None
         try:
-            status, body = self._send(port, command)
+            status, body = self._send(port, command, self._take_consent(port, command))
             answer = body if isinstance(body, dict) else {}
             went, said = answer.get("disposition"), answer.get("error")
             if went is WriteDisposition.HOST_WRITE_COMPLETE and (status != 200 or "error" in answer):

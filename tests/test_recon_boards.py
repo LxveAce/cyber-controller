@@ -320,7 +320,7 @@ def test_a_board_is_given_the_version_it_reported_and_no_other(bench):
 
 def test_with_no_hub_no_board_is_offered_and_no_port_is_watched():
     # Before the hub is there and after it has gone.
-    boards = AppBoards(object(), lambda port, command: (200, {}), lambda: None)
+    boards = AppBoards(object(), lambda port, command, confirmed: (200, {}), lambda: None)
 
     assert boards.list() == []
     with pytest.raises(radio.RadioRefused, match="not reading any board"):
@@ -332,7 +332,7 @@ def test_a_radio_job_is_told_when_the_port_last_read_bytes_and_none_before_any_c
     # stamp only once bytes came.
     connections = {"SIM7": SimpleNamespace(heard_at=7.5), "SIM8": SimpleNamespace()}
     devices = SimpleNamespace(get_connection=connections.get)
-    boards = AppBoards(devices, lambda port, command: (200, {}), lambda: None)
+    boards = AppBoards(devices, lambda port, command, confirmed: (200, {}), lambda: None)
 
     assert [boards.heard_at(port) for port in ("SIM7", "SIM8", "SIM9")] == [7.5, None, None]
 
@@ -413,7 +413,42 @@ LAN = Lan(ip="192.168.1.20", netmask="255.255.255.248", hosts=(
 
 
 def net(mode: str, **more) -> dict:
-    return {"engine": "radio", "board": "SIM7", "mode": mode, **more}
+    return {"engine": "radio", "board": "SIM7", "mode": mode, "confirm": True, **more}
+
+
+@pytest.mark.parametrize("request_body", [
+    net("ping"), net("arp"), net("service", service="ssh"), net("ports", address="192.168.1.17"),
+])
+def test_network_warning_precedes_the_job_and_every_board_write(bench, request_body):
+    rig = bench({"SIM7": Marauder(lan=LAN)})
+    body = {key: value for key, value in request_body.items() if key != "confirm"}
+    for attempt in (body, {**body, "confirm": 1}, {**body, "confirm": "true"}):
+        response = rig.post("/api/recon/scans", attempt)
+        assert response.status_code == 409
+        refusal = response.get_json()
+        assert refusal["error"] == "confirm_required"
+        assert "network traffic" in " ".join(refusal["reasons"])
+    assert rig.service.list() == []
+    assert rig.conns["SIM7"].written == []
+
+
+def test_one_acknowledgement_applies_to_only_one_matching_write_in_one_job():
+    approvals = []
+
+    def send(port, command, confirmed):
+        approvals.append(confirmed)
+        return 200, {"disposition": WriteDisposition.HOST_WRITE_COMPLETE}
+
+    boards = AppBoards(None, send, lambda: None)
+    plan = radio_net.NetScan("ping")
+    job = boards.for_job("reviewed", count(1), consent=("SIM7", plan))
+    other = boards.for_job("another", count(1))
+    other.send("SIM7", plan.command)
+    job.send("SIM8", plan.command)
+    job.send("SIM7", "arpscan")
+    job.send("SIM7", plan.command)
+    job.send("SIM7", plan.command)
+    assert approvals == [False, False, False, True, False]
 
 
 def hosts_of(answer) -> list[tuple]:
@@ -629,7 +664,8 @@ def test_an_unsuccessful_board_write_records_only_its_receipt(bench, status, dis
     trail = AuditTrail()
     rig = bench(boards={}, audit=trail)
 
-    def send(port, command):
+    def send(port, command, confirmed):
+        assert not confirmed
         if status is None:
             raise OSError("test failure")
         return status, {"error": command, "disposition": disposition}
