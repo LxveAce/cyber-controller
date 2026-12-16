@@ -69,9 +69,13 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   add(body, "div", "A write or erase in progress continues. Keep the board connected. " +
     "A tool exit alone cannot verify board contents.", "ws-secondary");
 
+  const BOOT = "Check the board before retrying. If it did not enter the bootloader, hold BOOT, " +
+    "tap EN/RST once, then release BOOT when the board connects, or reconnect the cable.";
   let socket, script;
   let pending;
   let receipt;
+  // The job this page started last, selected once the job list includes its port.
+  let started;
   let dropped = 0;
   let frames = [];
   const progress = ["flash_progress", "flash_busy", "flash_file_progress", "restore_progress",
@@ -111,10 +115,14 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     if (final?.event === "flash_busy" || last?.busy === true) {
       state.textContent = "Port busy. This job did not start.";
     } else if (final) {
+      // "Written" only where the tool confirmed the write. A failure gets the bootloader help
+      // of the existing Firmware card.
       state.textContent = last.success === true && last.wrote === true &&
         last.verified === true && !last.stopped ? "Write verified by the tool." :
         last.stopped === "cancelled" ? "Job cancelled. Board state unknown." :
-          "Job ended. Board state unknown.";
+          last.success === false && last.wrote === false ? "Nothing was written. " + BOOT :
+            last.success === false ? "Job failed. The board may have been written. " + BOOT :
+              "Job ended. Board state unknown.";
     } else if (reply?.error === "confirm_required") {
       state.textContent = "Stop refused. A write is in progress. Keep the board connected.";
     } else if (reply) {
@@ -166,7 +174,13 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   }
 
   function result({detail}) {
-    if (detail?.receipt && detail.work) {
+    if (detail?.kind === "firmware-start" && /^[0-9a-f]{8}$/.test(detail.work)) {
+      // A job started beside this list: show the ports again and select it for its Stop.
+      started = {port: detail.port, work: detail.work};
+      const current = context;
+      queueMicrotask(() => { if (current === context) invoke(refreshId); });
+      return;
+    } else if (detail?.receipt && detail.work) {
       receipt = detail;
     } else if (Array.isArray(detail?.ports) && "observed_at" in detail) {
       const selected = port.selectedOptions[0]?.dataset.device;
@@ -193,6 +207,11 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
         const option = add(port, "option", item.port);
         option.dataset.device = item.id;
         option.selected = item.id === selected;
+      }
+      if (started && [...port.options].some(option => option.value === started.port)) {
+        port.value = started.port;
+        work.value = started.work;
+        started = null;
       }
       if (!port.value) work.value = "";
       showProgress();
@@ -226,7 +245,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   function update(next) {
     context = next;
     pending = null;
-    receipt = null;
+    receipt = started = null;
     frames = [];
     dropped = 0;
     observed.textContent = loss.textContent = work.value = "";
