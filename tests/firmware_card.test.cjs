@@ -57,6 +57,9 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
   byId['fw-bootcallout'].style.display = 'none';
   byId['fw-version'] = new El({ dataset: { profile: 'Marauder' } });
   byId['fw-running'] = new El();
+  byId['fw-update'] = new El({ hidden: true });
+  byId['fw-full'] = new El({ hidden: true });
+  byId['fw-update-note'] = new El();
   const picker = new El({ dataset: { profile: 'Marauder' } });
   picker.appendChild(new El({ value: '', textContent: 'No build chosen' }));
   const other = new El({ dataset: { profile: 'Bruce' } });
@@ -206,8 +209,9 @@ test('the builds for the chip take the place of what the picker held, and the ke
 });
 
 test('the connected version is compared numerically and cleared on a port change', async () => {
-  for (const [running, expected] of [['v1.9.0', /older/], ['v1.21.1', /matches/],
-    ['v1.22.0', /newer/], [null, /unknown/]]) {
+  for (const [running, expected, offered] of [['v1.9.0', /older than the listed release v1\.21\.1/, true],
+    ['v1.21.1', /^Running v1\.21\.1\. Up to date/, false], ['v1.22.0', /newer/, false],
+    [null, /^Running version unknown\. No matching reply\./, true]]) {
     const p = page({ running }, { variants: EVERY_BUILD, release: 'v1.21.1' });
     p.picker.fire('focus');
     await settle();
@@ -216,9 +220,81 @@ test('the connected version is compared numerically and cleared on a port change
     assert.deepEqual(plain(p.posts), [{ url: '/api/command', body: {
       port: 'COM9', command: 'protocolinfo', read_version: true } }]);
     assert.match(p.byId['fw-running'].textContent, expected);
+    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [!offered, !offered]);
+    if (offered) assert.equal(p.byId['fw-update'].textContent, 'Update to v1.21.1');
     p.byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'Other' } }) } });
     assert.equal(p.byId['fw-running'].textContent, '');
+    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
   }
+});
+
+test('an older board is offered the update first, which writes the app alone and says what it keeps', async () => {
+  const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const asked = [];
+  p.context.window.confirm = text => { asked.push(text); return true; };
+  p.picker.fire('focus');
+  await settle();
+  p.picker.value = 'fw_multiboardS3.bin';
+  p.byId['fw-version'].fire('click');
+  await settle();
+
+  assert.equal(p.byId['fw-update'].hidden, false);
+  assert.match(p.byId['fw-update-note'].textContent, /empties the data that says which slot to start/);
+  p.byId['fw-update'].fire('click');
+  await settle();
+
+  assert.deepEqual(plain(p.posts.at(-1)), { url: '/api/flash', body: { port: 'COM9',
+    profile_id: 'Marauder', variant: 'fw_multiboardS3.bin', mode: 'app' } });
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /^Update Marauder on COM9\?\n\nRunning v1\.20\.0\. Update to v1\.21\.1\. /);
+  assert.match(asked[0], /into the app partition that the board's own partition table gives/);
+  assert.match(asked[0], /Not written: the bootloader, the partition table, NVS, the SPIFFS partition where Marauder keeps its settings, and the SD card\./);
+  assert.match(asked[0], /nothing is written and a full flash is offered/);
+});
+
+test('the full flash beside the update asks for the whole boot chain', async () => {
+  const p = page({ running: null, flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const asked = [];
+  p.context.window.confirm = text => { asked.push(text); return true; };
+  p.picker.fire('focus');
+  await settle();
+  p.byId['fw-version'].fire('click');
+  await settle();
+  p.byId['fw-full'].fire('click');
+  await settle();
+
+  assert.deepEqual(plain(p.posts.at(-1).body), { port: 'COM9', profile_id: 'Marauder', variant: '',
+    mode: 'full' });
+  assert.match(asked[0], /^Flash Marauder to COM9\?\n\nFull requests the app and boot files/);
+});
+
+test('a version read before the build list asks for the list and then compares', async () => {
+  const p = page({ running: 'v1.21.1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+
+  p.byId['fw-version'].fire('click');
+  await settle();
+
+  assert.deepEqual(p.gets, ['/api/variants?profile=Marauder']);
+  assert.match(p.byId['fw-running'].textContent, /Up to date/);
+  assert.equal(p.byId['fw-update'].hidden, true);
+});
+
+test('a board written after a read is no longer said to run the version read', async () => {
+  const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  p.picker.fire('focus');
+  await settle();
+  p.picker.value = 'fw_multiboardS3.bin';
+  p.byId['fw-version'].fire('click');
+  await settle();
+  p.byId['fw-update'].fire('click');
+  await settle();
+
+  p.ends({ port: 'COM9', profile: 'Marauder', flash: 'f1', percent: 100, done: true, success: true,
+    wrote: true, verified: true, chip: 'esp32s3', mode: 'app', message: 'Flash complete' });
+
+  assert.equal(p.byId['fw-running'].textContent,
+    'The board was written. Connect and read the running version again.');
+  assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
 });
 
 test('the picker is filled with every build once, when it is first opened', async () => {

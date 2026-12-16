@@ -38,9 +38,11 @@ window.CCViews["device-fw"] = function (ctx) {
 
   const buildPickers = new WeakMap();
   function offerBuilds(select, builds, chip) {
-    buildPickers.get(select)({ variants: builds, chip: chip, restricted: true });
+    buildPickers.get(select).show({ variants: builds, chip: chip, restricted: true });
     select.focus();
   }
+  // The card compares a version read from the board once the release list arrives.
+  let releaseListed = function () {};
 
   function buildFacts(build, chip) {
     const label = build.label ? build.name + " — " + build.label : build.name;
@@ -111,11 +113,6 @@ window.CCViews["device-fw"] = function (ctx) {
       }
       const builds = data.variants;
       select.dataset.release = data.release || "";
-      const version = document.getElementById("fw-version");
-      const running = document.getElementById("fw-running");
-      if (version?.dataset.profile === select.dataset.profile && running?.dataset.version) {
-        running.textContent = versionStatus(running.dataset.version, select.dataset.release);
-      }
       listing = data;
       const empty = data.fetched === false ? "Build list unavailable." : "No builds to choose from.";
       select.dataset.loaded = "1";
@@ -137,6 +134,9 @@ window.CCViews["device-fw"] = function (ctx) {
         if (body) addBuild(facts, option);
       });
       select.value = builds.some(build => build.name === selected) ? selected : "";
+      if (document.getElementById("fw-version")?.dataset.profile === select.dataset.profile) {
+        releaseListed();
+      }
       if (!details) return;
       if (data.restricted) filter.value = "";
       lookupStatus(data, empty, selected && !select.value);
@@ -179,7 +179,7 @@ window.CCViews["device-fw"] = function (ctx) {
       });
     }
 
-    buildPickers.set(select, showBuilds);
+    buildPickers.set(select, { show: showBuilds, lookup: lookupBuilds });
     select.addEventListener("focus", function () { if (!select.dataset.loaded) lookupBuilds(); });
     if (!details) return;
     details.addEventListener("toggle", function () {
@@ -194,17 +194,37 @@ window.CCViews["device-fw"] = function (ctx) {
     retry.addEventListener("click", lookupBuilds);
   }
 
-  // A flash may require a variant choice after the initial request.
-  function versionStatus(version, release) {
-    const valid = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
-    if (!valid.test(version)) return "Running version unknown. No matching reply.";
-    if (!valid.test(release)) return "Running " + version + ". Open the build list to compare releases.";
+  const VERSION = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
+  // What the card offers for the version a board runs against the listed release. An older
+  // or unknown version is offered the app alone first, with a full flash beside it.
+  function versionOffer(version, release, why) {
+    if (!VERSION.test(version || "")) {
+      return { text: "Running version unknown. " + (why || "No matching reply.") +
+        " An update writes the app alone to a board that runs Marauder. A full flash sets up any board.",
+        update: true, full: true };
+    }
+    if (!VERSION.test(release || "")) {
+      return { text: "Running " + version + ". The listed release is unknown. Retry the build lookup to compare." };
+    }
     const current = version.slice(1).split(".").map(Number);
     const target = release.slice(1).split(".").map(Number);
     const i = current.findIndex((part, index) => part !== target[index]);
-    const relation = i < 0 ? "matches" : current[i] < target[i] ? "is older than" : "is newer than";
-    return "Running " + version + " " + relation + " the listed release " + release + ".";
+    if (i < 0) return { text: "Running " + version + ". Up to date with the listed release." };
+    if (current[i] > target[i]) {
+      return { text: "Running " + version + ", newer than the listed release " + release + "." };
+    }
+    return { text: "Running " + version + ", older than the listed release " + release + ".",
+      update: true, full: true };
   }
+
+  // What an update writes and what it leaves, in Marauder's words for where it keeps things:
+  // its settings are /settings.json on SPIFFS (esp32_marauder/settings.cpp of v1.21.1, 61-193).
+  const UPDATE_WRITES = "Writes the build into the app partition that the board's own " +
+    "partition table gives, and empties the data that says which slot to start, so the board " +
+    "starts the new version, even one that last started another slot.";
+  const UPDATE_KEEPS = "Not written: the bootloader, the partition table, NVS, the SPIFFS " +
+    "partition where Marauder keeps its settings, and the SD card. Marauder adds any setting " +
+    "the new version knows of when it starts.";
 
   function initFirmware() {
     var portsBody = document.getElementById("fw-ports");
@@ -215,7 +235,47 @@ window.CCViews["device-fw"] = function (ctx) {
     var fwPort = null;
     const readVersion = document.getElementById("fw-version");
     const running = document.getElementById("fw-running");
+    const updateButton = document.getElementById("fw-update");
+    const fullButton = document.getElementById("fw-full");
+    const updateNote = document.getElementById("fw-update-note");
     let versionRequest = 0;
+    // The last version read on the selected port: { port, version, why }.
+    let reading = null;
+
+    function versionPicker() {
+      return Array.from(document.querySelectorAll(".fw-variant")).find(
+        select => select.dataset.profile === readVersion?.dataset.profile);
+    }
+
+    function showRunning() {
+      if (!running) return;
+      const picker = versionPicker();
+      const release = picker?.dataset.release || "";
+      let offer = { text: running.textContent };
+      if (reading) {
+        // The release comes with the build list, which the read asks for when it has none.
+        if (!VERSION.test(release) && picker && !picker.dataset.loaded) buildPickers.get(picker)?.lookup();
+        offer = versionOffer(reading.version, release, reading.why);
+        if (reading.version && picker?.dataset.loaded === "loading") {
+          offer = { text: "Running " + reading.version + ". Looking up the listed release…" };
+        }
+      }
+      running.textContent = offer.text;
+      if (updateButton) {
+        updateButton.hidden = !offer.update;
+        updateButton.textContent = VERSION.test(release) ? "Update to " + release : "Update the app alone";
+      }
+      if (fullButton) fullButton.hidden = !offer.full;
+      if (updateNote) updateNote.textContent = offer.update ? "Update: " + UPDATE_WRITES + " " + UPDATE_KEEPS : "";
+    }
+    releaseListed = showRunning;
+
+    function forgetReading(text) {
+      reading = null;
+      if (running) running.textContent = text;
+      showRunning();
+    }
+
     if (readVersion && running) readVersion.addEventListener("click", async function () {
       const port = fwPort;
       if (!port) {
@@ -224,23 +284,47 @@ window.CCViews["device-fw"] = function (ctx) {
       }
       const request = ++versionRequest;
       readVersion.disabled = true;
-      delete running.dataset.version;
-      running.textContent = "Reading version…";
+      forgetReading("Reading version…");
       try {
         const answer = await postJSON("/api/command", {
           port, command: "protocolinfo", read_version: true
         });
         if (request !== versionRequest) return;
-        const picker = Array.from(document.querySelectorAll(".fw-variant")).find(
-          select => select.dataset.profile === readVersion.dataset.profile);
-        if (answer.running) running.dataset.version = answer.running;
-        running.textContent = answer.error || versionStatus(answer.running, picker?.dataset.release);
+        const why = answer.error ? String(answer.error).replace(/\.?$/, ".") : "";
+        reading = { port, version: answer.running || null, why };
       } catch {
-        if (request === versionRequest) running.textContent = "Running version unknown. Check the connection.";
+        if (request !== versionRequest) return;
+        reading = { port, version: null, why: "Check the connection." };
       } finally {
         if (request === versionRequest) readVersion.disabled = false;
       }
+      showRunning();
     });
+
+    // The update and the full flash are the row's own flash, in the mode each names.
+    function flashAs(mode, review) {
+      const profile = readVersion?.dataset.profile;
+      const flashButton = Array.from(document.querySelectorAll(".fw-flash")).find(
+        button => button.dataset.profile === profile);
+      const modeSelect = Array.from(document.querySelectorAll(".fw-mode")).find(
+        select => select.dataset.profile === profile);
+      if (!flashButton) return;
+      if (modeSelect) {
+        modeSelect.value = mode;
+        showModeReview(modeSelect);
+      }
+      startFlash(flashButton, mode, "", review);
+    }
+
+    function updateReview() {
+      const release = versionPicker()?.dataset.release || "";
+      return (reading?.version ? "Running " + reading.version + "." : "The running version is unknown.") +
+        " Update to " + (VERSION.test(release) ? release : "the chosen build") + ". " +
+        UPDATE_WRITES + "\n\n" + UPDATE_KEEPS + "\n\nIf the table has no place for the build, " +
+        "nothing is written and a full flash is offered.";
+    }
+    if (updateButton) updateButton.addEventListener("click", function () { flashAs("app", updateReview()); });
+    if (fullButton) fullButton.addEventListener("click", function () { flashAs("full"); });
 
     // Search and category filters only affect visibility. Opening a
     // matching group must leave the firmware selection alone.
@@ -300,10 +384,7 @@ window.CCViews["device-fw"] = function (ctx) {
       var row = e.target.closest("tr.dev-row");
       if (!row || !row.dataset.port) return;
       versionRequest++;
-      if (running) {
-        running.textContent = "";
-        delete running.dataset.version;
-      }
+      forgetReading("");
       if (readVersion) readVersion.disabled = false;
       fwPort = row.dataset.port;
       portsBody.querySelectorAll(".dev-row").forEach(function (r) {
@@ -422,11 +503,12 @@ window.CCViews["device-fw"] = function (ctx) {
       app: "App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
       full: "Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused."
     };
-    document.querySelectorAll(".fw-mode").forEach(function (select) {
+    function showModeReview(select) {
       const review = select.parentElement?.parentElement?.querySelector(".fw-mode-review");
-      select.addEventListener("change", function () {
-        if (review) review.textContent = modeReview[select.value] || modeReview[""];
-      });
+      if (review) review.textContent = modeReview[select.value] || modeReview[""];
+    }
+    document.querySelectorAll(".fw-mode").forEach(function (select) {
+      select.addEventListener("change", function () { showModeReview(select); });
     });
 
     const bootHelp = "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects.";
@@ -528,7 +610,7 @@ window.CCViews["device-fw"] = function (ctx) {
       if (job.last !== reason) appendLine(logEl, "er", reason);
     }
 
-    function startFlash(btn, retryMode, retryVariant) {
+    function startFlash(btn, retryMode, retryVariant, updating) {
         var portless = btn.dataset.port === "none";
         if (!portless && !fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
         var targetPort = portless ? "" : fwPort;
@@ -546,9 +628,10 @@ window.CCViews["device-fw"] = function (ctx) {
         });
         var preBackup = Boolean(backupChoice && backupChoice.checked);
         if (!Object.hasOwn(modeReview, mode)) return;
-        var review = modeReview[mode];
+        var review = updating || modeReview[mode];
         var target = portless ? "the device found by its tool" : fwPort;
-        if (!window.confirm("Flash " + profile + " to " + target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
+        if (!window.confirm((updating ? "Update " + profile + " on " : "Flash " + profile + " to ") +
+            target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
         if (modeRetry) modeRetry.hidden = true;
         if (modeResult) modeResult.textContent = "";
         retryJob = null;
@@ -661,6 +744,10 @@ window.CCViews["device-fw"] = function (ctx) {
     }
 
     function finishFlash(job, d) {
+      if (reading && reading.port === job.port && job.profile === readVersion?.dataset.profile &&
+          d.wrote !== false) {
+        forgetReading("The board was written. Connect and read the running version again.");
+      }
       var ending = flashEnding(d);
       var message = d.message;
       if (d.success === false && d.wrote === false && job.refusal && (!message || message === "Flash failed")) {

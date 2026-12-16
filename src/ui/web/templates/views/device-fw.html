@@ -82,6 +82,9 @@
                   {% if row.id == 'marauder' %}
                   <button class="btn sm" type="button" id="fw-version" data-profile="{{ row.name }}">Read running version</button>
                   <span class="field-note" id="fw-running" role="status"></span>
+                  <button class="btn sm green" type="button" id="fw-update" hidden>Update the app alone</button>
+                  <button class="btn sm" type="button" id="fw-full" hidden>Flash in full</button>
+                  <span class="field-note" id="fw-update-note"></span>
                   {% endif %}
                   <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
                   {% if row.backend == 'esptool' %}

@@ -38,7 +38,7 @@ test('legacy and workspace addresses share registered commands and role boundari
   const flash = registry.commands.find(item => item.id === 'firmware.flash');
   assert.deepEqual(flash.dangerClass, ['WRITES', 'ERASES']);
   assert.equal(flash.confirmation, 'required');
-  for (const id of ['flash', 'cancel', 'drives', 'check', 'check-recon']) {
+  for (const id of ['flash', 'cancel', 'drives', 'check', 'check-recon', 'version']) {
     assert.ok(registry.reason('firmware.' + id, { ...access, role: 'viewer' }));
   }
   assert.match(registry.reason('firmware.drives', { ...access, capabilities: { fixture: true } }), /local/i);
@@ -75,6 +75,139 @@ test('a process exit or a copy alone cannot verify a write', () => {
   assert.equal(firmware.outcome({ wrote: false, message }), message);
   assert.match(firmware.outcome({ choose_from: [build], chip: port.chip }), /Choose a build for Recorder/);
   assert.match(firmware.outcome({ stopped: 'cancelled' }), /Cancelled/);
+});
+
+test('a running version is offered an update only when it is older or unknown', () => {
+  assert.deepEqual(firmware.offer('v1.20.0', 'v1.21.1'), { update: true, full: true,
+    text: 'Running v1.20.0, older than the listed release v1.21.1.' });
+  assert.deepEqual(firmware.offer('v1.9.9', 'v1.21.1').update, true, 'compared as numbers');
+  assert.deepEqual(firmware.offer('v1.21.1', 'v1.21.1'),
+    { text: 'Running v1.21.1. Up to date with the listed release.' });
+  assert.deepEqual(firmware.offer('v1.22.0', 'v1.21.1'),
+    { text: 'Running v1.22.0, newer than the listed release v1.21.1.' });
+  assert.match(firmware.offer('v1.21.1', '').text, /listed release is unknown/);
+  const unknown = firmware.offer(null, 'v1.21.1', 'No active connection on Sample A.');
+  assert.deepEqual([unknown.update, unknown.full], [true, true]);
+  assert.match(unknown.text, /^Running version unknown\. No active connection on Sample A\. /);
+});
+
+// Enough of a page for the firmware page to draw itself without a browser.
+class Node {
+  constructor(tag, doc) {
+    Object.assign(this, { tagName: tag.toUpperCase(), ownerDocument: doc, children: [],
+      attributes: {}, className: '', textContent: '', value: '', hidden: false,
+      disabled: false, open: false, parentElement: null });
+  }
+  append(...nodes) { for (const node of nodes) { node.parentElement = this; this.children.push(node); } }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  remove() { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this); }
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  removeAttribute(name) { delete this.attributes[name]; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
+  focus() { this.ownerDocument.activeElement = this; }
+  select() {}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+  querySelectorAll() { return []; }
+  get options() { return this.children.filter(child => child.tagName === 'OPTION'); }
+  *walk() { yield this; for (const child of this.children) yield* child.walk(); }
+}
+
+async function settle() { for (let n = 0; n < 16; n++) await Promise.resolve(); }
+
+function marauderPage(answers) {
+  const doc = { activeElement: null, defaultView: {}, getElementById: () => null,
+    addEventListener() {}, removeEventListener() {} };
+  doc.createElement = tag => new Node(tag, doc);
+  const host = doc.createElement('main');
+  const replays = [];
+  const row = { ...serial, name: 'Marauder', id: 'marauder', danger: '', reason: '', why: '' };
+  const fixture = { synthetic: true, devices: [port], rows: [row],
+    get: async () => ({ fetched: true, release: 'v1.21.1', variants: [build] }),
+    replay: async value => {
+      replays.push(plain(value));
+      return value.id === 'firmware.flash' ? { status: 'flashing', flash: 'demo-job',
+        port: value.request.port, profile: value.request.profile_id } : answers.version;
+    } };
+  firmware.mount(host, { ...access, documentId: 'demo', revision: 1, connected: true, fixture,
+    registry: createRegistry(snapshot, catalog) });
+  const nodes = () => [...host.walk()];
+  const named = name => nodes().find(node => node.tagName === 'BUTTON' && node.textContent === name);
+  const labelled = name => nodes().find(node => node.getAttribute('aria-label') === name);
+  const says = text => nodes().some(node => node.textContent === text);
+  return { doc, replays, nodes, named, labelled, says };
+}
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('the workspace reads a Marauder board and offers the update first, as the app alone', async () => {
+  const answers = { version: { running: 'v1.20.0' } };
+  const p = marauderPage(answers);
+  p.named('Marauder').onclick();
+  await settle();
+  p.labelled('Port').value = port.port;
+  p.labelled('Port').onchange();
+
+  p.named('Read running version').onclick();
+  await settle();
+
+  assert.deepEqual(p.replays.map(event => [event.id, event.request]), [['firmware.version',
+    { port: port.port, command: 'protocolinfo', read_version: true }]]);
+  assert.ok(p.says('Running v1.20.0, older than the listed release v1.21.1.'));
+  const update = p.named('Update to v1.21.1');
+  const full = p.named('Flash in full');
+  assert.deepEqual([update.hidden, full.hidden], [false, false]);
+  const order = p.nodes();
+  assert.ok(order.indexOf(update) < order.indexOf(p.labelled('Build of Marauder for your board')),
+    'the update comes before the build and the flash');
+
+  update.onclick();
+  assert.equal(p.doc.activeElement, p.labelled('Build of Marauder for your board'),
+    'with no build chosen, the build is asked for');
+  p.labelled('Build of Marauder for your board').value = build.name;
+  p.labelled('Build of Marauder for your board').onchange();
+  update.onclick();
+
+  assert.equal(p.labelled('Flash mode for Marauder').value, 'app');
+  const review = p.nodes().find(node => node.tagName === 'DIALOG');
+  assert.equal(review.open, true);
+  const words = [...review.walk()].map(node => node.textContent).join(' ');
+  assert.match(words, /into the app partition that the board's own partition table gives/);
+  assert.match(words, /Not written: the bootloader, the partition table, NVS, the SPIFFS partition where Marauder keeps its settings, and the SD card\./);
+  p.named('Simulate flash').onclick();
+  await settle();
+
+  assert.deepEqual(p.replays.at(-1).request, { profile_id: 'Marauder', port: port.port,
+    variant: build.name, mode: 'app', pre_backup: false, unproven: false, uf2_drive: '' });
+  assert.ok(p.says('The board was written. Connect and read the running version again.'));
+  assert.deepEqual([update.hidden, full.hidden], [true, true]);
+});
+
+test('the workspace says up to date, or that the version is unknown and offers both', async () => {
+  const answers = { version: { running: 'v1.21.1' } };
+  const p = marauderPage(answers);
+  p.named('Marauder').onclick();
+  await settle();
+  p.labelled('Port').value = port.port;
+  p.labelled('Port').onchange();
+
+  p.named('Read running version').onclick();
+  await settle();
+  assert.ok(p.says('Running v1.21.1. Up to date with the listed release.'));
+  assert.deepEqual([p.named('Update to v1.21.1').hidden, p.named('Flash in full').hidden], [true, true]);
+
+  answers.version = { running: null };
+  p.named('Read running version').onclick();
+  await settle();
+  assert.ok(p.nodes().some(node => /^Running version unknown\. No matching reply\./.test(node.textContent)));
+  assert.deepEqual([p.named('Update to v1.21.1').hidden, p.named('Flash in full').hidden], [false, false]);
+
+  p.named('Flash in full').onclick();
+  assert.equal(p.labelled('Flash mode for Marauder').value, 'full');
+
+  p.labelled('Port').value = '';
+  p.labelled('Port').onchange();
+  assert.deepEqual([p.named('Update to v1.21.1').hidden, p.named('Flash in full').hidden], [true, true]);
 });
 
 const headless = process.env.FIRMWARE_PROOF || process.env.FIRMWARE_HEADLESS;

@@ -64,6 +64,18 @@
       "confirmation": "none", "outputs": [{"type": "firmware-choose", "redact": []}]
     },
     {
+      "id": "firmware.version", "label": "Read running version", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Read running version"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a synthetic firmware fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware.version",
+      "requestSchema": {"port": "string", "command": "string", "read_version": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "firmware-version", "redact": []}]
+    },
+    {
       "id": "firmware.capabilities", "label": "Capabilities", "page": "firmware",
       "menuPath": ["Tools", "Devices", "Firmware", "Capabilities"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

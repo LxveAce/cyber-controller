@@ -12,6 +12,32 @@
   ]);
   const uf2Note = 'A completed copy does not verify that the board accepted or started the firmware.';
   const localNote = 'Requires local access with remote access off.';
+  const VERSION = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
+  // Marauder keeps its settings in /settings.json on SPIFFS (esp32_marauder/settings.cpp).
+  const marauderApp = 'Writes the build into the app partition that the board\'s own partition ' +
+    'table gives, and empties the data that says which slot to start, so the board starts the new ' +
+    'version. Not written: the bootloader, the partition table, NVS, the SPIFFS partition where ' +
+    'Marauder keeps its settings, and the SD card. If the table has no place for the build, ' +
+    'nothing is written.';
+
+  // What a board's running version is offered against the listed release. An older or unknown
+  // version is offered the app alone first, with a full flash beside it.
+  function offer(version, release, why = '') {
+    if (!VERSION.test(version || '')) {
+      return { text: 'Running version unknown. ' + (why || 'No matching reply.') +
+        ' An update writes the app alone to a board that runs Marauder. A full flash sets up any board.',
+        update: true, full: true };
+    }
+    if (!VERSION.test(release || '')) {
+      return { text: 'Running ' + version + '. The listed release is unknown. Retry the build lookup to compare.' };
+    }
+    const current = version.slice(1).split('.').map(Number);
+    const target = release.slice(1).split('.').map(Number);
+    const i = current.findIndex((part, index) => part !== target[index]);
+    if (i < 0) return { text: 'Running ' + version + '. Up to date with the listed release.' };
+    if (current[i] > target[i]) return { text: 'Running ' + version + ', newer than the listed release ' + release + '.' };
+    return { text: 'Running ' + version + ', older than the listed release ' + release + '.', update: true, full: true };
+  }
 
   function target(row, build) {
     const backend = build?.backend || row.backend;
@@ -224,6 +250,8 @@
       let lookup = 0;
       let form;
       let pending = false;
+      // The last version read on the chosen port: { port, version, why }.
+      let reading = null;
       const device = () => devices.find(item => item.port === port.value);
       const selected = () => builds.find(item => item.name === form?.variant.value);
 
@@ -369,6 +397,16 @@
         add(detail, 'p', (row.tool || 'Tool') + ' · ' + tool + ' · ' + proof(row.requirements), 'ws-secondary');
         if (row.reason) add(detail, 'p', row.reason, 'ws-warning');
         if (row.reason && row.why !== 'not shown') return;
+        let versionView = null;
+        if (row.id === 'marauder') {
+          const versionLine = line(detail);
+          const read = button(versionLine, command('version')?.label || 'Unavailable', () => readRunning());
+          disable(read, reason('version'));
+          const update = button(versionLine, 'Update the app alone', () => flashAs('app', update));
+          update.className = 'ws-danger';
+          const full = button(versionLine, 'Flash in full', () => flashAs('full', full));
+          versionView = { read, update, full, text: status(detail), note: '' };
+        }
         const picker = line(detail);
         add(picker, 'strong', 'Board / Variant');
         const variant = field(picker, 'select', 'Build of ' + row.name + ' for your board');
@@ -414,7 +452,7 @@
         const past = field(runLine, 'select', 'History');
         const run = button(runLine, 'Run', () => start(run));
         form = { variant, query, note, retry, count, options, mode, backup, ack, settings,
-          warning, flash, state, literal, copy, past, run, problem: '' };
+          warning, flash, state, literal, copy, past, run, problem: '', versionView, release: '' };
         query.oninput = compareBuilds;
         variant.onchange = () => {
           mode.value = '';
@@ -486,6 +524,7 @@
         for (const build of builds) option(variant, build.name, build.label || build.name);
         const lost = previous && !builds.some(build => build.name === previous);
         if (!lost) variant.value = previous;
+        if (!failed) form.release = typeof data.release === 'string' ? data.release : '';
         form.problem = failed ? 'Build list unavailable. Retry lookup.' :
           !builds.length ? 'No matching build. Try another firmware or retry lookup.' : '';
         note.textContent = [form.problem, failed && builds.length && 'Showing previous builds.',
@@ -540,7 +579,8 @@
         const { esp, uf2, serial } = target(row, build);
         form.settings.hidden = !esp;
         if (!keepAck) form.ack.checked = false;
-        form.warning.textContent = uf2 ? uf2Note : esp ? modes.get(form.mode.value)[1] :
+        const marauder = row.id === 'marauder' && form.mode.value === 'app';
+        form.warning.textContent = uf2 ? uf2Note : esp ? (marauder ? marauderApp : modes.get(form.mode.value)[1]) :
           serial ? 'Writing firmware replaces the current contents.' : 'This tool finds its device without a serial port.';
         const { request, reason: problem } = plan({ row, build, device: device(), drive: drive.value,
           mode: form.mode.value, backup: form.backup.checked, unproven: form.ack.checked, local: capabilities.local });
@@ -572,6 +612,53 @@
           form.literal.value = bar.draft.literal;
         }
         validate();
+        showOffer();
+      }
+
+      function showOffer() {
+        const view = form?.versionView;
+        if (!view) return;
+        const shown = reading ? offer(reading.version, form.release, reading.why) : { text: view.note };
+        view.text.textContent = shown.text;
+        view.update.hidden = !shown.update;
+        view.full.hidden = !shown.full;
+        view.update.textContent = VERSION.test(form.release) ? 'Update to ' + form.release : 'Update the app alone';
+      }
+
+      async function readRunning() {
+        const view = form?.versionView;
+        if (!view || !active() || reason('version')) return;
+        if (!port.value) {
+          view.text.textContent = 'Choose a target port.';
+          return;
+        }
+        const value = event('version', { port: port.value, command: 'protocolinfo', read_version: true });
+        reading = null;
+        view.note = 'Reading version…';
+        disable(view.read, view.note);
+        showOffer();
+        let answer;
+        try {
+          answer = await fixture.replay(value);
+        } catch {
+          answer = null;
+        }
+        if (!active() || form?.versionView !== view) return;
+        view.note = '';
+        disable(view.read, reason('version'));
+        if (value.request.port !== port.value) return showOffer();
+        reading = { port: value.request.port, version: answer?.running || null,
+          why: answer?.error ? String(answer.error).replace(/\.?$/, '.') : answer ? '' : 'Check the connection.' };
+        showOffer();
+      }
+
+      // The update and the full flash are this firmware's own flash, in the mode each names.
+      function flashAs(mode, from) {
+        if (!form || !active()) return;
+        form.mode.value = mode;
+        refresh();
+        if (!selected()) form.variant.focus();
+        else start(from);
       }
 
       function validate() {
@@ -618,6 +705,10 @@
         const accepted = answer?.status === 'flashing';
         if (accepted && (answer.port !== port || answer.profile !== profile_id || !answer.flash)) answer = null;
         result.textContent = outcome(answer);
+        if (reading?.port === port && answer?.wrote !== false) {
+          reading = null;
+          if (form?.versionView) form.versionView.note = 'The board was written. Connect and read the running version again.';
+        }
         if (submitted === bar && Array.isArray(answer?.choose_from) && answer.choose_from.length) {
           const choices = answer.choose_from.map(choice => typeof choice === 'string' ? { name: choice } : choice);
           builds = choices.map(choice => ({ ...builds.find(item => item.name === choice.name),
@@ -683,7 +774,12 @@
           if (!e.repeat) start(doc.activeElement);
         }
       };
-      port.onchange = drive.onchange = () => refresh();
+      port.onchange = () => {
+        reading = null;
+        if (form?.versionView) form.versionView.note = '';
+        refresh();
+      };
+      drive.onchange = () => refresh();
       search.oninput = category.onchange = filter;
       event('catalog', {});
       filter();
@@ -725,5 +821,5 @@
     };
   }
 
-  return Object.freeze({ version: 1, mount, plan, outcome });
+  return Object.freeze({ version: 1, mount, plan, outcome, offer });
 });
