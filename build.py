@@ -423,6 +423,26 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     return cmd
 
 
+# Windows refuses a command line longer than 32,767 characters, and every workspace file is
+# one --add-data argument with its full path. A longer line goes to PyInstaller through a file.
+_WINDOWS_LINE_LIMIT = 30000
+_RUN_FROM_FILE = ("import json, sys\n"
+                  "from PyInstaller.__main__ import run\n"
+                  "run(json.loads(open(sys.argv[1], encoding='utf-8').read()))\n")
+
+
+def _run_pyinstaller(cmd: list[str]):
+    if (platform.system() != "Windows" or cmd[1:3] != ["-m", "PyInstaller"]
+            or len(subprocess.list2cmdline(cmd)) < _WINDOWS_LINE_LIMIT):
+        return subprocess.run(cmd)
+    args = _ROOT / "build" / "pyinstaller-args.json"
+    args.parent.mkdir(exist_ok=True)
+    args.write_text(json.dumps(cmd[3:]), encoding="utf-8")
+    print(f"The command line is {len(subprocess.list2cmdline(cmd))} characters; "
+          f"PyInstaller reads its arguments from {args}")
+    return subprocess.run([cmd[0], "-c", _RUN_FROM_FILE, str(args)])
+
+
 def _build() -> int:
     onedir = "--onedir" in sys.argv[1:]
     plat = _detect_platform()
@@ -450,7 +470,7 @@ def _build() -> int:
     print()
 
     start = time.time()
-    result = subprocess.run(cmd)
+    result = _run_pyinstaller(cmd)
     elapsed = time.time() - start
 
     print()

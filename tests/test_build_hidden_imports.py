@@ -479,3 +479,27 @@ def test_missing_workspace_shell_fails_assembly(build_script, monkeypatch):
     monkeypatch.setattr(Path, "is_file", lambda p: p != WORKSPACE / "shell.html" and exists(p))
     with pytest.raises(ValueError, match="shell.html"):
         build_script._workspace_files()
+
+
+def test_a_windows_command_line_too_long_reaches_pyinstaller_through_a_file(
+        build_script, monkeypatch, tmp_path):
+    monkeypatch.setattr(build_script, "_ROOT", tmp_path)
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd: seen.append(cmd) or "ran")
+    args = ["--noconfirm"] + ["--add-data", "x" * 200 + ";dest"] * 200
+    cmd = ["python.exe", "-m", "PyInstaller", *args]
+    assert build_script._run_pyinstaller(cmd) == "ran"
+    [launched] = seen
+    assert launched[:2] == ["python.exe", "-c"] and "PyInstaller.__main__" in launched[2]
+    assert len(subprocess.list2cmdline(launched)) < 1000
+    assert json.loads(Path(launched[3]).read_text(encoding="utf-8")) == args
+
+
+def test_a_short_command_line_runs_as_it_is(build_script, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd: seen.append(cmd) or "ran")
+    cmd = ["python.exe", "-m", "PyInstaller", "--noconfirm", "app.py"]
+    assert build_script._run_pyinstaller(cmd) == "ran"
+    assert seen == [cmd]
