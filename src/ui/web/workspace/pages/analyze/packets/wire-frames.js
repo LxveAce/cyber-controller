@@ -67,8 +67,15 @@ WorkspaceRoutes.registerExtension("packets", "wire-frames", (root, context) => {
   const listing = add(root, "div");
   listing.style.overflow = "auto";
 
+  function publish(result, name) {
+    host.dispatchEvent(new doc.defaultView.CustomEvent("capture-selection", {
+      detail: {result, name}
+    }));
+  }
+
   function clearSelection() {
     generation++;
+    publish(null);
     source = null;
     open.disabled = true;
     detail.replaceChildren();
@@ -197,7 +204,9 @@ WorkspaceRoutes.registerExtension("packets", "wire-frames", (root, context) => {
       open.disabled = true;
       void send(part(result.fileRef, result.received));
     } else if (result.frames) {
+      const name = result.selectionId === generation && source ? input.files[0]?.name : null;
       display(result);
+      publish(result, name);
     } else if (result.error) {
       source = null;
       input.value = "";

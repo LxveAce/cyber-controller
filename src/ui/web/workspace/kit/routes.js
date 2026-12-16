@@ -1247,11 +1247,6 @@
       }
     }
 
-    // Opened captures stay in the session list for this browser tab.
-    let picked = "";
-    host.addEventListener("change", event => {
-      if (event.target.matches?.("input[type=file]")) picked = event.target.files?.[0]?.name || "";
-    }, {signal});
     // A port that opened or closed changes the picker. Inventory's Terminal opens the dock's
     // terminal on its board.
     host.addEventListener("result", async ({detail: result}) => {
@@ -1261,11 +1256,13 @@
         dock.open("terminal", doc.activeElement);
       }
     }, {signal});
-    host.addEventListener("result", ({detail: result}) => {
-      if (result?.kind !== "capture" || result.fieldsUnavailable ||
+
+    // Opened captures stay in the session list for this browser tab.
+    host.addEventListener("capture-selection", ({detail: {result, name}}) => {
+      if (!name || result?.kind !== "capture" || result.fieldsUnavailable ||
           !result.fileRef || !Array.isArray(result.frames)) return;
       const href = "/work/analyze/packets?file=" + encodeURIComponent(result.fileRef);
-      const files = [{name: picked || result.fileRef.slice(0, 12), href},
+      const files = [{name, href},
         ...readFiles().filter(item => item.href !== href)].slice(0, 12);
       try {
         win.sessionStorage.setItem("workspace.files", JSON.stringify(files));

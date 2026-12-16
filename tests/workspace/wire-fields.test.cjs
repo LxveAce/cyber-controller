@@ -144,11 +144,17 @@ test("Decoded fields follow the display filter and link each field to its bytes"
   assert.equal((await send({})).calls, 2);
   const proof = await page.screenshot();
 
+  await filter.fill("udp.dst_port == 65535");
+  await filter.press("Enter");
+  await page.getByText(/No frames match .* in the capture/).waitFor();
+  assert.equal(await source.count(), 0);
+  assert.equal(await marked.count(), 0);
+
   await send({retire: true});
   await show.press("Enter");
   await page.getByText("Fields unavailable. Open the capture again from Packets.").waitFor();
-  assert.equal(posts.length, 6);
-  assert.equal(posts[5].status, 403);
+  assert.equal(posts.length, 7);
+  assert.equal(posts[6].status, 403);
   assert.equal((await send({})).calls, 2);
 
   await show.evaluate(button => {
@@ -156,7 +162,7 @@ test("Decoded fields follow the display filter and link each field to its bytes"
     button.click();
   });
   assert.equal(await list.count(), 0);
-  assert.equal(posts.length, 6);
+  assert.equal(posts.length, 7);
   assert.deepEqual(errors, []);
   if (process.env.WIRE_FIELDS_PROOF) await writeFile(process.env.WIRE_FIELDS_PROOF, proof);
 });

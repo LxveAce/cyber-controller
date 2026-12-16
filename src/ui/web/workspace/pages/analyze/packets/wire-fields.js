@@ -108,6 +108,7 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
       : "No frames match · " + query.total + " in the capture";
     status.textContent = expression ? "Display filter: " + expression : "All frames";
     listing.replaceChildren();
+    clearDetails();
     if (query.page.length) list(query.page);
     controlsFor();
   }
@@ -149,9 +150,10 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
     note.className = notes.length > 1 ? "ws-warning" : "ws-secondary";
   }
 
-  function offer(result) {
-    if (capture() || !result.fileRef || !Array.isArray(result.frames)) return;
-    fields.replaceChildren();
+  host.addEventListener("capture-selection", ({detail: {result}}) => {
+    if (capture()) return;
+    clear(unavailable());
+    if (!result) return;
     if (result.fieldsUnavailable) {
       status.textContent = result.fieldsUnavailable;
       return;
@@ -159,22 +161,29 @@ WorkspaceRoutes.registerExtension("packets", "wire-fields", (root, initial) => {
     const link = add(fields, "a", "Open decoded fields of this capture");
     link.href = context.router.resolve("/work/analyze/packets").href + "?file=" +
       encodeURIComponent(result.fileRef);
+    status.textContent = "Read-only capture.";
+  }, {signal: life.signal});
+
+  function clearDetails() {
+    tree?.destroy();
+    tree = null;
+    fields.replaceChildren();
+    fields.style.blockSize = "";
+    note.textContent = "";
   }
 
   function clear(message) {
     view = null;
-    tree?.destroy();
-    tree = null;
-    for (const part of [listing, fields, diagnostic]) part.replaceChildren();
-    fields.style.blockSize = "";
-    range.textContent = note.textContent = "";
+    clearDetails();
+    listing.replaceChildren();
+    diagnostic.replaceChildren();
+    range.textContent = "";
     filter()?.removeAttribute("aria-invalid");
     status.textContent = message;
   }
 
   host.addEventListener("result", ({detail: result}) => {
     if (!result || typeof result !== "object") return;
-    if (result.kind === "capture") return offer(result);
     if (!capture()) return;
     if (result.kind === "fields") {
       if (result.query) showPage(result.query, result.expression, result.cursor);
