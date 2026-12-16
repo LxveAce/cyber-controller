@@ -629,8 +629,12 @@ def test_what_is_left_out_is_there_to_leave_out_and_pyproject_says_why():
             f"nothing under src/ is left out by {pattern}: take it off the list")
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "tool pack is\n# intentionally not added to Python distributions" in project
+    assert "the app never reads them" in project
+    workspace = ("src/ui/web/workspace/kit/display-query.corpus.json",
+                 "src/ui/web/workspace/kit/contract.md")
     assert not [name for name in tracked if check_wheel.left_out(name)
-                and "/tools/" not in name], "something other than a tool pack is left out"
+                and "/tools/" not in name and name not in workspace], (
+        "something other than a tool pack or the workspace's build files is left out")
 
 
 def test_a_folder_that_is_no_checkout_is_refused_with_what_is_needed(tmp_path, monkeypatch):

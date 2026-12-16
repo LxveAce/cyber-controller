@@ -66,7 +66,8 @@ print(json.dumps({"package": src.__file__, "resources": found}))
 VERSION = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.M)
 #: Under ``src/``, what ``pyproject.toml`` leaves out of the wheel on purpose: the packs of
 #: programs and their manifests. It says why beside ``[tool.setuptools.package-data]``.
-LEFT_OUT = ("src/config/tools/*",)
+LEFT_OUT = ("src/config/tools/*", "src/ui/web/workspace/kit/*.corpus.json",
+            "src/ui/web/workspace/kit/contract.md")
 #: Where a wheel keeps the files an install puts under ``share/cyber-controller``.
 SHARE = ".data/data/share/cyber-controller/"
 # : Limit the output if a whole directory is missing.

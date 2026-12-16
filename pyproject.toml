@@ -145,6 +145,8 @@ src = [
     "ui/web/templates/views/*.html",
 ]
 
+# The display filter's test corpus and the workspace contract (kit/contract.md, taken by no
+# line above) are for building and testing the workspace; the app never reads them.
 [tool.setuptools.exclude-package-data]
 src = ["ui/web/workspace/kit/*.corpus.json"]
 
