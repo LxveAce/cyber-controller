@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "firmware",
+  "name": "wire-jobs",
+  "title": "Firmware jobs"
+}

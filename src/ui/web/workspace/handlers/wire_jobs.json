@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "firmware-jobs", "id": "firmware-jobs.refresh",
+      "handler": "firmware-jobs.refresh", "classes": ["READ"]
+    },
+    {
+      "scope": "firmware-jobs", "id": "firmware-jobs.stop",
+      "handler": "firmware-jobs.stop", "classes": ["STOP"], "freeText": ["port", "work"]
+    },
+    {
+      "scope": "firmware-jobs", "id": "firmware-jobs.cancel",
+      "handler": "firmware-jobs.cancel", "classes": ["STOP"], "freeText": ["port", "work"]
+    }
+  ]
+}
