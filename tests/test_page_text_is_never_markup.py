@@ -7,6 +7,12 @@ Check URLs separately, require literal code and keep escaped text out of textCon
 displaying entities. Template exceptions and page-owned expressions are limited to the cases
 below. Stale entries in page_text_frozen.json fail too.
 
+For a reviewed expression the scanner cannot prove safe, explain why in at least 20
+characters. In tests/rows/page_text_is_never_markup/report.json use, for example
+    [{"table":"FROZEN","file":"src/ui/web/static/report.js","function":"show",
+      "piece":"width","reason":"The caller supplies only a bounded numeric width."}]
+This cannot exempt a use that is never allowed.
+
 Review argument passing, computed property names, destructuring and attributes split across
 statements by hand. This check cannot follow them.
 """
@@ -23,9 +29,12 @@ from pathlib import Path
 import pytest
 from reform_views import scripts
 
+from tests.rows_loader import Rows
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "src" / "ui" / "web"
 FROZEN = Path(__file__).with_name("page_text_frozen.json")
+ROWS = Rows(__file__, FROZEN="file function piece reason")
 
 REFORM = "src/ui/web/static/reform.js"
 VIEWS = "src/ui/web/static/views/"
@@ -783,14 +792,26 @@ def check_page(sources: dict[str, str], frozen: list[dict]) -> list[str]:
     listed = {(e["file"], e["function"], e["piece"]) for e in frozen}
     found = {f.key() for f in failures}
     faults = [f"never allowed: {f}" for f in hard]
-    faults += [f"not on the frozen list: {f}" for f in failures if f.key() not in listed]
+    for failure in failures:
+        if failure.key() not in listed:
+            faults.append(
+                f"not on the frozen list: {failure}\n"
+                "Can untrusted text reach this expression? Fix unsafe uses. Only for a safe "
+                "expression the scan cannot prove, explain why in at least 20 characters.\n"
+                + ROWS.hint(failure.file, "FROZEN", file=failure.file, function=failure.function,
+                            piece=failure.piece, reason="<explain>"))
     faults += [f"on the frozen list but no longer in the page: {file} ({function}) {piece}"
                for file, function, piece in sorted(listed - found)]
     return faults
 
 
 def frozen_list() -> list[dict]:
-    return json.loads(FROZEN.read_text(encoding="utf-8"))
+    entries = json.loads(FROZEN.read_text(encoding="utf-8"))
+    keys = [(e["file"], e["function"], e["piece"]) for e in entries]
+    extra = ROWS.additions("FROZEN", keys, "file", "function", "piece")
+    for where, row in ROWS.tables["FROZEN"]:
+        assert len(row["reason"].strip()) >= 20, where
+    return entries + list(extra.values())
 
 
 TEMPLATE ="src/ui/web/templates/reform.html"
@@ -806,7 +827,8 @@ def _changed(path: str, old: str, new: str) -> dict[str, str]:
 def _with_function(body: str) -> list[str]:
     """The faults of the page with a function ``shown(el, name)`` of *body* added beside tile()."""
     sources = _changed(HUNT, "  function tile(cls, n, label) {",
-                       "  function shown(el, name) {\n" + body + "\n  }\n  function tile(cls, n, label) {")
+                       "  function shown(el, name) {\n" + body
+                       + "\n  }\n  function tile(cls, n, label) {")
     return check_page(sources, frozen_list())
 
 
@@ -832,7 +854,8 @@ def test_a_capture_field_without_esc_fails():
     sources = _changed(CAPTURES, 'esc(c.bssid || "—")', '(c.bssid || "—")')
     line = sources[CAPTURES][:sources[CAPTURES].index("(c.bssid")].count("\n") + 1
     expected = f"{CAPTURES}:{line} (initCaptures.render) markup from a value: c.bssid"
-    assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
+    fault, = check_page(sources, frozen_list())
+    assert fault.splitlines()[0] == "not on the frozen list: " + expected
 
 
 def test_a_password_cell_without_esc_fails_in_the_function_that_builds_it():
@@ -840,7 +863,8 @@ def test_a_password_cell_without_esc_fails_in_the_function_that_builds_it():
                        "'<td class=\"con mono\">' + c.password + \"</td>\"")
     line = sources[CAPTURES][:sources[CAPTURES].index("+ c.password +")].count("\n") + 1
     expected = f"{CAPTURES}:{line} (initCaptures.pwCell) markup from a value: c.password"
-    assert check_page(sources, frozen_list()) == ["not on the frozen list: " + expected]
+    fault, = check_page(sources, frozen_list())
+    assert fault.splitlines()[0] == "not on the frozen list: " + expected
 
 
 def test_a_tile_whose_class_is_not_escaped_fails():
@@ -854,9 +878,11 @@ def test_an_esc_of_another_script_is_judged_by_what_it_gives():
     sources = page_sources()
     sources["src/ui/web/static/shown.js"] = (
         "function esc(s) { return s; }\nfunction shown(el, name) { el.innerHTML = esc(name); }\n")
-    faults = check_page(sources, frozen_list())
-    assert faults == ["not on the frozen list: src/ui/web/static/shown.js:1 (esc) "
-                      "markup from a value: s"], faults
+    fault, = check_page(sources, frozen_list())
+    assert fault.splitlines()[0] == ("not on the frozen list: src/ui/web/static/shown.js:1 (esc) "
+                                     "markup from a value: s")
+    assert "tests/rows/page_text_is_never_markup/shown.json" in fault
+    assert json.loads(fault.splitlines()[-1])[0]["piece"] == "s"
 
 
 def test_a_new_markup_assignment_from_a_name_fails():

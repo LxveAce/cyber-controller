@@ -1,4 +1,11 @@
-"""Every public workspace guide claim is tied to a rendered control or a live route result."""
+"""Every public workspace guide claim is tied to a rendered control or a live route result.
+
+In tests/rows/workspace_guide_contract/settings.json use an Evidence method and the
+preceding nonblank guide line. For example
+    [{"table":"CLAIMS","line":"Open the settings panel.","after":"## Change settings",
+      "check":"check_settings_controls"}]
+For calls made by the RuView page, use [{"table":"ruview","path":"/api/ruview/example"}].
+"""
 
 from __future__ import annotations
 
@@ -20,10 +27,12 @@ from src.ui.web.app import create_app
 from tests import test_flash_right_or_nothing as flash_core_standins
 from tests import test_web_flash_list_api as flash_standins
 from tests import test_web_send_gate as board_standins
+from tests.rows_loader import Rows
 from tests.support.sim_gate import Gate
 from tests.test_macro_catalog import macro
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs/WORKSPACE_GUIDE.md"
+ROWS = Rows(__file__, CLAIMS="line after check", ruview="path")
 
 
 class _Elements(HTMLParser):
@@ -94,13 +103,31 @@ def _lines(text):
 
 def _coverage(text):
     lines = _lines(text)
-    assert lines == list(CLAIMS), "Guide text changed without a matching claim check"
+    added = ROWS.additions("CLAIMS", CLAIMS, "line")
+    claims = dict(CLAIMS)
+    for line, row in added.items():
+        check = row["check"]
+        assert check.startswith("check_") and callable(vars(Evidence).get(check)), row
+        claims[line] = check
+
+    def suggest(line):
+        index = lines.index(line)
+        return ("Guide text changed without a matching claim check. Name the Evidence method "
+                "that proves the claim.\n" + ROWS.hint(
+                    "workspace_guide", "CLAIMS", line=line, after=lines[index - 1] if index else
+                    "<start>", check="<check_method>"))
+
+    ROWS.check(lines, claims, suggest)
+    assert [line for line in lines if line in CLAIMS] == list(CLAIMS), "Guide text changed"
     assert len(lines) == len(set(lines)), "A repeated claim needs its own place and check"
-    for line in lines:
+    for index, line in enumerate(lines):
+        if line in added:
+            assert added[line]["after"] == (lines[index - 1] if index else "<start>"), line
         assert "—" not in line and "–" not in line and "Ctrl+Shift+P" not in line
         assert "RIG" not in line and ":" not in line
         if not line.startswith("#"):
             assert line.endswith("."), line
+    return claims
 
 
 CLAIMS = {
@@ -150,7 +177,8 @@ CLAIMS = {
     "## Firmware and provisioning": "check_guide_route",
     ("The proposed dedicated CC firmware and Dead Man's Switch redesign have no "
      "defined scope yet."): "check_guide_route",
-    "The node firmware in `firmware/node/node.ino` is for remote ESP32 sensors.": "check_guide_route",
+    "The node firmware in `firmware/node/node.ino` is for remote ESP32 sensors.":
+        "check_guide_route",
     ("Dead Man's Switch provisioning in `src/core/suicide_setup.py` prepares a per-board "
      "configuration on your computer without flashing the board."): "check_guide_route",
 }
@@ -408,7 +436,8 @@ class Evidence:
         self.page.has("subtab-drive-sources", "button", "Sources")
         self.page.has("hostradio-root", "div")
         _route(self.app, "/api/hostradio/deepscan", "POST")
-        panel = (GUIDE.parents[1] / "src/ui/web/static/hostradio_panel.js").read_text(encoding="utf-8")
+        panel = (GUIDE.parents[1] / "src/ui/web/static/hostradio_panel.js").read_text(
+            encoding="utf-8")
         for label in ("Host radios", "Deep scan", "network observations"):
             assert label in panel
 
@@ -487,10 +516,10 @@ class Evidence:
 
 
 def test_every_guide_claim_has_its_named_evidence(workspace, monkeypatch, tmp_path):
-    _coverage(GUIDE.read_text(encoding="utf-8"))
+    claims = _coverage(GUIDE.read_text(encoding="utf-8"))
     evidence = Evidence(workspace, monkeypatch, tmp_path)
     try:
-        for line, check in CLAIMS.items():
+        for line, check in claims.items():
             try:
                 getattr(evidence, check)()
             except AssertionError as exc:
@@ -589,12 +618,15 @@ def test_the_ruview_guide_names_only_controls_the_page_builds_and_each_has_its_r
     for name in ("Start", "Stop recording", "Refresh list", "Use this exact name",
                  "Name for a new recording", "RuView server address", "Save"):
         assert name in named, f"The guide does not say what {name} does."
-    assert {path for path, _method in calls} == {
+    paths = {
         "/api/ruview/config", "/api/ruview/state", "/api/ruview/recordings",
         "/api/ruview/recording/start", "/api/ruview/recording/stop",
         "/api/ruview/profile/select", "/api/ruview/capabilities", "/api/ruview/catalog",
         "/api/ruview/calibration/status", "/api/ruview/calibration/start",
         "/api/ruview/calibration/stop"}
+    added = ROWS.additions("ruview", paths, "path")
+    ROWS.check({path for path, _method in calls}, paths | added.keys(),
+               lambda path: ROWS.hint(RUVIEW_PAGE, "ruview", path=path))
     for path, method in calls:
         _route(app, path, method)
 

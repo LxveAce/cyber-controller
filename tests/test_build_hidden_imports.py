@@ -1,5 +1,15 @@
 """Load build.py by path so a build directory cannot shadow it. Inject optional module
 availability without importing packages, installing anything or running PyInstaller.
+
+In tests/rows/build_hidden_imports/report.json list computed import sites and explain how
+the build finds the modules. HIDDEN covers Linux and Darwin. WINDOWS_HIDDEN covers Windows.
+    [{"table":"known","file":"src/report.py","why":"The report modules are bundled by name."},
+     {"table":"HIDDEN","name":"src.report_csv"},
+     {"table":"WINDOWS_HIDDEN","name":"src.report_csv"},
+     {"table":"config","name":"report.tsv.gz"},
+     {"table":"config","name":"report.SOURCE.md"},
+     {"table":"packs","manifest":"report.manifest.json","platform":"linux"}]
+Each pack needs its matching .pack file. Include the source note for licensed tables.
 """
 from __future__ import annotations
 
@@ -16,6 +26,7 @@ import pytest
 
 from scripts import build_installer
 from src.ui.web.field_wiring import SERVICE_MODULES
+from tests.rows_loader import Rows
 
 ROOT = Path(__file__).resolve().parents[1]
 RADIO = ["--exclude-module", "bleak", "--add-data", "site-packages/bleak;bleak"]
@@ -28,6 +39,15 @@ HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs", *MANDATORY_QT, 
           "src.ui.launcher", *FIELD_SERVICES)
 WINDOWS_HIDDEN = ("serial", "serial.tools.list_ports", "src.ui.dialogs",
                   "src.ui.native.chooser_dialog", "src.ui.native.gate_dialog", *FIELD_SERVICES)
+ROWS = Rows(__file__, known="file why", HIDDEN="name", WINDOWS_HIDDEN="name", config="name",
+            packs="manifest platform")
+
+
+def _check_hidden(cmd, table, original):
+    expected = [*original, *ROWS.additions(table, original, "name")]
+    found = values_after(cmd, "--hidden-import")
+    ROWS.check(found, expected, lambda name: ROWS.hint(name.split(".")[-1], table, name=name))
+    assert sorted(found) == sorted(expected)
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +88,7 @@ def test_a_windows_build_names_no_qt_and_keeps_it_out_by_name(build_script, monk
                                                               missing):
     cmd = assemble(build_script, monkeypatch, "Windows", missing=missing)
 
-    assert sorted(values_after(cmd, "--hidden-import")) == sorted(WINDOWS_HIDDEN)
+    _check_hidden(cmd, "WINDOWS_HIDDEN", WINDOWS_HIDDEN)
     assert values_after(cmd, "--exclude-module") == ["PyQt5"]
     assert "esptool" in values_after(cmd, "--collect-all")
     assert "qtpy" not in values_after(cmd, "--collect-all")
@@ -80,7 +100,7 @@ def test_off_windows_qt_draws_the_dialogs_and_is_in_the_build(build_script, monk
                                                               system):
     cmd = assemble(build_script, monkeypatch, system)
 
-    assert sorted(values_after(cmd, "--hidden-import")) == sorted(HIDDEN)
+    _check_hidden(cmd, "HIDDEN", HIDDEN)
     assert values_after(cmd, "--exclude-module") == []
     assert "will not be bundled" not in capsys.readouterr().out
 
@@ -174,14 +194,25 @@ def test_nothing_the_app_starts_is_imported_by_a_computed_name():
     found = {path.relative_to(ROOT).as_posix()
              for path in (ROOT / "src").rglob("*.py")
              if "src/ui/qt/" not in path.as_posix() and _calls_an_importer(path)}
-    assert found == known
+    extra = ROWS.additions("known", known, "file")
+    for where, row in ROWS.tables["known"]:
+        assert row["why"] != "<explain>", where
+    ROWS.check(found, known | extra.keys(), lambda file:
+               "How does the build include these imports without pulling in the Qt tab window?\n"
+               + ROWS.hint(file, "known", file=file, why="<explain>"))
 
 
 def test_a_tool_pack_is_added_only_for_the_system_it_was_made_for(build_script, monkeypatch):
     tools = ROOT / "src" / "config" / "tools"
-    made_for = {json.loads(path.read_text(encoding="utf-8"))["platform"]
+    made_for = {path.name: json.loads(path.read_text(encoding="utf-8"))["platform"]
                 for path in tools.glob("*.manifest.json")}
-    assert made_for == {"windows"}, "a pack for another system: extend this test"
+    expected = {"aircrack-ng-1.7-win.manifest.json": "windows"}
+    for name, row in ROWS.additions("packs", expected, "manifest").items():
+        assert row["platform"] in {"windows", "linux", "darwin"}, row
+        expected[name] = row["platform"]
+    ROWS.check(made_for, expected, lambda name: ROWS.hint(
+        name.removesuffix(".manifest.json"), "packs", manifest=name, platform=made_for[name]))
+    assert made_for == expected
 
     def packs(system):
         cmd = assemble(build_script, monkeypatch, system)
@@ -189,8 +220,10 @@ def test_a_tool_pack_is_added_only_for_the_system_it_was_made_for(build_script, 
                       for item in values_after(cmd, "--add-data")
                       if item.endswith("src/config/tools"))
 
-    assert packs("Windows") == ["aircrack-ng-1.7-win.manifest.json", "aircrack-ng-1.7-win.pack"]
-    assert packs("Linux") == [] and packs("Darwin") == []
+    for system in ("Windows", "Linux", "Darwin"):
+        manifests = [name for name, target in expected.items() if target == system.lower()]
+        assert packs(system) == sorted(manifests + [
+            name.removesuffix(".manifest.json") + ".pack" for name in manifests])
 
 
 @pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
@@ -201,9 +234,15 @@ def test_each_lookup_table_is_added_with_the_note_on_where_it_comes_from(
     pairs = [item.rsplit(";" if system == "Windows" else ":", 1)
              for item in values_after(cmd, "--add-data")]
 
-    assert sorted(Path(source).name for source, to in pairs if to == "src/config") == [
+    config = [
         "ble_company_ids.SOURCE.md", "ble_company_ids.tsv.gz", "os_catalog.json",
         "oui_table.SOURCE.md", "oui_table.tsv.gz"]
+    config.extend(ROWS.additions("config", config, "name"))
+    found = [Path(source).name for source, to in pairs if to == "src/config"]
+    ROWS.check(found, config, lambda name:
+               "Does the table ship with its required source note?\n"
+               + ROWS.hint(name.split(".")[0], "config", name=name))
+    assert sorted(found) == sorted(config)
 
 
 def test_tool_pack_files_follow_the_manifest(build_script, tmp_path):

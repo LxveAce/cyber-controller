@@ -1,6 +1,18 @@
 """A relay on this computer can also connect over loopback. A local request needs a loopback peer
 and its own local Host header, with no trusted proxy or forwarding header. Stand-ins keep
 shells, programs and drives out of the test. Settings and passwords stay in the test folder.
+
+In tests/rows/made_at_this_computer_is_asked_of_the_request/report_api.json use
+    [{"table":"SWEPT","route":"report_open","method":"POST","path":"/api/reports/sample",
+      "body":{}},
+     {"table":"policy","method":"GET","path":"/api/uploads/example","access":"other"}]
+Use a concrete request that reaches gate_api.asked_here, with null for no JSON body.
+For a socket event use {"table":"socket","event":"report_open","body":{}}.
+Only add a policy row for a method in the storage, upload or drive inventory. Use its
+registered path and choose local, conditional or other.
+For a new statement about gate access, append a row such as
+    [{"table":"WHAT_THE_NETWORK_READS","source":"SECURITY.md",
+      "sentence":"The activity log records each failed proof."}]
 """
 from __future__ import annotations
 
@@ -44,6 +56,7 @@ from src.security import physical_key as pk  # noqa: E402
 from src.security.audit_trail import AuditTrail  # noqa: E402
 from src.ui.web import activity_api, board_api, diagnostics_api, gate_api  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
+from tests.rows_loader import Rows  # noqa: E402
 from tests.support.gate_home import GateHome  # noqa: E402
 
 PASS = "test-pass-123"
@@ -790,6 +803,8 @@ def field_row(route, method, path, body=None):
             stop()
 
         made = asked.make()
+        matched = made.app.url_map.bind("localhost").match(urlsplit(path).path, method)
+        assert matched[0] == route, (route, method, path, matched[0])
         field = made.app.extensions["cc_field"]
         store = field.service("drive_store") if route == "qm_import_folder" else None
         asked.monkeypatch.setattr(field, "service", {"drive_store": store}.get)
@@ -920,7 +935,8 @@ ENDPOINTS = [
     ("api_sd_drives", "GET", "/api/sd/drives", {}, (sd_backend, "detect_sd_cards")),
     ("api_sd_images", "GET", "/api/sd/images?profile=pwnagotchi", {},
      (sd_backend, "discover_images")),
-    ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}}, (backup, "path_of")),
+    ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}},
+     (backup, "path_of")),
     ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
     ("api_restore", "POST", "/api/restore",
      {"json": {"port": PORT, "name": "kept.bin", "confirm": True}},
@@ -979,14 +995,104 @@ SWEPT = HELD + ASKED_NOW + FIELD + CHOICES + [sd_write_row] + [
     if endpoint[0] not in {row.route for row in HELD}]
 
 
+ROWS = Rows(__file__, SWEPT="route method path body", socket="event body",
+            policy="method path access", WHAT_THE_NETWORK_READS="source sentence")
+
+
+def _socket_row(event, body):
+    @sweeps(event)
+    def row(asked):
+        client = asked.make().socket()
+        check = gate_api.asked_here
+        stop = stops(asked.reached, event)
+
+        def before_work(*args, **kwargs):
+            check(*args, **kwargs)
+            stop()
+
+        asked.monkeypatch.setattr(gate_api, "asked_here", before_work)
+        try:
+            reply = client.emit(event, *([] if body is None else [body]), callback=True)
+            return isinstance(reply, dict) and reply.get("error") == "not_here"
+        except gate_api._Refused as refusal:
+            return refusal.status == 403 and refusal.body["error"] == "not_here"
+        finally:
+            client.disconnect()
+
+    row.__name__ = event
+    return row
+
+
+def _extra_sweep(rows, handlers, original):
+    existing = {row.route for row in original}
+    routes = rows.additions("SWEPT", existing, "route")
+    events = rows.additions("socket", existing, "event")
+    for name in routes.keys() & events.keys():
+        places = [where for table in ("SWEPT", "socket") for where, row in rows.tables[table]
+                  if row.get("route", row.get("event")) == name]
+        raise AssertionError(f"{name} in both {places}")
+    extra = []
+    for table, key in (("SWEPT", "route"), ("socket", "event")):
+        for where, data in rows.tables[table]:
+            name = data[key]
+            assert name in handlers, f"{where}: obsolete {name}"
+            assert handlers[name][1] == table, f"{where}: wrong handler type for {name}"
+    for name, data in routes.items():
+        assert data["path"].startswith("/api/") and data["method"].isupper(), data
+        extra.append(field_row(name, data["method"], data["path"], data["body"]))
+    for event, data in events.items():
+        extra.append(_socket_row(event, data["body"]))
+    return extra
+
+
 def _sweep():
-    for row in SWEPT:
+    for row in SWEPT + EXTRA:
         forms = [FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS] + AT_THIS_COMPUTER
         if row in CHOICES or row.route in {"api_uf2_drives", "api_sd_drives"}:
             forms += [FROM_THE_NETWORK, Form("remote peer", {}, peer="192.0.2.1"),
                       Form("network bind", {"host_shell_loopback": False})]
         for form in forms:
             yield pytest.param(row, form, id=f"{row.__name__.replace('_', ' ')}, {form.name}")
+
+
+# Compare the route and socket handlers against the table so a new check cannot go untested.
+
+#: What a route calls to ask: the question, the refusal raised on its answer, the words of a
+#: refusal, and the names the gate's routes and the OS writer's routes give the refusal.
+ASKING = {"made_here", "asked_here", "only_here", "here", "local_request"}
+WEB = Path(__file__).parents[1] / "src" / "ui" / "web"
+
+
+def route_sources() -> dict[str, str]:
+    """The files that hold the app's routes and its socket's handlers, by name."""
+    return {path.name: path.read_text(encoding="utf-8")
+            for path in [WEB / "app.py", *sorted(WEB.glob("*_api.py"))]}
+
+
+def _handlers(sources: dict[str, str]) -> dict:
+    """Every route that asks, by its endpoint's name, and every socket handler that asks, by
+    its event. A function asks when it calls one of :data:`ASKING`."""
+    found = {}
+    for module, text in sources.items():
+        for function in ast.walk(ast.parse(text)):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            called = {getattr(call.func, "id", getattr(call.func, "attr", None))
+                      for call in ast.walk(function) if isinstance(call, ast.Call)}
+            if not called & ASKING:
+                continue
+            for decorator in function.decorator_list:
+                if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
+                    if decorator.func.attr == "route":
+                        found[function.name] = (module, "SWEPT")
+                    elif decorator.func.attr == "on":
+                        found[decorator.args[0].value] = (module, "socket")
+    return found
+
+
+HANDLERS = _handlers(route_sources())
+EXTRA = _extra_sweep(ROWS, HANDLERS, SWEPT)
+LISTED = {row.route for row in SWEPT + EXTRA}
 
 
 @pytest.mark.parametrize("row, form", list(_sweep()))
@@ -1004,43 +1110,50 @@ def test_every_route_kept_for_this_computer_refuses_a_request_not_made_here(
     assert {route for made in asked.made for route in made.asked} == {row.route}
 
 
-# Compare the route and socket handlers against the table so a new check cannot go untested.
+def test_every_route_that_asks_whether_a_request_was_made_here_has_its_row(rig):
+    def suggest(name):
+        module, table = HANDLERS[name]
+        question = ("Who may call this handler? Supply a request that reaches the local check "
+                    "before any work.\n")
+        if table == "socket":
+            return question + ROWS.hint(module, table, event=name, body={})
+        rule = next(rig(MADE_HERE).app.url_map.iter_rules(name))
+        method = sorted(rule.methods - {"OPTIONS", "HEAD"})[0]
+        path = re.sub(r"<[^>]+>", "sample", rule.rule)
+        return question + ROWS.hint(module, table, route=name, method=method, path=path,
+                                    body=None if method == "GET" else {})
 
-#: What a route calls to ask: the question, the refusal raised on its answer, the words of a
-#: refusal, and the names the gate's routes and the OS writer's routes give the refusal.
-ASKING = {"made_here", "asked_here", "only_here", "here", "local_request"}
-WEB = Path(__file__).parents[1] / "src" / "ui" / "web"
-
-
-def route_sources() -> dict[str, str]:
-    """The files that hold the app's routes and its socket's handlers, by name."""
-    return {path.name: path.read_text(encoding="utf-8")
-            for path in [WEB / "app.py", *sorted(WEB.glob("*_api.py"))]}
-
-
-def askers(sources: dict[str, str]) -> set[str]:
-    """Every route that asks, by its endpoint's name, and every socket handler that asks, by
-    its event. A function asks when it calls one of :data:`ASKING`."""
-    found = set()
-    for text in sources.values():
-        for function in ast.walk(ast.parse(text)):
-            if not isinstance(function, ast.FunctionDef):
-                continue
-            called = {getattr(call.func, "id", getattr(call.func, "attr", None))
-                      for call in ast.walk(function) if isinstance(call, ast.Call)}
-            if not called & ASKING:
-                continue
-            for decorator in function.decorator_list:
-                if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
-                    if decorator.func.attr == "route":
-                        found.add(function.name)
-                    elif decorator.func.attr == "on":
-                        found.add(decorator.args[0].value)
-    return found
+    ROWS.check(HANDLERS, LISTED, suggest)
 
 
-def test_every_route_that_asks_whether_a_request_was_made_here_has_its_row():
-    assert askers(route_sources()) == {row.route for row in SWEPT}
+@pytest.mark.parametrize("form", [MADE_HERE, HEADERLESS], ids=lambda form: form.name)
+def test_json_rows_reach_the_local_check_and_stop_before_work(
+        tmp_path, form, rig, reached, monkeypatch):
+    folder = tmp_path / "rows/sample"
+    folder.mkdir(parents=True)
+    rows = [{"table": "SWEPT", "route": "drive_file", "method": "GET",
+             "path": "/api/drive/sessions/sample/files/export/sample.csv", "body": None},
+            {"table": "socket", "event": "example", "body": {}}]
+    (folder / "drive.json").write_text(json.dumps(rows), encoding="utf-8")
+    loaded = Rows(tmp_path / "test_sample.py", SWEPT="route method path body", socket="event body")
+    handlers = {**HANDLERS, "example": ("sample.py", "socket")}
+
+    def make(request_form):
+        made = rig(request_form)
+
+        @made.socketio.on("example")
+        def example(data):
+            gate_api.asked_here(True, False)
+            pytest.fail("the stand-in did not stop the handler")
+
+        return made
+
+    for row in _extra_sweep(loaded, handlers, []):
+        with monkeypatch.context() as patch:
+            asked = Asked(form, make, patch, [], tmp_path)
+            assert row(asked) == (form is HEADERLESS)
+            assert asked.reached == ([] if form is HEADERLESS else [row.route])
+            assert asked.made[0].asked == [row.route]
 
 
 def test_registered_storage_upload_and_drive_methods_match_the_local_policy(rig):
@@ -1068,9 +1181,20 @@ def test_registered_storage_upload_and_drive_methods_match_the_local_policy(rig)
         or rule.rule in {"/api/flash", "/api/settings", "/api/os/drives", "/api/sd/drives"}
         for method in rule.methods - {"OPTIONS", "HEAD"}
     }
-    assert registered.keys() == local | conditional | other
-    swept = {row.route for row in SWEPT}
-    assert {pair for pair, route in registered.items() if route in swept} == local | conditional
+    policies = {"local": local, "conditional": conditional, "other": other}
+    added = ROWS.additions("policy", local | conditional | other, "method", "path")
+    for pair, row in added.items():
+        assert row["access"] in policies, row
+        policies[row["access"]].add(pair)
+
+    def suggest(pair):
+        endpoint = registered[pair]
+        module = HANDLERS.get(endpoint, (endpoint,))[0]
+        return ("Who may call this method? Choose local, conditional or other.\n"
+                + ROWS.hint(module, "policy", method=pair[0], path=pair[1], access="<access>"))
+
+    ROWS.check(registered, local | conditional | other, suggest)
+    assert {pair for pair, route in registered.items() if route in LISTED} == local | conditional
 
 
 def test_ordinary_settings_with_a_masked_upload_key_still_work_from_the_network(rig, monkeypatch):
@@ -1105,7 +1229,7 @@ def register(app, socketio, *, requires_auth):
 def test_a_route_added_that_asks_and_has_no_row_is_found(call):
     sources = {**route_sources(), "new_api.py": A_ROUTE_THAT_ASKS.format(call=call)}
 
-    assert askers(sources) - {row.route for row in SWEPT} == {"a_new_route", "a_new_event"}
+    assert _handlers(sources).keys() - HANDLERS.keys() == {"a_new_route", "a_new_event"}
 
 
 def test_a_row_whose_route_no_longer_asks_is_found():
@@ -1114,7 +1238,7 @@ def test_a_row_whose_route_no_longer_asks_is_found():
     assert asking in sources["gate_api.py"]
     sources["gate_api.py"] = sources["gate_api.py"].replace(asking, "    def gate_key():\n")
 
-    assert {row.route for row in SWEPT} - askers(sources) == {"gate_key"}
+    assert HANDLERS.keys() - _handlers(sources).keys() == {"gate_key"}
 
 
 @pytest.mark.parametrize("form", [HEADERLESS, MADE_HERE], ids=lambda form: form.name)
@@ -1410,11 +1534,21 @@ WHAT_THE_NETWORK_READS = {
 def test_what_a_device_on_the_network_reads_is_said_only_of_what_is_held():
     texts = {"the gate's module": gate_api.__doc__,
              "SECURITY.md": (Path(__file__).parents[1] / "SECURITY.md").read_text(encoding="utf-8")}
+    original = {(name, line) for name, lines in WHAT_THE_NETWORK_READS.items() for line in lines}
+    added = ROWS.additions("WHAT_THE_NETWORK_READS", original, "source", "sentence")
+    expected = {name: lines.copy() for name, lines in WHAT_THE_NETWORK_READS.items()}
+    for name, line in added:
+        assert name in texts, name
+        expected[name].append(line)
     for name, text in texts.items():
         said = [sentence.strip() for sentence in re.findall(
             r"[^.]*(?:reads the gate's state|records each failed proof)[^.]*\.",
             " ".join(text.split()))]
-        assert said == WHAT_THE_NETWORK_READS[name], name
+        ROWS.check(said, expected[name], lambda line:
+                   "What can a signed-in device on the network actually read?\n"
+                   + ROWS.hint("gate_api" if name != "SECURITY.md" else name,
+                               "WHAT_THE_NETWORK_READS", source=name, sentence=line))
+        assert said == expected[name], name
 
 
 #: Each route that sets, changes or removes the gate, with a change it would make.

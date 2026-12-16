@@ -1,5 +1,8 @@
 """BLE journal tests use temporary stores owned by the fixtures. No device, HTTP or UI
 access.
+
+List new counter names in tests/rows/ble_journal/ble_journal.json, for example
+    [{"table":"counters","name":"reports_seen"}]
 """
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import threading
 import pytest
 
 from src.core import ble_journal as bj
+from tests.rows_loader import Rows
 
 
 def _fact(**over):
@@ -71,8 +75,10 @@ def test_null_rssi_distinct_from_zero():
 
 def test_addressless_report_has_no_address():
     row = bj.build_row("r", 1, "t", _fact(kind="ble_observation", address=None, address_type=None,
-                                          report_meta={"format": "list", "index": 3}), bj.JournalLimits())[0]
-    assert row["kind"] == "ble_observation" and row["address"] is None and row["addressable"] is False
+                                          report_meta={"format": "list", "index": 3}),
+                       bj.JournalLimits())[0]
+    assert (row["kind"] == "ble_observation" and row["address"] is None
+            and row["addressable"] is False)
     assert row["report_meta"] == {"format": "list", "index": 3}
 
 
@@ -108,7 +114,9 @@ def test_memory_history_refuses_past_its_limit_and_keeps_its_first_row():
 def test_seq_starts_at_one_and_is_monotonic():
     j = bj.BleJournal(persist_path=None)
     with j:
-        j.submit(_fact()); j.submit(_fact()); j.submit(_fact())
+        j.submit(_fact())
+        j.submit(_fact())
+        j.submit(_fact())
         seqs = [r["seq"] for r in j.read().rows]
         assert seqs == [1, 2, 3]
 
@@ -145,7 +153,7 @@ def test_two_source_interleave_distinct_provenance(tmp_path):
         _drain(j)
         rows = j.read().rows
         conns = {r["source"]["connection_id"] for r in rows}
-        assert conns == {"a", "b"}                 # a same-port reconnect is distinguished by connection id
+        assert conns == {"a", "b"}  # a same-port reconnect is distinguished by connection id
 
 
 def test_memory_is_not_persistence_confirmed_only_after_flush(tmp_path):
@@ -186,14 +194,15 @@ def test_queue_overflow_drops_and_counts(tmp_path, monkeypatch):
 def test_restart_creates_new_segment_and_resets_seq(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d) as j:
-        j.submit(_fact(label="first")); _drain(j)
+        j.submit(_fact(label="first"))
+        _drain(j)
     seg_names_1 = sorted(n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl"))
     with bj.BleJournal(persist_path=d) as j2:
         assert j2.submit(_fact(label="second"))
         _drain(j2)
         rows = j2.read().rows
         labels = [r["label"] for r in rows]
-        assert labels == ["first", "second"]        # prior segment is immutable input, read in order
+        assert labels == ["first", "second"]  # prior segment is immutable input, read in order
         assert [r["seq"] for r in rows] == [1, 1]
     seg_names_2 = sorted(n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl"))
     assert len(seg_names_2) > len(seg_names_1)
@@ -828,12 +837,16 @@ def test_the_counters_name_what_the_journal_does_and_nothing_it_no_longer_does()
     assert {k: c[k] for k in ("full_rejected", "full_unwritten", "segments_deleted")} == {
         "full_rejected": 0, "full_unwritten": 0, "segments_deleted": 0}
     assert not [k for k in c if k.startswith("retention")]
-    assert set(c) == {
+    counters = {
         "admitted", "invalid", "queue_full", "confirmed", "uncertain", "degraded_rejected",
         "closing_rejected", "undrained_at_close", "recovery_skipped", "full_rejected",
         "full_unwritten", "segments_deleted", "undrained", "degraded", "unresolved",
         "worker_failed", "worker_exc",
         "confirmed_seq", "run_id", "full", "mem_rows"}
+    rows = Rows(__file__, counters="name")
+    added = rows.additions("counters", counters, "name")
+    rows.check(c, counters | added.keys(), lambda name:
+               rows.hint("ble_journal", "counters", name=name))
 
 
 def test_clear_empties_a_full_memory_history_and_begins_a_new_run():
@@ -982,8 +995,8 @@ def test_recovery_skips_malformed_and_stops_at_torn_tail(tmp_path):
     with bj.BleJournal(persist_path=d) as j:
         page = j.read(max_rows=256)
         labels = [r.get("label") for r in page.rows]
-        assert "ok" in labels and "ok2" in labels        # valid records survive a malformed complete line
-        assert "torn-no-newline" not in labels           # an uncommitted newline-less tail is not a record
+        assert "ok" in labels and "ok2" in labels  # valid records survive a malformed complete line
+        assert "torn-no-newline" not in labels  # an uncommitted newline-less tail is not a record
         assert j.counters()["recovery_skipped"] >= 1
 
 
@@ -1002,7 +1015,7 @@ def test_write_failure_degrades_and_marks_uncertain(tmp_path, monkeypatch):
         res = _drain(j, timeout=2.0)
         assert res.degraded is True
         c = j.counters()
-        assert c["uncertain"] == 1 and c["confirmed"] == 0   # never counted confirmed or proven-lost
+        assert c["uncertain"] == 1 and c["confirmed"] == 0  # never counted confirmed or proven-lost
         monkeypatch.setattr(os, "write", real_write)
     finally:
         j.close()
@@ -1012,7 +1025,8 @@ def test_close_releases_lock_and_reports(tmp_path):
     d = str(tmp_path / "store")
     j = bj.BleJournal(persist_path=d)
     j.start()
-    j.submit(_fact()); _drain(j)
+    j.submit(_fact())
+    _drain(j)
     res = j.close()
     assert res.lock_released is True and res.undrained == 0
     # closing fences admission
@@ -1052,17 +1066,18 @@ def test_restart_after_torn_tail_appends_to_new_segment(tmp_path):
     with bj.BleJournal(persist_path=d) as j:
         j.submit(_fact(label="fresh"))
         _drain(j)
-        assert os.path.getsize(torn_path) == before   # the torn prior segment is never appended behind
+        # the torn prior segment is never appended behind
+        assert os.path.getsize(torn_path) == before
         segs = [n for n in os.listdir(d) if n.startswith("ble-") and n.endswith(".jsonl")]
         orderings = [bj._parse_segment_name(n)[0] for n in segs]
-        assert 6 in orderings                          # a new, higher-ordering segment (prior max 5 -> 6)
+        assert 6 in orderings  # a new, higher-ordering segment (prior max 5 -> 6)
         assert any(r.get("label") == "fresh" for r in j.read().rows)
 
 
 def test_recovery_advances_past_a_too_long_line(tmp_path):
     d = str(tmp_path / "store")
     os.makedirs(d)
-    huge = b'{"x":"' + b"A" * 5000 + b'"}\n'                       # a single complete but over-long line
+    huge = b'{"x":"' + b"A" * 5000 + b'"}\n'  # a single complete but over-long line
     good = json.dumps({"schema_version": 1, "seq": 1, "label": "after"}).encode() + b"\n"
     _write_lines(os.path.join(d, "ble-000001-aaaaaa.jsonl"), [huge, good])
     with bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_row_bytes=200)) as j:
@@ -1076,7 +1091,8 @@ def test_read_returns_plain_data_and_no_target_authority():
     with j:
         j.submit(_fact())
         page = j.read()
-        assert page.rows and all(isinstance(r, dict) for r in page.rows)   # plain data, never a Target
+        # plain data, never a Target
+        assert page.rows and all(isinstance(r, dict) for r in page.rows)
     assert not any(hasattr(j, name) for name in ("add", "pool", "target", "route", "attack"))
 
 
@@ -1111,7 +1127,8 @@ def test_bjm02_degraded_rejects_new_work_and_keeps_counts(tmp_path, monkeypatch)
         monkeypatch.setattr(os, "write", _raise_oserror)
         assert j.submit(_fact()) == "queued"       # admitted; the first write fails -> degrade
         j.flush(2.0)
-        assert j.submit(_fact()) == "rejected:degraded"    # new work rejected until reopen, not silently lost
+        # new work rejected until reopen, not silently lost
+        assert j.submit(_fact()) == "rejected:degraded"
         c = j.counters()
         assert c["degraded_rejected"] == 1 and c["uncertain"] == 1 and c["confirmed"] == 0
         # Uncertain rows count separately from lost rows.
@@ -1179,7 +1196,8 @@ def test_bjm07_read_does_not_cross_unconfirmed_boundary(tmp_path, monkeypatch):
 def test_bjm08_read_respects_byte_budget_even_first_row(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d) as j:
-        j.submit(_fact()); _drain(j)
+        j.submit(_fact())
+        _drain(j)
         page = j.read(max_bytes=1)
         assert page.rows == [] and page.budget_too_small is True
     with bj.BleJournal(persist_path=None) as jm:
@@ -1205,27 +1223,31 @@ def test_bjm09_corrupt_long_line_suffix_never_becomes_record(tmp_path):
             if cursor is None:
                 break
         labels = [r.get("label") for r in rows]
-        assert "forged-fragment" not in labels     # the corrupt line's suffix is never promoted to a record
-        assert "real" in labels                     # the valid record after the newline stays readable
+        # the corrupt line's suffix is never promoted to a record
+        assert "forged-fragment" not in labels
+        assert "real" in labels  # the valid record after the newline stays readable
 
 
 def test_bjm10_memory_read_detached_and_cursor_stable():
     j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=100))
     with j:
-        j.submit(_fact(label="a")); j.submit(_fact(label="b"))
+        j.submit(_fact(label="a"))
+        j.submit(_fact(label="b"))
         page = j.read(max_rows=1)
         assert [r["label"] for r in page.rows] == ["a"]
         page.rows[0]["source"]["connection_id"] = "HACKED"    # must not corrupt retained state
         j.submit(_fact(label="c"))
         page2 = j.read(cursor=page.next_cursor)
-        assert [r["label"] for r in page2.rows] == ["b", "c"]  # stable seq cursor didn't skip retained 'b'
+        # stable seq cursor didn't skip retained 'b'
+        assert [r["label"] for r in page2.rows] == ["b", "c"]
         assert all(r["source"]["connection_id"] != "HACKED" for r in page2.rows)
 
 
 def test_memory_cursor_expires_only_with_its_run():
     j = bj.BleJournal(persist_path=None, limits=bj.JournalLimits(max_mem_rows=2))
     with j:
-        j.submit(_fact()); j.submit(_fact())
+        j.submit(_fact())
+        j.submit(_fact())
         page = j.read(max_rows=1)                    # names seq 1
         assert j.submit(_fact()) == "rejected:full"  # a full history drops nothing
         p2 = j.read(cursor=page.next_cursor)
@@ -1257,8 +1279,9 @@ def test_audit_canonical_path_aliases_share_one_owner(tmp_path):
 def test_audit_arbitrary_cursor_is_safe(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d) as j:
-        j.submit(_fact()); _drain(j)
-        # a cursor for a non-existent segment expires; an out-of-range offset simply yields no rows, no crash
+        j.submit(_fact())
+        _drain(j)
+        # A missing segment expires the cursor. An out-of-range offset returns no rows.
         assert j.read(cursor=bj.Cursor(7, "nope", 0)).expired is True
         page = j.read(cursor=bj.Cursor(j._active_ordering, j._active_seg_id, 10 ** 9))
         assert page.rows == [] and page.expired is False
@@ -1269,20 +1292,23 @@ def test_audit_arbitrary_cursor_is_safe(tmp_path):
 def test_bjs01_read_excludes_a_segment_newer_than_the_active_generation(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d) as j:
-        j.submit(_fact(label="confirmed")); _drain(j)
+        j.submit(_fact(label="confirmed"))
+        _drain(j)
         active = j._active_ordering
         # A segment newer than the captured active segment may contain unacknowledged bytes. Do
         # not treat it as completed history.
         future = os.path.join(d, f"ble-{active + 1:09d}-ffffff.jsonl")
         with open(future, "wb") as fh:
-            fh.write(json.dumps({"schema_version": 1, "label": "future-unconfirmed"}).encode() + b"\n")
+            fh.write(
+                json.dumps({"schema_version": 1, "label": "future-unconfirmed"}).encode() + b"\n")
         labels = [r.get("label") for r in j.read(max_rows=256).rows]
         assert "confirmed" in labels and "future-unconfirmed" not in labels
 
 
 def test_bjs02_memory_cursor_from_another_lifetime_expires():
     with bj.BleJournal(persist_path=None) as j:
-        j.submit(_fact()); j.submit(_fact())
+        j.submit(_fact())
+        j.submit(_fact())
         foreign = bj.Cursor(0, "some-other-run-id", 1)
         assert j.read(cursor=foreign).expired is True
 
@@ -1294,18 +1320,20 @@ def test_bjs03_non_utf8_string_is_rejected_not_fatal(tmp_path):
         assert j.submit(_fact(meta={"k\udc80": "v"})) == "rejected:invalid"
         assert j.submit(_fact(meta={"k": "v\udc80"})) == "rejected:invalid"
         c = j.counters()
-        assert c["invalid"] == 3 and c["admitted"] == 0     # no seq allocated, next valid fact still works
+        # no seq allocated, next valid fact still works
+        assert c["invalid"] == 3 and c["admitted"] == 0
         assert j.submit(_fact(label="ok")) == "queued"
 
 
 def test_bjs04_too_small_scan_budget_is_explicit_non_progress(tmp_path):
     d = str(tmp_path / "store")
     with bj.BleJournal(persist_path=d, limits=bj.JournalLimits(max_scan_bytes=16)) as j:
-        j.submit(_fact()); _drain(j)
+        j.submit(_fact())
+        _drain(j)
         page = j.read()
         assert page.rows == [] and page.budget_too_small is True and page.next_cursor is None
         assert page.scanned_bytes <= 16
-        # a second read of the same yields the same explicit outcome, never a silently stuck advancing cursor
+        # A second read reports the same outcome without advancing the cursor.
         assert j.read().budget_too_small is True
 
 
@@ -1319,7 +1347,7 @@ def test_bjs05_thread_start_failure_retains_ownership(tmp_path, monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", boom)
     j = bj.BleJournal(persist_path=d)
     with pytest.raises(RuntimeError):
-        j.start()                                            # post-launch uncertainty -> lock retained
+        j.start()  # post-launch uncertainty -> lock retained
     monkeypatch.setattr(threading.Thread, "start", real_start)
     try:
         j2 = bj.BleJournal(persist_path=d)
@@ -1367,7 +1395,7 @@ def test_bjt02_cleanup_exception_preserves_primary(tmp_path, monkeypatch):
         p.setattr(bj._StoreLock, "release", raise_release)
         with pytest.raises(OSError) as caught:
             j.start()
-    assert caught.value is primary                                # secondary cleanup error did not replace it
+    assert caught.value is primary  # secondary cleanup error did not replace it
     if j._lock:
         j._lock.release()
 
@@ -1386,7 +1414,7 @@ def test_bjt03_unexpected_worker_exit_fences_admission(tmp_path, monkeypatch):
     j.start()
     try:
         assert j.submit(_fact()) == "queued"
-        assert exited.wait(3)                                     # the primary reached threading.excepthook
+        assert exited.wait(3)  # the primary reached threading.excepthook
         j._writer.join(3)
         assert not j._writer.is_alive()
         c = j.counters()
@@ -1413,7 +1441,7 @@ def test_bju01_control_exception_during_rollback_preserves_primary(tmp_path, mon
         p.setattr(j, "_open_new_segment", fail_open)
         p.setattr(bj._StoreLock, "release", raise_control)
         with pytest.raises(OSError) as caught:
-            j.start()                                    # a control raised by release must not replace primary
+            j.start()  # a control raised by release must not replace primary
     assert caught.value is primary
     if j._lock:
         j._lock.release()
@@ -1445,8 +1473,9 @@ def test_bju02_bad_repr_worker_exception_preserves_primary(tmp_path, monkeypatch
     try:
         j.submit(_fact())
         assert exited.wait(3)
-        assert captured == [primary]                     # the exact primary reached the hook (repr not called)
-        assert j.counters()["worker_failed"] is True and j.counters()["worker_exc"] == "unexpected_worker_failure"
+        assert captured == [primary]  # the exact primary reached the hook (repr not called)
+        assert (j.counters()["worker_failed"] is True
+                and j.counters()["worker_exc"] == "unexpected_worker_failure")
     finally:
         monkeypatch.setattr(threading, "excepthook", real_hook)
         j.close(1)

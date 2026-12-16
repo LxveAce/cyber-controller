@@ -1,13 +1,21 @@
 """Within a run, mask a password even when it appears on another line. Outside a run, consider
 only the current line. Remembering passwords across runs would let a signed-in client test
 guesses by looking for redactions. Account for every masking call under src and explain any
-line-by-line exceptions."""
+line-by-line exceptions.
+
+In tests/rows/which_records_are_cleaned_one_line_at_a_time/report.json use
+    [{"table":"IMPORTS","file":"src/report.py","name":"lines_without_secrets"},
+     {"table":"calls","file":"src/report.py","place":"write","call":"lines_without_secrets",
+      "scope":"AS_A_RUN","why":"the lines of one report"}]
+Use ONE_LINE_AT_A_TIME only for a standalone without_secrets call. Explain why it has no run.
+"""
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
 from src.core.recon.radio import _recorded
+from tests.rows_loader import Rows
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 MASKS = {"without_secrets", "lines_without_secrets", "Run"}
@@ -107,9 +115,27 @@ def places() -> tuple[set, set]:
 
 def test_every_place_that_masks_a_command_is_named_with_its_run_or_why_it_has_none():
     calls, imports = places()
+    rows = Rows(__file__, calls="file place call scope why", IMPORTS="file name")
+    listed = AS_A_RUN.keys() | ONE_LINE_AT_A_TIME.keys()
+    extra = rows.additions("calls", listed, "file", "place", "call")
+    for where, row in rows.tables["calls"]:
+        assert row["scope"] in {"AS_A_RUN", "ONE_LINE_AT_A_TIME"}, where
+        if row["scope"] == "ONE_LINE_AT_A_TIME":
+            assert row["call"] == "without_secrets", where
+        assert row["why"] != "<explain>", where
 
-    assert calls == AS_A_RUN.keys() | ONE_LINE_AT_A_TIME.keys()
-    assert imports == IMPORTS
+    def suggest(key):
+        file, place, call = key
+        return ("Can a password appear on another line of this run? Name the run or explain "
+                "why there is none. Choose AS_A_RUN or ONE_LINE_AT_A_TIME.\n"
+                + rows.hint(file, "calls", file=file, place=place, call=call,
+                            scope="<scope>", why="<explain>"))
+
+    rows.check(calls, listed | extra.keys(), suggest)
+    added = rows.additions("IMPORTS", IMPORTS, "file", "name")
+    rows.check(imports, IMPORTS | added.keys(), lambda key:
+               "Does this import keep passwords within their own run?\n"
+               + rows.hint(key[0], "IMPORTS", file=key[0], name=key[1]))
     assert all(called == "without_secrets" for _file, _where, called in ONE_LINE_AT_A_TIME)
 
 
