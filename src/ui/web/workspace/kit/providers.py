@@ -25,9 +25,14 @@ def _table(columns, rows):
                     Table(1, revision, "id", fields, rows))
 
 
+# Viewers read Remote status without port names. Every other Remote command is for operators.
+REMOTE_ROLES = frozenset({"operator", "viewer"})
+
+
 class FieldDocuments:
-    def __init__(self, field):
+    def __init__(self, field, captures=None):
         self.field = field
+        self.captures = captures
 
     def role(self):
         if not self.field.local_only or not gate_api.made_here(self.field.behind_proxy):
@@ -62,11 +67,29 @@ class FieldDocuments:
             abort(503)
         return store.list()
 
+    def _capture(self, ref):
+        """A capture this operator opened, while its document is open at the same revision."""
+        user = session.get("user")
+        found = self.captures and self.role() == "operator" and self.captures.find(user, ref)
+        if not found:
+            return None
+        (_, key, revision), capture = found
+        opener = session.get("workspace", {}).get(key)
+        if not opener or opener[0] != user or opener[1] != "packets" or "file" in opener[2]:
+            return None
+        current = self.document(user, opener[1], opener[2])
+        return capture if current is not None and current.revision == revision else None
+
     def authorize(self, page, refs):
-        if page not in PAGES or page == "remote":
+        if page not in PAGES:
             return False
         if "pane" in refs and refs["pane"] not in PAGES[page][1].get("panes", {}):
             return False
+        if page == "remote":
+            return self.role() in REMOTE_ROLES and refs.keys() <= {"device"} and (
+                "device" not in refs or any(d["id"] == refs["device"] for d in self._devices()))
+        if page == "packets" and "file" in refs:
+            return refs.keys() == {"file"} and self._capture(refs["file"]) is not None
         if page == "inventory" and refs.keys() <= {"device", "pane"}:
             return "device" not in refs or any(d["id"] == refs["device"] for d in self._devices())
         if page in {"drive", "library"} and refs.keys() <= {"run", "pane"}:
@@ -97,6 +120,17 @@ class FieldDocuments:
                                 tuple(row["id"] for row in rows))
             return _table([("id", "Recording", "string"), ("name", "Name", "string"),
                            ("origin", "Origin", "string"), ("state", "State", "string")], rows)
+        if page == "packets" and "file" in refs:
+            capture = self._capture(refs["file"])
+            if capture is None:
+                return None
+            table = capture.table(refs["file"])
+            return Document(table.revision, "grid", (refs["file"],), table)
+        if page == "remote":
+            rows = [d for d in self._devices() if refs.get("device", d["id"]) == d["id"]]
+            if "device" in refs and not rows:
+                return None
+            return Document(int(_digest(rows)[:13], 16), "document", tuple(d["id"] for d in rows))
         rows = list(self._devices())
         context = page if page in {"appearance", "hosts", "packets", "broadcast"} else "document"
         return Document(int(_digest(rows)[:13], 16), context, tuple(d["id"] for d in rows))
@@ -110,9 +144,11 @@ class FieldDocuments:
 
 
 def mount(app, field):
+    from ..handlers.wire_frames import Captures
     from . import routes
 
-    documents = FieldDocuments(field)
+    captures = Captures()
+    documents = FieldDocuments(field, captures)
 
     def host():
         if session.get("desktop") and field.local_only and gate_api.made_here(field.behind_proxy):
@@ -121,7 +157,7 @@ def mount(app, field):
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
                         decisions=Decisions(), subjects=documents.subjects,
-                        required=("context.filter",))
+                        required=("context.filter",), captures=captures)
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: app.config.get("WORKSPACE_ENABLED") is True)

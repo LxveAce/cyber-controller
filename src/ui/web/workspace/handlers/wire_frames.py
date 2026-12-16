@@ -1,12 +1,15 @@
 """Read local captures through temporary, document-scoped indexes."""
 
+import hashlib
+import json
+import math
 from base64 import b64decode
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 from itertools import islice
 from pathlib import Path
-from re import fullmatch
+from re import ASCII, fullmatch
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -17,10 +20,12 @@ from flask import abort, request
 from src.core.toolkit.block_file import BlockFileError
 from src.core.toolkit.capture_flow import block_frames, classic_frames
 from src.core.toolkit.classic_file import ClassicFileError
-from src.core.toolkit.field_registry import FieldRegistry
+from src.core.toolkit.field_registry import DispatchKey, FieldRegistry, Opaque
 from src.core.toolkit.frame_model import FramePacket
 from src.core.toolkit.packet_index import PacketIndex
 from src.core.toolkit.packet_session import PacketSession
+
+from ..kit.query import Table
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 32768
@@ -30,6 +35,41 @@ WINDOW = 4096
 CACHE_SIZE = 4
 UPLOAD_IDLE_SECONDS = 120
 VIEW_IDLE_SECONDS = 30 * 60
+FRAME_FIELDS = (
+    ("frame.number", "Frame", "number", False), ("frame.section", "Section", "number", False),
+    ("frame.interface", "Interface", "number", False),
+    ("frame.link_type", "Link type", "number", False), ("frame.time", "Time (s)", "string", True),
+    ("frame.offset", "Record offset", "number", True),
+    ("frame.cap_len", "Captured bytes", "number", False),
+    ("frame.len", "Original bytes", "number", False),
+    ("frame.protocols", "Protocols", "string", False),
+)
+KINDS = {bool: "boolean", int: "number", float: "number", str: "string", bytes: "string"}
+
+
+def decoded(frame, registry):
+    return registry.decode(DispatchKey("link", frame.link_type), frame.captured)
+
+
+def _typed_values(tree):
+    """Decoded field values in tree order, the protocol stack and each field's value kind."""
+    values, kinds, stack = {}, {}, []
+
+    def visit(node):
+        if isinstance(node, Opaque):
+            return
+        stack.append(node.protocol)
+        for item in node.fields:
+            name = f"{node.protocol}.{item.name}"
+            value = item.value.hex() if isinstance(item.value, bytes) else item.value
+            finite = type(value) is not float or math.isfinite(value)
+            kinds.setdefault(name, set()).add(KINDS[type(item.value)] if finite else None)
+            values.setdefault(name, []).append(value)
+        for child in node.children:
+            visit(child)
+
+    visit(tree)
+    return values, kinds, ":".join(stack)
 
 
 @dataclass
@@ -39,9 +79,11 @@ class Capture:
     frames: tuple[FramePacket, ...]
     registry: FieldRegistry
     drops: int | None
+    digest: str
     row: int = 1
     byte_offset: int = 0
     last_used: float = 0
+    _typed: tuple | None = field(default=None, repr=False)
 
     @classmethod
     def build(cls, data):
@@ -58,7 +100,42 @@ class Capture:
         source.write_bytes(data)
         with PacketSession.from_frames(source, root / "index", frames) as capture:
             return cls(folder, "PCAPNG" if block else "PCAP", frames, capture.registry,
-                       sum(drops) if drops else None)
+                       sum(drops) if drops else None, hashlib.sha256(data).hexdigest())
+
+    def table(self, ref):
+        """One row per frame with its index columns and every decoded field the registry typed.
+
+        A field that changes kind between frames, or holds a non-finite number, is left out.
+        """
+        if self._typed is None:
+            rows, kinds = [], {}
+            for number, frame in enumerate(self.frames, 1):
+                values, seen, stack = _typed_values(decoded(frame, self.registry))
+                for name, kind in seen.items():
+                    kinds.setdefault(name, set()).update(kind)
+                time = None
+                if frame.timestamp_ticks is not None:
+                    time = str(frame.timestamp_ticks * frame.timestamp_scale)
+                rows.append({
+                    "frame.number": number, "frame.section": frame.section,
+                    "frame.interface": frame.interface, "frame.link_type": frame.link_type,
+                    "frame.time": time, "frame.offset": frame.source_offset,
+                    "frame.cap_len": frame.captured_length, "frame.len": frame.original_length,
+                    "frame.protocols": stack, **values,
+                })
+            fields = [dict(id=key, label=label, type=kind, unit=None, cardinality="one",
+                           nullable=nullable) for key, label, kind, nullable in FRAME_FIELDS]
+            for name in sorted(kinds):
+                kind = kinds[name]
+                if (len(kind) == 1 and None not in kind
+                        and fullmatch(r"[a-zA-Z_]\w*(?:\.\w+)*", name, ASCII)):
+                    fields.append(dict(id=name, label=name, type=kind.pop(), unit=None,
+                                       cardinality="many", nullable=True))
+            kept = {item["id"] for item in fields}
+            self._typed = fields, [{k: v for k, v in row.items() if k in kept} for row in rows]
+        fields, rows = self._typed
+        revision = int(hashlib.sha256(json.dumps([ref, self.digest]).encode()).hexdigest()[:13], 16)
+        return Table(1, revision, "frame.number", fields, rows)
 
     def select(self, ref, row, byte_offset):
         if not 1 <= row <= max(1, len(self.frames)):
@@ -91,6 +168,34 @@ class Capture:
             )
 
 
+class Captures:
+    """Temporary capture views, each owned by the user, document and revision that opened it."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.views = OrderedDict()
+        self.pending = {}
+
+    def expire(self, now):
+        for key, (expires, _) in list(self.pending.items()):
+            if expires <= now:
+                del self.pending[key]
+        for key, capture in list(self.views.items()):
+            if now - capture.last_used >= VIEW_IDLE_SECONDS:
+                del self.views[key]
+
+    def find(self, user, ref):
+        """Return (owner, capture) for a view this user opened, and keep the view in use."""
+        with self.lock:
+            now = monotonic()
+            self.expire(now)
+            for (owner, key), capture in self.views.items():
+                if owner[0] == user and key == ref:
+                    capture.last_used = now
+                    return owner, capture
+        return None
+
+
 def classify(call):
     if call.command["id"] == "packets.view":
         return {"READ"}, set()
@@ -104,11 +209,10 @@ def classify(call):
 
 
 def bind(services):
-    lock = Lock()
-    captures = OrderedDict()
-    pending = {}
+    unshared = Captures()
 
-    def open_capture(owner, req, now):
+    def open_capture(index, owner, req, now):
+        captures, pending = index.views, index.pending
         ref = req["fileRef"]
         if not req["data"]:
             if not ref:
@@ -178,18 +282,14 @@ def bind(services):
         if request.get_json()["revision"] != call.document.revision:
             abort(409, description="The capture document changed. Reopen the page.")
         owner = (call.user, call.document_id, call.document.revision)
-        with lock:
+        index = services.captures or unshared
+        with index.lock:
             now = monotonic()
-            for key, (expires, _) in list(pending.items()):
-                if expires <= now:
-                    del pending[key]
-            for key, capture in list(captures.items()):
-                if now - capture.last_used >= VIEW_IDLE_SECONDS:
-                    del captures[key]
+            index.expire(now)
             if call.command["id"] == "packets.open":
-                result = open_capture(owner, call.request, now)
+                result = open_capture(index, owner, call.request, now)
                 return dict(result, kind="capture", selectionId=call.request["selectionId"])
-            for (identity, ref), capture in reversed(captures.items()):
+            for (identity, ref), capture in reversed(index.views.items()):
                 if identity == owner:
                     return capture.select(ref, capture.row, capture.byte_offset)
             return {"error": "Choose a local capture and open it first."}

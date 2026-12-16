@@ -98,7 +98,8 @@ def expected(desk, role):
 
 def test_factory_keeps_restricted_routes_separate():
     with desktop(scoped=False) as desk:
-        assert desk.client.get(REMOTE).status_code == 404
+        assert desk.client.get(REMOTE).status_code == 200
+        assert desk.client.application.test_client().get(REMOTE).status_code == 401
         assert desk.client.application.test_client().get("/remote").status_code == 401
         assert desk.client.get("/remote").status_code == 200
         _, boot, _ = bootstrap(desk.client, HOME)

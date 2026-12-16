@@ -42,6 +42,8 @@ class Services:
     decisions: Decisions | None = None
     required: tuple[str, ...] = ()
     subjects: Callable = lambda call: ()
+    # Capture views opened by the frames handler, shared with the document resolver.
+    captures: object | None = None
 
 
 @dataclass(frozen=True)
