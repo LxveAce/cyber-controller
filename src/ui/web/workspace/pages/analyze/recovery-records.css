@@ -1,0 +1,125 @@
+.recovery-records {
+  display: grid;
+  gap: var(--ws-gap-md);
+  padding: var(--ws-pane-inset);
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.recovery-records :is(section, .rr-layout, .rr-line, .rr-grid) {
+  min-inline-size: 0;
+}
+
+.recovery-records p {
+  margin: 0;
+  line-height: var(--ws-raw-line);
+}
+
+.recovery-records .rr-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  min-block-size: var(--ws-form-height);
+}
+
+.recovery-records :is(.rr-banner, .rr-log > .rr-line, .rr-layout section > .rr-line:first-child) {
+  background: var(--ws-header);
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+}
+
+.recovery-records .rr-line h2 {
+  margin-inline-end: auto;
+}
+
+.recovery-records .rr-banner {
+  inline-size: 100%;
+  gap: var(--ws-gap-md);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-warning);
+}
+
+.recovery-records .rr-banner button {
+  margin-inline-start: auto;
+}
+
+.recovery-records .rr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ws-host-index);
+  gap: var(--ws-gap-md);
+}
+
+.recovery-records .rr-layout > section,
+.recovery-records .rr-log {
+  border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.recovery-records .rr-layout > section > p,
+.recovery-records .rr-result,
+.recovery-records .rr-log h3 {
+  padding: var(--ws-gap-sm) var(--ws-cell-inset);
+}
+
+.recovery-records .rr-grid {
+  block-size: calc(var(--ws-pane-min) + var(--ws-row-height));
+}
+
+.recovery-records .rr-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ws-gap-sm);
+  background: var(--ws-chrome);
+  padding: var(--ws-pane-inset);
+}
+
+.recovery-records .rr-layout .rr-tools p {
+  padding: 0;
+}
+
+.recovery-records .rr-tools h3 {
+  padding-block-start: var(--ws-gap-sm);
+  border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.recovery-records .rr-result {
+  color: var(--ws-focus);
+  white-space: pre-wrap;
+}
+
+.recovery-records .rr-history {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  padding-inline: var(--ws-cell-inset);
+  min-block-size: var(--ws-row-height);
+  border-block-start: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.recovery-records dialog {
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+  inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
+}
+
+.recovery-records dialog[open] {
+  display: grid;
+  gap: var(--ws-gap-md);
+}
+
+.recovery-records dialog > .rr-line:first-child {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--ws-chrome);
+}
+
+@media (max-width: 980px) {
+  .recovery-records .rr-layout { grid-template-columns: minmax(0, 1fr); }
+  .recovery-records .rr-grid {
+    block-size: calc(var(--ws-pane-min) + var(--ws-form-height) * 3);
+  }
+}

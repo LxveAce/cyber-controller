@@ -1,0 +1,148 @@
+{
+  "slug": "recovery-records",
+  "page": "recovery",
+  "version": 1,
+  "commands": [
+    {
+      "id": "recovery-records.lab", "label": "Crack Lab", "page": "recovery",
+      "menuPath": ["Go", "Analyze", "Recovery", "Records", "Crack Lab"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.lab", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.tools", "label": "Optional external engines", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Optional external engines"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.tools", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.catalog", "label": "Wordlist catalog", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Wordlist catalog"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.catalog", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.capture", "label": "Choose a Wi-Fi capture", "page": "recovery",
+      "menuPath": ["File", "Analyze", "Recovery", "Records", "Choose a Wi-Fi capture"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.capture", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.wordlist", "label": "Choose a wordlist", "page": "recovery",
+      "menuPath": ["File", "Analyze", "Recovery", "Records", "Choose a wordlist"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.wordlist", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.load", "label": "Load capture", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Load capture"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.load", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.stop", "label": "Stop", "page": "recovery",
+      "menuPath": ["Run", "Analyze", "Recovery", "Records", "Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.stop", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.export", "label": "Export…", "page": "recovery",
+      "menuPath": ["File", "Analyze", "Recovery", "Records", "Export…"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.export", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.install", "label": "Install", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Install"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.install", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.enable", "label": "Enable…", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Enable…"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.enable", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.copy", "label": "Copy", "page": "recovery",
+      "menuPath": ["Edit", "Analyze", "Recovery", "Records", "Copy"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.copy", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    },
+    {
+      "id": "recovery-records.exclusion", "label": "Add exclusion (admin)", "page": "recovery",
+      "menuPath": ["Tools", "Analyze", "Recovery", "Records", "Add exclusion (admin)"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic records fixture."},
+        {"capability": "local", "equals": true, "reason": "Use a local operator session."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "recovery-records.exclusion", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path", "command", "output", "result"]}]
+    }
+  ]
+}
