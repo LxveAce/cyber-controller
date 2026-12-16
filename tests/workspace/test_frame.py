@@ -34,3 +34,10 @@ def test_composition_keeps_one_menubar_and_one_emergency_command():
     assert by_id["stop-all"]["shortcut"] == "Ctrl+Shift+F12"
     assert by_id["withdraw"]["dangerClass"] == ["WRITES"]
     assert all(stub["reason"] for stub in manifest["stubs"])
+
+
+def test_the_existing_pages_are_a_plain_link_before_any_script_runs():
+    for html in (render_shell(csp_nonce="preview"),
+                 render_shell(csp_nonce="preview", asset_root="/work/assets/kit", standalone=False)):
+        header = html[html.index("<header>"):html.index("</header>")]
+        assert '<a id="existing-pages" href="/reform?workspace=legacy">Existing pages</a>' in header
