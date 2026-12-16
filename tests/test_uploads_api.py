@@ -25,6 +25,7 @@ class Queue:
         return {"queued": 1} if confirmed else {"error": "confirm_required", "queued": 0}
 
     def retry(self, file_key=None):
+        self.calls.append(file_key)
         return {"retried": file_key}
 
     def test(self, service):
@@ -89,6 +90,20 @@ def test_retry_without_result_still_answers():
     client, queue, _ = app_client()
     queue.retry = lambda file_key=None: None
     assert client.post("/api/uploads/retry", json={}).json == {"ok": True}
+
+
+def test_retry_one_or_all_requires_a_local_request_before_queue_access():
+    client, queue, _ = app_client()
+    forwarded = {"Forwarded": "for=192.0.2.1"}
+    for body in ({}, {"file_key": "sample.csv"}):
+        answer = client.post("/api/uploads/retry", json=body, headers=forwarded)
+        assert answer.status_code == 403 and answer.json["error"] == "not_here"
+    assert queue.calls == []
+
+    for key in (None, "sample.csv"):
+        body = {} if key is None else {"file_key": key}
+        assert client.post("/api/uploads/retry", json=body).json == {"retried": key}
+    assert queue.calls == [None, "sample.csv"]
 
 
 def test_credentials_match_provider_fields_and_never_return():

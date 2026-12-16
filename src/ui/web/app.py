@@ -400,6 +400,9 @@ def create_app(
     # Otherwise a client could choose its own rate-limit bucket and audit identity.
     trusted_proxy_ips = frozenset(p.strip() for p in (trusted_proxies or ()) if p.strip())
 
+    def local_request(what: str) -> None:
+        gate_api.asked_here(bool(host_shell_loopback), bool(trusted_proxy_ips), what)
+
     def _client_ip() -> str:
         return _resolve_client_ip(
             request.remote_addr, request.headers.get("X-Forwarded-For", ""), trusted_proxy_ips
@@ -890,7 +893,10 @@ def create_app(
 
     def _on_device_arrived(device) -> None:
         from src.core.device_manager import (
-            Origin, PortState, SendRefused, connect_on_arrival_enabled,
+            Origin,
+            PortState,
+            SendRefused,
+            connect_on_arrival_enabled,
         )
 
         if not connect_on_arrival_enabled():
@@ -1278,7 +1284,9 @@ def create_app(
     @app.route("/api/ble-history/storage", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_ble_history_storage_choice():
+        local_request("BLE history storage is changed")
         from src.config import settings as app_settings
         from src.core.ble_history_policy import decide_ble_history_policy
 
@@ -1301,7 +1309,9 @@ def create_app(
     @app.route("/api/ble-history/segments", methods=["DELETE"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_ble_history_segment_delete():
+        local_request("A BLE history segment is removed")
         from src.core.ble_journal import JournalStateError, JournalUnavailable
 
         if ble_history is None:
@@ -2091,12 +2101,14 @@ def create_app(
     @app.route("/api/wardrive/upload", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_wardrive_upload():
         """Upload an existing WigleWifi CSV to WiGLE. Live surveys still require a connected GPS
         device and have no web backend. Send nothing until Settings has a WiGLE token. Use only
         wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
         only WiGLE's transid and message, never the token or file bytes.
         """
+        local_request("A file is sent to WiGLE")
         from src.core import local_paths, wardrive_upload
         data = _json_body()
         path = str(data.get("path", "")).strip()
@@ -2111,15 +2123,10 @@ def create_app(
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
         _audit("wardrive_upload", user=session.get("user"))
-        # A remote session mustn't be able to send arbitrary local files.
-        here = gate_api.made_here(bool(trusted_proxy_ips))
         try:
             res = wardrive_upload.upload_csv(path, token, provider="wigle",
                                              donate=bool(data.get("donate", False)),
-                                             any_format=here)
-        except wardrive_upload.NotAWigleCsv as exc:
-            return jsonify({"ok": False, "error": f"{exc} A file of another format is sent from "
-                            "the app's own window, or from a browser on this computer."}), 400
+                                             any_format=True)
         except wardrive_upload.NotAWardriveFile as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         except wardrive_upload.UploadError as exc:
@@ -2383,6 +2390,7 @@ def create_app(
     @app.route("/api/settings", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_settings_post():
         """Owner write-back for the reform SETTINGS surface. Whitelists + validates each
         field, merges onto the current settings, then persists atomically. ``{"reset": true}``
@@ -2396,6 +2404,7 @@ def create_app(
                 availability.checker.set_enabled(committed["updates"]["enabled"])
 
         if data.get("reset") is True:
+            local_request("Settings are reset")
             try:
                 committed, removed, removed_more = app_settings.reset_settings()
             except Exception:
@@ -2410,9 +2419,6 @@ def create_app(
 
         from src.core.firmware_vault import vault_dir_problem
 
-        # The page echoes unlisted values on every save. Allow the stored baud even
-        # if it came from a hand-edited file or an older build.
-        stored = app_settings.load_settings()
         changes: dict[str, dict] = {}
         errors: list[str] = []
         vault_problem = None
@@ -2471,6 +2477,17 @@ def create_app(
                 return
             _put("flash", "flash_baud", iv)
 
+        tok = _sec("uploads").get("wigle_token")
+        if isinstance(tok, str):
+            stripped = tok.strip()
+            # A mask leaves the stored token alone. A blank clears it.
+            if not stripped or stripped.strip("•*·"):
+                local_request("The WiGLE token is changed")
+                _put("uploads", "wigle_token", stripped)
+
+        # The page echoes unlisted values on every save. Allow the stored baud even
+        # if it came from a hand-edited file or an older build.
+        stored = app_settings.load_settings()
         _apply_int("serial", "default_baud", (*_SERIAL_BAUDS, stored["serial"]["default_baud"]))
         serial = _sec("serial")
         if "default_port" in serial:
@@ -2522,15 +2539,6 @@ def create_app(
         elif vdir is not None:
             vault_problem = "The firmware vault folder must be text."
             errors.append("vault.dir")
-
-        tok = _sec("uploads").get("wigle_token")
-        if isinstance(tok, str):
-            stripped = tok.strip()
-            # A mask of bullets or stars means the stored token should stay.
-            if stripped and set(stripped) <= {"•", "*", "·"}:
-                pass
-            else:
-                _put("uploads", "wigle_token", stripped)
 
         if errors:
             body = {"ok": False, "errors": errors}
@@ -2832,8 +2840,7 @@ def create_app(
         if not isinstance(pre_backup, bool):
             return jsonify({"error": "pre_backup must be true or false"}), 400
         if pre_backup:
-            gate_api.asked_here(bool(host_shell_loopback), bool(trusted_proxy_ips),
-                                "A pre-flash backup is requested")
+            local_request("A pre-flash backup is requested")
 
         if not profile_name:
             return jsonify({"error": "profile_id is required"}), 400
@@ -2849,6 +2856,10 @@ def create_app(
         # UF2 for some Meshtastic boards. Unproven firmware needs explicit consent.
         requested_variant = str(data.get("variant", "")).strip()
         (row,) = flash_badges.rows(paths={profile_name: profile_path}, build=requested_variant)
+        selected_drive = data.get("uf2_drive")
+        # Without a named drive the UF2 backend can choose the sole matching volume.
+        if selected_drive or row.backend == "uf2":
+            local_request("A UF2 bootloader drive is selected")
         if pre_backup and (row.backend != "esptool" or row.port == "none"):
             return jsonify({"error": "Pre-flash backup needs an esptool serial port."}), 400
         refused = flash_list_api.refusal(row, data.get("unproven"))
@@ -2878,10 +2889,7 @@ def create_app(
                 profile.chip = uf2_chip
         if mode:
             profile.flash_mode = mode
-        selected_drive = data.get("uf2_drive")
         if selected_drive:
-            gate_api.asked_here(bool(host_shell_loopback), bool(trusted_proxy_ips),
-                                "A UF2 bootloader drive is selected")
             if not isinstance(selected_drive, str) or row.backend != "uf2":
                 return jsonify({"error": "Choose a UF2 drive only for UF2 firmware."}), 400
             from dataclasses import replace
@@ -3914,9 +3922,9 @@ def create_app(
         # The filled values can change the danger level. Playback uses the same send checks
         # as individual commands, including consent when required by the Safety settings.
         from src.core.macro_recorder import (
+            REMOVED_STEP_MESSAGE,
             Macro,
             ReplyReader,
-            REMOVED_STEP_MESSAGE,
             has_removed_step,
             macro_danger,
             missing_variables,
@@ -4243,8 +4251,10 @@ def create_app(
 
     @app.route("/api/os/drives")
     @requires_auth
+    @gate_api.refusals
     def api_os_drives():
         """Detected external drives for the Software OS picker, with fixed media marked."""
+        local_request("External drives are listed")
         from src.core.backends import sd_backend
 
         try:

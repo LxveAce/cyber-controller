@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -31,7 +32,7 @@ from src.core.backends import sd_backend  # noqa: E402
 from src.core.capture_store import CaptureStore  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
-from src.core.flash_engine import FlashEngine, FlashOutcome  # noqa: E402
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome  # noqa: E402
 from src.core.os_work import OSWorkService  # noqa: E402
 from src.core.recon.nmap_runner import NmapInfo  # noqa: E402
 from src.core.recon.scan_store import ScanStore  # noqa: E402
@@ -583,23 +584,125 @@ def socket_room(asked):
     return not asked.reached
 
 
+@sweeps("api_ble_history_storage_choice")
+def ble_storage(asked):
+    made = asked.make()
+    asked.stand_in(app_settings, "patch_settings", "storage choice")
+    answer = made.ask("/api/ble-history/storage", "POST", json={"mode": "memory"})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json["selected"] == "memory"
+    return refused_as_not_here(answer)
+
+
+@sweeps("api_ble_history_segment_delete")
+def ble_segment(asked):
+    history = SimpleNamespace(delete_segment=noted(asked.reached, "segment", True))
+    answer = asked.make(ble_history=history).ask(
+        "/api/ble-history/segments", "DELETE",
+        json={"name": "ble-000000001-0123456789abcdef.jsonl"})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json == {"removed": True}
+    return refused_as_not_here(answer)
+
+
+@sweeps("api_settings_post")
+def reset_settings(asked):
+    made = asked.make()
+    asked.stand_in(app_settings, "reset_settings", "reset", (app_settings.load_settings(), [], 0))
+    answer = made.ask("/api/settings", "POST", json={"reset": True})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json["reset"]
+    return refused_as_not_here(answer)
+
+
+@sweeps("api_settings_post")
+def change_upload_key(asked):
+    made = asked.make()
+    asked.stand_in(app_settings, "patch_settings", "upload key", app_settings.load_settings())
+    answer = made.ask("/api/settings", "POST", json={"uploads": {"wigle_token": "sample"}})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json["ok"]
+    return refused_as_not_here(answer)
+
+
 @sweeps("api_wardrive_upload")
-def upload_format(asked):
+def wardrive_file(asked):
     from src.core import wardrive_upload
 
     def upload(path, token, *, any_format, **options):
-        if any_format:
-            asked.reached.append("other formats")
+        asked.reached.append(("upload", any_format))
         return {}
 
     made = asked.make()
     path = asked.tmp_path / "drive.csv"
-    path.write_bytes(b"")
+    isfile = os.path.isfile
+
+    def check_file(name):
+        if name != str(path):
+            return isfile(name)
+        asked.reached.append("file check")
+        return True
+
+    asked.monkeypatch.setattr(os.path, "isfile", check_file)
     asked.monkeypatch.setattr(wardrive_upload, "upload_csv", upload)
     asked.monkeypatch.setattr(wardrive_upload, "is_configured", lambda token: True)
     answer = made.ask("/api/wardrive/upload", "POST", json={"path": str(path)})
-    assert answer.status_code == 200
-    return not asked.reached
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200
+        assert asked.reached == ["file check", ("upload", True)]
+    return refused_as_not_here(answer)
+
+
+@sweeps("uploads_retry")
+def retry_upload(asked):
+    made = asked.make()
+    queue = SimpleNamespace(retry=noted(asked.reached, "retry", {"ok": True}))
+    asked.stand_in(made.app.extensions["cc_field"], "service", "queue lookup", queue)
+    answer = made.ask("/api/uploads/retry", "POST", json={"file_key": "sample.csv"})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json == {"ok": True}
+        assert asked.reached == ["queue lookup", "retry"]
+    return refused_as_not_here(answer)
+
+
+@sweeps("api_os_drives")
+def os_drives(asked):
+    asked.stand_in(sd_backend, "detect_sd_cards", "drive scan", [])
+    answer = asked.make().ask("/api/os/drives")
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200 and answer.json == []
+    return refused_as_not_here(answer)
+
+
+def uf2_choice(asked, **selection):
+    engine = FlashEngine()
+    made = asked.make(engine=engine)
+    asked.stand_in(engine, "load_profile", "profile", FirmwareProfile(backend="uf2"))
+    asked.stand_in(engine, "is_port_busy", "busy check", False)
+
+    def flash(port, profile, **kwargs):
+        asked.reached.append(("drive", profile.raw.get("uf2_selected_drive")))
+        return FlashOutcome(True)
+
+    asked.monkeypatch.setattr(engine, "flash_outcome", flash)
+    asked.monkeypatch.setattr(made.app.extensions["cc_runtime_work"], "dispatch",
+                              lambda start, work, label, **kwargs: work())
+    answer = made.ask("/api/flash", "POST", json={
+        "profile_id": "Meshtastic", "variant": "rak4631", "unproven": True, **selection})
+    if asked.form in AT_THIS_COMPUTER:
+        assert answer.status_code == 200
+        assert asked.reached == ["profile", "busy check", ("drive", selection.get("uf2_drive"))]
+    return refused_as_not_here(answer)
+
+
+@sweeps("api_flash")
+def named_uf2_drive(asked):
+    return uf2_choice(asked, uf2_drive="an-identified-drive")
+
+
+@sweeps("api_flash")
+def automatic_uf2_drive(asked):
+    return uf2_choice(asked)
 
 
 @sweeps("hostradio_state")
@@ -614,8 +717,6 @@ def radio_state(asked):
 
 @sweeps("drive_save_prefs")
 def gps_host(asked):
-    from types import SimpleNamespace
-
     made = asked.make()
     field = made.app.extensions["cc_field"]
     drive = SimpleNamespace(preferences=lambda: {"gps": {}})
@@ -797,10 +898,7 @@ HELD = [gate_drives, gate_password, os_choices, diagnostics_report, activity_log
 ASKED_NOW = [
     custom_check, custom_start, original_xml,
     host_shell_open, generated_password, nmap_program, web_password, recovered_key,
-    socket_room, upload_format, radio_state, gps_host, map_file, local_capture, flipper_folder,
-    field_row("api_flash", "POST", "/api/flash", {"profile_id": "Meshtastic",
-                                                 "variant": "rak4631", "unproven": True,
-                                                 "uf2_drive": "an-identified-drive"}),
+    socket_room, radio_state, gps_host, map_file, local_capture, flipper_folder,
     field_row("api_flash", "POST", "/api/flash", {"profile_id": "ESP32 Marauder",
                                                  "pre_backup": True}),
     trail_row("api_map_trails", "GET", "/api/maps/trails", "known", []),
@@ -871,16 +969,23 @@ def endpoint_row(route, method, path, sent, first):
     return row
 
 
+CHOICES = [ble_storage, ble_segment, reset_settings, change_upload_key, wardrive_file,
+           retry_upload, os_drives, named_uf2_drive, automatic_uf2_drive]
+
 #: Every row of the sweep: one for each route and socket event that asks whether the request
 #: was made at this computer.
-SWEPT = HELD + ASKED_NOW + FIELD + [sd_write_row] + [
+SWEPT = HELD + ASKED_NOW + FIELD + CHOICES + [sd_write_row] + [
     endpoint_row(*endpoint) for endpoint in ENDPOINTS
     if endpoint[0] not in {row.route for row in HELD}]
 
 
 def _sweep():
     for row in SWEPT:
-        for form in [FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS] + AT_THIS_COMPUTER:
+        forms = [FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS] + AT_THIS_COMPUTER
+        if row in CHOICES or row.route in {"api_uf2_drives", "api_sd_drives"}:
+            forms += [FROM_THE_NETWORK, Form("remote peer", {}, peer="192.0.2.1"),
+                      Form("network bind", {"host_shell_loopback": False})]
+        for form in forms:
             yield pytest.param(row, form, id=f"{row.__name__.replace('_', ' ')}, {form.name}")
 
 
@@ -895,7 +1000,7 @@ def test_every_route_kept_for_this_computer_refuses_a_request_not_made_here(
     if form in AT_THIS_COMPUTER:
         assert not refused and reached
     else:
-        assert refused and reached == []
+        assert reached == [] and refused
     assert {route for made in asked.made for route in made.asked} == {row.route}
 
 
@@ -936,6 +1041,51 @@ def askers(sources: dict[str, str]) -> set[str]:
 
 def test_every_route_that_asks_whether_a_request_was_made_here_has_its_row():
     assert askers(route_sources()) == {row.route for row in SWEPT}
+
+
+def test_registered_storage_upload_and_drive_methods_match_the_local_policy(rig):
+    local = {
+        ("POST", "/api/ble-history/storage"), ("DELETE", "/api/ble-history/segments"),
+        ("POST", "/api/wardrive/upload"), ("POST", "/api/uploads/retry"),
+        ("POST", "/api/uploads/keys"), ("DELETE", "/api/uploads/keys/<service>"),
+        ("POST", "/api/uploads/test"), ("GET", "/api/uploads/preview"),
+        ("POST", "/api/uploads/queue"), ("POST", "/api/uploads/stats/refresh"),
+        ("POST", "/api/uploads/stats/sign-in"), ("POST", "/api/uploads/stats/sign-out"),
+        ("GET", "/api/uf2/drives"), ("GET", "/api/os/drives"), ("GET", "/api/sd/drives"),
+    }
+    conditional = {("POST", "/api/flash"), ("POST", "/api/settings")}
+    other = {
+        ("GET", "/api/ble-history"), ("POST", "/api/ble-history/clear"),
+        ("GET", "/api/ble-history/storage"), ("GET", "/api/settings"),
+        ("GET", "/api/uploads/state"), ("GET", "/api/uploads/ledger"),
+        ("GET", "/api/uploads/stats"),
+    }
+    registered = {
+        (method, rule.rule): rule.endpoint
+        for rule in rig(MADE_HERE).app.url_map.iter_rules()
+        if rule.rule.startswith(("/api/ble-history", "/api/uploads", "/api/uf2/",
+                                 "/api/wardrive/upload"))
+        or rule.rule in {"/api/flash", "/api/settings", "/api/os/drives", "/api/sd/drives"}
+        for method in rule.methods - {"OPTIONS", "HEAD"}
+    }
+    assert registered.keys() == local | conditional | other
+    swept = {row.route for row in SWEPT}
+    assert {pair for pair, route in registered.items() if route in swept} == local | conditional
+
+
+def test_ordinary_settings_with_a_masked_upload_key_still_work_from_the_network(rig, monkeypatch):
+    made = rig(FROM_THE_NETWORK)
+    changes = []
+
+    def save(change):
+        changes.append(change)
+        return app_settings.load_settings()
+
+    monkeypatch.setattr(app_settings, "patch_settings", save)
+    answer = made.ask("/api/settings", "POST", json={
+        "uploads": {"wigle_token": "****"}, "interface": {"theme": "dark"}})
+    assert answer.status_code == 200
+    assert changes == [{"interface": {"theme": "dark"}}]
 
 
 A_ROUTE_THAT_ASKS = """

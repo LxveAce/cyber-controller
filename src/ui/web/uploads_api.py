@@ -4,7 +4,6 @@ from flask import request, session
 
 from src.ui.web import gate_api
 
-
 SERVICES = ("wigle", "wdgwars", "wardrift")
 KEY_FIELDS = {"wigle": "wigle_token", "wdgwars": "wdgwars_token", "wardrift": "wardrift_key"}
 
@@ -155,7 +154,9 @@ def register(app, ctx):
     @app.route("/api/uploads/retry", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
+    @gate_api.refusals
     def uploads_retry():
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Uploads are retried")
         work = queue()
         if work is None:
             return unavailable()
