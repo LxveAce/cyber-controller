@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "slug": "access",
+  "commands": [
+    {
+      "id": "access.load", "label": "Refresh access", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Refresh access"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.load",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.remote", "label": "Open touch remote", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Open touch remote"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.remote",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.login", "label": "Set password", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Set password"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.login",
+      "requestSchema": {"username":"string"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.reset", "label": "Reset", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Reset"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.reset",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.setup", "label": "Set up access gate (password / key)…", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Set up access gate (password / key)…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.setup",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.password", "label": "Set a password", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Set a password"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.password",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.alone", "label": "Set it as the only thing asked", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Set it as the only thing asked"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.alone",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.drives", "label": "Look again", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Look again"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.drives",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.key", "label": "Make a key", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Make a key"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.key",
+      "requestSchema": {"drive":"string"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.policy", "label": "Apply", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Apply"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.policy",
+      "requestSchema": {"policy":"string","without_code":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.make", "label": "Make a recovery code", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Make a recovery code"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.make",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.copy", "label": "Copy", "page": "access",
+      "menuPath": ["Edit", "Settings", "Access", "Copy"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.copy",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.confirm", "label": "Confirm", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Confirm"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.confirm",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.drop", "label": "Drop the code that waits", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Drop the code that waits"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.drop",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.removeCode", "label": "Remove the recovery code", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Remove the recovery code"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.removeCode",
+      "requestSchema": {"without_code":"boolean","gate_only":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.remove", "label": "Remove the access gate…", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Remove the access gate…"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.remove",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.wipe", "label": "Set the wipe", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Set the wipe"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.wipe",
+      "requestSchema": {"threshold":"integer"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.container", "label": "Encrypt saved macros", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Encrypt saved macros"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.container",
+      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.confirmDanger", "label": "Confirm before sending dangerous commands", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Confirm before sending dangerous commands"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.confirmDanger",
+      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    },
+    {
+      "id": "access.suppress", "label": "Suppress all safety warnings", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Suppress all safety warnings"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": ["lab-only"],
+      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "access"], "handler": "access.suppress",
+      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
+      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
+    }
+  ]
+}
