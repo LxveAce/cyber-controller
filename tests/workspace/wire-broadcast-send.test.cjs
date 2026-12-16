@@ -245,6 +245,9 @@ test("a refused send says why, and a send from the menu shows its receipts", asy
   await page.fire("result", { detail: SENT });
   const [, receiptTable] = all(root, node => node.tag === "table");
   assert.deepEqual(rows(receiptTable), [["COM7", "sent", "1 of 1", ""]]);
+  await page.fire("result", { detail: { verb: "stop_all", results: [{ port: "COM8",
+    status: "sent" }] } });
+  assert.deepEqual(rows(receiptTable), [["COM7", "sent", "1 of 1", ""]]);
 });
 
 test("unmount leaves nothing behind and stops listening to the page", async () => {

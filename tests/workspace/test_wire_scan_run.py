@@ -158,7 +158,8 @@ def hosts(tmp_path, wire):
                             desktop_token="one-use", host_shell_loopback=True,
                             field=OfflineField, recon=recon)
     app.config["WORKSPACE_ENABLED"] = True
-    app.extensions[wire_scan_run.SERVICE] = made["service"]
+    # The app hands its own scan service to the workspace.
+    assert app.extensions[wire_scan_run.SERVICE] is made["service"]
     try:
         yield Page(app, made["service"], trail, wire)
     finally:
@@ -175,6 +176,7 @@ def test_production_menu_runs_a_tx_scan_and_preview_keeps_the_fixture():
     sample = {c["id"] for c in preview.registry.snapshot(access)["commands"]
               if c["page"] == "hosts"}
     assert {"hosts.run", "hosts.runFollow", "hosts.runStop"} <= set(live)
+    assert not {"hosts.scan", "hosts.stop", "hosts.open"} & set(live)
     run = live["hosts.run"]
     assert (run["dangerClass"], run["qualifiers"], run["confirmation"], run["shortcut"]) == (
         ["TX"], ["lab-only"], "required", "F5")

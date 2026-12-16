@@ -131,9 +131,9 @@ def test_production_binds_the_two_sends_with_their_labels_and_leaves_the_rest():
     book = bindings.catalogue(routes.ROOT, required={"context.filter"})
     live = {c["id"]: c for c in book.registry.snapshot(access)["commands"]
             if c["page"] == "broadcast"}
-    bound = set(book.bind(None))
     mine = {"broadcast.sendPlan", *send.INTENT.values(), *send.LINE.values()}
-    assert mine <= bound and not {"broadcast.look", "broadcast.intent", "broadcast.stop"} & bound
+    # This module binds its sends only; the look, the stops and STOP ALL stay with their owners.
+    assert set(send.bind(None)) == mine and mine <= set(book.bind(None))
     for table in (send.INTENT, send.LINE):
         for level, command_id in table.items():
             item = live[command_id]

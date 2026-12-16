@@ -99,10 +99,14 @@ def test_denied_stale_and_unbound_requests_never_plan():
                        dict(request={"ports": "USB-A"})):
             assert client.post(INVOKE, headers=headers, json=event | change).status_code == 409
         assert client.post(INVOKE + "?ports=USB-A", headers=headers, json=event).status_code == 400
-        for name in ("broadcast.intent", "broadcast.line", "broadcast.transmit", "broadcast.stop"):
+        for name in ("broadcast.intent", "broadcast.stop"):
             assert name in snapshot["disabled"]
             response = client.post(INVOKE, headers=headers, json=event | {"id": name})
             assert response.status_code == 403
+        # The sends are bound beside the look; a request without their fields is refused too.
+        for name in ("broadcast.line", "broadcast.transmit"):
+            response = client.post(INVOKE, headers=headers, json=event | {"id": name})
+            assert (response.status_code, response.json["refused"]) == (409, True)
         for _ in range(4):
             _, current, _ = bootstrap(client, PAGE)
         assert client.post(INVOKE, headers=headers, json=event).status_code == 409

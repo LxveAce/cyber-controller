@@ -258,11 +258,14 @@
       else said("Not sent.");
     }
 
-    // Plans and sends made from the menu arrive as results of the page.
+    // Plans and sends made from the menu arrive as results of the page. STOP ALL's receipts
+    // belong to STOP ALL, not to this panel.
     function heard(event) {
       const result = event.detail;
       if (Array.isArray(result?.intents)) adopt(result);
-      else if (Array.isArray(result?.results)) show(result, "Last send");
+      else if (Array.isArray(result?.results) && result.verb !== "stop_all") {
+        show(result, "Last send");
+      }
     }
 
     look.addEventListener("click", lookAgain);

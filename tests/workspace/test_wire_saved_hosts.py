@@ -98,7 +98,7 @@ def command(client, key=""):
     hosts = [item for item in snapshot["commands"] if item["page"] == "hosts"]
     ids = {item["id"] for item in hosts}
     assert COMMAND in ids and not {"hosts.scan", "hosts.stop", "hosts.open"} & ids
-    assert hosts[0]["dangerClass"] == ["READ"]
+    assert next(item for item in hosts if item["id"] == COMMAND)["dangerClass"] == ["READ"]
     assert "fixture" not in boot["capabilities"]
     return dict(id=COMMAND, registryRevision=snapshot["revision"], documentId=boot["documentId"],
                 revision=boot["revision"], request={"runId": key})
