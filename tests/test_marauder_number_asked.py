@@ -207,9 +207,10 @@ def test_an_unconfirmed_action_writes_no_line_to_a_silent_gate(bench):
 
 
 def test_a_yes_without_a_prior_question_on_a_disconnected_board_asks_first(bench):
+    # The link drops before the manager is notified, so the board is still listed.
     board = bench.plug()
     found = bench.found()
-    board.disconnect()
+    board.is_connected = False
 
     run = run_target_action(
         bench.dm, found, "COM3", "Deauth AP", lines=DEAUTH,
@@ -675,7 +676,7 @@ def test_a_port_another_run_holds_gets_no_question(bench):
 
 def test_a_board_whose_link_is_gone_is_asked_nothing(bench, slept):
     board = bench.plug()
-    board.disconnect()
+    board.is_connected = False
 
     run = bench.run()
 
@@ -687,7 +688,7 @@ def test_a_run_nobody_has_to_be_asked_about_is_told_why_the_board_cannot_be_aske
     board = bench.plug()
     with bench.dm.hold("COM3", bench.dm.bind("COM3")):
         held = bench.run(confirmed=False, settings=NO_CONFIRM)
-    board.disconnect()
+    board.is_connected = False
     safe = bench.run("Sniff PMKID", PMKID, confirmed=False)
     unlinked = bench.run(confirmed=False, settings=NO_CONFIRM)
 
