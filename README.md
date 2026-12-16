@@ -4,7 +4,7 @@ Cyber Controller helps you test firmware and radio equipment. With several board
 
 **[Download v2.1.0-beta.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1)**, a prerelease published on December 16, 2026. [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is still the latest final release.
 
-The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev), is newer than the beta. See [what changed](#in-the-source-not-yet-in-a-release) or [choose a download](#download-cyber-controller).
+This source is 2.1.0-beta.2, the next prerelease. Its downloads appear on the [releases page](https://github.com/LxveAce/cyber-controller/releases) once it is published. See [what's new](#new-in-210-beta2) or [choose a download](#download-cyber-controller).
 
 ![Device dashboard with connection controls and an empty Device Health table](assets/dashboard.png)
 
@@ -44,14 +44,15 @@ With a board connected, start in **Device → Dashboard**. If **Identify** gets 
 
 </details>
 
-## In the source, not yet in a release
+## New in 2.1.0-beta.2
 
-These changes are on `dev`. Some have no controls in the app yet.
+These changes are in 2.1.0-beta.2. Some have no controls in the app yet.
 
 - Recon saves results from a new network inventory scanner in its scan history.
 - The capture code reads and writes PCAP and PCAPNG files. Packet records keep exact timestamps. Display filters match packets by field value.
 - New readers summarize saved UNO Q and StackChan surveys and separate optical and radio events in XIAO logs.
-- Work on the new workspace has started. The command bar keeps a history, and you can sort tables by column.
+- A beta opens the new workspace after sign-in. Settings / Appearance can make the existing pages the default again.
+- New preview pages in Scan, Capture, Analyze, Followers and Operate run on offline, synthetic or sample data. Their target actions are simulated reviews, and they send nothing to a device yet.
 
 See the [changelog](CHANGELOG.md#210-beta2-2026-12-16) for more detail.
 
@@ -202,7 +203,7 @@ For the interactive serial console, run `cyber-controller --ui terminal` and typ
 
 ## Limits and safety
 
-**No new feature in 2.1.0-beta.1 has been verified on hardware.** The [bench records](docs/HARDWARE-FIRMWARE-MATRIX.md) cover earlier builds. Where the app tracks evidence for a build, **Tools** can show "Proven on real hardware." or "Not proven on real hardware yet." The app lists no proven builds for cc2538-bsl, hackrf_spiflash, nRF DFU or dfu-util. Even a verified write doesn't tell you whether the board booted.
+**No new feature in 2.1.0-beta.1 or 2.1.0-beta.2 has been verified on hardware.** The [bench records](docs/HARDWARE-FIRMWARE-MATRIX.md) cover earlier builds. Where the app tracks evidence for a build, **Tools** can show "Proven on real hardware." or "Not proven on real hardware yet." The app lists no proven builds for cc2538-bsl, hackrf_spiflash, nRF DFU or dfu-util. Even a verified write doesn't tell you whether the board booted.
 
 - **Wireless sensors cannot exchange messages with the app yet.** This limit doesn't apply to Meshtastic messages or scanner boards connected by USB.
 - **Back up before writing.** Use the computer running the app with remote access off. An estimated flash size can leave an incomplete backup. The CYD display probe writes to the board. Wrong offsets or an interrupted write can leave a board unable to boot.
