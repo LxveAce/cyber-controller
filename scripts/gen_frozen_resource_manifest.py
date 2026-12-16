@@ -6,7 +6,8 @@ If supplied, --tree must match its tree. Select tracked paths from git ls-tree u
 build.py's --add-data directories, globs and files. Require all three explicit
 data/recon files in the commit. Hash commit bytes and compare each working file with git
 show <commit>:<path>. Missing, changed and extra files fail. Inventory and hash .pack
-files without decrypting them. The Qt theme modules are code collected by
+files without decrypting them. Only tool manifests for the build host and their named
+payloads are required in the archive. The Qt theme modules are code collected by
 --collect-submodules.
 
 For deadmans-switch/host and firmware/partitions, check every file against the pinned
@@ -23,14 +24,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import platform
 import re
 import subprocess
 import sys
 from pathlib import Path
 
+TOOL_DIR = "src/config/tools"
+TOOL_PLATFORMS = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
 DECLARED_DIRS = [
     "src/ui/web/templates", "src/ui/web/static", "src/config/maps", "src/config/profiles",
-    "src/config/probes", "src/config/dms_partitions", "src/config/wordlists", "src/config/tools",
+    "src/config/probes", "src/config/dms_partitions", "src/config/wordlists", TOOL_DIR,
     "src/core/default_macros", "assets",
 ]
 DECLARED_GLOBS = [("src/ui/qt/theme", r"\.qss$")]
@@ -87,6 +91,11 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
     if missing_required:
         raise ValueError(json.dumps({"missing_required_resources_in_commit": missing_required}))
 
+    system = platform.system()
+    target = TOOL_PLATFORMS.get(system)
+    if target is None:
+        raise ValueError(f"unsupported build platform: {system}")
+    native_packs = set()
     rows, missing, modified = [], [], []
     for rel in expected:  # Only the commit defines the inventory.
         git_bytes = _git(source_root, "show", f"{commit}:{rel}")
@@ -97,13 +106,32 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
         if work.read_bytes() != git_bytes:
             modified.append(rel)
             continue
-        opaque = Path(rel).suffix in OPAQUE_SUFFIXES
+        path = Path(rel)
+        opaque = path.suffix in OPAQUE_SUFFIXES
+        required = not opaque
+        if path.parent.as_posix() == TOOL_DIR and rel.endswith(".manifest.json"):
+            tool = json.loads(git_bytes)
+            if not isinstance(tool, dict) or tool.get("platform") not in TOOL_PLATFORMS.values():
+                raise ValueError(f"missing or unknown tool platform: {rel}")
+            required = tool["platform"] == target
+            if required:
+                name = tool.get("name")
+                if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+                    raise ValueError(f"invalid tool name: {rel}")
+                native_packs.add(f"{TOOL_DIR}/{name}.pack")
         rows.append({"path": rel, "sha256": hashlib.sha256(git_bytes).hexdigest(),
-                     "size": len(git_bytes), "required": not opaque, "opaque": opaque,
+                     "size": len(git_bytes), "required": required, "opaque": opaque,
                      "conditional": False})
 
-    # Match both directories and globs so untracked files such as theme/*.qss count as extras.
     expected_set = set(expected)
+    missing_packs = native_packs - expected_set
+    if missing_packs:
+        raise ValueError(json.dumps({"missing_native_packs": sorted(missing_packs)}))
+    for row in rows:
+        if row["path"] in native_packs:
+            row["required"] = True
+
+    # Match both directories and globs so untracked files such as theme/*.qss count as extras.
     extras = []
     for d in DECLARED_DIRS:
         base = source_root / d
@@ -169,12 +197,14 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
         raise ValueError(json.dumps({"missing": missing, "modified": modified}))
 
     return {
+        "target_platform": target,
         "source_identity": {"commit": commit, "tree": resolved_tree, "verified": True,
                             "verified_against": "git"},
         "coverage": ("expected set = pinned commit inventory (git ls-tree) filtered to build.py "
                      "--add-data resources; each verified present + byte-identical to git show "
                      "<commit>:<path>; includes three required data/recon catalog/support files"),
         "exclusions": [
+            "other platforms' tool manifests and payloads remain inventoried but are not required",
             "encrypted tool .pack payloads are opaque (inventoried/hashed, not decrypted)",
             "generated runtime dependencies and platform inputs are out of scope",
             "src/ui/qt/theme non-.qss files are --collect-submodules CODE, not --add-data data",
