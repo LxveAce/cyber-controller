@@ -148,9 +148,12 @@ def plan(request):
             resolve_all=resolve_all,
         )
         scope = asyncio.run(netscan.parse_scope(targets, exclude, resolve_all=resolve_all))
+        excluded = asyncio.run(netscan.excluded_keys(exclude))
     except ValueError as error:
         _refuse(str(error))
     for address in scope.addresses:
+        if netscan.address_key(address) in excluded:
+            _refuse(f"{address} is excluded but still in the scan. Nothing was sent.", 403)
         ip = ipaddress.ip_address(address)
         if not any(version == ip.version and low <= int(ip) <= high
                    for version, low, high in allowed):

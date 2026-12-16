@@ -16,6 +16,18 @@ _PRIVATE = tuple(
 )
 
 
+def address_key(value: str) -> tuple[int, int]:
+    """The host an address names, whatever its spelling.
+
+    ``::1`` and ``0:0:0:0:0:0:0:1`` are one host, and so are ``::ffff:10.0.0.1`` and
+    ``10.0.0.1``. A zone is left out, so an exclusion without one covers every zone.
+    """
+    address = ipaddress.ip_address(value)
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.version, int(address)
+
+
 def classify_address(value: str) -> str:
     address = ipaddress.ip_address(value)
     if address.is_loopback:
@@ -88,9 +100,21 @@ async def _resolve(spec: str, resolve_all: bool) -> tuple[tuple[str, ...], dict 
     return tuple(await asyncio.to_thread(lambda: tuple(expand(parsed)))), None
 
 
+def _specs(text: str) -> tuple[str, ...]:
+    return tuple(part for part in re.split(r"[\s,]+", text.strip()) if part)
+
+
+async def excluded_keys(exclusions: str) -> frozenset[tuple[int, int]]:
+    """The hosts *exclusions* name, as :func:`address_key` identities."""
+    keys = set()
+    for spec in _specs(exclusions):
+        addresses, _ = await _resolve(spec, True)
+        keys.update(map(address_key, addresses))
+    return frozenset(keys)
+
+
 async def parse_scope(targets: str, exclusions: str = "", *, resolve_all: bool = True) -> Scope:
-    specs = tuple(part for part in re.split(r"[\s,]+", targets.strip()) if part)
-    excluded_specs = tuple(part for part in re.split(r"[\s,]+", exclusions.strip()) if part)
+    specs = _specs(targets)
     if not specs:
         raise ValueError("Enter at least one target.")
     included_addresses = []
@@ -100,14 +124,11 @@ async def parse_scope(targets: str, exclusions: str = "", *, resolve_all: bool =
         included_addresses.extend(addresses)
         if resolved:
             resolutions[spec] = resolved
-    excluded_addresses = set()
-    for spec in excluded_specs:
-        addresses, _ = await _resolve(spec, True)
-        excluded_addresses.update(addresses)
+    excluded = await excluded_keys(exclusions)
     addresses = tuple(
         address
-        for address in dict.fromkeys(included_addresses)
-        if address not in excluded_addresses
+        for address in dict.fromkeys(str(ipaddress.ip_address(a)) for a in included_addresses)
+        if address_key(address) not in excluded
     )
     if len(addresses) > _MAX_TARGETS:
         raise ValueError("Target set exceeds the target limit.")
@@ -115,7 +136,7 @@ async def parse_scope(targets: str, exclusions: str = "", *, resolve_all: bool =
         raise ValueError("The exclusions remove every target.")
     return Scope(
         specs,
-        excluded_specs,
+        _specs(exclusions),
         addresses,
         {address: classify_address(address) for address in addresses},
         resolutions,

@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.core import netscan
 from src.core.device_manager import DeviceManager
 from src.core.netscan import engine
 from src.core.recon.model import Scan, new_scan_id
@@ -340,3 +341,18 @@ def test_stop_all_stops_a_running_scan_with_the_engine_s_own_stop(hosts, through
     again = hosts.client.post("/api/broadcast/intent", headers=hosts.headers,
                               json={"verb": "stop_all"})
     assert "scans_stopped" not in again.json
+
+
+def test_an_excluded_address_stays_out_under_another_spelling(hosts, monkeypatch):
+    request = {"scope": "::1-::2", "line": f"netscan ::1,::2 --exclude 0:0:0:0:0:0:0:1 {QUIET}"}
+    assert wire_scan_run.plan(request).scope.addresses == ("::2",)
+    real = netscan.parse_scope
+
+    async def keeps_exclusions(targets, _exclusions, **options):
+        return await real(targets, "", **options)
+
+    monkeypatch.setattr(netscan, "parse_scope", keeps_exclusions)
+    reply = hosts.send("hosts.run", **request)()
+    assert reply.status_code == 403, reply.json
+    assert "::1 is excluded" in reply.json["error"] and reply.json["refused"] is True
+    assert hosts.wire.sent == [] and hosts.service.list() == []

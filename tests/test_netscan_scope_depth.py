@@ -44,3 +44,14 @@ def test_ipv6_range_block_and_zone_are_bounded():
             raise AssertionError("oversized IPv6 range was accepted")
 
     asyncio.run(check())
+
+
+def test_an_exclusion_covers_every_spelling_of_its_address():
+    async def check():
+        assert (await parse_scope("::1,::2", "0:0:0:0:0:0:0:1")).addresses == ("::2",)
+        assert (await parse_scope("::A,::b", "::a")).addresses == ("::b",)
+        assert (await parse_scope("::ffff:127.0.0.1,::2", "127.0.0.1")).addresses == ("::2",)
+        assert (await parse_scope("fe80::1%7-fe80::2%7", "fe80::1")).addresses == ("fe80::2%7",)
+        assert (await parse_scope("0::1,::1,::2")).addresses == ("::1", "::2")
+
+    asyncio.run(check())

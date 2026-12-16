@@ -11,13 +11,16 @@ from .engine import (
     preview,
     scan,
 )
+from .scope import address_key, excluded_keys
 
 __all__ = [
     "Control",
     "Options",
     "Progress",
     "Scope",
+    "address_key",
     "classify_address",
+    "excluded_keys",
     "parse_ports",
     "parse_scope",
     "preview",
