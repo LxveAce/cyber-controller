@@ -96,6 +96,9 @@ test("mounted Broadcast uses the signed-in factory over pipes", async t => {
   await page.waitForFunction(() => window.workspace || document.querySelector("#command-announcement").textContent);
   assert.deepEqual(errors, []);
   assert.equal(await page.locator("#command-announcement").textContent(), "");
+  assert.equal(await look.locator("..").locator("span").innerText(),
+    "Check availability here. Use the Send panel to send and view receipts.");
+  assert.ok(await page.getByRole("region", { name: "Send to checked boards" }).isVisible());
   await menu("Tools").press("Enter");
   await menu("Operate").press("ArrowRight");
   await menu("Broadcast").press("ArrowRight");

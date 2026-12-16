@@ -30,7 +30,7 @@ WorkspaceRoutes.registerExtension("broadcast", "wire-receipts", (root, context) 
   raw.tabIndex = 0;
   const bar = add(root, "div", null, "caption");
   const look = add(bar, "button");
-  add(bar, "span", "READ checks availability. TX is unavailable.");
+  add(bar, "span", "Check availability here. Use the Send panel to send and view receipts.");
   const plans = add(root, "div");
   plans.setAttribute("aria-live", "polite");
 
