@@ -25,6 +25,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.core import flash_core as fc  # noqa: E402  (after the sys.path bootstrap above)
 
 FLAGSHIP_IDS = ("marauder", "ghostesp", "bruce")
+AUTHORIZATION_NOTICE = " (authorized testing only)"
+
+
+def _needs_notice(profile: fc.FirmwareProfile) -> bool:
+    # These two profiles put the restriction in their descriptions and leave danger empty.
+    return bool(profile.danger) or profile.id in {"esp8266_deauther", "wifi_duck"}
+
+
+def _with_notice(label: str) -> str:
+    return label if label.endswith(AUTHORIZATION_NOTICE) else label + AUTHORIZATION_NOTICE
 
 
 def support_segments(profile: fc.FirmwareProfile, chip: str) -> Optional[List[Dict[str, str]]]:
@@ -86,9 +96,12 @@ def variant_entry(profile: fc.FirmwareProfile, asset: Dict) -> Optional[Dict]:
             return None
         segments = support + [app_seg]
 
+    label = asset.get("label")
+    if _needs_notice(profile):
+        label = _with_notice(label or asset.get("name") or profile.label)
     return {
         "name": asset.get("name"),
-        "label": asset.get("label"),
+        "label": label,
         "chip": chip,
         "segments": segments,
     }
@@ -112,6 +125,8 @@ def manifest_for_assets(profile: fc.FirmwareProfile, tag: str, assets: List[Dict
         "image_model": profile.image_model,
         "variants": variants,
     }
+    if _needs_notice(profile):
+        section["label"] = _with_notice(profile.label)
     return {"section": section, "skipped": skipped}
 
 

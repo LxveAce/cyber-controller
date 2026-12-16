@@ -82,6 +82,36 @@ def test_marauder_chip_without_support_mapping_is_skipped_not_broken():
     assert "support-file" in built["skipped"][0]["reason"]
 
 
+def test_authorized_testing_labels_survive_manifest_generation(monkeypatch):
+    def fake_latest(self):
+        return "v1", [_asset("board.bin", "https://x/board.bin", "esp8266", "Board")]
+
+    monkeypatch.setattr(fc.GenericProfile, "latest_release", fake_latest)
+    ids = ("esp8266_deauther", "wifi_duck")
+    sections = build_manifest(ids)["firmwares"]
+    for pid in ids:
+        assert sections[pid]["label"] == fc.get_profile(pid).label + " (authorized testing only)"
+        assert sections[pid]["variants"][0]["label"] == "Board (authorized testing only)"
+
+
+def test_danger_labels_apply_once_and_leave_other_variants_alone():
+    asset = _asset("board.bin", "https://x/board.bin", "esp32", "Board")
+    for danger in ("lab-only", "illegal-tx", "disruptive", "authorized-use"):
+        profile = fc.GenericProfile({
+            "id": "sample", "image_model": fc.IMAGE_MERGED, "danger": danger,
+        })
+        section = manifest_for_assets(profile, "v1", [asset])["section"]
+        assert section["label"] == "sample (authorized testing only)"
+        label = section["variants"][0]["label"]
+        assert label == "Board (authorized testing only)"
+        assert variant_entry(profile, dict(asset, label=label))["label"] == label
+        unnamed = dict(asset, label=None)
+        assert variant_entry(profile, unnamed)["label"] == "board.bin (authorized testing only)"
+    safe = manifest_for_assets(fc.get_profile("ghostesp"), "v1", [asset])["section"]
+    assert "label" not in safe
+    assert safe["variants"][0]["label"] == "Board"
+
+
 def test_build_manifest_assembles_firmwares_and_skips(monkeypatch):
     def fake_latest(self):
         if self.id == "marauder":
