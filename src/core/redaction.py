@@ -18,7 +18,13 @@ import socket
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
-from src.core.command_secrets import SECRET_NAMES, SECRET_WORDS, Continuation, Echoes, password_start
+from src.core.command_secrets import (
+    SECRET_NAMES,
+    SECRET_WORDS,
+    Continuation,
+    Echoes,
+    password_start,
+)
 
 
 @dataclass(frozen=True)
@@ -180,6 +186,9 @@ class SecretRun:
             first, hidden = self._keys.read(line.group())
             if first:
                 marks[line.start()] = "-----BEGIN PRIVATE KEY-----"
+            elif hidden and self._keys.quiet == 0:
+                # A report must restart the 32-line guard only for possible key data.
+                marks[line.start()] = "<key-data>"
             if hidden:
                 spans.append(line.span())
         return _masked(text, spans, marks)
@@ -512,7 +521,8 @@ class _PrivateKeys:
         tail = _DRESSED_DATA.search(body)
         prefix = _shape(body[:tail.start()]) if tail else ""
         run = self.headers and _LAST_RUN.search(body)
-        possible = bool(_KEY_DATA.fullmatch(body.strip())
+        possible = bool(body.endswith("<key-data>")
+                        or _KEY_DATA.fullmatch(body.strip())
                         or _LONG_RUN.search(body)
                         or (prefix and prefix in self.dresses)
                         or (run and _shape(body[:run.start("run")]) in self.headers))
