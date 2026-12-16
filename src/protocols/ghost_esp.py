@@ -517,8 +517,7 @@ class GhostESPProtocol(BaseProtocol):
             CommandInfo("beaconspam -rr", "Offensive", "Rickroll beacon spam", danger="lab-only"),
             CommandInfo("beaconspam -l", "Offensive", "Beacon spam cloning all visible SSIDs", danger="lab-only"),
             CommandInfo("beaconspam <name>", "Offensive", "Beacon spam a specific SSID", "name", danger="lab-only"),
-            # Beacon-spam list management (configures the spam attack; "beacon" keyword gates them,
-            # explicit danger= makes it belt-and-suspenders).
+            # Beacon list controls configure spam and retain the same warning.
             CommandInfo("beaconadd <ssid>", "Offensive", "Add an SSID to the beacon-spam list",
                         "ssid", danger="lab-only"),
             CommandInfo("beaconremove <ssid>", "Offensive", "Remove an SSID from the spam list",

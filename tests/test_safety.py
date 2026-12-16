@@ -46,6 +46,27 @@ def test_keyword_classifies_at_least_lab_only(kw: str) -> None:
     assert level != SAFE
 
 
+@pytest.mark.parametrize("name", [
+    "sniffbt -t ibeacon", "sniffbeacon", "capture -beacon", "monitor beacon", "beaconwatch",
+])
+def test_passive_beacon_names_do_not_imply_transmission(name):
+    assert classify(name) == SAFE
+    assert safety.command_danger(name.upper(), "marauder") == SAFE
+    assert classify(name, CommandInfo(name, "Monitor", danger=LAB_ONLY)) == LAB_ONLY
+
+
+def test_beacon_controls_keep_their_warning_in_every_catalog():
+    from src.protocols import PROTOCOLS, get_protocol
+
+    for firmware in PROTOCOLS:
+        for info in get_protocol(firmware).cached_commands():
+            if info.category != "Offensive" or "beacon" not in info.name.lower():
+                continue
+            assert classify(info.name, info) == LAB_ONLY, (firmware, info.name)
+            assert classify(info.name.upper()) == LAB_ONLY, (firmware, info.name)
+            assert safety.command_danger("help; " + info.name, firmware) == LAB_ONLY
+
+
 def test_nfc_clone_command_is_lab_only() -> None:
     # Copying an NFC credential on LxveOS requires confirmation.
     assert classify("nfc read begin 21 22 clone 04AABBCC11") == LAB_ONLY

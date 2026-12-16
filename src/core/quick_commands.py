@@ -75,7 +75,7 @@ CANONICAL_GROUPS: Tuple[str, ...] = ("Scanning", "Attack", "Network", "Other")
 
 # Check danger and Attack first when keyword sets overlap.
 _ATTACK_WORDS = (
-    "deauth", "disassoc", "jam", "beacon", "spam", "flood", "evil", "portal", "attack", "karma",
+    "deauth", "disassoc", "jam", "spam", "flood", "evil", "portal", "attack", "karma",
     "pwn", "rickroll", "badusb", "ducky", "inject", "spoof", "clone", "replay", "bruteforce",
 )
 _SCAN_WORDS = (

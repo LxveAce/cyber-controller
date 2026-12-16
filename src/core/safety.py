@@ -66,7 +66,7 @@ _LAB_ONLY_KEYWORDS: tuple[str, ...] = (
     "deauth",
     "jam",          # also caught by the illegal set; keep here so partials match
     "jammer",
-    "beacon",
+    "at+beacon",
     "spam",
     "brute",
     "sourapple",
@@ -80,6 +80,9 @@ _LAB_ONLY_KEYWORDS: tuple[str, ...] = (
     "replay",       # SubGHz replay TX
     "clone",        # NFC card cloning copies an access credential
 )
+
+# Match beacon controls at a command boundary. A listener can name the same frames.
+_BEACON_CONTROL = re.compile(r"(?:^|[;&|\r\n])\s*beacon(?:add|clear|remove|show)?(?=$|[\s=;&|])")
 
 #: Substrings whose transmission is illegal in most jurisdictions.
 #: A match here forces the :data:`ILLEGAL_TX` level (strictly worse than lab).
@@ -119,7 +122,7 @@ def _keyword_level(cmd: str) -> str:
     low = cmd.lower()
 
     level = SAFE
-    if any(kw in low for kw in _LAB_ONLY_KEYWORDS):
+    if _BEACON_CONTROL.search(low) or any(kw in low for kw in _LAB_ONLY_KEYWORDS):
         level = LAB_ONLY
     if any(kw in low for kw in _ILLEGAL_TX_KEYWORDS):
         level = ILLEGAL_TX
@@ -240,7 +243,7 @@ def classify(cmd: str, info: CommandInfo | None = None) -> str:
 #: only by their firmware's catalog, so this floor covers them when no catalog entry names the
 #: command. Over-flagging costs one confirmation. Missing a real attack is not acceptable.
 _TRANSMIT_PREFIXES: tuple[str, ...] = (
-    "attack", "deauth", "at+deauth", "beacon", "blespam", "spam", "rickroll", "karma", "probe",
+    "attack", "deauth", "at+deauth", "blespam", "spam", "rickroll", "karma", "probe",
     "startportal", "evilportal", "sourapple", "jam", "subghz tx", "nfc emulate", "rfid emulate",
     "wifi_deauth", "ble_cinder", "cinder", "subghz_replay", "replay", "mousejack", "protokill",
     "tag_disrupt",

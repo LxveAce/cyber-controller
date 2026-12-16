@@ -85,7 +85,8 @@ def test_canonical_group_forces_dangerous_into_attack():
 
 def test_canonical_group_keyword_mapping():
     assert canonical_group("attack -t deauth", "Attack") == "Attack"
-    assert canonical_group("sniffbeacon", "WiFi") == "Attack"
+    assert canonical_group("sniffbeacon", "WiFi") == "Scanning"
+    assert canonical_group("sniffbt -t ibeacon", "BLE") == "Scanning"
     assert canonical_group("scanall", "WiFi") == "Scanning"
     assert canonical_group("list -a", "WiFi") == "Scanning"
     assert canonical_group("sniffraw", "WiFi") == "Scanning"

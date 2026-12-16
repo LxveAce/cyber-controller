@@ -314,6 +314,7 @@
    "sniffbt -t airtag",
    "sniffbt -t flipper",
    "sniffbt -t flock",
+   "sniffbt -t ibeacon",
    "sniffbt -t meta",
    "sniffdeauth",
    "sniffer",

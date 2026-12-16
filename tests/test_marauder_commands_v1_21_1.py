@@ -123,12 +123,12 @@ def test_the_station_warning_names_the_affected_devices():
     assert help_text["danger"] == safety.LAB_ONLY
 
 
-def test_no_added_command_is_offered_as_an_attack():
+def test_passive_listening_does_not_require_confirmation():
     added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in NON_DISRUPTIVE}
 
     labelled = {name for name, info in added.items() if safety.classify(name, info)}
-    # The classifier reads "beacon" in "ibeacon": a listen-only sniff asks for consent.
-    assert labelled == {"sniffbt -t ibeacon"}
+    assert not labelled
+    assert safety.command_danger("sniffbt -t ibeacon", "marauder") == safety.SAFE
 
 
 def test_select_names_what_each_flag_selects():
