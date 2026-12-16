@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "broadcast",
+  "name": "wire-receipts",
+  "title": "Availability and stop receipts"
+}

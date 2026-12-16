@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "broadcast", "id": "broadcast.look", "handler": "broadcast.look", "classes": ["READ"]}
+  ]
+}
