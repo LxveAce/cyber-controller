@@ -121,6 +121,9 @@ class _WindowsProcess:
         k.QueryInformationJobObject.argtypes = (handle, ctypes.c_int, ctypes.c_void_p, dword,
                                                 ctypes.c_void_p)
         k.AssignProcessToJobObject.argtypes = (handle, handle)
+        k.OpenProcess.argtypes = (dword, wintypes.BOOL, dword)
+        k.OpenProcess.restype = handle
+        k.IsProcessInJob.argtypes = (handle, handle, ctypes.POINTER(wintypes.BOOL))
         k.TerminateJobObject.argtypes = (handle, wintypes.UINT)
         k.TerminateProcess.argtypes = (handle, wintypes.UINT)
         k.ResumeThread.argtypes = (handle,)
@@ -134,6 +137,7 @@ class _WindowsProcess:
         u.CreateDesktopW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, dword,
                                      dword, ctypes.c_void_p)
         u.CloseDesktop.argtypes = (handle,)
+        u.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(dword))
 
         self.returncode: int | None = None
         self.desktop = ""
@@ -208,7 +212,7 @@ class _WindowsProcess:
         return None if self._alive() else self.returncode
 
     def windows(self) -> list[dict]:
-        """The windows a person would see on the process's desktop: title, class and size."""
+        """Visible windows owned by the app or its children, including a one-file child."""
         ctypes, wintypes, user32 = self._ctypes, self._wintypes, self._u
         each_window = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         user32.EnumDesktopWindows.argtypes = (wintypes.HANDLE, each_window, wintypes.LPARAM)
@@ -221,10 +225,23 @@ class _WindowsProcess:
         seen: list[dict] = []
 
         def look(window, _unused) -> bool:
+            if not user32.IsWindowVisible(window):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            owner = self._k.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not owner:
+                return True
+            try:
+                ours = wintypes.BOOL()
+                if not self._k.IsProcessInJob(owner, self._job, ctypes.byref(ours)) or not ours:
+                    return True
+            finally:
+                self._k.CloseHandle(owner)
             title, kind = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
             user32.GetWindowTextW(window, title, 256)
             user32.GetClassNameW(window, kind, 256)
-            if user32.IsWindowVisible(window) and title.value:
+            if title.value:
                 box = wintypes.RECT()
                 user32.GetWindowRect(window, ctypes.byref(box))
                 seen.append({"title": title.value, "class": kind.value,

@@ -99,16 +99,13 @@ jobs:
       - name: Start the folder build and ask it for its pages
         shell: bash
         run: python scripts/smoke_web.py dist/CyberController/CyberController.exe --expect-version "${TAG#v}"
-      # Exit code 2 means the runner has no WebView2 runtime, so no build could open the window.
+      # Keep WebView2 and its parent window on the hosted runner's desktop.
       - name: Start the folder build as a person does (window, then chooser)
         shell: bash
         run: |
-          code=0
-          python scripts/smoke_window.py dist/CyberController/CyberController.exe || code=$?
-          if [ "$code" -eq 2 ]; then
-            echo "::warning::No WebView2 runtime on this runner: the desktop window was not checked."
-          elif [ "$code" -ne 0 ]; then
-            exit "$code"
+          if ! python scripts/smoke_window.py dist/CyberController/CyberController.exe --visible-desktop; then
+            echo "::warning::Could not verify a working WebView2 window and workspace sign-in. The chooser was not checked."
+            exit 1
           fi
           python scripts/smoke_window.py dist/CyberController/CyberController.exe --chooser
       - name: Build the one-file executable
@@ -151,8 +148,11 @@ jobs:
         run: |
           $ver = $Env:TAG.TrimStart('v')
           $setup = "installer\Output\cyber-controller-v$ver-windows-x64-setup.exe"
-          python scripts\check_installer.py $setup --expect-version $ver --source . --with-shortcuts --dir (Join-Path $Env:RUNNER_TEMP "cc-installed")
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts\check_installer.py $setup --expect-version $ver --source . --with-shortcuts --visible-desktop --dir (Join-Path $Env:RUNNER_TEMP "cc-installed")
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::warning::Installer checks did not complete successfully. See the failed or inconclusive step above."
+            exit $LASTEXITCODE
+          }
       - name: Upload release asset (draft-guarded)
         shell: bash
         run: bash scripts/release_upload.sh "$TAG" "dist/cyber-controller-$TAG-windows-x64.exe"
