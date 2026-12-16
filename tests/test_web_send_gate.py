@@ -27,6 +27,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from src.core.node_link import NodeLink
+from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.protocols import PROTOCOLS, get_protocol
@@ -149,7 +150,8 @@ class Rig:
     def __init__(self, monkeypatch, apps):
         self._monkeypatch = monkeypatch
         self._apps = apps
-        self.dm = DeviceManager()
+        # Each simulated app owns its fake ports, even when another rig uses the same names.
+        self.dm = DeviceManager(arbiter=PortArbiter())
         self.bus = EventBus()
         self.pool = TargetPool(self.bus)
         self.audit = Audit()
@@ -386,19 +388,10 @@ def test_suppressing_warnings_counts_only_after_the_notice_was_acknowledged(rig,
     assert conn.wire == ["attack -t deauth\n"]
 
 
-@pytest.fixture
-def version_rig(rig):
-    from src.core.port_arbitration import PortArbiter
-
-    rig.dm = DeviceManager(arbiter=PortArbiter())
-    return rig
-
-
 @pytest.mark.parametrize("sd", [True, False])
-def test_read_marauder_version_accepts_only_this_requests_reply(version_rig, monkeypatch, sd):
+def test_read_marauder_version_accepts_only_this_requests_reply(rig, monkeypatch, sd):
     from pathlib import Path
 
-    rig = version_rig
     fixture = Path(__file__).parent / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
     replies = fixture.read_text(encoding="utf-8").splitlines()
     token = "0123456789abcdef0123456789abcdef"
@@ -418,8 +411,7 @@ def test_read_marauder_version_accepts_only_this_requests_reply(version_rig, mon
     assert conn._cbs == callbacks
 
 
-def test_version_read_does_not_send_to_another_firmware(version_rig):
-    rig = version_rig
+def test_version_read_does_not_send_to_another_firmware(rig):
     conn = rig.open(firmware="ghostesp")
     rig.start()
     response = rig.post("/api/command", {"port": "COM7", "command": "protocolinfo",
