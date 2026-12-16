@@ -78,6 +78,7 @@ class Case:
     commands: list[str]  # as saved, placeholders and all
     patterns: list[str]  # each step's expected reply
     variables: dict[str, str] | None
+    saved_inputs: dict[str, str]
     values: tuple[str, ...]  # what no message may show
     ending: str
     at: int  # the step, from 1, that holds the password and where the run ends
@@ -136,9 +137,21 @@ def cases():
             at = len(before) + len(form)
             values = (secret[:8], secret[8:]) if label in SPLIT else (secret,)
             values += (other,) * (label == "two passwords") + (pattern,) * (pattern != secret)
+            saved = {
+                "ghost wigle api": f"User:{secret}",
+                "esp at softap": f'"{secret}",1,3',
+                "password with blanks": f"{secret[:8]} {secret[8:]}",
+                "marker in password": f"{secret[:8]}[removed]{secret[8:]}",
+                "two passwords": f"{secret} --token {other}",
+            }.get(label, secret)
+            inputs = {"PASSWORD": secret} if label == "placeholder" else {"SECRET_1": saved}
+            if pattern == secret and label == "password with blanks":
+                inputs.update(SECRET_2=secret[:8], SECRET_3=secret[8:])
+            elif pattern == secret and secret in saved and secret != saved:
+                inputs["SECRET_2"] = secret
             case = Case(label, seed, [*before, *form, *after],
                         ["" if index != at else pattern for index in range(1, at + 1 + len(after))],
-                        {"PASSWORD": secret} if label == "placeholder" else None, values,
+                        {"PASSWORD": secret} if label == "placeholder" else None, inputs, values,
                         rng.choice([PLAYS, NOT_MET, NOT_READ, MAY_HAVE_GONE, NOTHING_SENT]), at)
             yield pytest.param(case, id=f"{seed} {label} {case.ending}")
 
@@ -200,6 +213,7 @@ def test_a_run_through_the_workspace_shows_no_value(web, monkeypatch, caplog, ca
         assert pieces(case.values, web.audit.records, logged(caplog)) == []
         return
     entry = create(web, body)
+    assert entry["variables"] == sorted(case.saved_inputs)
     takes = conn.write
 
     def write(text):
@@ -215,7 +229,7 @@ def test_a_run_through_the_workspace_shows_no_value(web, monkeypatch, caplog, ca
                         lambda _self, timeout: case.reply(timeout))
 
     response = web.post("/api/macros/run", {"id": entry["id"], "port": "COM7",
-                                            "variables": case.variables or {}, "confirm": True})
+                                            "variables": case.saved_inputs, "confirm": True})
 
     assert response.status_code == 202, response.get_json()
     assert conn.wire == [command + "\n" for command in case.sent]
@@ -262,9 +276,10 @@ def test_a_missing_value_is_answered_with_the_placeholder_name_only(web, monkeyp
     assert web.conns["COM7"].wire == []
 
 
-def test_a_command_only_mentioned_inside_a_step_keeps_its_text():
+def test_a_command_echo_hides_its_password_but_keeps_the_command():
     lines = ["echo join -a 0 -p ZXLOOKALIKE9M8N7"]
-    assert lines_without_secrets(lines) == (lines, False)
+    assert lines_without_secrets(lines) == (["echo join -a 0 -p [removed]"], True)
+    assert lines_without_secrets(["echo scanall"]) == (["echo scanall"], False)
 
 
 def test_a_bare_flag_at_the_end_of_one_list_hides_nothing_in_the_next():

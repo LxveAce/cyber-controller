@@ -77,7 +77,7 @@ def test_a_recorded_step_is_logged_without_a_password_of_an_earlier_step(
         "Macro recorded: ssid -a -n [removed] (delay=1500ms)",
     ]
     assert [step.command for step in recorder.stop_recording().steps] == [
-        f"join -a 0 -p {PASSWORD}", f"ssid -a -n {PASSWORD}"]
+        "join -a 0 -p {{SECRET_1}}", "ssid -a -n {{SECRET_1}}"]
 
 
 def test_a_recorded_step_after_a_bare_password_flag_is_logged_as_removed(
@@ -94,7 +94,7 @@ def test_a_recorded_step_after_a_bare_password_flag_is_logged_as_removed(
         "Macro recorded: [removed] (delay=2000ms)",
     ]
     assert [step.command for step in recorder.stop_recording().steps] == [
-        "join -a 0 -p", PASSWORD]
+        "join -a 0 -p", "{{SECRET_1}}"]
 
 
 def test_a_recording_that_ended_takes_nothing_into_the_next(recorder, clock, caplog):

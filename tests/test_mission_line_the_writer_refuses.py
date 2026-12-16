@@ -61,6 +61,9 @@ def test_a_mission_with_a_line_the_writer_refuses_sends_nothing_and_names_the_st
     assert code == 1
     out = capsys.readouterr().out
     assert "NOT RUNNABLE" in out
+    if why == NOT_UTF8:
+        assert "caf" not in out
+        command = "join -p {{SECRET_1}}"
     assert f"    - {why.format(index=2, command=command)}" in out.splitlines()
 
 
