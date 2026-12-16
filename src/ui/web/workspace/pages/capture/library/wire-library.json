@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "extends": "library",
+  "name": "wire-library",
+  "title": "Local library",
+  "commands": [
+    {
+      "id": "library.index", "label": "Index local files", "page": "library",
+      "menuPath": ["File", "Index local files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Local-only access is required."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.index",
+      "requestSchema": {"source": "string", "name": "string", "data": "string", "selection": "integer"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["path", "pin"]}]
+    }
+  ]
+}
