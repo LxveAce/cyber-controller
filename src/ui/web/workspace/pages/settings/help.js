@@ -1,16 +1,16 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("../../kit/registry.js"), require("../../kit/contract.js"));
+    module.exports = factory(require("../../kit/registry.js"));
   } else {
-    root.CCHelp = factory(root.CCCommandRegistry, root.CCWorkspaceContract);
+    root.CCHelp = factory(root.CCCommandRegistry);
   }
-})(globalThis, function (commands, kit) {
+})(globalThis, function (commands) {
   "use strict";
 
   const groups = {
     "Offline guides": ["guide", "howto", "recon", "parity", "terms"],
-    "Workspace": ["user", "shortcuts", "launch", "preview"],
+    "Workspace": ["user", "shortcuts", "launch", "layout"],
     "Support": ["support", "credits", "about"]
   };
   const chapters = [
@@ -23,6 +23,16 @@
     ["Macros", "Open Operate / Macros to inspect a sequence. Review each step and its destination before replay. Past approval does not carry over."],
     ["Dead Man's Switch", "Review access requirements in Settings / Access. Keep recovery information private. Check the warnings before changing protection or attempting to unlock a device."],
     ["Settings", "Appearance controls colours and density. Preferences holds equipment choices. Open Notifications for alert policy and Updates for version information."]
+  ];
+  const regions = [
+    ["Menu bar", "Top line", "File, Edit, View, Go, Run, Statistics, Tools and Help."],
+    ["Toolbar", "Below the menus", "STOP ALL, then Open, Save, Start, Stop, Restart, Find, Export and Detach. A greyed button names why it is off."],
+    ["Instruments", "Toolbar, right", "The device picker, SAFE, ARMED or NOT SURE, and the TX count."],
+    ["Workspace tree", "Left", "The stages Devices, Scan, Capture, Analyze, Operate and Reports with their pages."],
+    ["Session", "Left, below the tree", "Devices, Targets and Files known in this session."],
+    ["Tabs", "Above the document", "Open pages. Ctrl+Page Up and Ctrl+Page Down switch them."],
+    ["Dock", "Below the document", "Log, Tasks, Alerts and Terminal."],
+    ["Status bar", "Bottom line", "The document counts, live activity and warnings."]
   ];
   const shortcuts = [
     ["Workspace", "Ctrl+Shift+F12", "Request STOP ALL immediately. Check each receipt."],
@@ -454,7 +464,6 @@
     const content = add(article, "div", "", "help-content");
     let selected;
     let life;
-    let preview;
 
     function action(key) {
       const id = "help." + key;
@@ -478,8 +487,6 @@
 
     function clear() {
       life?.abort();
-      preview?.destroy();
-      preview = null;
       selected?.removeAttribute("aria-current");
       selected = null;
       content.replaceChildren();
@@ -505,9 +512,9 @@
       switch (key) {
         case "user": return userGuide(content);
         case "launch": return launch(content, context.host);
-        case "preview":
-          preview = kit.preview.mount(content, context);
-          return;
+        case "layout":
+          add(content, "p", "Every page uses the same frame. Only the document area changes.", "ws-secondary");
+          return table(content, "Workspace regions", [["Region", "Where", "What it holds"], ...regions]);
         case "shortcuts":
           add(content, "p", "Shortcuts depend on the active page and focus. Your host may reserve some keys.", "ws-secondary");
           return table(content, "Keyboard shortcuts", [["Where", "Keys", "Action"], ...shortcuts]);

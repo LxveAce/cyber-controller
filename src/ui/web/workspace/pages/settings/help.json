@@ -74,12 +74,12 @@
       "outputs": [{"type":"document","redact":[]}]
     },
     {
-      "id": "help.preview", "label": "Preview", "page": "help",
-      "menuPath": ["Help", "Reference", "Preview"], "shortcut": null,
+      "id": "help.layout", "label": "Workspace layout", "page": "help",
+      "menuPath": ["Help", "Reference", "Workspace layout"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],
       "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.preview",
+      "context": ["document", "help"], "handler": "help.layout",
       "requestSchema": {}, "confirmation": "none",
       "outputs": [{"type":"document","redact":[]}]
     },

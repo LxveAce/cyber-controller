@@ -163,8 +163,9 @@ if (process.env.HELP_PROOF) test("Offline shell, keyboard, report review and res
     assert.match(await article.innerText(), /--ui web --no-browser/);
     await article.getByRole("combobox").selectOption("terminal");
     assert.match(await article.innerText(), /--ui terminal/);
-    await button("Preview").click();
-    await article.getByRole("grid", { name: "Sample records" }).waitFor();
+    await button("Workspace layout").click();
+    await article.getByRole("table", { name: "Workspace regions" }).waitFor();
+    assert.doesNotMatch(await article.innerText(), /Recording|Synthetic|Sample/);
     await bounds(page);
 
     await button("Report a Bug").click();
@@ -233,7 +234,7 @@ if (process.env.HELP_PROOF) test("Offline shell, keyboard, report review and res
       view.update({ documentId: "sample", revision: 3, theme: "light", density: "touch" });
     });
     await page.setViewportSize({ width: 512, height: 400 });
-    for (const topic of ["Recon guide", "Keyboard shortcuts", "User Guide", "Launch mode", "Preview", "Report a Bug"]) {
+    for (const topic of ["Recon guide", "Keyboard shortcuts", "User Guide", "Launch mode", "Workspace layout", "Report a Bug"]) {
       await button(topic).click();
       await bounds(page);
     }
