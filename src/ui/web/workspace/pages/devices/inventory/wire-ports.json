@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "extends": "inventory",
+  "name": "wire-ports",
+  "title": "Serial ports",
+  "commands": [
+    {
+      "id": "inventory.scanPorts", "label": "Scan serial ports", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Scan serial ports"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "inventory.scan",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "devices", "redact": ["serial_number"]}]
+    },
+    {
+      "id": "inventory.connectPort", "label": "Connect selected port", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Connect selected port"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "inventory.connect",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "connection", "redact": []}]
+    },
+    {
+      "id": "inventory.disconnectPort", "label": "Disconnect selected port", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Disconnect selected port"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "inventory.disconnect",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "connection", "redact": []}]
+    }
+  ]
+}

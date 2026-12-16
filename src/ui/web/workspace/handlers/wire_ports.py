@@ -1,0 +1,77 @@
+"""Inventory uses the same discovery, guarded connection and owner release as the web UI."""
+
+import json
+
+from flask import abort, current_app, session
+
+from src.core.port_arbitration import canonical_port
+
+from ..kit.dispatch import fixed_view
+from .wire_reports import _report
+
+_DISPLAY = ("port", "name", "description", "vid", "pid", "board_type", "detected_chip",
+            "connected", "port_state", "firmware", "protocol", "readiness")
+
+
+def _scope(call):
+    # A device-specific document must never discover or operate on a sibling.
+    refs = session["workspace"][call.document_id][2]
+    return refs.get("device")
+
+
+def bind(services):
+    devices = _report("api_devices", "/api/devices")
+    health = _report("inventory_health", "/api/health/inventory")
+
+    def scan(call):
+        target = _scope(call)
+        if target:
+            table = services.document(call.user, "inventory", {}).table
+            allowed = {row["port"] for row in table.rows if row["id"] == target}
+        owners = {}
+        for row in health(call)["ports"]:
+            owners.setdefault(canonical_port(row["port"]), []).extend(row["owners"])
+        arbiter = services.field.device_manager.port_arbiter
+        rows = []
+        for device in devices(call):
+            port = device["port"]
+            if target and port not in allowed:
+                continue
+            tags = owners.get(canonical_port(port), [])
+            busy = arbiter.is_reserved(port) or any(tag != "Web" for tag in tags)
+            rows.append(dict({key: device[key] for key in _DISPLAY},
+                             owner=", ".join(tags) or None, busy=busy))
+        return {"kind": "ports", "devices": rows}
+
+    def change(call, endpoint, path):
+        port = call.request["port"]
+        try:
+            canonical_port(port)
+        except ValueError:
+            abort(400, description="Choose a valid port.")
+        if _scope(call) and not services.subjects(call):
+            abort(403)
+        # The fixed routes validate the exact name against the manager or a fresh scan.
+        # Keep their CSRF, flash exclusion, saved baud, optional probe and audit behavior.
+        response = fixed_view(current_app, endpoint, path,
+                              body=json.dumps({"port": port}).encode())
+        data = response.get_json()
+        if response.status_code != 200:
+            abort(response.status_code, description=data["error"])
+        if data.get("gate"):
+            data["gate"] = True  # The unlock prompt belongs only in the gate view.
+        device = services.field.device_manager.get_device(port)
+        return dict(data, kind="portChange", connected=bool(device and device.connected))
+
+    def connect(call):
+        return change(call, "api_connect", "/api/connect")
+
+    def disconnect(call):
+        return change(call, "api_disconnect", "/api/disconnect")
+
+    # Inventory is a grid at its root and a document when a pane is open.
+    return {
+        "inventory.scan": scan, "inventory.scanPorts": scan,
+        "inventory.connect": connect, "inventory.connectPort": connect,
+        "inventory.disconnect": disconnect, "inventory.disconnectPort": disconnect,
+    }
