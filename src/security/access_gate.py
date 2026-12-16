@@ -19,7 +19,8 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Callable, Optional, Tuple
 
 from src.core.display import can_show_windows
 from src.security import audit_trail, duress_wipe, gate_admin, recovery_code, vault
@@ -669,6 +670,186 @@ def status_cli() -> int:
     return 0
 
 
+_BACKUP = ("Recovery stopped. Use a matching backup of the vault header and encrypted data. "
+           "Nothing was changed.")
+
+
+@dataclass(frozen=True, repr=False)
+class _Recovery:
+    opened: vault.Vault = field(compare=False)
+    password: str | None = None
+    key: tuple[str, bytes] | None = None
+    code: bytes | None = None
+    opening: bytes | None = None
+
+    @property
+    def needs_password(self) -> bool:
+        return self.code is not None and self.key is None
+
+    def factors(self) -> str:
+        return " and ".join(name for name, used in (
+            ("password", self.password), ("key", self.key), ("recovery code", self.code)) if used)
+
+
+def _prove_recovery(slots: set[str], typed: str) -> _Recovery:
+    """Only a slot that actually opens the vault can supply a new gate verifier."""
+    if not slots.intersection({"password", "key", "recovery", vault.JOINT}):
+        opening = pk.open_secret_in_a_damaged_file()
+        opened = vault.open_vault({"open": opening}) if opening else None
+        if opened is None:
+            raise gate_admin.Refused(
+                "Only the original gate settings could open this vault. The saved secret "
+                "is missing or damaged and nothing else opens it. " + _BACKUP)
+        return _Recovery(opened, opening=opening)
+
+    joint = vault.JOINT in slots
+    keys = pk.present_key_files() if joint or "key" in slots else []
+    key = None
+    for candidate in keys:
+        by_key = vault.open_vault({"key": candidate[1]})
+        if by_key is not None:
+            if not typed:
+                return _Recovery(by_key, key=candidate)
+            key = candidate
+            break
+    if typed:
+        try:
+            secret = pk.password_bytes(typed)
+        except ValueError:
+            secret = None
+        if secret:
+            opened = vault.open_vault({"password": secret})
+            if opened is not None:
+                return _Recovery(opened, password=typed, key=key)
+            if joint:
+                for candidate in keys:
+                    pair = vault.joint_secret(secret, candidate[1])
+                    opened = vault.open_vault({vault.JOINT: pair})
+                    if opened is not None:
+                        return _Recovery(opened, password=typed, key=candidate)
+        code = recovery_code.secret(typed)
+        if code is not None:
+            opened = vault.open_vault({"recovery": code})
+            if opened is not None:
+                return _Recovery(opened, key=key, code=code)
+
+    why = "The password, code or key you supplied did not open this vault. "
+    if joint:
+        why = "This encrypted vault opens only with the admin password and the key together"
+        why += " or with a recovery code. " if "recovery" in slots else ". "
+    if recovery_code.looks_like_one(typed) and recovery_code.secret(typed) is None:
+        why += "What was typed looks like a recovery code with a character mistyped. "
+    raise gate_admin.Refused(why + "Nothing was changed.")
+
+
+def _check_data(opened: vault.Vault) -> None:
+    try:
+        opened.load()
+    except (OSError, ValueError, RecursionError) as failed:
+        raise gate_admin.Refused("The protected data cannot be read. " + _BACKUP) from failed
+
+
+def _recover_gate(state: str, ask: Callable[[str], str | None],
+                  confirm: Callable[[str], bool] | None = None) -> _Recovery | None:
+    """Wait for answers outside the storage lock, then recheck proof before writing."""
+    if vault.header_state() != "ok":
+        raise gate_admin.Refused("There is no encrypted vault that can be read. " + _BACKUP)
+    slots = set(vault.factors() + vault.staged())
+    joint = vault.JOINT in slots
+    typed = ""
+    if slots.intersection({"password", "recovery", vault.JOINT}):
+        prompt = "The access gate settings are missing or damaged."
+        if joint:
+            prompt += "\nInsert the physical key and enter the admin password."
+        elif "password" in slots:
+            prompt += "\nEnter the admin password."
+        if "recovery" in slots:
+            prompt += "\nEnter a recovery code if you cannot unlock the vault another way."
+        if "key" in slots:
+            prompt += "\nInsert your key to keep it. Leave the field empty to use the key alone."
+        typed = ask(prompt + "\n")
+        if typed is None:
+            return None
+    elif "key" in slots and confirm is not None:
+        if not confirm("The access gate settings are missing or damaged. "
+                       "Insert your physical key. Check it against the vault now?"):
+            return None
+
+    with storage_fence():
+        proof = _prove_recovery(slots, typed)
+        _check_data(proof.opened)
+    password, key, code = proof.password, proof.key, proof.code
+    new_password = None
+    if proof.needs_password:
+        new_password = ask("The recovery code opens the vault. Enter a new admin password: ")
+        if new_password is None:
+            return None
+        repeated = ask("Confirm the new admin password: ")
+        if repeated is None:
+            return None
+        if new_password != repeated:
+            raise gate_admin.Refused("The passwords do not match. Nothing was changed.")
+        try:
+            pk.password_bytes(new_password)
+        except ValueError as unusable:
+            raise gate_admin.Refused(
+                f"The {unusable}. Nothing was changed.") from unusable
+    if confirm is not None:
+        if proof.opening is not None:
+            question = ("The saved settings still open this vault. Restore access without a "
+                        "password or key, as before?")
+        else:
+            keep = proof.factors() + (" and a new password" if new_password else "")
+            question = (f"Rebuild the access gate with the {keep}?\n\n"
+                        "Other keys, passwords and recovery codes will stop working. "
+                        "If you keep both a password and a key, you will need both. "
+                        "The failed attempt count will start at zero and duress wipe will be off. "
+                        "You will need to unlock the rebuilt gate to continue.")
+        if not confirm(question):
+            return None
+
+    with storage_fence():
+        if (pk.config_state() != state or not proof.opened.is_current()
+                or set(vault.factors() + vault.staged()) != slots
+                or _prove_recovery(slots, typed) != proof):
+            raise gate_admin.Refused("The gate or vault changed. Restart to try again. "
+                                     "Nothing was changed.")
+        opened = proof.opened
+        _check_data(opened)
+        if proof.opening is not None:
+            pk.remove_factors(proof.opening)
+            audit_trail.note("access_gate_recovered", {"by": "gate off"})
+            return proof
+        if code is not None:
+            # Keep the code usable if the new password write is interrupted.
+            if opened.slot_opened_by("recovery", code) == "recovery" + vault.STAGED:
+                opened.promote("recovery")
+            else:
+                opened.discard("recovery")
+            if new_password is not None and joint:
+                opened.beside_joint("password", pk.password_bytes(new_password))
+            elif new_password is not None:
+                opened.ensure("password", pk.password_bytes(new_password))
+            if new_password is not None:
+                opened.discard("password")
+        pk.rebuild_config(password=new_password or password, key=key, recovery=code)
+        if state == "wiped":
+            duress_wipe.forget_old_settings()
+    audit_trail.note("access_gate_recovered", {
+        "by": proof.factors(), **({"new_password": True} if new_password else {})})
+    return proof
+
+
+def recover_gui(confirm: Callable[[str], bool]) -> bool | None:
+    """After a refused start, offer repair only for missing or damaged gate settings."""
+    from src.ui.dialogs import recovery_input
+
+    state = pk.config_state()
+    if state != "corrupt" and not (state in ("absent", "unconfigured") and vault.exists()):
+        return None
+    return _recover_gate(state, recovery_input, confirm) is not None
+
+
 def recover_cli() -> int:
     """Put a working gate in front of the vault again, from a factor that opens the vault.
 
@@ -692,103 +873,24 @@ def recover_cli() -> int:
         print("There is no access gate and no encrypted vault, so there is nothing to recover. "
               "Nothing was changed.", file=sys.stderr)
         return 2
-    if vault.header_state() != "ok":
-        print("There is no encrypted vault that can be read, so nothing here can prove who is "
-              "asking. Nothing was changed. --clear-gate, on its own, resets the gate.",
-              file=sys.stderr)
+    try:
+        proof = _recover_gate(state, getpass.getpass)
+    except gate_admin.Refused as refused:
+        print(refused, file=sys.stderr)
         return 2
-    slots = vault.factors() + vault.staged()
-    joint = vault.JOINT in slots
-    if not {"password", "key", "recovery", vault.JOINT} & set(slots):
-        # The gate was removed and its vault kept: only the gate file opened it.
-        opening = pk.open_secret_in_a_damaged_file()
-        if opening is None or vault.open_vault({"open": opening}) is None:
-            print("This vault was kept open by the gate's own settings file, and that file is "
-                  "gone or damaged: nothing else opens it. Nothing was changed.",
-                  file=sys.stderr)
-            return 2
-        pk.remove_factors(opening)
-        audit_trail.note("access_gate_recovered", {"by": "gate off"})
+    if proof is None:
+        return 2
+    if proof.opening is not None:
         print("The gate's settings were damaged, and what they held for the encrypted vault "
               "could still be read. They are rebuilt as they were: no access gate, and the "
               "vault kept and opened by the app itself.")
         return 0
-    keys = pk.present_key_files()
-    key = next(((kid, secret) for kid, secret in keys
-                if vault.open_vault({"key": secret}) is not None), None)
-    password = code = None
-    typed = ""
-    if "password" in slots or "recovery" in slots or joint:
-        typed = getpass.getpass(
-            "  Admin password" + (", or the recovery code" if "recovery" in slots else "")
-            + (" (leave empty to keep only the key that is inserted): " if key else ": "))
-        try:
-            typed_bytes = pk.password_bytes(typed)
-            if vault.open_vault({"password": typed_bytes}) is not None:
-                password = typed
-            elif joint:
-                # Neither the password nor the key alone is proof here: only the pair.
-                key = next(((kid, secret) for kid, secret in keys if vault.open_vault(
-                    {"password": typed_bytes, "key": secret}) is not None), None)
-                password = typed if key is not None else None
-        except ValueError:
-            pass
-        if password is None and recovery_code.secret(typed) is not None \
-                and vault.open_vault({"recovery": recovery_code.secret(typed)}) is not None:
-            code = recovery_code.secret(typed)
-    if key is None and password is None and code is None:
-        slip = recovery_code.looks_like_one(typed) and recovery_code.secret(typed) is None
-        print(("This encrypted vault opens only with the admin password and the key together, "
-               "or with a recovery code. Neither one alone opens it, and nothing else can. "
-               "What was typed and the keys that are in do not open it together. "
-               if joint else
-               "Nothing presented opens the encrypted vault: not what was typed, and no key on "
-               "a removable drive. ")
-              + ("What was typed looks like a recovery code with a character mistyped. "
-                 if slip else "") + "Nothing was changed.", file=sys.stderr)
-        return 2
-    new_password = None
-    if code is not None and key is None:
-        # The code opens the vault, and a code on its own is not a gate.
-        print("The recovery code opens the encrypted vault. Set a new admin password now.")
-        new_password = getpass.getpass("  New admin password: ")
-        try:
-            if new_password != getpass.getpass("  Confirm: "):
-                raise ValueError("the two do not match")
-            pk.password_bytes(new_password)
-        except ValueError as unusable:
-            print(f"That cannot be the password: {unusable}. Nothing was changed.",
-                  file=sys.stderr)
-            return 2
-    with storage_fence():
-        if code is not None:
-            # The vault first, so that a run cut short here can simply be made again: the code
-            # keeps one slot, and the new password takes the place of the forgotten one.
-            opened = vault.open_vault({"recovery": code})
-            if opened.slot_opened_by("recovery", code) == "recovery" + vault.STAGED:
-                opened.promote("recovery")
-            else:
-                opened.discard("recovery")
-            if new_password is not None and joint:
-                # The gate is rebuilt with the password alone, and the joint slot then goes.
-                opened.beside_joint("password", pk.password_bytes(new_password))
-            elif new_password is not None:
-                opened.ensure("password", pk.password_bytes(new_password))
-            if new_password is not None:
-                opened.discard("password")
-        pk.rebuild_config(password=new_password or password, key=key, recovery=code)
-        if state == "wiped":
-            # The settings from before the wipe, if it left them under their second name.
-            duress_wipe.forget_old_settings()
-    audit_trail.note("access_gate_recovered", {
-        "by": " and ".join(name for name, used in (
-            ("password", password), ("key", key), ("recovery code", code)) if used),
-        **({"new_password": True} if new_password else {})})
+    password, key, code = proof.password, proof.key, proof.code
     print("The access gate is rebuilt from what opened the vault: " + " and ".join(filter(None, [
         "the admin password" if password else "",
         f"the physical key {key[0]}" if key else "",
         "the recovery code" if code else ""]))
-          + (", with the new admin password." if new_password else "."))
+          + (", with the new admin password." if proof.needs_password else "."))
     print("A factor that was not presented is no longer part of the gate"
           + ("" if code else ", and neither is a recovery code: make a new one with "
                              "--new-recovery-code")

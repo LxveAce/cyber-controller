@@ -37,6 +37,22 @@ def ask_native(words: str, yes: str = "Yes, go on without a recovery code") -> b
     return win32_dialog.run(TITLE, rows, lambda dialog, pressed: dialog.close(pressed)) == "yes"
 
 
+def recovery_input_native(words: str) -> str | None:
+    rows = [Text("Recover the access gate", heading=True), Text(words),
+            Edit("secret", password=True), Button("continue", "Continue", default=True),
+            Button("cancel", "Cancel", cancel=True)]
+    answer = None
+
+    def on_press(dialog, pressed: str) -> None:
+        nonlocal answer
+        if pressed == "continue":
+            answer = dialog.text("secret")
+        dialog.close(pressed)
+
+    pressed = win32_dialog.run(TITLE, rows, on_press)
+    return answer if pressed == "continue" else None
+
+
 def unlock_native() -> tuple[bool, str | None]:
     """Show the prompt and wait for it. Returns whether the gate opened, and with what."""
     unlock = Unlock()

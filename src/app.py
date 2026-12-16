@@ -528,6 +528,33 @@ def _ask_box(text: str) -> bool:
                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
 
+def _offer_recovery(gate, ui: str) -> bool | None:
+    """A repair restores the prompt. Only the normal unlock can start the workspace."""
+    if ui == "terminal" or not can_show_windows():
+        return None
+    from src.security.gate_admin import Refused
+    try:
+        repaired = gate.recover_gui(_ask_box)
+    except Refused as refused:
+        _tell_user(str(refused))
+        return False
+    except Exception:  # do not echo errors from secret entry into a launch notice
+        _tell_user("Could not complete access gate recovery. The workspace is still locked.")
+        return False
+    if repaired is None:
+        return _offer_fresh_start(gate, ui)
+    if not repaired:
+        return False
+    if not gate.enforce(ui):
+        _tell_user(gate.why_refused() or "The gate was rebuilt. Restart to unlock the vault.")
+        return False
+    if gate.get_current_vault() is None:
+        _tell_user("The rebuilt gate opened, but the vault could not be read. "
+                   "Check for a matching backup of the vault header and encrypted data.")
+        return False
+    return True
+
+
 def _offer_fresh_start(gate, ui: str) -> bool | None:
     """On a wiped copy with a screen, ask whether to start fresh, and do it on a yes.
 
@@ -965,10 +992,10 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         # before any device bootstrap. A no-op when no gate is configured.
         from src.security import access_gate as _gate
         if not _gate.enforce("console" if args.ui == "terminal" else args.ui):
-            fresh = None if args.ui == "terminal" else _offer_fresh_start(_gate, args.ui)
-            if fresh is not True:
+            recovered = _offer_recovery(_gate, args.ui)
+            if recovered is not True:
                 log.warning("Access denied — exiting.")
-                if fresh is None:   # after a no, the box that asked has said it all
+                if recovered is None:
                     _launch_notice(args.ui, _gate.why_refused()
                                    or "Access denied. Cyber Controller did not start.", log_file)
                 return 1  # nonzero: a fail-closed exit must never report success
