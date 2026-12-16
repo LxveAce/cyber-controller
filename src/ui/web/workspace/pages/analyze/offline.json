@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "slug": "offline",
+  "page": "offline",
+  "commands": [
+    {
+      "id": "offline.view", "label": "View offline data", "page": "offline",
+      "menuPath": ["View", "Analyze", "Offline data", "View offline data"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["offline"], "handler": "offline.view",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "input", "payload"]}]
+    },
+    {
+      "id": "offline.analyze", "label": "Analyze", "page": "offline",
+      "menuPath": ["Tools", "Analyze", "Offline data", "Analyze"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["offline"], "handler": "offline.analyze",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "input", "payload"]}]
+    },
+    {
+      "id": "offline.replay", "label": "Replay", "page": "offline",
+      "menuPath": ["Tools", "Analyze", "Offline data", "Replay"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["offline"], "handler": "offline.replay",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "input", "payload"]}]
+    },
+    {
+      "id": "offline.clear", "label": "Clear", "page": "offline",
+      "menuPath": ["Edit", "Analyze", "Offline data", "Clear"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Open a synthetic fixture."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["offline"], "handler": "offline.clear",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "input", "payload"]}]
+    }
+  ]
+}
