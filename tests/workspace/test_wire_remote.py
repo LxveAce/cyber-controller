@@ -1,4 +1,4 @@
-"""Exercise the discovered Remote view against an in-memory device registry."""
+"""Exercise the discovered Remote view through the production document resolver."""
 
 import json
 import sys
@@ -16,29 +16,11 @@ from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, fac
 REMOTE = "/work/devices/remote"
 VIEW = "remote.view"
 VIEWER = {"X-Forwarded-For": "192.0.2.1"}
-
-
-class ScopedDocuments(providers.FieldDocuments):
-    """The default provider denies Remote. Give only this test host a device allowlist."""
-
-    def visible(self):
-        ports = {"USB-A", "USB-B"} if self.role() == "operator" else {"USB-A"}
-        return tuple(row["id"] for row in self._devices() if row["port"] in ports)
-
-    def authorize(self, page, refs):
-        if page != "remote":
-            return super().authorize(page, refs)
-        return not refs or (refs.keys() == {"device"} and refs["device"] in self.visible())
-
-    def document(self, user, page, refs):
-        document = super().document(user, page, refs)
-        if page != "remote" or document is None:
-            return document
-        return providers.Document(document.revision, objects=self.visible())
+PORTS = ("USB-A", "USB-B")
 
 
 @contextmanager
-def desktop(*, scoped=True):
+def desktop():
     with ExitStack() as stack:
         blocked = [stack.enter_context(patch(name, side_effect=AssertionError(name))) for name in (
             "socket.socket.connect", "subprocess.Popen", "serial.Serial.open",
@@ -46,8 +28,6 @@ def desktop(*, scoped=True):
             "src.core.device_manager.DeviceManager.send_text",
             "src.core.device_manager.DeviceManager.send_bytes",
         )]
-        if scoped:
-            stack.enter_context(patch.object(providers, "FieldDocuments", ScopedDocuments))
         with redirect_stderr(StringIO()):
             app = stack.enter_context(factory())
         app.config["WORKSPACE_ENABLED"] = True
@@ -58,7 +38,6 @@ def desktop(*, scoped=True):
             for port, label, connected, health in (
                 ("USB-A", "Reader A", True, "no-reply"),
                 ("USB-B", "Reader B", False, "unknown"),
-                ("USB-C", "Excluded reader", True, "alive"),
             )
         }
         client, headers = sign_in(app)
@@ -79,8 +58,7 @@ def event(desk, path=REMOTE, headers=None):
                 registryRevision=snapshot["revision"])
 
 
-def expected(desk, role):
-    ports = ["USB-A", "USB-B"] if role == "operator" else ["USB-A"]
+def expected(desk, role, ports=PORTS):
     devices = []
     for port in ports:
         device = desk.manager.get_device(port)
@@ -97,11 +75,12 @@ def expected(desk, role):
 
 
 def test_factory_keeps_restricted_routes_separate():
-    with desktop(scoped=False) as desk:
+    with desktop() as desk:
         assert desk.client.get(REMOTE).status_code == 200
         assert desk.client.application.test_client().get(REMOTE).status_code == 401
         assert desk.client.application.test_client().get("/remote").status_code == 401
         assert desk.client.get("/remote").status_code == 200
+        assert b"workspace-config" not in desk.client.get("/device/USB-A").data
         _, boot, _ = bootstrap(desk.client, HOME)
         snapshot = desk.client.get(COMMANDS).json
         assert VIEW in snapshot["disabled"]
@@ -112,7 +91,7 @@ def test_factory_keeps_restricted_routes_separate():
         desk.observed.assert_not_called()
 
 
-def test_read_only_role_and_authorized_objects_follow_the_current_session():
+def test_each_role_reads_its_own_status_without_escalation():
     with desktop() as desk:
         read = event(desk)
         snapshot = desk.client.get(COMMANDS).json
@@ -121,28 +100,31 @@ def test_read_only_role_and_authorized_objects_follow_the_current_session():
                 assert item["id"] in snapshot["disabled"]
         operator = desk.client.post(INVOKE, headers=desk.headers, json=read)
         assert operator.json["result"] == expected(desk, "operator")
-        assert b"private-" not in operator.data and b"Excluded" not in operator.data
+        assert b"private-" not in operator.data
         assert desk.observed.call_count == 2
         viewer = desk.client.post(INVOKE, headers=desk.headers | VIEWER, json=read)
         assert viewer.json["result"] == expected(desk, "viewer")
-        assert b"USB-" not in viewer.data and b"Reader B" not in viewer.data
-        assert desk.observed.call_count == 3
+        assert b"USB-" not in viewer.data and b"private-" not in viewer.data
+        assert desk.observed.call_count == 4
         commands = desk.client.get(COMMANDS, headers=VIEWER).json["commands"]
         assert [item["id"] for item in commands if item["page"] == "remote"] == [VIEW]
 
 
-def test_selected_device_cannot_expand_or_survive_a_role_change():
+def test_selected_device_narrows_the_view_for_both_roles():
     with desktop() as desk:
         path = REMOTE + "?device=" + desk.documents.resolve_port("USB-B")
         read = event(desk, path)
         result = desk.client.post(INVOKE, headers=desk.headers, json=read).json["result"]
-        assert [row["port"] for row in result["devices"]] == ["USB-B"]
+        assert result == expected(desk, "operator", ["USB-B"])
         assert desk.observed.call_count == 1
-        assert desk.client.get(path, headers=VIEWER).status_code == 404
-        denied = desk.client.post(INVOKE, headers=desk.headers | VIEWER, json=read)
-        assert denied.status_code == 403
-        assert desk.client.get(REMOTE + "?device=" + desk.documents.resolve_port("USB-C")).status_code == 404
-        assert desk.observed.call_count == 1
+        viewer = event(desk, path, headers=VIEWER)
+        reply = desk.client.post(INVOKE, headers=desk.headers | VIEWER, json=viewer)
+        assert reply.json["result"] == expected(desk, "viewer", ["USB-B"])
+        assert desk.client.get(REMOTE + "?device=" + "C" * 64).status_code == 404
+        with patch.object(providers.FieldDocuments, "role", return_value="guest"):
+            assert desk.client.get(REMOTE).status_code == 404
+            assert desk.client.post(INVOKE, headers=desk.headers, json=read).status_code == 403
+        assert desk.observed.call_count == 2
 
 
 def test_forgery_stale_selection_and_missing_csrf_never_compute_status():
@@ -151,7 +133,7 @@ def test_forgery_stale_selection_and_missing_csrf_never_compute_status():
         assert desk.client.post(INVOKE, json=read, headers=VIEWER).status_code == 403
         for changes, status in [
             (dict(role="operator"), 409), (dict(request={"role": "operator"}), 409),
-            (dict(request={"device": desk.documents.resolve_port("USB-C")}), 409),
+            (dict(request={"device": desk.documents.resolve_port("USB-A")}), 409),
             (dict(id="remote.open"), 403),
             (dict(id="remote.read", request={"port": "USB-A", "command": "sample"}), 403),
             (dict(documentId="expired"), 409), (dict(revision=read["revision"] + 1), 409),

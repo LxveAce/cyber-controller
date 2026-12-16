@@ -109,10 +109,11 @@ test("Remote reads once per keyboard action and discards expired device status",
   await view.getByText("Ready", {exact: true}).waitFor();
   const viewer = await send({expected: "viewer"});
   assert.equal(posts.length, 3);
-  assert.equal(viewer.calls, 5);
+  assert.equal(viewer.calls, 6);
   assert.deepEqual(JSON.parse(await raw.textContent()), viewer.result);
   assert.match(await view.textContent(), /Viewer.*Read only.*Port names are hidden/);
-  assert.doesNotMatch(await view.textContent(), /USB-|Reader B|Excluded/);
+  assert.doesNotMatch(await view.textContent(), /USB-/);
+  assert.equal(await view.locator("article").count(), 2);
   assert.equal(await view.locator("a, input, textarea, dialog").count(), 0);
   assert.equal(await view.getByRole("button").count(), 1);
 
@@ -122,7 +123,7 @@ test("Remote reads once per keyboard action and discards expired device status",
   assert.equal(posts[3].status, 409);
   assert.equal(await raw.textContent(), "");
   assert.equal(await view.locator("article").count(), 0);
-  assert.equal((await send({expected: "viewer"})).calls, 5);
+  assert.equal((await send({expected: "viewer"})).calls, 6);
 
   const {documentId, revision} = posts[2].event;
   await page.evaluate(update => window.workspace.update(update), {documentId, revision: revision + 1});
@@ -130,7 +131,7 @@ test("Remote reads once per keyboard action and discards expired device status",
   await read.click();
   await view.getByText(/Status unavailable/).waitFor();
   assert.equal(posts[4].status, 409);
-  assert.equal((await send({expected: "viewer"})).calls, 5);
+  assert.equal((await send({expected: "viewer"})).calls, 6);
   assert.equal(await view.locator("article").count(), 0);
   await read.evaluate(button => {
     window.workspace.destroy();
