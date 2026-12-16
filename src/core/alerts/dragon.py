@@ -177,7 +177,9 @@ class DragonLink:
                     "versions": dict(self._versions), "queried": len(self._queried)}
 
     def cancel_all(self) -> None:
-        self.close()
+        """Nothing to stop: the link runs no work of its own. It reads what a detector says and
+        asks a newly connected one for its version. STOP ALL stops the detector itself, and the
+        link stays open for the next board; only ``close`` ends it."""
 
     def close(self) -> None:
         with self._lock:
