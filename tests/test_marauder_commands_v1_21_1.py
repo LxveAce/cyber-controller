@@ -19,9 +19,10 @@ from src.protocols.marauder import MarauderProtocol
 FIXTURES = Path(__file__).parent / "fixtures" / "marauder"
 NAMES = {info.name for info in MarauderProtocol().get_commands()}
 
-#: Every listen-only command of those kinds in v1.21.1, with the lines of CommandLine.cpp that
-#: handle it.
-LISTEN_ONLY = {
+#: Every command of those kinds in v1.21.1 that does not transmit to disrupt, with the lines of
+#: CommandLine.cpp that handle it. Most only listen; the network scans and joins talk to the
+#: network the board joined, as a client does.
+NON_DISRUPTIVE = {
     "scanall": ":1068-1072", "packetcount": ":926-928", "stopscan": ":379-404",
     "stopscan -f": ":380-387", "recon wifi": ":418-420", "recon ble": ":422-424",
     "recon status": ":406-408", "recon stop": ":409-413", "remoteid scan": ":1419-1421",
@@ -96,8 +97,8 @@ NOT_ADDED = {
 }
 
 
-def test_every_listen_only_command_of_those_kinds_is_offered():
-    assert sorted(set(LISTEN_ONLY) - NAMES) == []
+def test_every_command_of_those_kinds_that_does_not_disrupt_is_offered():
+    assert sorted(set(NON_DISRUPTIVE) - NAMES) == []
 
 
 def test_the_disruptive_commands_are_as_they_were_and_none_is_new():
@@ -112,7 +113,7 @@ def test_the_disruptive_commands_are_as_they_were_and_none_is_new():
 
 
 def test_no_added_command_is_offered_as_an_attack():
-    added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in LISTEN_ONLY}
+    added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in NON_DISRUPTIVE}
 
     labelled = {name for name, info in added.items() if safety.classify(name, info)}
     # The classifier reads "beacon" in "ibeacon": a listen-only sniff asks for consent.
