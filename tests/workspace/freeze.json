@@ -1,0 +1,309 @@
+{
+  "version": 1,
+  "component": {
+    "mount": ["root", "context"],
+    "update": ["snapshot"],
+    "destroy": [],
+    "event": ["documentId", "revision"]
+  },
+  "signatures": {
+    "frame": {
+      "inputs": ["session", "devices", "currentDevice", "linkAge", "host", "registry"],
+      "events": ["deviceChanged", "reconnect", "stopRequested"]
+    },
+    "menus": {
+      "inputs": ["registry", "role", "selection", "prerequisites"],
+      "events": ["invoke", "dismiss"]
+    },
+    "run-bar": {
+      "inputs": ["descriptor", "requestRevision", "inputs", "history", "jobStatus"],
+      "events": ["requestChanged", "submit", "cancel"]
+    },
+    "grid": {
+      "inputs": ["rowKey", "fields", "rows", "cursor", "total", "sort"],
+      "events": ["select", "sort", "copy", "export"]
+    },
+    "tree-split": {
+      "inputs": ["recordId", "paths", "byteSpans", "limits", "ratios"],
+      "events": ["select", "expand", "collapse", "resize", "reset"]
+    },
+    "documents": {
+      "inputs": ["pageType", "documentIds", "active"],
+      "events": ["activate", "close"]
+    },
+    "filter": {
+      "inputs": ["schema", "expression", "cursor", "history"],
+      "events": ["apply", "clear", "restore"]
+    },
+    "dialog": {
+      "inputs": ["request", "dangerClass", "consequence", "opener"],
+      "events": ["accept", "cancel"]
+    },
+    "dock": {
+      "inputs": ["streams", "tasks", "device"],
+      "events": ["find", "follow", "returnToRow"]
+    },
+    "status": {
+      "inputs": ["counts", "jobs", "fieldId", "severity"],
+      "events": ["focusAlerts", "acknowledge"]
+    }
+  },
+  "keys": {
+    "frame": "F6 · Shift+F6",
+    "menus": "F10 · Ctrl+K · Shift+F10",
+    "run-bar": "F5 · Shift+F5 · Ctrl+Enter",
+    "grid": "Arrows · Home · End · Space",
+    "tree-split": "Left · Right · Up · Down",
+    "documents": "Arrows · Ctrl+Page Up/Down",
+    "filter": "/ · Enter · Esc",
+    "dialog": "Tab · Shift+Tab · Esc",
+    "dock": "Ctrl+F · End",
+    "status": "Tab · Enter"
+  },
+  "kit": {
+    "routes": {
+      "global": "WorkspaceRoutes",
+      "manifest": {"version": 1, "slug": "routes", "entry": "inventory"},
+      "exports": {
+        "version": 1,
+        "createRouter": "function(1)",
+        "bindHistory": "function(3)",
+        "mountComponent": "function(3)"
+      }
+    },
+    "tokens": {
+      "global": "CCWorkspaceTokens",
+      "manifest": {},
+      "exports": {"symbol": "function(1)"}
+    },
+    "frame": {
+      "global": "WorkspaceFrame",
+      "manifest": {"version": 1},
+      "exports": {
+        "lamp": "function(1)",
+        "jobCounts": "function(1)",
+        "readSafety": "function(1)",
+        "receipt": "function(2)",
+        "stopLog": "function(1)",
+        "mount": "function(1)"
+      }
+    },
+    "registry": {
+      "global": "CCCommandRegistry",
+      "manifest": {"version": 1},
+      "exports": {"createRegistry": "function(2)"}
+    },
+    "query": {
+      "global": "CCQuery",
+      "manifest": {"version": 1, "id": "query"},
+      "exports": {
+        "createQuery": "function(1)",
+        "filterByValue": "function(2)",
+        "addToFilter": "function(3)",
+        "showDiagnostic": "function(2)"
+      }
+    },
+    "grid": {
+      "global": "CCGrid",
+      "manifest": {
+        "version": 1,
+        "slug": "grid",
+        "entry": "CCGrid.mount",
+        "events": ["select", "sort", "copy", "export", "columns", "filterByValue", "addToFilter", "status"]
+      },
+      "exports": {"createGrid": "function(1)", "mount": "function(2)"}
+    },
+    "run-bar": {
+      "global": "CCRunBar",
+      "manifest": {
+        "version": 1,
+        "slug": "run-bar",
+        "entry": "run-bar.js",
+        "events": ["requestChanged", "submit", "cancel"],
+        "identity": ["documentId", "revision"]
+      },
+      "exports": {
+        "MASK": "string",
+        "create": "function(2)",
+        "mount": "function(2)",
+        "rawStream": "function(0)"
+      }
+    },
+    "tree-split": {
+      "global": "CCTreeSplit",
+      "manifest": {
+        "version": 1,
+        "slug": "tree-split",
+        "entry": "CCTreeSplit.mount",
+        "inputs": ["recordId", "paths", "byteSpans", "limits", "ratios"],
+        "events": ["select", "expand", "collapse", "resize", "reset"]
+      },
+      "exports": {
+        "version": 1,
+        "mount": "function(2)",
+        "indexFields": "function(1)",
+        "layout": "function(5)"
+      }
+    },
+    "dock": {
+      "global": "CCDock",
+      "manifest": {
+        "version": 1,
+        "slug": "dock",
+        "entry": "CCDock.mount",
+        "raw": "CCDock.raw.mount",
+        "inputs": ["streams", "tasks", "device"],
+        "events": ["find", "follow", "returnToRow"],
+        "identity": ["documentId", "revision"]
+      },
+      "exports": {
+        "version": 1,
+        "raw": {"version": 1, "mount": "function(2)"},
+        "mount": "function(2)",
+        "runOutput": "function(2)",
+        "createTerminals": "function(0)"
+      }
+    },
+    "filter": {
+      "global": "CCFilter",
+      "manifest": {
+        "version": 1,
+        "slug": "filter",
+        "entry": "CCFilter.mount",
+        "inputs": ["schema", "expression", "cursor", "history"],
+        "events": ["apply", "clear", "restore"]
+      },
+      "exports": {
+        "version": 1,
+        "createFilter": "function(1)",
+        "complete": "function(3)",
+        "mount": "function(2)"
+      }
+    },
+    "contract": {
+      "global": "CCWorkspaceContract",
+      "manifest": {
+        "version": 1,
+        "slug": "contract",
+        "entry": "CCWorkspaceContract.mount",
+        "preview": "CCWorkspaceContract.preview"
+      },
+      "exports": {
+        "version": 1,
+        "table": "object",
+        "preview": {"version": 1, "mount": "function(2)"},
+        "mount": "function(2)"
+      }
+    },
+    "menus": {
+      "global": "CCMenus",
+      "manifest": {
+        "version": 1,
+        "slug": "menus",
+        "entry": "CCMenus.mount",
+        "inputs": ["registry", "role", "selection", "prerequisites"],
+        "events": ["invoke", "dismiss"],
+        "identity": ["id", "registryRevision", "documentId", "revision"]
+      },
+      "exports": {
+        "version": 1,
+        "load": "function(2)",
+        "compose": "function(1)",
+        "mount": "function(2)"
+      }
+    },
+    "palette": {
+      "global": "CCWorkspacePalette",
+      "manifest": {"version": 1, "slug": "palette"},
+      "exports": {"version": 1, "lookup": "function(2)", "mount": "function(2)"}
+    },
+    "documents": {
+      "global": "CCDocuments",
+      "manifest": {
+        "version": 1,
+        "slug": "documents",
+        "entry": "CCDocuments.mount",
+        "inputs": ["pageType", "documentIds", "active"],
+        "events": ["activate", "close", "select", "reorder"],
+        "identity": ["documentId", "revision"]
+      },
+      "exports": {"version": 1, "createDocuments": "function(1)", "mount": "function(2)"}
+    },
+    "persistence": {
+      "global": "CCPersistence",
+      "manifest": {"version": 1, "slug": "persistence", "entry": "CCPersistence.mount"},
+      "exports": {"version": 1, "mount": "function(2)"}
+    },
+    "context": {
+      "global": "CCContext",
+      "manifest": {"version": 1, "slug": "context"},
+      "exports": {
+        "version": 1,
+        "catalog": "object",
+        "indexRecord": "function(1)",
+        "actions": "function(2)",
+        "mount": "function(2)"
+      }
+    },
+    "window": {
+      "global": "CCWindow",
+      "manifest": {"version": 1, "slug": "window"},
+      "exports": {
+        "version": 1,
+        "decision": "function(1)",
+        "workText": "function(2)",
+        "shortcut": "function(2)",
+        "mount": "function(2)"
+      }
+    }
+  },
+  "pages": {
+    "pages/devices/inventory": {
+      "global": "CCInventory",
+      "manifest": {"version": 1, "slug": "inventory", "page": "inventory"},
+      "exports": {
+        "version": 1,
+        "fields": "array",
+        "mount": "function(2)",
+        "row": "function(1)",
+        "indexDevices": "function(1)",
+        "passiveReason": "function(1)",
+        "result": "function(3)"
+      }
+    },
+    "pages/scan/hosts": {
+      "global": "CCHosts",
+      "manifest": {"version": 1, "slug": "hosts"},
+      "exports": {
+        "version": 1,
+        "createRegistry": "function(1)",
+        "mount": "function(2)",
+        "parse": "function(1)",
+        "format": "function(1)",
+        "schema": "function(1)"
+      }
+    },
+    "pages/analyze/packets": {
+      "global": "CCPackets",
+      "manifest": {"version": 1, "slug": "packets", "page": "packets"},
+      "exports": {
+        "version": 1,
+        "schema": "object",
+        "catalog": "object",
+        "mount": "function(2)",
+        "flatten": "function(2)",
+        "covering": "function(3)"
+      }
+    },
+    "pages/operate/broadcast": {
+      "global": "CCBroadcast",
+      "manifest": {"version": 1, "slug": "broadcast"},
+      "exports": {
+        "version": 1,
+        "mount": "function(2)",
+        "inspectPlan": "function(2)",
+        "delivery": "function(3)"
+      }
+    }
+  }
+}

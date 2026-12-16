@@ -1,0 +1,84 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+const frozen = require("./freeze.json");
+const sample = require("./proof-review.json");
+const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
+const routes = require(path.join(workspace, "kit/routes.json"));
+const contract = require(path.join(workspace, "kit/contract.json"));
+
+require("./proof-review.test.cjs");
+
+test("contract 1 fixes the lifecycle, event identity and all ten kit signatures", () => {
+  assert.equal(frozen.version, 1);
+  assert.equal(routes.version, frozen.version);
+  assert.deepEqual(routes.component, frozen.component);
+  assert.deepEqual(routes.signatures, frozen.signatures);
+  assert.deepEqual(contract.groups.map(group => group.id), Object.keys(frozen.signatures));
+  assert.deepEqual(contract.commands, []);
+  assert.deepEqual(Object.fromEntries(contract.groups.map(g => [g.id, g.keys])), frozen.keys);
+  const proofs = sample.pages.map(({ stage, slug, component }) =>
+    [`pages/${stage}/${slug}`, component]);
+  assert.deepEqual(proofs, Object.entries(frozen.pages).map(([base, spec]) => [base, spec.global]));
+});
+
+function exportsOf(api) {
+  return Object.fromEntries(Object.entries(api).map(([key, value]) => {
+    if (key === "version" || value === null) return [key, value];
+    if (typeof value === "function") return [key, `function(${value.length})`];
+    if (key === "raw" || key === "preview") return [key, exportsOf(value)];
+    return [key, Array.isArray(value) ? "array" : typeof value];
+  }));
+}
+
+test("kit and proof pages expose the same pinned API in CommonJS and browser scripts", () => {
+  const world = vm.createContext({ document: { body: { hasAttribute: () => false } } });
+  const kit = Object.keys(frozen.kit);
+  assert.deepEqual(routes.kit.filter(slug => kit.includes(slug)), kit);
+
+  function check(base, spec) {
+    const file = path.join(workspace, base);
+    const manifest = require(file + ".json");
+    const fields = ["version", "slug", "id", "page", "entry", "raw", "preview", "inputs",
+      "events", "identity"];
+    const declared = Object.fromEntries(
+      Object.entries(manifest).filter(([key]) => fields.includes(key)));
+    assert.deepEqual(declared, spec.manifest, base + " manifest");
+    assert.deepEqual(exportsOf(require(file + ".js")), spec.exports, base + " exports");
+    vm.runInContext(fs.readFileSync(file + ".js", "utf8"), world, { filename: base + ".js" });
+    assert.ok(world[spec.global], spec.global);
+    assert.deepEqual(exportsOf(world[spec.global]), spec.exports, spec.global);
+  }
+
+  for (const slug of kit) check("kit/" + slug, frozen.kit[slug]);
+  for (const [base, spec] of Object.entries(frozen.pages)) check(base, spec);
+});
+
+test("the router rejects version drift before mounting and requires both lifecycle methods", () => {
+  const { mountComponent } = require(path.join(workspace, "kit/routes.js"));
+  const root = {};
+  const context = { documentId: "example", revision: 0 };
+  const instance = { update() {}, destroy() {} };
+  const component = {
+    version: frozen.version,
+    mount(node, snapshot) {
+      assert.equal(node, root);
+      assert.deepEqual(snapshot, context);
+      assert.ok(Object.isFrozen(snapshot));
+      return instance;
+    },
+  };
+  assert.equal(mountComponent(component, root, context), instance);
+  for (const version of [undefined, "1", 0, 2]) {
+    const invalid = { version, mount() { assert.fail("Incompatible component mounted"); } };
+    assert.throws(() => mountComponent(invalid, root, context), TypeError);
+  }
+  for (const partial of [{ update() {} }, { destroy() {} }]) {
+    const incomplete = { ...component, mount: () => partial };
+    assert.throws(() => mountComponent(incomplete, root, context), TypeError);
+  }
+});
