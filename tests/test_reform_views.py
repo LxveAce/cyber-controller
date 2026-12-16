@@ -48,8 +48,12 @@ def test_rendered_workspace(monkeypatch, tmp_path, desktop):
         assert response.status_code == 200
         page = Page(response.get_data(as_text=True))
         source = Page(template())
+        # The Workspace button shows only where the workspace is served; this app is an
+        # unnamed build, so it keeps the existing pages and hides the button.
+        assert "open-workspace" not in page.ids
         assert page.ids == [name for name in source.ids
-                            if desktop or not name.startswith("desktop-close-")]
+                            if (desktop or not name.startswith("desktop-close-"))
+                            and name != "open-workspace"]
         assert len(set(page.ids)) == len(page.ids)
         assert page.focus == source.focus
         assert ("first-run-text", "0") in page.focus
