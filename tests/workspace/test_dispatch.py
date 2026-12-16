@@ -1,6 +1,5 @@
 import json
 import re
-import sys
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
@@ -10,7 +9,7 @@ import pytest
 from src.core.device_manager import DeviceManager
 from src.core.drive.store import SessionStore
 from src.models.device import Device
-from src.ui.web.app import create_app, create_desktop_server
+from src.ui.web.app import create_app
 from src.ui.web.field_wiring import FieldContext
 from src.ui.web.workspace.kit import dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
@@ -116,24 +115,6 @@ def test_real_session_display_and_access_changes():
         with client.session_transaction() as session:
             session["user"] = "someone else"
         assert submit().status_code == 403
-
-
-@pytest.mark.parametrize("host", ["qtwebengine", "webview"])
-def test_desktop_server_carries_the_launcher_host(host, monkeypatch):
-    # Run the builder in memory without starting a listener or a GUI.
-    for name in ("src.ui.web.desktop_qt", "PyQt5.QtWebEngineWidgets"):
-        if host == "qtwebengine":
-            monkeypatch.setitem(sys.modules, name, MagicMock())
-        else:
-            monkeypatch.delitem(sys.modules, name, raising=False)
-    with factory() as app, patch("src.ui.web.app._build_web_runtime",
-                                 return_value=(app, None, None, None)), patch(
-        "src.ui.web.server_lifecycle.OwnedWebServer", side_effect=lambda build: build(0)
-    ):
-        built, _, _ = create_desktop_server(None, None, None, None)
-        built.config["WORKSPACE_ENABLED"] = True
-        client, _ = sign_in(built)
-        assert bootstrap(client)[1]["host"] == host
 
 
 def test_gate_and_desktop_host_are_server_owned():

@@ -217,7 +217,7 @@ def launch_desktop_qt(
 
     server = create_desktop_server(
         device_manager, flash_engine, event_bus, target_pool,
-        audit=audit, desktop_token=bootstrap,
+        audit=audit, desktop_token=bootstrap, workspace_host="qtwebengine",
     )
     try:
         server.start()

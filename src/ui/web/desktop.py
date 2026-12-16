@@ -56,7 +56,7 @@ def launch_desktop(
 
     server = create_desktop_server(
         device_manager, flash_engine, event_bus, target_pool,
-        audit=audit, desktop_token=bootstrap,
+        audit=audit, desktop_token=bootstrap, workspace_host="webview",
     )
     try:
         server.start()

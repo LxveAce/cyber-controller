@@ -4922,16 +4922,11 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
 
 
 def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, *,
-                          audit=None, desktop_token=None):
-    """Build an owned local server; its assigned port is used for the exact origin allowlist."""
-    import sys
-
+                          audit=None, desktop_token=None, workspace_host="browser"):
+    """Build a local server. Only the launcher can identify a native window."""
     from src.ui.web.server_lifecycle import OwnedWebServer
 
-    # Both shells use this server. The direct Qt launcher loads WebEngine before
-    # building it, including on fallback from a failed pywebview launch.
-    qt = "src.ui.web.desktop_qt" in sys.modules and "PyQt5.QtWebEngineWidgets" in sys.modules
-    host = "qtwebengine" if qt else "webview"
+    host = workspace_host if workspace_host in ("qtwebengine", "webview") else "browser"
 
     def build(port):
         app, _socketio, begin_close, finish_close = _build_web_runtime(
