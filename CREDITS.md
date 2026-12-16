@@ -235,22 +235,21 @@ reports helped me decide which profiles and controls to add.
   changes in Device View.
 
 The pop-out keeps the firmware skin's aspect ratio as you resize it, without
-letterboxing (DV1). Zoom options include Fit, nearest-neighbor scaling at
-1×, 2× and 3×, and 1:1 (DV2). The Marauder, GhostESP and ESP32-DIV skins each
-use their own colors. Each skin is a reconstruction (DV3). None is a screen capture.
-He also uses Bruce. Each final menu item in the reconstructed Bruce skin maps
+letterboxing. Zoom options include Fit, nearest-neighbor scaling at
+1×, 2× and 3×, and 1:1. The Marauder, GhostESP and ESP32-DIV skins each
+use their own colors. Each skin is a reconstruction. None is a screen capture.
+Each final menu item in the reconstructed Bruce skin maps
 to a real serial command. Items that need arguments are marked to prevent an
-incomplete command (DV4).
+incomplete command.
 
 His Cardputer request also changed how the app sizes each view. Aspect ratio,
 zoom and hit testing follow the board's resolution, such as 240×135 landscape
-for Cardputer and 135×240 for M5StickC (CP1). Cardputer Remote combines the
-skin with a raw CLI console (CP2). Both inputs go through the same firmware
+for Cardputer and 135×240 for M5StickC. Cardputer Remote combines the
+skin with a raw CLI console. Both inputs go through the same firmware
 match, safety confirmation and write checks.
 
 The menus started in the Qt pop-out. The plain Tkinter build now uses the same
-menu model and offers the same Device View controls as Qt and the web app
-(DV-tk). Menu selections use the same guarded serial writes and safety checks.
+menu model and offers the same Device View controls as Qt and the web app. Menu selections use the same guarded serial writes and safety checks.
 
 ## Notes
 

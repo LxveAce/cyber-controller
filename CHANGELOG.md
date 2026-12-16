@@ -506,15 +506,15 @@ Hardware tests and two rounds of security review found the issues below. The fir
   not a MAC) → "No mappable points". `wardrive_points` now content-sniffs the `epoch_ms` header (the same
   key the firmware uses) and routes to a tolerant, header-name-based native reader (same in-range /
   non-Null-Island / valid-BSSID / dedupe guards as the WiGLE + Kismet readers). 7 tests.
-- **Wi-Fi CSI sensing — P0 pure core (`src/core/sensing.py`), no hardware.** The honesty spine of the
-  planned "Sense" (occupancy/motion) feature: a `SENSING_TIERS` table that fixes what commodity Wi-Fi CSI
+- **Wi-Fi CSI sensing — core logic (`src/core/sensing.py`), no hardware.** The planned Sense feature
+  uses `SENSING_TIERS` to describe what commodity Wi-Fi CSI
   can (PROVEN: presence/motion), might in-domain (EXPERIMENTAL: zone/breathing/people-count/gesture), and
   physically **cannot** (NOT_SUPPORTED: imaging/pose/through-wall/gait-ID/metric-tracking) do — so the UI can
   label every capability truthfully and hard-refuse the impossible ones (`is_supported` fails closed on an
   unknown key). Plus the compact node-verdict schema + tolerant parser (`csi presence=1 motion=0.42 conf=…`)
   and the `verdict_fits_nodelink` ≤219 B assertion (a node emits only the verdict, never raw CSI — it can't
   ride the sealed NodeLink frame). Pure + Qt-free, 12 tests; not wired into any UI yet. Occupancy/motion
-  SENSING, **not a camera** — no pixels, no images of people. Design: `WIFI-CAMERA-DESIGN-BRIEF-2026-07-29.md`.
+  SENSING, **not a camera** — no pixels, no images of people.
 
 ### Changed
 - **Version → 2.0.0-beta** — the 2.0 feature beta. (2.0 was reserved for the features + GUI overhaul; the
@@ -523,7 +523,7 @@ Hardware tests and two rounds of security review found the issues below. The fir
   (was a read-only/placeholder surface).
 
 ### Removed
-- **WS5 debloat — the per-firmware GUI pop-outs (Device View skins + Cardputer Remote).** Removed the
+- **Firmware pop-outs (Device View skins + Cardputer Remote).** Removed the
   `Tools → Device View (skin)` and `Tools → Cardputer Remote` pop-out windows + their per-firmware skin
   palettes (`device_view.py`, `cardputer_remote.py`, `skins/*.json`, the two menu handlers, `_SKIN_PROTOCOL`
   + `_device_view_send`). They were a redundant, skin-only reconstruction of a firmware's on-board menu whose
@@ -581,38 +581,38 @@ Hardware tests and two rounds of security review found the issues below. The fir
 This stable release includes work first published under `2.0.0-beta`. I used the 2.0 label too early. I reserved it for the full feature set and the interface overhaul, in that order. Cyber Controller sends firmware CLI commands over the serial connection. It never constructs radio frames.
 
 ### Added
-- **Spade v2 P2b — `OpPanel` (`src/ui/qt/op_panel.py`): the OperationDetail-backed op atom wired to the
+- **`OpPanel` (`src/ui/qt/op_panel.py`): the OperationDetail-backed op atom wired to the
   guarded send.** Given a firmware command + a `(cmd, ci)` send callable (operate_tab's guarded `_send`) +
   a readiness provider, it renders `biscuit.OperationDetail` (Start/Stop + Help + Modes from `op_spec`) and
   routes Start through the SAME guarded send — never reimplementing `safety.classify`/`tx_hard_block`, never
   one-tapping an offensive op (a not-ready `set_ready` disables Start with the arm-staircase reason). Tested in
-  isolation with a fake send; not yet swapped into Operate-Home (that + the dead-scaffold deletions are P2c).
-- **Spade v2 P2a — pure op-spec seam (`src/core/op_spec.py`).** Derives the Biscuit `OperationDetail`'s
+  isolation with a fake send; not yet swapped into Operate-Home.
+- **pure op-spec seam (`src/core/op_spec.py`).** Derives the Biscuit `OperationDetail`'s
   inputs from a firmware `CommandInfo`: `op_help_spec` (title/description/args + the authoritative
   `safety.classify` danger label), `op_modes` (Run vs Manual), and `op_command` (bare verb or `verb <arg>`,
-  never doubled). Qt-free + tested, so the P2 OperationDetail wiring reads one clean seam instead of
+  never doubled). Qt-free + tested, so OperationDetail reads one clean seam instead of
   re-deriving arg/help logic in the widget. Sends nothing — the guarded send stays in `operate_tab._send`.
-- **Spade v2 P0 — pure navigation model (`src/core/nav_model.py`) + a nav-chrome axis on `LayoutProfile`.**
+- **pure navigation model (`src/core/nav_model.py`) + a nav-chrome axis on `LayoutProfile`.**
   The GUI overhaul's IA is now one Qt-free `NavNode` tree (5 verb job-surfaces RIG/HUNT/OPERATE/CRACK/MAP +
   a pinned Settings + a capability-gated Sense slot), with `nav_spec()` JSON round-trip and a `visible_nav()`
   that drops any node lacking a real provider (honest-functionality made structural — no "coming soon" render
   path). `LayoutProfile` gains `nav_mode`/`rail_px`/`terminal_docked` derived from form-factor AND density, so a
   7" touch deck (~800x480, "regular" width) now collapses to an icon rail instead of getting desktop chrome.
   Substrate only — not wired into the running UI yet (headless-tested).
-- **Window resize test.** After the Wave 3 and Grand-Overhaul changes to
+- **Window resize test.** After changes to
   layouts, timers and the shared terminal, `test_app_launch_render_smoke`
   opens the assembled `CyberControllerWindow` and renders all 18 screens
   at compact, regular and expanded sizes. It exercises each screen's
   `resizeEvent` and `_relayout_*` together. A crash or empty render fails
   the suite even if the individual screen tests pass.
-- **Force-firmware now leaves an honest terminal trace (Grand-Overhaul).** Forcing (or clearing) a device's
+- **Force-firmware now leaves an honest terminal trace.** Forcing (or clearing) a device's
   firmware on the Operate console — a manual override that changes which commands the device accepts — emits a
   line to the app terminal (`operate` source; the force line at `warn` level, flagged "may not match the
   hardware"), so the action no longer happens silently. The force path itself was verified fully built + honest.
-- **Flock Map honest WIP banner (Grand-Overhaul).** The heatmap now shows an amber "Work in progress" notice
-  naming the missing piece — the offline known-camera catalog (F3) — so the screen no longer implies it maps a
+- **Flock Map honest WIP banner.** The heatmap now shows an amber "Work in progress" notice
+  naming the missing piece — the offline known-camera catalog — so the screen no longer implies it maps a
   full camera database when it only plots live-scan / loaded / OSM-imported detections.
-- **App terminal reflects all activity, not just serial RX (Grand-Overhaul).** Node, target, and network-tool
+- **App terminal reflects all activity, not just serial RX.** Node, target, and network-tool
   actions now emit to the shared `activity_log` (source tags `nodes`/`targets`/`network`), so the main-window
   terminal traces every action alongside flash/crack/broadcast/macro/operate.
 - **Web-flasher manifest generator (`scripts/gen_web_flasher_manifest.py`).** Emits, for the flagship firmwares
@@ -624,7 +624,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   `flash_core._tree_url` helper builds the raw URL for both the downloader and the manifest). Chips with no
   web-flashable support mapping (e.g. marauder esp32c5/c6) are reported under `skipped` rather than emitted with a
   broken segment set. Tracks the latest upstream release, so it is regenerated rather than committed stale.
-- **Firmware command-completeness (Wave-2) — every real command CC was missing, grounded to source.** Each
+- **Firmware command-completeness — every real command CC was missing, grounded to source.** Each
   firmware's CC commands were checked against upstream source, and missing commands were added: **marauder** (sniff variants, LAN recon
   join/pingscan/arpscan/portscan, mactrack + a consolidated GPS group, ls/brightness/add, MAC-spoof
   randapmac/clonestamac, attack-t badmsg/sae/csa/quiet/sleep, blespam vendors + spoofat), **ghost_esp** (on-LAN
@@ -659,24 +659,21 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   are byte-untouched — only the string built changed. Checked with a cross-surface equality test.
 
 ### Changed
-- **Spade v2 D6c-2 — Operate-Home is a pure LAUNCHER; the read-only domain-browser scaffold is deleted (D6 +
-  all D-items complete).** OperateHome no longer builds any in-place `DomainDetailView` screen: every domain tile
+- **Operate Home now opens each tool directly.** OperateHome no longer builds any in-place `DomainDetailView` screen: every domain tile
   navigates to its real surface (`navigate_requested` — Wi-Fi/BLE → the analyzer, Tools → Crack Lab, Settings →
-  the Settings tab) or is a greyed P4 roadmap tile (gps/subghz). Removed the per-domain `QStackedWidget`, the
+  the Settings tab) or is a disabled placeholder (gps/subghz). Removed the per-domain `QStackedWidget`, the
   placeholder/back-button machinery, and the `home_shown` signal; `current_domain()`/`domain_view()` remain as
   honest accessors (a launcher has no in-place view, so they return None). DELETED the retired scaffold wholesale —
   `domain_view.py` (`DomainDetailView`) + `wifi_domain.py`/`ble_domain.py`/`gps_domain.py`/`subghz_domain.py` (the
   four `*DomainView` classes + their DetailPanels) + their four test files — after verifying no production consumer
-  remained (identicon coverage lives in `test_identicon.py`, not the deleted `test_wifi_domain.py`). This closes D6
-  and the entire P2 Phase-0 wire-or-delete overhaul (D1–D8). safety.py + operate_tab.py untouched.
-- **Spade v2 D6c-1 — gps/subghz are honest greyed "P4 · opens in MAP" roadmap tiles; their in-place browser is
-  gone.** The Operate-Home domain grid no longer builds a `DomainDetailView` browser for GPS-Wardrive or RF/Sub-GHz
-  (their real screen lands in MAP at P4). Each is now a greyed, non-activating `OperationCard` labelled "P4 · opens
-  in MAP" — Qt blocks input to a disabled widget, so it can't emit `domain_selected`; an honest roadmap marker, not
-  a navigate-to-nothing or a browser wearing an action name (kept as placeholders for planned P4 capabilities). `DomainGrid` gains `roadmap_keys()`; OperateHome skips roadmap
-  domains when building screens. The `DomainDetailView` scaffold + the four `*DomainView` classes are now unused by
-  production (only a bare OperateHome still builds Wi-Fi/BLE) — wholesale deletion is D6c-2.
-- **Spade v2 D6b — the Operate console's per-command atom is now `OpPanel` on the REAL guarded send.** Clicking a
+  remained (identicon coverage lives in `test_identicon.py`, not the deleted `test_wifi_domain.py`).
+  Neither safety.py nor operate_tab.py changed.
+- **GPS and Sub-GHz tiles.** These disabled tiles point to planned features in MAP.
+  Operate Home no longer builds an in-place browser for either one. Qt blocks input to
+  a disabled `OperationCard`, so it can't emit `domain_selected`. `DomainGrid.roadmap_keys()`
+  identifies the tiles to skip. This left `DomainDetailView` and its four domain views
+  unused in production. Only a standalone OperateHome still built the Wi-Fi and BLE views.
+- **the Operate console's per-command atom is now `OpPanel` on the REAL guarded send.** Clicking a
   command in the console grid no longer pops a raw `QInputDialog`; it selects the command into a "Selected
   operation" detail pane that renders `biscuit.OperationDetail` (Start/Stop + Help + Modes from `op_spec`) wired to
   OperateTab's OWN guarded `self._send`. So an op runs through the exact
@@ -687,130 +684,125 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   sequence are BYTE-UNTOUCHED. Regression tests assert the injected send IS `operate_tab._send` (`==` +
   `.__self__ is tab` + `.__func__ is OperateTab._send`), that a real job completes, and that an offensive op
   cannot one-tap even with Start force-fired.
-- **Spade v2 P2c2c — made the shell posture toggle display-only + deleted the dead escalation path (D3/D4).**
+- **made the shell posture toggle display-only + deleted the dead escalation path.**
   The `PageLayout` header "Recon/Defense ↔ Offense" control was a *checkable* button whose click emitted a
   `posture_escalation_requested` that `PageLayoutBinder` gated behind a host `authorize_offense` — but production
   never wired an authorizer, so the request was **ALWAYS DENIED**: Offense was unreachable, the click armed
   nothing, and the toggle implied a safety boundary that does not exist. It is now a plain `QLabel` indicator
-  (D3), and the escalation machinery is gone (D4): removed `PageLayout.posture_escalation_requested` +
+ , and the escalation machinery is gone: removed `PageLayout.posture_escalation_requested` +
   `_on_posture_clicked`, and the binder's `authorize_offense` param + `_on_escalation_requested`. Posture stays a
   pure **display mirror** (`set_posture`/`posture_changed` → `src.core.posture`, which itself gates nothing). The
   REAL consent floor (`safety.classify` + the OPERATE two-factor arm in `operate_tab._send`) is untouched.
-- **Spade v2 P2c2b — dropped the placeholder radio tiles (D8) + the dead `domain_shown` signal (D5).** The
+- **dropped the placeholder radio tiles + the dead `domain_shown` signal.** The
   Operate-Home domain grid no longer carries the `nrf` ("2.4 GHz") and `nfc` tiles — both only ever rendered a
   "coming soon" placeholder for a screen that does not exist, so the grid now shows only domains that genuinely
   land somewhere (Wi-Fi / BLE / RF-Sub-GHz / GPS-Wardrive / Tools / Settings). Also removed `OperateHome.domain_shown`,
   a signal emitted on every in-place domain open but consumed by nothing in production (only a test listened) — a
   dead wire, gone with no behavior change. `_placeholder` stays (a bare `OperateHome` still uses it for
   Tools/Settings). safety.py untouched; no send path involved.
-- **Spade v2 P2c2a — deleted the Operate-Home 'Passive/Active' posture theater (D1/D2).** `DomainDetailView`'s
+- **deleted the Operate-Home 'Passive/Active' posture theater.** `DomainDetailView`'s
   left posture panel + `active_authorization_requested` / `request_active` / `confirm_active` / `set_passive` are
   gone: the 'Active · Attack' button never actually flipped posture, its signal was wired nowhere in production,
   and it implied a safety boundary that does not exist (the audit's high-severity honesty finding). The domain
   view is now an honest center+detail master/detail; the REAL consent floor (`safety.classify` + the OPERATE
   two-factor arm in `operate_tab._send`) is untouched.
-- **Spade v2 P2c1 — Operate Home drops the duplicate Wi-Fi/BLE analyzers (D7).** The wifi/ble tiles are now
+- **Operate Home drops the duplicate Wi-Fi/BLE analyzers.** The wifi/ble tiles are now
   EXTERNAL domains that navigate to the ONE real analyzer (in the Analyze surface), instead of embedding a
   fresh `WifiAnalyzerTab`/`BleAnalyzerTab` clone double-fed from the event taps. Removes the transmit-nothing
   duplicates AND their orphan event-tap connections (a real crash risk: signals into destroyed widgets on
   teardown). `build_operate_home` returns just the OperateHome; `_on_home_navigate` routes wifi→Wi-Fi Analyzer,
   ble→BLE Analyzer. safety.py untouched; the guarded send is unaffected.
-- **Touch controls (Spade v2 P1c).** On decks with a rail or bottom bar,
+- **Touch controls.** On decks with a rail or bottom bar,
   `PageLayout.set_primary_action(widget)` puts Start/Stop at the bottom right
   within thumb reach. With the full sidebar, it stays inline.
   `_apply_shell_layout` reads `profile.min_target_pt`. The reversible
   `set_touch_density(pt)` rule uses `layout_profile.min_target_qss` to set a
-  minimum height of 44px for touch controls. The P1 layout code was complete and tested with these settings applied. It still needs a walkthrough on the 800x480 deck.
-- **Navigation layouts (Spade v2 P1b).** `PageLayout.set_nav_mode` supports
-  three layouts from the P0 profile. The full `sidebar` shows labels. The
+  minimum height of 44px for touch controls. The layout code was complete and tested with these settings applied. It still needs a walkthrough on the 800x480 deck.
+- **Navigation layouts.** `PageLayout.set_nav_mode` supports
+  three layouts from the layout profile. The full `sidebar` shows labels. The
   7" deck uses a 64px `rail` with labels below the icons, replacing the 44px
   icon-only strip. The phone's `bottombar` temporarily uses the rail layout.
   `main_window._apply_shell_layout` reads `profile.nav_mode` and retains
   `set_collapsed` for compatibility. Tests applied all three modes.
-- **Deck sizing (Spade v2 P1a).** The 7" deck at about 800x480 counts as
+- **Deck sizing.** The 7" deck at about 800x480 counts as
   "regular", so the old `is_compact` check gave it a desktop sidebar.
   `main_window._apply_shell_layout` now shows the icon rail for layouts
   without a full sidebar. It docks the terminal according to `terminal_docked`
   and debounces layout changes by `nav_mode`.
-- **Whole-app timer perf verified complete + the regression lock broadened (Grand-Overhaul).** Audited all 19
+- **Whole-app timer perf verified complete + the regression lock broadened.** Audited all 19
   `QTimer`s in `ui/qt`: every always-on repeating refresh/poll timer already starts in `showEvent` and stops in
   `hideEvent` (lazy-armed, no hidden-tab firing), and the remaining timers are single-shot event-driven debouncers
   (cross_comm/network/targets) or scan-lifecycle-gated (wardrive-multi) — correct by design, not leaks. Extended
   `test_timer_visibility_gating` from 3 to 6 tabs (adds Operate/Nodes/Health) to lock the invariant against a
   future re-arm-in-`__init__` regression.
-- **Software-OS tab reflows on a compact canvas — the last Wave-3 screen (GUI rebuild Wave-3, bespoke screens
-  COMPLETE).** The OS-picker, target-USB, and action columns stacked three cards across a narrow deck; they now
+- **Software-OS tab reflows on a compact canvas.** The OS-picker, target-USB, and action columns stacked three cards across a narrow deck; they now
   stack vertically on a compact window (horizontal otherwise). The destructive whole-disk OS write is
   unchanged — it stays gated by its existing pre-execution "Erase and flash?" confirm (default No), matching
   the owner's usable-by-default safety model (a pre-execution confirm, not a posture gate); a regression test
   now locks that the write cannot start unless the confirm is accepted. **With this, every one of the app's
   screens reflows to its window.**
-- **Flock heatmap control rows stack on a compact canvas (GUI rebuild Wave-3, bespoke screens).** The three
+- **Flock heatmap control rows stack on a compact canvas.** The three
   control strips — file (Load/Folder/Export/Import-OSM), live-scan (GPS/device/scan), and the eight map
   checkboxes/buttons (Reset view, street/world/online basemap, My location, Follow, Center, Unload) — packed
   into fixed horizontal rows that overflow a narrow deck; they now flip to a vertical stack on a compact window
   (horizontal otherwise). Size-driven and debounced; the map view, tile cache, and scan workers are untouched.
-- **Wardrive tab's config cards go 2-up on a roomy window (GUI rebuild Wave-3, bespoke screens).** The Serial-
+- **Wardrive tab's config cards go 2-up on a roomy window.** The Serial-
   ports and Output (WiGLE CSV) cards were stacked vertically; they now sit side-by-side (2-up) when there's
   width and stack on a compact deck, with the Start/Stop controls and the log staying full-width below.
   Size-driven and debounced; the capture worker, GPS routing, and CSV output are untouched.
-- **Wi-Fi + BLE analyzer stat grids wrap on a compact canvas (GUI rebuild Wave-3, bespoke screens).** The shared
+- **Wi-Fi + BLE analyzer stat grids wrap on a compact canvas.** The shared
   Biscuit `StatGrid` built a fixed N-wide tile row that overflows a narrow deck; it now exposes `set_columns()`,
   and both analyzer tabs drive it from their layout profile (one shared fix, reused twice): the 6-wide Wi-Fi
   stat row and the 5-wide BLE row wrap to 3 columns on a regular window and 2 on a compact deck, full width when
   expanded. Size-driven and debounced; the analyzer models, graphs, and tables are untouched.
-- **Cross-Comm tab's Event-Stream / Auto-Rules row stacks on a compact canvas (GUI rebuild Wave-3, bespoke
-  screens).** The Live Event Stream and Auto-Routing Rules cards sat side-by-side in a fixed horizontal row that
+- **Cross-Comm tab's Event-Stream / Auto-Rules row stacks on a compact canvas.** The Live Event Stream and Auto-Routing Rules cards sat side-by-side in a fixed horizontal row that
   cramps on a narrow deck; they now flip to a vertical stack on a compact window (horizontal otherwise).
   Size-driven and debounced; the target pool, auto-router, and event/action wiring are untouched.
-- **Health tab's gauge + detail rows stack on a compact canvas (GUI rebuild Wave-3, bespoke screens).** The four
+- **Health tab's gauge + detail rows stack on a compact canvas.** The four
   arc gauges (CPU/RAM/Disk/Battery) and their detail labels sat in fixed horizontal rows that cram four-across on
   a narrow deck; they now flip to a vertical stack on a compact window (horizontal otherwise). Size-driven and
   debounced; the health monitor, gauge painting, and device table are untouched.
-- **Broadcast bar's button grid reflows with the window (GUI rebuild Wave-3, bespoke screens).** The Universal-
+- **Broadcast bar's button grid reflows with the window.** The Universal-
   broadcast grid used a magic `cols = 4` and fixed 64/48px button heights; it now flows into a `profile.columns`-
   wide grid (1 on a compact deck, 2/3 as it widens) and sizes every action button — and STOP ALL — from the
   hit-target floor, shrinking the base on a compact canvas but never below the touch target. Size-driven and
   debounced; the broadcast engine and per-device fan-out are untouched.
-- **Touch mode drives the responsive layout — the touch paths are no longer dead code (GUI rebuild Wave-3).**
-  Every tab's relayout hard-coded `touch=False`, so all the touch responsiveness Batch C built (bigger hit
+- **Touch mode drives the responsive layout — the touch paths are no longer dead code.**
+  Every tab's relayout hard-coded `touch=False`, so the touch layout changes (bigger hit
   targets, the Nodes action row's 1-wide stack, the Crack panel stacking) never activated — even on a real
   touchscreen. A new shared `touch_mode.touch_active()` now drives it: a user override (a **Touch mode** setting,
   Auto / On / Off, in Settings ▸ Interface) layered over runtime detection (`QTouchDevice`). "Auto" detects a
   touch device; "On"/"Off" force it for a touchscreen deck where detection is unreliable. The override is applied
   at startup and persisted, and all ten `_relayout_*` sites plus the app shell read it. (Auto-detection is not
   yet validated on real touch hardware — "On" is the reliable manual path meanwhile.)
-- **Status consolidated into the one shell — transient toasts + folded-in chrome, no second bottom bar (GUI
-  rebuild Wave-3).** `PageLayout.toast(message, level, timeout)` is now the single home for the fleeting
+- **Status consolidated into the one shell — transient toasts + folded-in chrome, no second bottom bar.** `PageLayout.toast(message, level, timeout)` is now the single home for the fleeting
   "action ran / failed" notices that used to scatter onto a duplicate `QMainWindow.statusBar()` — a transient
   slot distinct from the persistent device-truth slots (`set_status`) and count badges (`set_badge`), auto-
   clearing after a timeout and tinted by level (info/success/warning/error). The four `statusBar().showMessage`
   call sites (Targets + Network tabs) route through a new `MainWindow.toast()`, and the system-health line +
   Simple/Pro mode badge fold into the shell's top bar via `add_status_widget`, retiring the duplicate bottom
   status bar entirely.
-- **Network graph rescales its node geometry with the window (GUI rebuild, wave 3, batch C, screen 7/7; Batch
-  C COMPLETE).** The network graph's node boxes and their text now scale by size class via the pure
+- **Network graph rescales its node geometry with the window.** The network graph's node boxes and their text now scale by size class via the pure
   `network_layout` resolver (the one decider with screen-specific fields): node width 132/150/176, height floored
   to the touch target, and title/subtitle truncation tightening to 18/22/26 as the canvas shrinks — replacing the
   hard-coded `_NODE_W/_NODE_H` and `label[:22]`/`sub[:26]`. Auto-arrange now caps the target fan by the column
   count and drops targets below the device column on a compact canvas, and dense chrome demotes the toolbar hint.
-  Size-driven and debounced; a size-class change repaints the graph (dragged positions preserved). **This wires
-  the last of the seven Batch C screens — every tab now reflows to its window.**
-- **Nodes action row reflows by density (GUI rebuild, wave 3, batch C, screen 6/7).** The six-button node
+  Size-driven and debounced; a size-class change repaints the graph (dragged positions preserved). Every tab now
+  adapts to its window size.
+- **Nodes action row reflows by density.** The six-button node
   action row (Provision / Rotate / Deprovision / Attach / Detach / Refresh) now flows through a grid whose
   column count is density-driven via the pure `nodes_layout` resolver: 6-wide when roomy, but on a compact
   canvas it splits by input type — a 1-wide stack for touch, a 3×2 grid for pointer — and each button gains a
   real touch-target min-height. Size-driven and debounced; the node provisioning/attach/detach logic and the
   access-gate handling are untouched.
-- **Crack Lab reflows into a controls / captures-and-log split on a desktop (GUI rebuild Wave-3, Batch C —
-  screen 5/7).** The Crack Lab, previously one long vertical stack, now splits into a controls column (engine,
+- **Crack Lab reflows into a controls / captures-and-log split on a desktop.** The Crack Lab, previously one long vertical stack, now splits into a controls column (engine,
   capture/wordlist/BSSID pickers, run/stop) beside a captures-and-log column via a `QSplitter` — but ONLY on a
   true desktop: per the pure `crack_layout` resolver it keys off `is_expanded` (the 1024 breakpoint), so it stays
   a single vertical stack on both compact AND regular windows (a 1023px window stacks, 1024px splits) because the
   side-by-side panels need the width. Dense chrome caps the captures table so the controls stay reachable on a
   small deck, and the run/stop buttons get a real touch-target min-height. Size-driven and debounced; the crack
   pipeline, tool detection, and capture wiring are untouched.
-- **Operate console reflows with the window size (GUI rebuild, wave 3, batch C, screen 4/7).** The command
+- **Operate console reflows with the window size.** The command
   grid's column count now tracks the window's size class via the pure `operate_layout` resolver (1/2/3 columns),
   replacing the hard-coded `grid.addWidget(btn, i // 3, i % 3)`; the device/firmware header stacks vertically on
   a compact canvas, dense chrome shrinks the activity log, and the grid + arm buttons finally get a real
@@ -822,39 +814,39 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   and expanded windows. Compact mode reduces spacing and gives long descriptions
   less room without hiding controls. The grid closes gaps when Simple mode hides
   advanced cards. It waits for the window size to settle before rearranging them.
-  Later screens use the same grid (GUI rebuild Wave 3, batch C, screen 3 of 7).
+  Later screens use the same grid.
 - **Macro editor.** On narrow screens the saved list sits above the editor.
   Buttons and variable fields wrap to keep them visible. The `macro_layout`
   function depends only on window size and waits for resizing to settle.
-  Recording and playback are unchanged (GUI rebuild Wave 3, batch C, screen 2 of 7).
-- **Multi-Wardrive tab reflows on a compact canvas (GUI rebuild Wave-3, Batch C — first screen wired).** The Boards
+  Recording and playback are unchanged.
+- **Multi-Wardrive tab reflows on a compact canvas.** The Boards
   row and the GPS/output row (which carries the two 80px baud fields) now stack vertically on a cramped window and
   sit side-by-side when there's room, via the pure `wardrive_multi_layout`. Size-driven only, debounced on the size
   class; the capture logic in `MultiWardriveController` is untouched.
-- **Seven more adaptive-layout deciders landed, pure + headless-tested (GUI rebuild Wave-3, Batch C groundwork).**
+- **Seven more adaptive-layout deciders landed, pure + headless-tested.**
   Added `operate_layout`, `crack_layout`, `settings_layout`, `macro_layout`, `network_layout`, `nodes_layout`, and
   `wardrive_multi_layout` to the pure resolver — each a frozen dataclass drawing from one vocabulary (columns / stack /
   collapse_chrome / hit-target edge), so every operator screen becomes unit-testable against a window profile the same
   way Flash and Devices already are. Two deliberate quirks are pinned by tests: Crack Lab splits at the desktop width
   (1024), not the compact one (600), and the Nodes action row is density-driven (6 across when roomy, 1 on a compact
   touch panel, 2 on compact pointer). No widget is wired yet — these lock the contract before the per-screen changes.
-- **Devices tab trims supplementary detail on a compact canvas (GUI rebuild Wave-3, Batch B).** The tab already
+- **Devices tab trims supplementary detail on a compact canvas.** The tab already
   reflowed its list/detail split; now it also honors the dense-chrome flag it was computing but ignoring — on a
   cramped window it hides the informational detail labels (capabilities, telemetry, airspace snapshot) to reclaim
   vertical room, while ALWAYS keeping the safety-critical arm/SAFE lamp, the detector-alert line, and the
   connection-health line. Size-driven only; independent of the Simple/Pro depth toggle, so the two never fight.
-- **Flash tab stacks its whole body on a compact canvas, not just the top row (GUI rebuild Wave-3, Batch B).**
+- **Flash tab stacks its whole body on a compact canvas, not just the top row.**
   The port/profile/actions row already reflowed to vertical on a cramped window; now the Log+Queue row and the
   Firmware-Vault row (status + its buttons) stack the same way, so nothing gets squeezed off a narrow deck panel.
   All three key off the same `layout_profile` size class; size-driven only, never the Simple/Pro depth choice.
-- **Main window is now responsive (GUI rebuild Wave-3, Batch A).** The app-shell was wired but never
+- **Main window is now responsive.** The app-shell was wired but never
   reacted to the window size. It now folds the sidebar to an icon rail and hides the bottom terminal on a
   cramped canvas (a 35%-tall terminal wastes a tiny deck-panel window), restoring both when there's room.
   The breakpoint decision is the pure `layout_profile` size class (headless-unit-tested); the window only
   maps it to the shell collapse + terminal visibility. Size-driven only — it never touches the user's
   Simple/Pro depth choice, and it's debounced on the size class so it can't fight a manual sidebar toggle.
-- **Safety over-gating precision — two more proven-passive ceases un-gated.** A self-audit found the Wave-2
-  precision pass missed two verbs of the exact class it targeted: `stopsaeflood` (its name embeds "flood" →
+- **Safety over-gating precision — two more proven-passive ceases un-gated.** A self-audit found the earlier
+  review missed two verbs of the exact class it targeted: `stopsaeflood` (its name embeds "flood" →
   was classified illegal-tx, gating the *stop* harder than the `saeflood` attack itself) and `stopattack` (name
   embeds "attack" → lab-only). Both are pure ceases that transmit nothing, so they join the exact-name
   `_PASSIVE_RX_VERBS` allowlist (SAFE), locked by the allowlist regression test. No keyword removed; every real
@@ -872,7 +864,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   still HTML-escaped in the terminal, so a crafted device line can't forge terminal markup.
 - **Network tab per-device quick-menu now reaches EVERY command (was capped at 40).** The experimental
   Network graph's per-device menu built only the first `cmds[:40]` of a firmware's commands, silently hiding
-  most of a large firmware's surface — with the Wave-2 additions a device like ghost_esp exposes ~135 no-arg
+  most of a large firmware's surface — with the additional commands a device like ghost_esp exposes ~135 no-arg
   commands but the menu showed ~30, so most of the completeness work was unreachable there. A long command
   list is now grouped into per-category submenus (Offensive / WiFi / BLE / System / …) so every no-arg command
   is reachable; a short list (e.g. flipper's ~19) stays a single flat menu. The safety gate on each send is
@@ -942,11 +934,11 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   analyzer tabs started a 1–4 second refresh timer at construction and never stopped it, so each kept
   recomputing and repainting even while hidden behind another tab. They now start the timer on show and stop
   it on hide (like the Operate/Health/Nodes/Device tabs already did), so a backgrounded tab costs ~0.
-- **Vampire Deauther is now detected (CC-DEAUTHER-UNDETECTED-0724).** The AmebaD/BW16 (RTL8720DN) Vampire
+- **Vampire Deauther is now detected.** The AmebaD/BW16 (RTL8720DN) Vampire
   Deauther firmware — which CC flashes via the rtl8720 backend's "Vampire Deauther AmebaD bundle" — was
   unidentified on connect: its runtime banner `[Vampire Deauther Ready]` carries no Realtek/RTL marker, so
   neither the generic `bw16` signature nor any other matched it. Added a dedicated `vampire-deauther` firmware
-  signature, HIL-grounded on the real banner (machine `extra`, COM38, 2026-07-28), checked before the generic
+  signature, HIL-grounded on the real banner (2026-07-28), checked before the generic
   `bw16` chip-family signature so a running board is named by its firmware rather than the bare chip. It shares
   the BW16's CH340 VID/PID, so the app banner is the only reliable tell.
 - **Batch flash de-drift: BatchFlasher and FlashEngine now share the download step + honor a variant's offset.**
@@ -958,16 +950,16 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   FlashEngine honored it. New parity tests lock the shared download helper (zip vs raw) and that batch resolves the
   write offset the same way FlashEngine does. (`extra_args` remains FlashEngine-only — it lives on the engine profile
   the batch path doesn't carry — flagged as the residual for a future full unification of the orphaned batch path.)
-- **The app-shell status bar's device count + ARMED no longer go stale (GUI rebuild, Wave-10 Phase C).** The shell's
+- **The app-shell status bar's device count + ARMED no longer go stale.** The shell's
   device-truth status (link count + ARMED) was pushed only once, at binder construction — its target/capture badges
   are live via bus events, but nothing re-ran the device push when a board connected or disconnected, so the
   always-visible chrome kept showing the startup state. Added `PageLayoutBinder.refresh_devices()` (re-runs the device
   push) and call it from `_refresh_sidebar_devices()` — the app's existing device-change refresh point (poll +
   connect/disconnect), right next to the slice-E landing-summary refresh. 2 parity tests (refresh_devices re-pushes
-  status; the device refresh point invokes it). Found while wiring slice E's landing summary; flagged, then fixed.
+  status; the device refresh point invokes it).
 
 ### Added
-- **The Operate Home landing strip now shows the most recent capture (GUI rebuild, Wave-10 Phase C, slice E+).**
+- **The Operate Home landing strip now shows the most recent capture.**
   Added a "Last capture: SSID (type)" readout sourced from the real
   capture store (`hub.captures.all()[-1]` — insertion order, so the most recent; SSID falls back to the BSSID when a
   beacon hasn't resolved the ESSID yet). It stays empty until a capture is logged (invents nothing), refreshes on the
@@ -977,7 +969,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   (a real `CaptureRecord` added to the store surfaces on the strip; the label is empty by default). nrf/nfc domains
   remain honest "coming soon" placeholders — verified they have no grounded 2.4GHz/NFC object model yet (an nRF event
   stream exists but does not ingest to targets; NFC is action-mapped only), so no screen was manufactured.
-- **The Operate Home landing gained a session state-line + metric strip (GUI rebuild, wave 10, phase C, step E).**
+- **The Operate Home landing gained a session state-line + metric strip.**
   The dual-axis home now opens with a header ABOVE the domain grid: a one-line state-line ("N devices connected" /
   a connect prompt) plus a compact metric strip — devices / targets / captures / ARMED — sourced from the SAME hub the
   app-shell binder reads, so it invents nothing. Chosen as enrich-the-landing (not a new surface): Operate Home stays
@@ -990,13 +982,13 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   and a `target.added` bus event refreshes it live).
 - **Command search.** The omnibar had a search field, but nothing handled
   `omnibar_submitted`. Now it opens the command palette with the text you typed
-  and selects the closest match. Press Enter to confirm. Selecting a result alone
-  can't run commands such as Quit or Dead Man's Switch.
+  and selects the closest match. Submitting the omnibar never runs the top match.
+  You confirm it in the palette with Enter, even for Quit or Dead Man's Switch.
   `CommandPalette.prime_query(query)` fills the field, filters the list, selects
   the top match and returns the count. `open_palette_with(query)` also shows it.
   Tests check the exact text without waiting on the modal dialog. "connect" finds
   "Connect to Device", clearing the field shows everything and a failed search
-  leaves nothing runnable (GUI rebuild Wave 10, phases C and D).
+  leaves nothing runnable.
 - **Sidebar navigation.** Choose a page in the collapsible sidebar and a radio
   in OperateHome's grid. The app hides the old strip with `_tabs.tabBar().hide()`.
   The sidebar and command palette still select tabs through `setCurrentWidget`.
@@ -1004,67 +996,64 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   changes. Tests cover an `apply_loadout` round trip.
   The hidden strip no longer accepts double-clicks or context clicks. To detach
   a tab, press `Ctrl+Shift+D`, call `detach_current()` or choose "Detach Current Tab"
-  in the palette. This followed the sidebar changes in steps B and D of the
-  GUI rebuild (Wave 10, phase C, step C).
-- **The Operate Home tab holds OperateHome directly — nested frame reconciled (GUI rebuild, Wave-10 Phase C,
-  slice D).** Slices 1–2 wrapped OperateHome in a per-tab `PageLayout` (`_home_frame`) to prove the frame + chrome
-  worked in the app; slice A then made the single app-shell wrap the whole top area, so that per-tab frame's global
-  chrome (status bar / posture / omnibar) + its duplicate domain-nav rail became redundant. Slice D removes the
+  in the palette.
+- **The Operate Home tab holds OperateHome directly — nested frame reconciled.** The first version wrapped OperateHome in a per-tab `PageLayout` (`_home_frame`) to prove the frame + chrome
+  worked in the app; a later version made the single app-shell wrap the whole top area, so that per-tab frame's global
+  chrome (status bar / posture / omnibar) + its duplicate domain-nav rail became redundant. This removes the
   wrapper: the tab now holds the real `OperateHome`, and OperateHome's OWN domain grid (⇄ its domain-screen stack +
   the "← Domains" back button) stays as the Operate content nav — the radio axis of the two-level IA (shell sidebar =
   surfaces; grid = radios). Dropped `_home_frame` + `_home_binder` + the now-orphan `_on_home_nav`; repointed the
   loadout tuple, the default-landing view, and the tab-structure references to `_operate_home`. Parity-tested (the
   Operate Home tab IS OperateHome, no stray frame/binder, global chrome lives once on the app-shell, the domain grid
   still navigates). The tab bar is hidden after consolidating the sidebar and shared window controls.
-- **The device-sidebar folded into the one app-shell sidebar (GUI rebuild, wave 10, phase C, step B).** The top
+- **The device-sidebar folded into the one app-shell sidebar.** The top
   area previously had two left columns — the app-shell's nav sidebar AND the old device-sidebar (device list + scan)
   beside the tabs. The device-sidebar is now a child of the single app-shell sidebar (below the nav destinations), so
   there's one sidebar, not two — the clean single-sidebar state the tab-bar-hide slice needs to land on. Additive: the
   device list, its refresh, and its selection→Devices-tab wiring are unchanged (only the frame's parent moved); new
   `PageLayout.add_sidebar_widget`. Parity-tested (the device-sidebar is inside the app-shell, the device list still
   works). The sidebar holds the main views; radio controls stay inside Operate.
-- **The app-shell sidebar now tracks the mode system + the current tab (GUI rebuild, Wave-10 Phase C, slice B').**
+- **The app-shell sidebar now tracks the mode system + the current tab.**
   The shell's top-level nav sidebar previously listed all seven surfaces regardless of the interface mode; now it
   mirrors the tab strip — a destination is shown only when its surface is actually present (the pro/simple loadout
   hides some), and the destination for the current tab is highlighted (wired to `_tabs.currentChanged` + refreshed
   after every `apply_loadout`). So the sidebar never offers a mode-hidden tool, and switching via the tab-bar keeps
-  the sidebar in sync — a prerequisite for hiding the tab-bar (making the sidebar the sole nav) in the next slice.
+  the sidebar in sync — a prerequisite for hiding the tab-bar (making the sidebar the sole nav) later.
   New `PageLayout.highlight_destination` (check without emitting) / `set_destination_visible`. Parity-tested.
-- **The app now opens inside the shared shell (GUI rebuild, wave 10, phase C, step A) — the real template-break
-  begins.** A top-level `PageLayout` app-shell now wraps the whole top area (device-sidebar + tab widget) in the main
+- **The app now opens inside the shared shell.** A top-level `PageLayout` app-shell now wraps the whole top area (device-sidebar + tab widget) in the main
   window's splitter, so the global chrome — the persistent status bar (live device count + `ARMED`/`ARMING`), the
   gated posture toggle, and the omnibar — and a top-level nav **sidebar** frame the entire app, not just one tab. The
   sidebar carries a destination per surface (Flash / Connect / Operate / Operate Home / Survey / Analyze / Settings)
   wired to select that surface in the tabs; a `PageLayoutBinder` feeds the status bar + badges. Deliberately additive
   and dual-nav: the `_tabs` widget and every tool are untouched **inside** the shell, and the tab-bar stays visible
-  this slice (hiding it — so the sidebar is the sole nav — is a later slice). Parity-tested (the shell is the splitter
+  for now, until the sidebar takes over navigation. Parity-tested (the shell is the splitter
   top, all 7 tabs present + reachable via both the tab-bar AND the shell sidebar). Full suite green; the mode system,
   tab detach, and splitter save/restore are unaffected.
-- **The framed home gained a persistent domain-nav sidebar (GUI rebuild, wave 10, phase C, step 2).** The shared
+- **The framed home gained a persistent domain-nav sidebar.** The shared
   shell's sidebar around the Operate Home surface now carries a Home destination plus one per radio/domain (Wi-Fi,
   BLE, Sub-GHz, 2.4 GHz, NFC, GPS, …), wired to the inner `OperateHome` — so the domains are reachable from a
   persistent rail that stays visible inside a domain screen, not only from the grid you have to return to. Additive:
   only the framed home's construction changes; the grid, every tab, and the mode system are untouched. Parity-tested
   (the nav rail drives `show_domain`/`show_home`).
-- **The primary dual-axis home now lives inside the shared shell (GUI rebuild, wave 10, phase C, step 1).** The
+- **The primary dual-axis home now lives inside the shared shell.** The
   Operate Home tab — the dual-axis domain instrument — is now wrapped in the `PageLayout` frame with a live
   `PageLayoutBinder`, so it carries the global chrome the whole rebuild rides on: the persistent status bar (live
   device count + `ARMED`/`ARMING` truth), the gated posture toggle, and the omnibar. Deliberately additive and
   minimal: only the Operate Home tab's backing widget changes (from the bare `OperateHome` to `PageLayout(OperateHome)`)
   — every other tab, the pro/simple mode system, tab detach, and the command palette are untouched. A parity test
   asserts all seven top-level tabs still construct, the tab is now a `PageLayout`, the inner `OperateHome` is
-  preserved inside it, and main_window's tab-index references still resolve. Full re-parenting of the remaining tabs
-  into the frame's sidebar is the next Phase-C slices.
-- **PageLayout frame is now wired to live data (GUI rebuild, Wave-10 Phase B2/B3).** New `ui/qt/page_layout_binder.py`
+  preserved inside it, and main_window's tab-index references still resolve. The remaining tabs
+  still need to move into the frame's sidebar.
+- **PageLayout frame is now wired to live data.** New `ui/qt/page_layout_binder.py`
   (`PageLayoutBinder`) is a thin additive adapter over the existing CrossCommHub: it subscribes to the bus's
   `target.*` / `capture.*` events and pushes live counts into the frame's sidebar count-badges, reflects connected-
   device truth into the status bar (device count + an `ARMED`/`ARMING` indicator from a device's offensive-TX
-  arm_state), and completes the B1 posture boundary — a `posture_escalation_requested` from the frame is routed to a
+  arm_state), and completes the posture checks — a `posture_escalation_requested` from the frame is routed to a
   host-supplied authorizer that **defaults to DENY**, so the shell can never arm global Offense unless the host
   explicitly grants it. Reads the hub only, never mutates it; the frame stays app-agnostic and main_window is still
-  untouched (Phase C wires it in). Offscreen-tested with a fake hub (badges update on bus events, ARMED status,
+  untouched. Offscreen-tested with a fake hub (badges update on bus events, ARMED status,
   deny-by-default + authorized-grant escalation, no-bus degradation).
-- **Shared PageLayout frame (GUI rebuild, Wave-10 Phase B1) — the one shell every screen inherits.** The design
+- **Shared PageLayout frame — the one shell every screen inherits.** The design
   brief's biggest anti-template move: every view structurally identical, only the content differs. New reusable
   `ui/qt/page_layout.py` provides that frame — a collapsible left icon sidebar (destinations with live count-badge
   slots), a persistent top status bar (device-truth slots: link/battery/SD/GPS/task/ARMED), a header posture
@@ -1073,9 +1062,9 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   click can never silently arm Offense; de-escalating to Recon applies directly), an omnibar slot
   (command + fuzzy search), and a central content area. Signals (`destination_selected` / `posture_changed` /
   `omnibar_submitted`) let a host observe navigation without the frame knowing the app. Additive + standalone —
-  main_window is untouched; wiring the badges/status/posture to the live hub is Phase B2/B3 and re-parenting the
-  app into it (parity-tested) is Phase C. 9 offscreen-Qt structural tests.
-- **Card identity (GUI rebuild, Wave-10 Phase A): a deterministic per-device identicon.** The rebuild's design
+  main_window is unchanged. The badges, status and posture still need a live connection to the hub.
+  Moving the app into the frame and checking parity come later. Nine Qt tests run offscreen.
+- **Card identity: a deterministic per-device identicon.** The rebuild's design
   brief calls for a Meshtastic-style avatar per MAC/node reused across an object's table row, detail panel, and
   archive so the same discovered thing has ONE recognisable face everywhere. New pure core `core/identicon.py`
   maps a key (MAC / BSSID / node id) to a symmetric cell grid + a legible accent colour — deterministic and
@@ -1094,7 +1083,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   shared Target/TargetType/target_ingest routing spine, AutoRouter, and safety.py are UNTOUCHED — a guard test
   asserts a `drone_found` event returns None from `target_ingest._event_to_target` (a drone is never routed into
   the pool, like the nrf24/iot terminal events). RX-only — decodes a drone's own broadcast, never authors a frame.
-  The public display name + a Tracker & Drone Watch tab are held for slice 2 (advertised parser count unchanged).
+  The public display name + a Tracker & Drone Watch tab are planned for a later update (advertised parser count unchanged).
   Grounded in firmware source, unverified against live silicon. 15 new tests incl. the routing-spine guard.
 - **An already-cracked capture surfaces its stored key instead of pointlessly re-cracking.** Now that the capture
   library persists, a solved capture (with its recovered PSK) survives to the next session — so hitting Run on it
@@ -1290,7 +1279,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   registry data, blank for a randomized/locally-administered MAC (never a fabricated vendor). Part of
   finishing the WiFi domain-detail table (design brief); the column sits after BSSID, tested against a
   known OUI prefix.
-- **Responsive tile grid + OPERATE HOME domain grid (adaptive GUI rebuild).** New `ResponsiveTileGrid`
+- **Responsive tile grid + OPERATE HOME domain grid.** New `ResponsiveTileGrid`
   widget lays tiles into a `QGridLayout` whose column count tracks the window — a real 1/2/3-column
   reflow driven by the pure `layout_profile().columns` resolver (not a row/stack direction flip). The
   new `DomainGrid` uses it for the brief's OPERATE HOME domain axis (Wi-Fi / BLE / RF-Sub-GHz / 2.4 GHz
@@ -1302,12 +1291,12 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   co-factor downgrades the whole network), WPA2 / WPA3 → green, and an unreported label stays
   uncolored (we never imply a verdict we don't have). Part of the WiFi domain-detail rebuild (design
   brief); host-tested (each cipher → grade) + an offscreen widget test asserting the per-row cell color.
-- **Adaptive GUI rebuild (Wave 3) — the Devices tab now reflows with the window.** The device
+- **The Devices tab now reflows with the window.** The device
   list / detail split (a horizontal `QSplitter`) turns vertical on a cramped canvas (phone-sized or
   a tiny floating window) and stays side-by-side on a roomy one, so the cyberdeck UI adapts from a
   ~480p touch panel to a 4K desktop. The decision is the pure, Qt-free `device_layout(profile)`
   resolver (unit-tested headless); the widget only maps it to `QSplitter.setOrientation`. Size-driven
-  only — it never touches the user's Simple/Pro depth choice. Mirrors the Flash tab's Wave-3 wiring.
+  only — it never touches the user's Simple/Pro depth choice. The Flash tab uses the same layout rules.
 
 ### Changed
 - **Operate Home is now the primary Operate surface (flat→dual-axis migration, step 1).** The dual-axis
@@ -1437,8 +1426,8 @@ and never authors radio frames.
   unit-tested `BleAnalyzerModel` and fed by a guarded event tap on the ingestor's parsed-event stream,
   so it also sees LxveOS `addr`-keyed adverts (with tracker/company) that the mac-keyed target pool drops.
   Awareness-only; it transmits nothing.
-- **New: +8 LxveOS passive detectors in the CC command catalog.** Synced the CC bridge with LxveOS
-  Phase-2's new CLI verbs — `blewardrive`, `pwnwatch`, `flipper`, `meta`, `skimmer`, `flock`, `surveil`,
+- **New: +8 LxveOS passive detectors in the CC command catalog.** Synced the CC bridge with the new
+  LxveOS CLI verbs — `blewardrive`, `pwnwatch`, `flipper`, `meta`, `skimmer`, `flock`, `surveil`,
   and `watch` — so the palette, `features` surface, and Operate command grid mirror the real device. All
   eight are passive detectors (no emitter), marked danger-free.
 - **Fixed: LxveOS BLE adverts now reach the target pool / AutoRouter.** The `ble_found` routing branch
@@ -2492,18 +2481,18 @@ beta ships the pieces that are done and tested.
 Ships the accumulated work since 1.5.0.
 
 ### Security
-- Web remote is covered by the persistent brute-force lockout (SEC-A1); the access-gate failure counter is a lost-update-safe read-modify-write (SEC-A2).
-- The access gate fails CLOSED on a corrupt config instead of open (SEC-C2); an enabled secure container is never silently downgraded to plaintext (SEC-B1); its key is minted once, not re-minted on status/read (SEC-B2).
-- The ACL is granted by the process token SID, not a spoofable env name (SEC-D1); a generated web password is kept out of logs, a tampered vault fails cleanly, and ACL-harden failures are loud. Corrected an audit-trail tamper-evidence over-claim (SEC-C1).
+- Web remote is covered by the persistent brute-force lockout; the access-gate failure counter is a lost-update-safe read-modify-write.
+- The access gate fails CLOSED on a corrupt config instead of open; an enabled secure container is never silently downgraded to plaintext; its key is minted once, not re-minted on status/read.
+- The ACL is granted by the process token SID, not a spoofable env name; a generated web password is kept out of logs, a tampered vault fails cleanly, and ACL-harden failures are loud. Corrected an audit-trail tamper-evidence over-claim.
 
 ### Added
 - **In-app auto-updater** — a silent startup check against GitHub Releases, prompt-to-update with a "don't show again" option (re-prompting when two or more versions behind), graceful offline handling, and a Help-menu / command-palette "Check for Updates".
 - **Three firmware profiles** (29 total): ESP8266 as a first-class chip + `esp8266_deauther`, M5Stick NEMO, and RogueMaster Flipper CFW.
 - **`nrf_dfu`** flash backend (Nordic nRF52 DFU `.zip`).
-- Per-device capability map, a connect-time firmware health probe (CC-7), and firmware autodetect from the handshake reply.
+- Per-device capability map, a connect-time firmware health probe, and firmware autodetect from the handshake reply.
 
 ### Changed
-- **Grouped tab UI:** the tab strip folds into six top-level surfaces — Flash (Firmware + Software-OS), Connect (Devices + Health), Operate (Targets + Broadcast + Macros + Wardrive), Network (graph + Cross-Comm), Settings — and How-To moves into the Help menu (CC-6).
+- **Grouped tab UI:** the tab strip folds into six top-level surfaces — Flash (Firmware + Software-OS), Connect (Devices + Health), Operate (Targets + Broadcast + Macros + Wardrive), Network (graph + Cross-Comm), Settings — and How-To moves into the Help menu.
 - Cross-comm hardening: a `CrossCommHub` spine with driver-type dispatch, a Meshtastic Stream-API frame codec, and a binary serial write path.
 - Release CI publishes one consolidated `SHA256SUMS.txt` and runs a VirusTotal scan on every release.
 
@@ -2596,7 +2585,7 @@ Ships the accumulated work since 1.5.0.
   prompts as the Devices tab; otherwise it stays a labelled **preview** (so it never sends one firmware's
   commands to another, and never implies control it doesn't have). Every leaf is grounded against the real
   protocol command set by tests. Honest framing: a faithful *reconstruction*, not a pixel mirror — only the
-  Flipper's RPC can be a true mirror (a later phase). `src/ui/qt/device_view.py`; +12 tests. (Plan P2/P3.)
+  Flipper's RPC can be a true mirror (planned). `src/ui/qt/device_view.py`; +12 tests.
 - **Detachable / pop-out tabs.** Any tab can pop out into its own resizable, top-level window — drag it to a
   second monitor, resize it and dock it back on the tab strip. Detach via the tab-strip
   **⇱** corner button, **double-clicking** a tab, the tab right-click **"Pop out"**, or **Ctrl+Shift+D**;
@@ -2779,21 +2768,21 @@ This release adds features and tightens security while keeping backward compatib
   (dual-band 2.4/5 GHz), including the `bw16` serial protocol. *Validated on real hardware.*
 
 ### Security audit (all 10 findings closed)
-- **H-1** Pin + verify the SHA-256 of the BW16/RTL8720 firmware bundle before flashing.
-- **H-2** Never silently serve LAN traffic on the Werkzeug dev server — require a reverse proxy or
+- **High.** Pin + verify the SHA-256 of the BW16/RTL8720 firmware bundle before flashing.
+- **High.** Never silently serve LAN traffic on the Werkzeug dev server — require a reverse proxy or
   an explicit `CC_WEB_ALLOW_DEV_SERVER=1` opt-in for a non-local bind.
-- **M-1** `subscribe_serial` is idempotent + rate-limited and `remove_line_callback` was added,
+- **Medium.** `subscribe_serial` is idempotent + rate-limited and `remove_line_callback` was added,
   killing a callback-leak / serial-emit amplification DoS.
-- **M-2** The firmware vault's GitHub *API* GETs now go through the same SSRF allowlist (manual
+- **Medium.** The firmware vault's GitHub *API* GETs now go through the same SSRF allowlist (manual
   redirect re-validation) as the binary download path.
-- **M-3** Session + CSRF token are rotated on successful login (session-fixation defense).
-- **M-4** `install_rayhunter` validates `admin_ip` as a literal IP before it reaches argv / a URL.
-- **L-1** Explicit owner+SYSTEM **NTFS ACLs** on `~/.cyber-controller` and the web secret key /
+- **Medium.** Session + CSRF token are rotated on successful login (session-fixation defense).
+- **Medium.** `install_rayhunter` validates `admin_ip` as a literal IP before it reaches argv / a URL.
+- **Low.** Explicit owner+SYSTEM **NTFS ACLs** on `~/.cyber-controller` and the web secret key /
   encrypted vault / settings (POSIX `0600` is a no-op on Windows).
-- **L-2** The hash-chained **audit trail is now durable** — append-only, owner-only, loaded and
+- **Low.** The hash-chained **audit trail is now durable** — append-only, owner-only, loaded and
   verified on startup; the web remote warns if it has no audit sink.
-- **L-3** Removed the misleading no-op password "zeroization" in the dead-man auth relay.
-- **L-4** Strict **CSP nonce** for `script-src` (dropped `'unsafe-inline'`); all inline scripts are
+- **Low.** Removed the misleading no-op password "zeroization" in the dead-man auth relay.
+- **Low.** Strict **CSP nonce** for `script-src` (dropped `'unsafe-inline'`); all inline scripts are
   nonce-tagged and former inline `on*=` handlers moved to `addEventListener`.
 
 ### Changed / Performance
