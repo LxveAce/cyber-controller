@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "slug": "survey",
+  "page": "survey",
+  "extensions": [],
+  "commands": [
+    {
+      "id": "survey.preview", "label": "Preview", "page": "survey",
+      "menuPath": ["Tools", "Operate", "Survey", "Preview"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a survey fixture."}],
+      "roles": ["viewer", "operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["survey"], "handler": "survey.preview",
+      "requestSchema": {"country": "string", "wifi24": "boolean", "wifi5": "boolean", "ble": "boolean"},
+      "confirmation": "none", "outputs": [{"type": "plans", "redact": []}]
+    },
+    {
+      "id": "survey.start", "label": "Start run", "page": "survey",
+      "menuPath": ["Run", "Operate", "Survey", "Start run"], "shortcut": "F5",
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a survey fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["survey"], "handler": "survey.start",
+      "requestSchema": {"country": "string", "wifi24": "boolean", "wifi5": "boolean", "ble": "boolean"},
+      "confirmation": "required", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "survey.stop", "label": "Stop run", "page": "survey",
+      "menuPath": ["Run", "Operate", "Survey", "Stop run"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a survey fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["survey"], "handler": "survey.stop",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "run", "redact": []}]
+    }
+  ]
+}
