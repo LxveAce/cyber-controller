@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.config.settings import load_settings
-from src.core import tool_process
-
+from src.core import local_paths, tool_process
 
 PROGRAM_NAMES = (
     "rtl_433", "rtl_power", "rtl_sdr", "rtl_test", "rtl_fm", "rtl_adsb",
@@ -26,11 +25,15 @@ class ProgramInfo:
 def verify(path: str | Path, name: str) -> ProgramInfo:
     if name not in PROGRAM_NAMES:
         raise ValueError("Unknown receiver program.")
-    candidate = Path(path)
-    if (not candidate.is_absolute() or candidate.as_posix().startswith("//")
-            or candidate.name.lower() not in (name, name + ".exe")
-            or not candidate.is_file()):
-        raise ValueError("Choose the named program on a local drive.")
+    candidate = local_paths.program_path(path, name)
+    if candidate is None:
+        raise ValueError(f"Choose the full path to {name} on this computer.")
+    return _probe(candidate, name)
+
+
+def _probe(candidate: Path, name: str) -> ProgramInfo:
+    if not candidate.is_file():
+        raise ValueError(f"Choose the path to the installed {name} program.")
     flag = "--version" if name in ("rtl_433", "readsb") else "--help"
     result = tool_process.capture([str(candidate), flag], whole=3)
     banner = result.stdout + "\n" + result.stderr
@@ -48,7 +51,7 @@ def verify(path: str | Path, name: str) -> ProgramInfo:
 
 
 def _candidates(name, configured):
-    if configured:
+    if configured is not None and configured != "":
         yield configured
     for known in PROGRAM_NAMES:
         if known == name:
@@ -77,12 +80,20 @@ def find(name: str, configured: str | Path | None = None) -> ProgramInfo | None:
         configured = _paths().get(name)
     seen = set()
     for path in _candidates(name, configured):
-        if isinstance(path, (str, Path)) and path and path not in seen:
-            seen.add(path)
-            try:
-                return verify(path, name)
-            except (ValueError, OSError):
-                continue
+        if path is None:
+            continue
+        candidate = local_paths.program_path(path, name)
+        if candidate is None:
+            if path == configured:
+                return None
+            continue
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        try:
+            return _probe(candidate, name)
+        except (ValueError, OSError):
+            continue
     return None
 
 
@@ -90,7 +101,7 @@ def status() -> list[dict]:
     paths = _paths()
     rows = []
     for name in PROGRAM_NAMES:
-        info = find(name, paths.get(name) or "")
+        info = find(name, paths.get(name, ""))
         rows.append({"name": name, "available": info is not None,
                      "version": info.version if info else ""})
     return rows

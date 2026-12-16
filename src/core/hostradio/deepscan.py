@@ -1,23 +1,22 @@
 """Passive Wi-Fi capture on spare adapters."""
 
-from dataclasses import dataclass, field, replace
 import json
 import math
 import os
-from pathlib import Path
 import select
 import shutil
 import sys
-from threading import Event, RLock, Thread, current_thread
 import time
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from threading import Event, RLock, Thread, current_thread
 
-from .. import tool_process
-from ..resources import resource_path
+from .. import local_paths, tool_process
 from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from ..field.source import SourceRef
+from ..resources import resource_path
 from .frame_rules import FrameRules
-
 
 _DRIVERS = frozenset({"mt7921u", "mt7925u", "mt76x2u", "mt76x0u",
                       "rtw88_8822bu", "rtw88_8821cu", "ath9k_htc"})
@@ -35,18 +34,20 @@ def _tshark(ctx) -> tuple[str | None, str]:
     loaded = ctx.load_settings()
     hostradio = loaded.get("hostradio", {}) if isinstance(loaded, dict) else {}
     configured = hostradio.get("tshark_path", "") if isinstance(hostradio, dict) else ""
-    if configured:
-        path = Path(configured) if isinstance(configured, str) else Path("")
-        if (not isinstance(configured, str) or len(configured) > 4096
-                or not configured.isprintable() or not path.is_absolute()
-                or configured.startswith("//") or path.drive.startswith("\\\\")
-                or path.name.lower() not in ("tshark", "tshark.exe") or not path.is_file()):
+    if configured != "":
+        if not isinstance(configured, str) or len(configured) > 4096:
+            return None, "Configured TShark path is invalid"
+        path = local_paths.program_path(configured, "tshark")
+        if path is None or not path.is_file():
             return None, "Configured TShark path is invalid"
         probe = tool_process.capture([configured, "--version"], whole=3)
         if probe.code or not probe.seen_gone or not probe.stdout.startswith("TShark "):
             return None, "Configured TShark did not answer"
         return configured, ""
     found = shutil.which("tshark")
+    if found and (not local_paths.is_local_path(found, on_windows=sys.platform == "win32")
+                  or Path(found).name.lower() not in ("tshark", "tshark.exe")):
+        return None, "TShark path is invalid"
     return (found, "") if found else (None, "tshark is unavailable")
 
 
@@ -274,10 +275,10 @@ class DeepScan:
     def capabilities(self) -> list[dict]:
         service = self._ctx.service("hostradio")
         adapters = service.adapters() if service is not None else []
-        routes = _default_route() if sys.platform.startswith("linux") else set()
         windows = sys.platform == "win32"
         tshark, tshark_reason = _tshark(self._ctx)
-        iw = shutil.which("iw") if not windows else None
+        routes = _default_route() if tshark and sys.platform.startswith("linux") else set()
+        iw = shutil.which("iw") if tshark and not windows else None
         privilege = _privilege(iw, tshark) if tshark and iw and not windows else ""
         rows = []
         for adapter in adapters:
@@ -327,7 +328,7 @@ class DeepScan:
                 self._error = "Deep scan requires Windows or Linux"
                 return self.status()
             tshark, tshark_reason = _tshark(self._ctx)
-            iw = shutil.which("iw") if not windows else None
+            iw = shutil.which("iw") if tshark and not windows else None
             if not tshark or not windows and not iw:
                 self._error = tshark_reason or "iw is unavailable"
                 return self.status()

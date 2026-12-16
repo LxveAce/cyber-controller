@@ -11,7 +11,7 @@ opens nothing, and a folder called ``aux`` or a file called ``nul.txt`` is taken
 from __future__ import annotations
 
 import os
-from pathlib import PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 #: Whether a device name opens a device here. Asked once, when the module is loaded.
 ON_WINDOWS = os.name == "nt"
@@ -23,7 +23,11 @@ DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(
     port + n for port in ("COM", "LPT") for n in "123456789¹²³")})
 
 
-def refusal(path: str, *, folder: bool = False) -> str | None:
+def _device(name: str) -> bool:
+    return name.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES
+
+
+def refusal(path: str, *, folder: bool = False, on_windows: bool | None = None) -> str | None:
     """None for a full path on a drive of this computer, on Windows with no device name in it,
     otherwise the words that say why it is not taken and what to give instead.
 
@@ -34,6 +38,8 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
     because Windows reads the ``.`` and ``..`` parts and the blanks and dots at the end of a path
     before it knows which part is the last.
     """
+    if on_windows is None:
+        on_windows = ON_WINDOWS
     what = "folder" if folder else "file"
     give = f"Give the full path of a {what} on this computer."
     text = path.replace("/", "\\")
@@ -46,7 +52,7 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
                 "full path.")
     windows = PureWindowsPath(path)
     drive = windows.drive
-    if ON_WINDOWS and not drive and windows.root:
+    if on_windows and not drive and windows.root:
         example = "C:\\lists" if folder else "C:\\lists\\words.txt"
         return (f"Give the full path of a {what} on this computer, starting with its drive "
                 f"letter, such as {example}.")
@@ -54,16 +60,52 @@ def refusal(path: str, *, folder: bool = False) -> str | None:
                   and drive[1] == ":" and windows.root)
     if not (on_a_drive or path.startswith("/")):
         return give
-    if not ON_WINDOWS:
+    if not on_windows:
         return None
     for part in windows.parts[1:]:
         # After a colon comes the name of a stream of the file before it, which is no device.
         name = part.split(":", 1)[0]
         # NUL.txt and NUL.tar.gz are NUL, and so is NUL with blanks at its end.
-        if name.split(".", 1)[0].rstrip(" ").upper() in DEVICE_NAMES:
+        if _device(name):
             if folder:
                 return (f"{name} is the name of a device on Windows, not of a folder. "
                         "Give the full path of a folder with another name.")
             return (f"{name} is the name of a device on Windows, not of a file or a folder. "
                     "Rename it and give the full path of the file.")
     return None
+
+
+def _windows_component(name: str) -> bool:
+    return not name.endswith((" ", ".")) and not any(c in name for c in '<>:"|?*')
+
+
+def is_local_path(value: object, *, folder: bool = False, on_windows: bool | None = None) -> bool:
+    """Check a native folder or program path without looking it up or echoing its parts."""
+    if not isinstance(value, str) or not value.isprintable():
+        return False
+    if on_windows is None:
+        on_windows = ON_WINDOWS
+    if refusal(value, folder=folder, on_windows=on_windows):
+        return False
+    path = PureWindowsPath(value) if on_windows else PurePosixPath(value)
+    if not path.is_absolute() or ".." in path.parts:
+        return False
+    return not on_windows or all(_windows_component(part) for part in path.parts[1:])
+
+
+def is_local_filename(name: str) -> bool:
+    """An upload supplies a single name, never a path."""
+    if not name.isprintable() or not name.strip() or name in (".", ".."):
+        return False
+    if any(c in name for c in "/\\:"):
+        return False
+    return not ON_WINDOWS or (_windows_component(name) and not _device(name))
+
+
+def program_path(value: str | Path, name: str) -> Path | None:
+    """Only a local path with the expected executable name may be probed."""
+    text = str(value) if isinstance(value, Path) else value
+    if not is_local_path(text):
+        return None
+    path = Path(text)
+    return path if path.name.lower() in (name, name + ".exe") else None

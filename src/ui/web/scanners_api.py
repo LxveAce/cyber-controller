@@ -4,6 +4,7 @@ from functools import wraps
 
 from flask import request, session
 
+from src.core import local_paths
 from src.core.field.codec import Page
 from src.core.field.files import LiveRing
 from src.core.qmnode import controls, planner, wire
@@ -280,8 +281,8 @@ def register(app, ctx):
     @_body
     def scanners_firmware_folder(data):
         folder = data.get("folder")
-        if not isinstance(folder, str) or not folder.strip() or "\0" in folder:
-            return _invalid("Choose a firmware folder.")
+        if not local_paths.is_local_path(folder, folder=True):
+            return _invalid("Choose the full path to a firmware folder on this computer.")
         try:
             return firmware.read_manifest(folder)
         except firmware.Refused as error:
