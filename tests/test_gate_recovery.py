@@ -668,6 +668,35 @@ def test_a_vault_changed_under_a_change_refuses_it(home):
     assert home.everything() == before
 
 
+def test_busy_store_interrupts_first_vault_setup(home, monkeypatch):
+    busy = gate_admin.StorageBusy("storage owner busy")
+
+    def occupied(**_how):
+        raise busy
+
+    monkeypatch.setattr(vault, "storage_fence", occupied)
+    with pytest.raises(gate_admin.Unfinished) as failure:
+        gate_admin.change_password("p0", None)
+    assert failure.value.__cause__ is busy
+    assert not vault.exists()
+
+
+def test_a_new_vault_after_a_failed_write_is_not_ignored(home, monkeypatch):
+    interrupted = gate_admin.StorageUnavailable("storage owner unavailable")
+    set_factor = vault.set_factor
+
+    def write_then_fail(name, secret):
+        set_factor(name, secret)
+        raise interrupted
+
+    assert not vault.exists()
+    monkeypatch.setattr(vault, "set_factor", write_then_fail)
+    with pytest.raises(gate_admin.Unfinished) as failure:
+        gate_admin.change_password("p0", None)
+    assert failure.value.__cause__ is interrupted
+    assert vault.exists()
+
+
 def test_a_gate_is_still_set_up_where_the_store_can_have_no_lock(home, monkeypatch):
     # A home folder that others may write to, for one. No vault is kept there, and the gate
     # is a gate all the same.
