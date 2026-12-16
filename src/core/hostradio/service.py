@@ -1,16 +1,28 @@
 """Managed Wi-Fi surveys and the host sources selected for a drive."""
 
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from threading import Event, Lock, RLock, Thread
 from time import monotonic
 
 from .. import tool_process
+from ..sdr.owner import Busy, Claim, ReceiverOwner
 from . import wifi_inventory, wifi_sweep
+from .helper import LocalHelper, negotiate
+
+
+# Deep scan selects from a snapshot. Keep that selection atomic with Wi-Fi claims.
+radio_control = RLock()
+_owners = ReceiverOwner()
+_OPTIONS = {
+    "wifi", "wifi_adapters", "wifi_bands", "wifi_pause", "min_rssi", "direct_scan",
+    "log_hidden", "power_guard", "ble", "ble_source", "ble_random", "ble_interval",
+    "deep_scan", "deep_scan_plan", "deep_scan_adapter", "tshark_path",
+}
 
 
 def _radio(adapter):
-    return adapter.get("phy") or adapter["interface"]
+    return adapter.get("phy") or (adapter.get("guid") or "").casefold() or adapter["interface"]
 
 
 def _select(adapters, preference, reserved=()):
@@ -53,7 +65,7 @@ def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
 @dataclass
 class _Worker:
     adapter: dict
-    stop: Event = field(default_factory=Event)
+    claim: Claim
     sweeps: int = 0
     sweep_seconds: float = 0.0
     method: str = ""
@@ -62,6 +74,10 @@ class _Worker:
     stale: int = 0
     count: int = 0
     freshness: str = ""
+
+    @property
+    def stop(self):
+        return self.claim.cancel
 
     def status(self):
         return dict(
@@ -73,9 +89,9 @@ class _Worker:
 
 
 class HostRadioService:
-    def __init__(self, ctx):
+    def __init__(self, ctx, *, helper: LocalHelper | None = None):
         self._ctx = ctx
-        self._control = RLock()
+        self._backend = negotiate(helper)
         self._lock = RLock()
         self._lookup = Lock()
         self._adapters: list[dict] | None = None
@@ -93,40 +109,60 @@ class HostRadioService:
         if refresh is not True:
             with self._lock:
                 return deepcopy(self._adapters or [])
-        with self._lookup:
-            adapters = wifi_inventory.wifi_adapters()
+        with radio_control:
+            with self._lookup:
+                adapters = wifi_inventory.wifi_adapters()
             with self._lock:
                 self._adapters = deepcopy(adapters)
                 self._sync()
-            return adapters
+        return adapters
+
+    def _listeners(self, adapters):
+        lookup = getattr(self._ctx, "service", None)
+        deep = lookup("deepscan") if lookup else None
+        return _listener_radios(adapters, deep.status()) if deep else set()
 
     def status(self) -> dict:
         with self._lock:
+            owners = {}
+            for adapter in self._adapters or ():
+                owner = _owners.owner_of(_radio(adapter))
+                if owner:
+                    owners[adapter["interface"]] = owner
             return dict(
                 ok=not self._reason, reason=self._reason, running=self._options is not None,
+                service=self._backend.status(), owners=owners,
                 adapters_checked=self._adapters is not None,
                 active=True, session_id=self._session_id, selected=list(self._workers),
                 fallback=self._fallback, workers=[w.status() for w in self._workers.values()],
             )
 
     def start(self, session_id: str | None, request: dict) -> dict:
-        with self._control:
+        with radio_control:
             if self._closed:
                 return {"ok": False, "reason": "Host radio service is closed."}
-            if self._options is not None:
-                return self.status()
             options = request.get("hostradio", request) if isinstance(request, dict) else None
-            if not isinstance(options, dict):
+            if (not isinstance(options, dict) or options.keys() - _OPTIONS
+                    or "hostradio" in request and len(request) != 1):
                 return {"ok": False, "reason": "Expected host radio options."}
+            flags = ("wifi", "ble", "deep_scan", "direct_scan", "log_hidden", "power_guard")
+            if any(type(options[k]) is not bool for k in flags if k in options):
+                return {"ok": False, "reason": "Choose which host radios to use."}
             options = dict(options)
             wifi = options.get("wifi", True) is True
             deep = options.get("deep_scan") is True
+            if deep and options.get("deep_scan_plan", "balanced") not in ("balanced", "flock"):
+                return {"ok": False, "reason": "Invalid deep scan plan."}
             if wifi and (
                 options.get("wifi_pause", 0) not in (0, 1, 3, 10)
                 or options.get("min_rssi", -100) not in (-100, -90, -85, -80, -70)
                 or options.get("wifi_bands", "all") not in ("all", "2.4", "5", "6", "5+6")
             ):
                 return {"ok": False, "reason": "Invalid Wi-Fi pause, signal threshold or bands."}
+            if self._options is not None:
+                if session_id != self._session_id:
+                    return dict(ok=False, reason="Host radio is in use.", session_id=self._session_id)
+                return self.status()
             if self._manual:
                 return {"ok": False, "reason": "A Wi-Fi sweep is in progress."}
             services = {}
@@ -139,21 +175,24 @@ class HostRadioService:
                 return {"ok": False, "reason": "No host radio source selected."}
             adapters = self.adapters(refresh=True) if wifi or deep else []
             preference = options.get("wifi_adapters", "all")
+            busy = {_radio(a) for a in adapters if _owners.owner_of(_radio(a))}
             if wifi:
-                selected, reason = _select(adapters, preference)
+                selected, reason = _select(adapters, preference, busy | self._listeners(adapters))
                 if not selected:
                     return {"ok": False, "reason": reason}
-            inventory = adapters
+            inventory = [a for a in adapters if _radio(a) not in busy]
+            if deep and busy and not inventory:
+                return {"ok": False, "reason": "Wi-Fi adapter is busy."}
             name = options.get("deep_scan_adapter", "auto")
             if deep and name != "auto":
-                if not any(a["interface"] == name for a in adapters):
+                if not any(a["interface"] == name for a in inventory):
                     return {"ok": False, "reason": "Deep scan adapter not found."}
                 # DeepScan accepts only a plan and an inventory. Keep every band visible
                 # while excluding other external radios from a named request.
                 inventory = [
                     dict(a, reason="Another adapter was selected for deep scan.")
                     if a.get("external") and a["interface"] != name and not a.get("reason") else a
-                    for a in adapters
+                    for a in inventory
                 ]
             reserved = set()
             for key, service in services.items():
@@ -190,7 +229,8 @@ class HostRadioService:
         options = self._options
         if options is None or options.get("wifi", True) is not True:
             return
-        selected, reason = _select(self._adapters, options.get("wifi_adapters", "all"), self._reserved)
+        reserved = self._reserved | self._listeners(self._adapters)
+        selected, reason = _select(self._adapters, options.get("wifi_adapters", "all"), reserved)
         self._reason = "" if selected else reason
         self._fallback = reason if selected else ""
         current = {a["interface"]: a for a in selected}
@@ -203,9 +243,21 @@ class HostRadioService:
         for index, (name, adapter) in enumerate(current.items()):
             if name in self._workers or name in self._manual:
                 continue
-            worker = self._workers[name] = _Worker(adapter)
+            try:
+                claim = _owners.claim(_radio(adapter), "drive")
+            except Busy:
+                continue
+            worker = self._workers[name] = _Worker(adapter, claim)
             delay = 0.25 * index if adapter.get("external") and options.get("power_guard", True) else 0
-            Thread(target=self._run, args=(worker, options, delay), daemon=True).start()
+            try:
+                Thread(target=self._run, args=(worker, options, delay), daemon=True).start()
+            except RuntimeError:
+                self._workers.pop(name)
+                _owners.release(claim)
+                self._reason = "Could not start the Wi-Fi worker."
+                return
+        if selected and not self._workers:
+            self._reason = "Wi-Fi adapter is busy."
 
     def _publish(self, stop, rows):
         count = 0
@@ -218,7 +270,16 @@ class HostRadioService:
         return count
 
     def _run(self, worker, options, delay):
-        scanner = wifi_sweep.Scanner(worker.adapter, worker.stop, direct=options.get("direct_scan") is True)
+        try:
+            self._scan(worker, options, delay)
+        finally:
+            _owners.release(worker.claim)
+            if worker.stop.is_set():
+                with radio_control, self._lock:
+                    self._sync()
+
+    def _scan(self, worker, options, delay):
+        scanner = self._backend.scanner(worker.adapter, worker.stop, direct=options.get("direct_scan") is True)
         minimum = options.get("min_rssi", -100)
         bands = options.get("wifi_bands", "all").split("+")
         hidden = options.get("log_hidden", True)
@@ -252,22 +313,36 @@ class HostRadioService:
 
     def sweep_now(self, adapter) -> dict:
         name = adapter.get("interface") if isinstance(adapter, dict) else adapter
-        if not isinstance(name, str) or not name:
+        if not isinstance(name, str) or not name.strip():
             return {"ok": False, "reason": "Choose a Wi-Fi adapter."}
-        with self._control, self._lock:
+        with radio_control, self._lock:
             if self._closed:
                 return {"ok": False, "reason": "Host radio service is closed."}
             if name in self._workers or name in self._manual:
                 return {"ok": False, "reason": "Wi-Fi adapter is busy."}
             stop = self._manual[name] = Event()
+        claim = None
         try:
-            with tool_process.for_work(stop):
-                selected, reason = _select(self.adapters(refresh=True), [name], self._reserved)
-            if not selected:
-                return {"ok": False, "reason": reason}
+            # A rejected one-off request must not reconfigure an active drive.
+            with tool_process.for_work(stop), self._lookup:
+                adapters = wifi_inventory.wifi_adapters()
+            with radio_control, self._lock:
+                if stop.is_set():
+                    return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
+                if self._options is None:
+                    self._adapters = deepcopy(adapters)
+                selected, reason = _select(adapters, [name], self._reserved | self._listeners(adapters))
+                if not selected:
+                    return {"ok": False, "reason": reason}
+                if isinstance(adapter, dict) and not adapter.items() <= selected[0].items():
+                    return {"ok": False, "reason": "Choose an adapter from this computer."}
+                try:
+                    claim = _owners.claim(_radio(selected[0]), "sweep")
+                except Busy:
+                    return {"ok": False, "reason": "Wi-Fi adapter is busy."}
             if stop.is_set():
                 return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
-            scanner = wifi_sweep.Scanner(selected[0], stop)
+            scanner = self._backend.scanner(selected[0], stop)
             rows = scanner.sweep()
             count = self._publish(stop, rows)
             if stop.is_set():
@@ -278,12 +353,14 @@ class HostRadioService:
         except wifi_sweep.ScanError as exc:
             return {"ok": False, "reason": str(exc)}
         finally:
-            with self._lock:
+            with radio_control, self._lock:
+                if claim is not None:
+                    _owners.release(claim)
                 self._manual.pop(name)
                 self._sync()
 
     def stop(self) -> dict:
-        with self._control:
+        with radio_control:
             with self._lock:
                 self._options = None
                 for worker in self._workers.values():
@@ -303,10 +380,12 @@ class HostRadioService:
         self.stop()
 
     def close(self) -> None:
-        with self._control:
+        with radio_control:
             self._closed = True
             self.stop()
 
 
-def build(ctx):
-    return HostRadioService(ctx)
+def build(ctx, *, helper: LocalHelper | None = None):
+    if helper is None:
+        helper = getattr(ctx, "hostradio_helper", None)
+    return HostRadioService(ctx, helper=helper)

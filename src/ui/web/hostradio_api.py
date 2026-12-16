@@ -7,6 +7,7 @@ from flask import request
 
 from src.config import settings
 from src.core import tool_process
+from src.core.hostradio.service import radio_control
 from src.ui.web import gate_api
 
 
@@ -14,6 +15,20 @@ def _status(service):
     if service is None:
         return {"available": False, "reason": "Service not available."}
     return {"available": True, **service.status()}
+
+
+def _wifi_status(wifi):
+    status = _status(wifi)
+    service = status.get("service")
+    if service:
+        version = service["version"]
+        if service["mode"] == "helper":
+            summary = f"Local radio service {version} handles Wi-Fi sweeps. Desktop checks adapters."
+        else:
+            reported = f" Reported version {version}." if version else ""
+            summary = f"{service['reason']}{reported} Desktop checks adapters and runs Wi-Fi sweeps."
+        status["fallback"] = " ".join(filter(None, (status.get("fallback"), summary)))
+    return status
 
 
 def _invalid(message):
@@ -48,7 +63,7 @@ def register(app, ctx):
         ble = ctx.service("host_ble")
         deep = ctx.service("deepscan")
         local = ctx.local_only and gate_api.made_here(ctx.behind_proxy)
-        state = dict(local=local, wifi=_status(wifi), ble=_status(ble), deepscan=_status(deep),
+        state = dict(local=local, wifi=_wifi_status(wifi), ble=_status(ble), deepscan=_status(deep),
                      available=any(s is not None for s in (wifi, ble, deep)))
         scan = state["deepscan"]
         uncertain = "Adapter restoration uncertain"
@@ -144,7 +159,8 @@ def register(app, ctx):
         if deep is None:
             return unavailable
         if data.get("action") == "stop":
-            return _result(deep.stop())
+            with radio_control:
+                return _result(deep.stop())
         plan = data.get("plan", "balanced")
         name = data.get("adapter", "auto")
         if data.get("action") != "start" or plan not in ("balanced", "flock") or not name:
@@ -152,14 +168,16 @@ def register(app, ctx):
         wifi = ctx.service("hostradio")
         if wifi is None:
             return unavailable
-        with ctx.starting() as ready:
+        with ctx.starting() as ready, radio_control:
             if not ready:
                 return closing
             adapters = wifi.adapters()
-            busy = wifi.status().get("selected", ())
+            status = wifi.status()
+            busy = set(status.get("selected", ())) | set(status.get("owners", ()))
             if name != "auto" and not any(a["interface"] == name for a in adapters):
                 return _invalid("Choose an adapter from this computer.")
-            if name in busy:
+            if name in busy or (name == "auto" and busy and not any(
+                    a.get("external") and a["interface"] not in busy for a in adapters)):
                 return {"error": "busy", "message": "Wi-Fi is using this adapter."}, 409
             # The allocator needs built-in radios to check remaining band coverage.
             candidates = [
