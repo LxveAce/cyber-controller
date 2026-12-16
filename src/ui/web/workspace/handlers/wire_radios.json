@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "lora", "id": "lora.peers", "handler": "lora.peers", "classes": ["READ"],
+     "freeText": ["radio_id"]}
+  ]
+}

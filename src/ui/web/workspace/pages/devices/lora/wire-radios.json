@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "extends": "lora",
+  "name": "wire-radios",
+  "title": "Radio ownership and reported peers",
+  "commands": [
+    {
+      "id": "lora.peers", "label": "Refresh radios and peers", "page": "lora",
+      "menuPath": ["Tools", "Devices", "LoRa", "Refresh radios and peers"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.peers", "requestSchema": {"radio_id": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "status", "redact": []}, {"type": "peers", "redact": ["public_key", "lat", "lon"]}]
+    }
+  ]
+}
