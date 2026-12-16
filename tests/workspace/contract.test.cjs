@@ -199,6 +199,86 @@ async function checkEmbedded(page) {
   }))));
 }
 
+async function stopControls(browser, status) {
+  const context = await browser.newContext({offline: true, serviceWorkers: "block"});
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    const shell = fs.readFileSync(path.join(kit, "../shell.html"), "utf8");
+    const initial = {documentId: "sample", revision: 1, csrf: "sample-token", capabilities: {},
+      role: "operator", host: "browser", context: "document", scope: "nodes",
+      names: {pages: ["nodes"], handlers: ["example"], contexts: ["document"],
+        roles: ["operator"], capabilities: []},
+      receiptKey: "sample-session", route: {stage: "devices", slug: "nodes", refs: {}}};
+    const config = JSON.stringify([initial, {...routes, modules: []}]);
+    const frame = fs.readFileSync(path.join(kit, "frame.json"), "utf8");
+    const scripts = ["registry", "menus", "tokens", "palette", "frame", "routes"].map(name =>
+      fs.readFileSync(path.join(kit, name + ".js"), "utf8")).join(";\n");
+    const html = shell.replace(/<head>[^]*?<\/head>/, () =>
+      '<head><script id="frame-config" type="application/json">' + frame + '</script>' +
+      '<script id="workspace-config" type="application/json">' + config + '</script></head>')
+      .replace(/{% if standalone %}.*{% endif %}/, "")
+      .replace("</body>", () => "<script>" + scripts + "</script></body>");
+    await context.route("**/*", r => r.request().isNavigationRequest()
+      ? r.fulfill({contentType: "text/html", body: html}) : r.abort());
+    await page.addInitScript(status => {
+      window.posts = [];
+      window.commands = [];
+      if (status === 200) Object.defineProperty(navigator, "onLine", {value: true});
+      window.fetch = async (url, options) => {
+        if (url === "/api/work/commands" && status === 200) {
+          const refresh = options.headers["X-Workspace-Refresh"];
+          const registry = {version: 1, revision: refresh ? "new" : "old", disabled: {},
+            commands: [{id: "example", label: "Example", page: "nodes", shortcut: null,
+              menuPath: ["File", "Example"], requestSchema: {}, handler: "example",
+              confirmation: "required", dangerClass: ["WRITES"], qualifiers: [], outputs: [],
+              context: ["document"], roles: ["operator"], hosts: ["browser"], prerequisites: []}]};
+          return Response.json(refresh ? {registry, document: {documentId: "sample",
+            revision: 0, capabilities: {}}} : registry);
+        }
+        if (url === "/api/work/invoke") {
+          const body = JSON.parse(options.body);
+          commands.push([body.revision, body.registryRevision]);
+          return Response.json(commands.length === 1 ? {stale: true} : {error: "Busy."}, {status: 409});
+        }
+        if (url === "/api/work/commands") return new Promise(resolve => {
+          window.refuse = () => resolve(new Response("", {status}));
+        });
+        posts.push([url, JSON.parse(options.body), options.headers["X-CSRF-Token"]]);
+        return Response.json({results: [{port: "demo", status: "owed", owed_id: 1}],
+          owed_stops: [{port: "demo", state: "owed", owed_id: 1}]});
+      };
+    }, status);
+    await page.goto("https://workspace.invalid/");
+    await page.locator("#stop-all").click();
+    if (status === 200) {
+      await page.waitForFunction(() => !!window.workspace?.invoke);
+      await page.evaluate(() => workspace.invoke("example"));
+      assert.deepEqual(await page.evaluate(() => commands), [[1, "old"]]);
+      await page.evaluate(() => workspace.invoke("example"));
+      assert.deepEqual(await page.evaluate(() => commands), [[1, "old"], [0, "new"]]);
+      assert.match(await page.locator("#command-announcement").textContent(), /Refused.*Busy/);
+      assert.match(await page.locator("#owed").innerText(), /demo/);
+    } else {
+      await page.evaluate(() => refuse());
+      await page.waitForFunction(() => document.querySelector("#command-announcement").textContent);
+    }
+    await page.locator("#lamp").click();
+    await page.locator("#details .emergency").click();
+    await page.keyboard.press("Control+Shift+F12");
+    const sent = ["/api/broadcast/intent", {verb: "stop_all"}, "sample-token"];
+    assert.deepEqual(await page.evaluate(() => posts), [sent, sent, sent]);
+    await page.locator("#presses table").nth(2).waitFor();
+    assert.equal(await page.locator("#presses table").count(), 3);
+    await page.reload();
+    assert.equal(await page.locator("#presses table").count(), 3);
+    assert.match(await page.locator("#owed").innerText(), /demo/);
+    assert.deepEqual(await page.evaluate(() => posts), []);
+  } finally {
+    await context.close();
+  }
+}
+
 test("offline route, keyboard, symbols, contrast, overflow and layout isolation", {
   skip: !process.env.KIT_PROOF && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core available"
 }, async t => {
@@ -206,6 +286,12 @@ test("offline route, keyboard, symbols, contrast, overflow and layout isolation"
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   try {
+    await t.test("in-place refresh preserves stop receipts and owed stops", () =>
+      stopControls(browser, 200));
+    for (const status of [403, 409]) {
+      await t.test("real stop controls survive refused commands " + status,
+        () => stopControls(browser, status));
+    }
     const html = offlineSpecimen();
     const modes = [
       { viewport: { width: 1440, height: 900 } },

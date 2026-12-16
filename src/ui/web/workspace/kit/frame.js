@@ -286,7 +286,36 @@
       drawLamp();
     }
 
+    // Restore display evidence only. A previous press never authorizes a retry.
+    function restoreReceipts() {
+      if (!snapshot.receiptKey) return;
+      try {
+        const saved = JSON.parse(doc.defaultView.sessionStorage.getItem("workspace.stop"));
+        if (saved?.session !== snapshot.receiptKey || !Array.isArray(saved.presses) ||
+            !saved.presses.every(entry => Array.isArray(entry?.rows) &&
+              entry.rows.every(row => text(row?.port)))) return;
+        for (const entry of saved.presses) {
+          if (entry.note === "Sending") entry.note = "Delivery unknown. Check the connection.";
+          log.presses.push(entry);
+        }
+        get("receipts").hidden = false;
+        log.updateOwed(saved.owed);
+      } catch {
+        // Storage may be disabled. Live stop controls remain available.
+      }
+    }
+
     function renderResults() {
+      if (snapshot.receiptKey) {
+        const owed = Array.from(log.latest.values(), ({port, owed_id, state}) =>
+          ({port, owed_id, state}));
+        try {
+          doc.defaultView.sessionStorage.setItem("workspace.stop",
+            JSON.stringify({session: snapshot.receiptKey, presses: log.presses, owed}));
+        } catch {
+          get("command-announcement").textContent = "Stop history is available only on this page.";
+        }
+      }
       const active = doc.activeElement.dataset.owed;
       const owed = get("owed");
       owed.replaceChildren();
@@ -296,7 +325,8 @@
         const line = make("div", stop.port + " · Waiting for the port", "owed-line");
         const button = make("button", "Withdraw · WRITES");
         button.dataset.owed = stop.owed_id;
-        const reason = adapters.invoke && snapshot.registry?.reason("withdraw", snapshot);
+        const reason = adapters.invoke && (snapshot.registry
+          ? snapshot.registry.reason("withdraw", snapshot) : "Command list unavailable.");
         button.disabled = !!reason || log.pending.has(stop.owed_id);
         if (reason) button.title = reason;
         else if (button.disabled) button.textContent = "Withdrawal pending";
@@ -613,6 +643,7 @@
     });
 
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
+    restoreReceipts();
     return { update, refreshSafety, requestStop, updateOwed: log.updateOwed,
       destroy() {
         life.abort();

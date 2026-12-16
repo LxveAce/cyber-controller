@@ -333,8 +333,7 @@
       }
     }
     const headers = {"X-Workspace-Document": initial.documentId};
-    const registry = await win.CCMenus.load((path, options) =>
-      win.fetch(path, {...options, headers, signal}), names);
+    let wireRevision = initial.revision;
     const requests = Object.create(null);
     const model = {readOnly: initial.readOnly, result: null};
     const views = [];
@@ -345,13 +344,42 @@
     let snapshot = {...identity, connected: true, safety: null, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
-      registry, router, requests, invoke, emit, get: readReport, document: model, request: command => requests[command.id] || {}};
+      router, requests, invoke, emit, get: readReport, document: model,
+      request: command => requests[command.id] || {}};
     let serial = 0;
     let pending;
     let palette;
     let dock;
     let selected;
-    let frame;
+    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
+      fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
+    views.push(frame);
+    win.addEventListener("pagehide", destroy, {signal, once: true});
+    snapshot.registry = await win.CCMenus.load((path, options) =>
+      win.fetch(path, {...options, headers, signal}), names);
+    if (signal.aborted) return;
+
+    async function refresh(valid) {
+      let state;
+      const registry = await win.CCMenus.load(async (path, options) => {
+        const response = await win.fetch(path, {...options, signal,
+          headers: {...headers, "X-Workspace-Refresh": "1"}});
+        if (!response.ok) return response;
+        const data = await response.json();
+        state = data.document;
+        return Response.json(data.registry);
+      }, names);
+      if (!valid() || state?.documentId !== snapshot.documentId ||
+          !Number.isSafeInteger(state.revision)) return;
+      // Service revisions are digests. Panel updates need a monotonic sequence.
+      wireRevision = state.revision;
+      snapshot = {...snapshot, ...state, registry, revision: snapshot.revision + 1,
+        prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
+        madeHere: state.capabilities.madeHere};
+      ++serial;
+      for (const view of views) view.update?.(snapshot);
+      status.textContent = "Refused. The page changed. Check the updated selection and try again.";
+    }
 
     function add(parent, tag, text) {
       const node = doc.createElement(tag);
@@ -368,8 +396,6 @@
       host.replaceChildren();
       get("navigation").replaceChildren();
     }
-    win.addEventListener("pagehide", destroy, {signal, once: true});
-
     function review(command, data, consequences) {
       pending?.close();
       const dialog = pending = add(doc.body, "dialog");
@@ -426,7 +452,7 @@
       if (path === "/api/lora/state") return invoke("lora.refresh", {});
       if (path === "/api/nodes-status") return invoke("nodes.refresh", {});
       if (path === "/api/device/relayed-firmware" && route.slug === "nodes" &&
-          !registry.reason("nodes.refresh", snapshot)) {
+          !snapshot.registry.reason("nodes.refresh", snapshot)) {
         const response = await win.fetch("/api/device/relayed-firmware", {
           credentials: "same-origin", cache: "no-store", signal
         });
@@ -451,39 +477,39 @@
         return;
       }
       if (command.id === "palette") return palette.open();
-      if (!win.navigator.onLine) {
+      if (!win.navigator.onLine && !command.dangerClass.includes("STOP")) {
         status.textContent = "Offline. Command was not sent.";
         return;
       }
       const ticket = ++serial;
       const valid = () => !signal.aborted && ticket === serial &&
         snapshot.revision === event.revision;
-      const body = JSON.stringify(event);
+      const body = JSON.stringify({...event, revision: wireRevision});
       const send = extra => win.fetch("/api/work/invoke", {
         method: "POST", credentials: "same-origin", cache: "no-store", body, signal,
         headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
       });
       try {
         let response = await send();
-        let reply = response.status === 409 ? null : await response.json();
+        let reply = await response.json().catch(() => ({}));
         if (!valid()) return;
         if (response.status === 428 && command.confirmation === "required" && reply.decision) {
           if (!await review(command, event.request, reply.consequences) || !valid()) return;
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
-          reply = response.status === 409 ? null : await response.json();
+          reply = await response.json().catch(() => ({}));
           if (!valid()) return;
         }
-        if (response.status === 409) {
-          status.textContent = "This page changed. Refreshing without repeating the command.";
-          win.location.reload();
-          return;
-        }
         if (!response.ok) {
-          status.textContent = reply.error || "Command unavailable.";
+          const reason = reply?.error || "Command unavailable.";
+          status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
+          if (response.status === 409 && reply?.stale && command.confirmation === "required") {
+            try { await refresh(valid); }
+            catch { if (valid()) status.textContent = "Refused. Could not refresh the command list."; }
+          }
           return;
         }
-        if (reply.documentId !== event.documentId ||
-            reply.revision !== event.revision || reply.id !== event.id) return;
+        if (reply.documentId !== event.documentId || reply.id !== event.id ||
+            (command.confirmation === "required" && reply.revision !== wireRevision)) return;
         const result = reply.result;
         render(result);
         return result;
@@ -554,9 +580,7 @@
       }
     }
 
-    frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
-      fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
-    views.push(frame, win.CCMenus.mount(get("menus"), snapshot));
+    views.push(win.CCMenus.mount(get("menus"), snapshot));
     palette = win.CCWorkspacePalette.mount(get("tools"), snapshot);
     views.push(palette);
     const nav = get("navigation");
@@ -614,6 +638,7 @@
             !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;
         pending?.close();
         ++serial;
+        wireRevision = next.revision;
         const updated = {...snapshot, ...next};
         for (const view of views) view.update(updated);
         snapshot = updated;
