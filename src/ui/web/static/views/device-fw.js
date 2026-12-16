@@ -204,6 +204,10 @@ window.CCViews["device-fw"] = function (ctx) {
       return { text: "Version not read. The app does not know this board as a Marauder board, " +
         "so no update is offered. To put Marauder on it, flash it in full from its row." };
     }
+    if (refused === "stale_read") {
+      return { text: "Version not read. The connection or the board on this port changed " +
+        "while it was read, so no update is offered. Read the version again." };
+    }
     if (refused) {
       return { text: "Version not read. " + why + " An update needs the version read first. " +
         "A full flash sets up any board.", full: true };
@@ -249,8 +253,15 @@ window.CCViews["device-fw"] = function (ctx) {
     const fullButton = document.getElementById("fw-full");
     const updateNote = document.getElementById("fw-update-note");
     let versionRequest = 0;
-    // The last version read on the selected port: { port, version, why, refused }.
+    // The last version read on the selected port: { port, version, why, refused, token, board }.
+    // `token` names the reading to the server, which takes an update offered from it only on the
+    // connection and the board read. `board` is the port's row in the device list as it was read.
     let reading = null;
+    let devices = [];
+    const boardOf = port => {
+      const row = devices.find(d => d.port === port);
+      return row ? { connected: Boolean(row.connected), firmware: row.firmware || "" } : null;
+    };
 
     function versionPicker() {
       return Array.from(document.querySelectorAll(".fw-variant")).find(
@@ -266,6 +277,8 @@ window.CCViews["device-fw"] = function (ctx) {
         // The release comes with the build list, which the read asks for when it has none.
         if (!VERSION.test(release) && picker && !picker.dataset.loaded) buildPickers.get(picker)?.lookup();
         offer = versionOffer(reading.version, release, reading.why, reading.refused);
+        // Without the server's name for the reading there is nothing to hold an update to.
+        if (!reading.token) offer = { ...offer, update: false };
         if (reading.version && picker?.dataset.loaded === "loading") {
           offer = { text: "Running " + reading.version + ". Looking up the listed release…" };
         }
@@ -301,13 +314,14 @@ window.CCViews["device-fw"] = function (ctx) {
         });
         if (request !== versionRequest) return;
         const why = answer.error ? String(answer.error).replace(/\.?$/, ".") : "";
-        reading = { port, version: answer.running || null, why, refused: "" };
+        reading = { port, version: answer.running || null, why, refused: "",
+          token: typeof answer.reading === "string" ? answer.reading : "", board: boardOf(port) };
       } catch (error) {
         if (request !== versionRequest) return;
         // A refused read is no reading of the board, and offers no update.
         const said = typeof error === "string" && error ? error.replace(/\.?$/, ".") : "";
         reading = { port, version: null, why: said || "Check the connection.",
-          refused: error === "not_marauder" ? error : "read" };
+          refused: error === "not_marauder" || error === "stale_read" ? error : "read" };
       } finally {
         if (request === versionRequest) readVersion.disabled = false;
       }
@@ -315,7 +329,8 @@ window.CCViews["device-fw"] = function (ctx) {
     });
 
     // The update and the full flash are the row's own flash, in the mode each names.
-    function flashAs(mode, review) {
+    // An update names the reading it was offered from.
+    function flashAs(mode, review, token) {
       const profile = readVersion?.dataset.profile;
       const flashButton = Array.from(document.querySelectorAll(".fw-flash")).find(
         button => button.dataset.profile === profile);
@@ -326,7 +341,7 @@ window.CCViews["device-fw"] = function (ctx) {
         modeSelect.value = mode;
         showModeReview(modeSelect);
       }
-      startFlash(flashButton, mode, "", review);
+      startFlash(flashButton, mode, "", review, token);
     }
 
     function updateReview() {
@@ -336,7 +351,10 @@ window.CCViews["device-fw"] = function (ctx) {
         UPDATE_WRITES + "\n\n" + UPDATE_KEEPS + "\n\nIf the table has no place for the build, " +
         "nothing is written and a full flash is offered.";
     }
-    if (updateButton) updateButton.addEventListener("click", function () { flashAs("app", updateReview()); });
+    if (updateButton) updateButton.addEventListener("click", function () {
+      if (!reading?.token || reading.port !== fwPort) return;
+      flashAs("app", updateReview(), reading.token);
+    });
     if (fullButton) fullButton.addEventListener("click", function () { flashAs("full"); });
 
     // Search and category filters only affect visibility. Opening a
@@ -389,6 +407,15 @@ window.CCViews["device-fw"] = function (ctx) {
     })();
 
     window.__fwSyncPorts = function (devs) {
+      devices = devs;
+      // An offer is of the connection it was read on. Any change the list shows ends it.
+      if (reading?.token) {
+        const now = boardOf(reading.port);
+        reading.board ||= now;
+        if (!now?.connected || now.firmware !== reading.board?.firmware) {
+          forgetReading("The connection on " + reading.port + " changed. Read the version again.");
+        }
+      }
       replacePickerRows(portsBody, devs.length ? devs.map(function (d) {
         return devicePickerRow(d, fwPort);
       }).join("") : '<tr><td class="off">no ports — plug in a device</td></tr>');
@@ -623,7 +650,7 @@ window.CCViews["device-fw"] = function (ctx) {
       if (job.last !== reason) appendLine(logEl, "er", reason);
     }
 
-    function startFlash(btn, retryMode, retryVariant, updating) {
+    function startFlash(btn, retryMode, retryVariant, updating, readingToken) {
         var portless = btn.dataset.port === "none";
         if (!portless && !fwPort) { if (portMsg) { portMsg.textContent = "click a target port first"; portMsg.style.color = "var(--red)"; } return; }
         var targetPort = portless ? "" : fwPort;
@@ -648,6 +675,11 @@ window.CCViews["device-fw"] = function (ctx) {
         if (modeRetry) modeRetry.hidden = true;
         if (modeResult) modeResult.textContent = "";
         retryJob = null;
+        // A flash on the port read ends the offer: whatever it does, the reading is of before.
+        if (reading && reading.port === targetPort && reading.token) {
+          reading.token = "";
+          showRunning();
+        }
         var job = { profile: profile, port: targetPort, picker: picker, button: btn, variant: variant,
                     mode: mode, early: [], status: "Starting…" };
         latest = job;
@@ -660,6 +692,7 @@ window.CCViews["device-fw"] = function (ctx) {
         var driveChoice = portless ? window.CCUF2?.takeDrive() : "";
         if (driveChoice) request.uf2_drive = driveChoice;
         if (mode) request.mode = mode;
+        if (readingToken) request.reading = readingToken;
         postJSON("/api/flash", request)
           .then(function (answer) {
             var early = job.early;
@@ -685,6 +718,13 @@ window.CCViews["device-fw"] = function (ctx) {
             early.forEach(function (event) { receiveFlash(job, event); });
             if (jobs.has(job) && current === job) appendLine(logEl, "tx", "flash started…");
           }, function (err) {
+            if (err === "stale_read") {
+              const changed = "The connection or the board on " + job.port + " changed after its " +
+                "version was read. Nothing was written. Read the version again.";
+              if (reading?.port === job.port) forgetReading(changed);
+              flashRefused(job, changed);
+              return;
+            }
             flashRefused(job, "Couldn't start the flash: " + err);
           });
     }

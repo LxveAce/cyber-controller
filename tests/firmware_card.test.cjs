@@ -79,8 +79,10 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     getJSON: url => { gets.push(url); return Promise.resolve(listed); },
     postJSON: (url, body) => {
       posts.push({ url, body });
-      // A refusal comes as postJSON rejects one: with the server's error, or its status.
-      return 'rejects' in answer ? Promise.reject(answer.rejects) : Promise.resolve(answer);
+      // A refusal comes as postJSON rejects one: with the server's error, or its status. A
+      // reply per address is a table of them.
+      const said = answer[url] || answer;
+      return 'rejects' in said ? Promise.reject(said.rejects) : Promise.resolve(said);
     },
     appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
@@ -216,7 +218,7 @@ test('the connected version is compared numerically and cleared on a port change
   for (const [running, expected, offered] of [['v1.9.0', /older than the listed release v1\.21\.1/, true],
     ['v1.21.1', /^Running v1\.21\.1\. Up to date/, false], ['v1.22.0', /newer/, false],
     [null, /^Running version unknown\. No matching reply\./, true]]) {
-    const p = page({ running }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    const p = page({ running, reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
     p.picker.fire('focus');
     await settle();
     p.byId['fw-version'].fire('click');
@@ -251,8 +253,72 @@ test('a refused version read offers no update, and a board of another firmware n
   }
 });
 
+test('a version read across a change of the board offers nothing and asks for another read', async () => {
+  const p = page({ rejects: 'stale_read' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  p.picker.fire('focus');
+  await settle();
+  p.byId['fw-version'].fire('click');
+  await settle();
+
+  assert.equal(p.byId['fw-running'].textContent, 'Version not read. The connection or the board ' +
+    'on this port changed while it was read, so no update is offered. Read the version again.');
+  assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
+});
+
+test('a reading the server did not name offers no update', async () => {
+  const p = page({ running: 'v1.20.0' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  p.picker.fire('focus');
+  await settle();
+  p.byId['fw-version'].fire('click');
+  await settle();
+
+  assert.match(p.byId['fw-running'].textContent, /older than the listed release/);
+  assert.equal(p.byId['fw-update'].hidden, true);
+});
+
+test('the update offer ends when the device list shows its connection changed', async () => {
+  const COM9 = { port: 'COM9', connected: true, firmware: 'marauder' };
+  for (const [label, devices] of [['disconnected', [{ ...COM9, connected: false }]],
+    ['gone', []], ['another firmware', [{ ...COM9, firmware: 'ghostesp' }]]]) {
+    const p = page({ running: 'v1.20.0', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    p.context.window.__fwSyncPorts([COM9]);
+    p.picker.fire('focus');
+    await settle();
+    p.byId['fw-version'].fire('click');
+    await settle();
+    p.context.window.__fwSyncPorts([COM9]);
+    assert.equal(p.byId['fw-update'].hidden, false, label);
+
+    p.context.window.__fwSyncPorts(devices);
+    assert.equal(p.byId['fw-running'].textContent,
+      'The connection on COM9 changed. Read the version again.', label);
+    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true], label);
+    p.byId['fw-update'].fire('click');
+    await settle();
+    assert.deepEqual(p.posts.map(post => post.url), ['/api/command'], label);
+  }
+});
+
+test('an update the server finds stale writes nothing and asks for another read', async () => {
+  const p = page({ '/api/command': { running: 'v1.20.0', reading: 'r1' },
+    '/api/flash': { rejects: 'stale_read' } }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  p.picker.fire('focus');
+  await settle();
+  p.byId['fw-version'].fire('click');
+  await settle();
+  p.byId['fw-update'].fire('click');
+  await settle();
+
+  const said = 'The connection or the board on COM9 changed after its version was read. ' +
+    'Nothing was written. Read the version again.';
+  assert.equal(plain(p.posts.at(-1).body).reading, 'r1');
+  assert.equal(p.byId['fw-running'].textContent, said);
+  assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
+  assert.deepEqual(p.log().at(-1), ['er', said]);
+});
+
 test('an older board is offered the update first, which writes the app alone and says what it keeps', async () => {
-  const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const p = page({ running: 'v1.20.0', flash: 'f1', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
   const asked = [];
   p.context.window.confirm = text => { asked.push(text); return true; };
   p.picker.fire('focus');
@@ -267,7 +333,7 @@ test('an older board is offered the update first, which writes the app alone and
   await settle();
 
   assert.deepEqual(plain(p.posts.at(-1)), { url: '/api/flash', body: { port: 'COM9',
-    profile_id: 'Marauder', variant: 'fw_multiboardS3.bin', mode: 'app' } });
+    profile_id: 'Marauder', variant: 'fw_multiboardS3.bin', mode: 'app', reading: 'r1' } });
   assert.equal(asked.length, 1);
   assert.match(asked[0], /^Update Marauder on COM9\?\n\nRunning v1\.20\.0\. Update to v1\.21\.1\. /);
   assert.match(asked[0], /into the app partition that the board's own partition table gives/);
@@ -276,7 +342,7 @@ test('an older board is offered the update first, which writes the app alone and
 });
 
 test('the full flash beside the update asks for the whole boot chain', async () => {
-  const p = page({ running: null, flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const p = page({ running: null, flash: 'f1', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
   const asked = [];
   p.context.window.confirm = text => { asked.push(text); return true; };
   p.picker.fire('focus');
@@ -292,7 +358,7 @@ test('the full flash beside the update asks for the whole boot chain', async () 
 });
 
 test('a version read before the build list asks for the list and then compares', async () => {
-  const p = page({ running: 'v1.21.1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const p = page({ running: 'v1.21.1', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
 
   p.byId['fw-version'].fire('click');
   await settle();
@@ -303,7 +369,7 @@ test('a version read before the build list asks for the list and then compares',
 });
 
 test('a board written after a read is no longer said to run the version read', async () => {
-  const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+  const p = page({ running: 'v1.20.0', flash: 'f1', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
   p.picker.fire('focus');
   await settle();
   p.picker.value = 'fw_multiboardS3.bin';
@@ -326,7 +392,7 @@ test('a flash whose write is not known clears the version read without saying th
     [{ success: false, wrote: true, verified: false }, 'The board may have been written.'],
     [{ success: true, wrote: null, verified: false }, 'The board may have been written.'],
     [{ success: false, wrote: false, verified: false }, null]]) {
-    const p = page({ running: 'v1.20.0', flash: 'f1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    const p = page({ running: 'v1.20.0', flash: 'f1', reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
     p.picker.fire('focus');
     await settle();
     p.picker.value = 'fw_multiboardS3.bin';

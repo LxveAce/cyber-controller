@@ -2880,6 +2880,9 @@ def create_app(
         mode = data.get("mode")
         if mode not in (None, "", "app", "full"):
             return jsonify({"error": "mode must be 'app' or 'full'"}), 400
+        # An update offered from a version read goes only to the connection and the board read.
+        if "reading" in data and not _reading_holds(port, data["reading"]):
+            return jsonify(_stale_read(port)), 409
         profile_path = profiles.get(profile_name)
         if not profile_path:
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
@@ -3381,6 +3384,25 @@ def create_app(
             f"{known}, so its version was not read. An update writes only to a board that runs "
             "Marauder.")}
 
+    # The last version read on each port that a board answered as Marauder: the reading's token
+    # and the connection it was read on. An update offered from it is checked against both.
+    _version_reads: dict[str, tuple[str, ConnectionBinding]] = {}
+
+    def _stale_read(port: str) -> dict:
+        """The refusal of a version read, or of an update offered from one, when the connection
+        on *port* or the board the app knows there changed since the read began."""
+        return {"error": "stale_read", "message": (
+            f"The connection or the board on {port} changed after its version was read, so "
+            "that reading is not the board's now. Nothing was written. Read the version again.")}
+
+    def _reading_holds(port: str, reading: object) -> bool:
+        """Whether *reading* is the last version read on *port*, and the port still has the
+        connection it was read on, to a board the app knows as Marauder."""
+        held = _version_reads.get(port)
+        return (isinstance(reading, str) and held is not None
+                and secrets.compare_digest(held[0], reading)
+                and device_manager.bind(port) == held[1] and _firmware_of(port) == "marauder")
+
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""
         dev = device_manager.get_device(port) if port else None
@@ -3525,6 +3547,8 @@ def create_app(
         reads_version = data.get("read_version") is True
         if reads_version and command != "protocolinfo":
             return jsonify({"error": "Choose a connected Marauder board."}), 400
+        if reads_version:
+            _version_reads.pop(port, None)
         if reads_version and _firmware_of(port) != "marauder":
             # Before any other answer: the Firmware card offers an update only to a board the
             # app knows runs Marauder, and this one tells it the board is not known so.
@@ -3550,19 +3574,28 @@ def create_app(
                                 "kind": broadcast_api.CHANGED_KIND,
                                 "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}), 409
 
-        query = None
+        query = read_on = None
         if reads_version:
             from src.protocols.marauder import VersionReply
 
             query = VersionReply(secrets.token_hex(16))
             command = query.command
+            read_on = device_manager.bind(port)
             conn.on_line(query.receive)
+        stale = False
         try:
             status, body = _send(port, command, _confirmed(data), bound=bound)
             if status == 200 and query:
                 version = query.wait(2.0)
-                current = device_manager.get_connection(port) is conn and conn.is_connected
-                body["running"] = version if current else None
+                # A reply is the board's only while the port kept the connection and the board
+                # the app knows as Marauder that the read was sent to.
+                stale = (read_on is None or read_on.conn is not conn
+                         or device_manager.bind(port) != read_on
+                         or _firmware_of(port) != "marauder")
+                if not stale:
+                    body["running"] = version
+                    body["reading"] = secrets.token_hex(16)
+                    _version_reads[port] = (body["reading"], read_on)
         finally:
             if query:
                 conn.remove_line_callback(query.receive)
@@ -3571,6 +3604,8 @@ def create_app(
         elif body.get("status") == "unknown":
             _audit_command("serial_command", [], user=session.get("user"), port=port,
                            not_known=[command])
+        if stale:
+            return jsonify(_stale_read(port)), 409
         return jsonify(body), status
 
     def _unlock_words(port: str, how: UnlockNotKnown) -> str:

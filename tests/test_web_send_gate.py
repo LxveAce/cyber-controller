@@ -439,6 +439,73 @@ def test_a_version_read_of_another_firmware_is_refused_as_such(rig, closed):
     assert not conn.wire
 
 
+STALE_READ = {"error": "stale_read", "message": (
+    "The connection or the board on COM7 changed after its version was read, so that reading is "
+    "not the board's now. Nothing was written. Read the version again.")}
+
+
+def _while_the_version_is_awaited(monkeypatch, change):
+    from src.protocols.marauder import VersionReply
+
+    def wait(_self, _timeout):
+        change()
+        return None
+    monkeypatch.setattr(VersionReply, "wait", wait)
+
+
+def _read_version(rig):
+    return rig.post("/api/command", {"port": "COM7", "command": "protocolinfo",
+                                     "read_version": True})
+
+
+def _replace_with_ghostesp(rig):
+    rig.dm.close_connection("COM7")
+    rig.dm.get_device("COM7").firmware = "ghostesp"
+    rig.conns["COM7"] = rig.dm.open_connection("COM7", owner="web")
+
+
+@pytest.mark.parametrize("change", ["another board", "another product"])
+def test_a_version_read_across_a_board_change_is_refused_as_stale(rig, monkeypatch, change):
+    """A read whose connection or board changed while the app waited for the reply gives no
+    version and no reading an update could be offered from."""
+    conn = rig.open()
+    rig.start()
+
+    def changed():
+        if change == "another board":
+            _replace_with_ghostesp(rig)
+        else:
+            rig.dm.get_device("COM7").firmware = "ghostesp"
+    _while_the_version_is_awaited(monkeypatch, changed)
+
+    response = _read_version(rig)
+
+    assert response.status_code == 409
+    assert response.get_json() == STALE_READ
+    assert len(conn.wire) == 1 and conn.wire[0].startswith("protocolinfo --machine ")
+    assert "serial_command" in rig.audit.actions()
+
+
+def test_an_update_goes_only_to_the_connection_and_board_its_version_was_read_on(rig, monkeypatch):
+    rig.open()
+    rig.start()
+    _while_the_version_is_awaited(monkeypatch, lambda: None)
+    reading = _read_version(rig).get_json()["reading"]
+    update = {"port": "COM7", "profile_id": "No Such Profile", "mode": "app"}
+
+    # The reading holds, so the route goes on to its own checks: here, the unknown profile.
+    assert rig.post("/api/flash", {**update, "reading": reading}).status_code == 404
+    assert rig.post("/api/flash", {**update, "reading": "0" * 32}).get_json() == STALE_READ
+    rig.dm.get_device("COM7").firmware = "ghostesp"
+    assert rig.post("/api/flash", {**update, "reading": reading}).get_json() == STALE_READ
+    rig.dm.get_device("COM7").firmware = "marauder"
+    _replace_with_ghostesp(rig)
+    rig.dm.get_device("COM7").firmware = "marauder"
+    refused = rig.post("/api/flash", {**update, "reading": reading})
+    assert (refused.status_code, refused.get_json()) == (409, STALE_READ)
+    assert "flash" not in rig.audit.actions()
+
+
 def test_marauder_network_traffic_asks_for_consent_before_any_write(rig):
     conn = rig.open()
     rig.start()
