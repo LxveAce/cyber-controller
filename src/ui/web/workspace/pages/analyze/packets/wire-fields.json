@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "extends": "packets",
+  "name": "wire-fields",
+  "title": "Decoded fields",
+  "commands": [
+    {
+      "id": "packets.fields",
+      "label": "Show decoded fields",
+      "page": "packets",
+      "menuPath": ["View", "Packets", "Show decoded fields"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open captures on this computer."}
+      ],
+      "roles": ["operator"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"],
+      "handler": "packets.fields",
+      "requestSchema": {"expression": "string", "cursor": "string", "frame": "integer"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}

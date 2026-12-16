@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "packets", "id": "packets.fields", "handler": "packets.fields", "classes": ["READ"], "freeText": ["expression", "cursor"]}
+  ]
+}
