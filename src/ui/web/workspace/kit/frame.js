@@ -661,6 +661,7 @@
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
     return { update, refreshSafety, requestStop, updateOwed: log.updateOwed,
+      compose: options => compose(doc, options),
       destroy() {
         life.abort();
         ++readId;
@@ -716,7 +717,7 @@
 
     function off(button, reason) {
       button.setAttribute("aria-disabled", String(!!reason));
-      button.title = reason;
+      button.title = reason || button.textContent;
       if (reason) button.setAttribute("aria-description", reason);
       else button.removeAttribute("aria-description");
     }
@@ -867,7 +868,7 @@
     };
   }
 
-  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount, verbs, bound, compose };
+  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;

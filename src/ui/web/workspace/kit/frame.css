@@ -274,9 +274,11 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
 }
 #workspace #document { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 #workspace #dock { flex: none; }
-#workspace .ws-page { flex: none; }
+#workspace #document > * { flex: none; }
 #workspace .ws-page:empty { display: none; }
-#workspace .ws-page > .ws-warning { padding: 8px 12px; }
+#workspace .ws-page > .ws-warning, #workspace .ws-unconnected-notice { padding: 8px 12px; }
+#workspace .ws-unconnected-notice { color: var(--secondary); }
+#workspace .ws-page.ws-unconnected > :not(.ws-unconnected-notice) { display: none; }
 #workspace #document > section:not(.ws-page, .work-results) > h2 {
   padding: 4px 12px; background: var(--header); font-size: 13px; border-block: 1px solid var(--divider);
 }
@@ -299,4 +301,10 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   color: var(--text);
   background: var(--canvas);
   color-scheme: inherit;
+}
+#workspace #legacy-link { color: var(--secondary); padding: 0 8px; white-space: nowrap; }
+#workspace #legacy-link:hover { color: var(--text); }
+@media (max-width: 1279px) {
+  #workspace #tools > button:not(.palette-trigger) { font-size: 0; gap: 0; padding: 0 6px; }
+  #workspace #tools > button svg { width: 16px; height: 16px; }
 }
