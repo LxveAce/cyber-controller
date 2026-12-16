@@ -1474,8 +1474,10 @@ def test_one_ports_line_waits_for_no_other_ports(monkeypatch):
     assert first.dtr is True and second.dtr is True
 
 
-def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypatch):
-    # Hold the user's last adapter change until Identify has reported its own request.
+@pytest.mark.parametrize("wait_for_report", [True, False], ids=["after-report", "racing"])
+def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(
+        monkeypatch, wait_for_report):
+    # In the race the queued change can win as soon as Identify releases the line lock.
     reported = threading.Event()
     dm, port = plug_noted(monkeypatch)
     asking, told = threading.current_thread(), threading.Event()
@@ -1489,7 +1491,8 @@ def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypat
 
     def on_set(value):
         if threading.current_thread() is not asking:
-            assert reported.wait(60)
+            if wait_for_report:
+                assert reported.wait(60)
         elif not value and not other:
             other.append(threading.Thread(target=mark, daemon=True))
             other[0].start()
@@ -1507,7 +1510,12 @@ def test_a_board_marked_a_flipper_as_identify_ends_keeps_its_line_high(monkeypat
         for thread in other:
             thread.join(60)
         wire.line_lock = lock
-    assert not result.identified and result.note == SILENT + " " + LOW_UNREADABLE
+    assert not result.identified
+    if wait_for_report:
+        assert result.note == SILENT + " " + LOW_UNREADABLE
+    else:
+        assert result.note in (SILENT + " " + LOW_UNREADABLE, SILENT_DTR_STILL_HIGH)
+    assert len(other) == 1 and not other[0].is_alive()
     assert port.events[-1] == ("dtr", True) and port.dtr is True
 
 
