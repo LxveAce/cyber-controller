@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "slug": "menus",
+  "kind": "kit",
+  "entry": "CCMenus.mount",
+  "script": "menus.js",
+  "style": "menus.css",
+  "contract": "work/commands",
+  "source": "/api/work/commands",
+  "menus": ["File", "Edit", "View", "Go", "Run", "Statistics", "Tools", "Help"],
+  "commands": [],
+  "keys": ["F10", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Enter", "Space", "Escape"],
+  "inputs": ["registry", "role", "selection", "prerequisites"],
+  "events": ["invoke", "dismiss"],
+  "context": ["documentId", "revision", "host", "context", "request", "emit"],
+  "snapshot": {
+    "registry": "Use CCMenus.load(fetch, catalog) or a validated command registry. Supply null on access loss.",
+    "selection": "Use the grid's actionable and hidden fields for the selected capability.",
+    "prerequisites": "Capability values for the active role, host and focus context.",
+    "request": "Build the typed request for a command and document snapshot.",
+    "invoke": "Pass the resolved event to the command owner for review and authorization."
+  },
+  "identity": ["id", "registryRevision", "documentId", "revision"]
+}

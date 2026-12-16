@@ -1,0 +1,75 @@
+[data-workspace] .ws-menus {
+  display: flex;
+  align-items: center;
+  gap: var(--ws-gap-xs);
+  min-inline-size: 0;
+  min-block-size: var(--ws-menu-height);
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--ws-chrome);
+}
+
+[data-workspace] :is(.ws-menus, .ws-menu-panel) button {
+  flex: none;
+  min-block-size: var(--ws-menu-control-height);
+  border: 0;
+  border-radius: 0;
+  padding: 0 var(--ws-control-inset);
+  text-align: start;
+  white-space: nowrap;
+}
+
+[data-workspace] .ws-menus button[aria-expanded="true"] {
+  background: var(--ws-selection);
+  border-block-end: var(--ws-active-width) solid var(--ws-focus);
+}
+
+[data-workspace] .ws-menu-panel {
+  position: fixed;
+  z-index: 1;
+  inline-size: min(var(--ws-list-min), 100%);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding-block: var(--ws-gap-xs);
+}
+
+[data-workspace] .ws-menu-panel button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: start;
+  inline-size: 100%;
+  white-space: normal;
+  column-gap: var(--ws-gap-sm);
+  row-gap: 0;
+}
+
+[data-workspace] .ws-menu-panel button:focus-visible {
+  background: var(--ws-selection);
+}
+
+[data-workspace] .ws-menu-panel .ws-menu-back {
+  background: var(--ws-header);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-menu-key {
+  margin-inline-start: auto;
+  font-size: var(--ws-status-size);
+  color: var(--ws-secondary);
+}
+
+.ws-menu-panel svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--ws-symbol-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ws-menu-reason {
+  flex-basis: 100%;
+  padding-block-end: var(--ws-gap-xs);
+  font-size: var(--ws-status-size);
+}
