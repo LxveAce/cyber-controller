@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "slug": "sharing",
+  "commands": [
+    {
+      "id": "sharing.state", "label": "Share", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Share"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.state",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "upload-state", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.csv", "label": "Upload existing CSV…", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Upload existing CSV…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.csv",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "upload-csv", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.browse", "label": "Browse…", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."},
+        {"capability":"picker","equals":true,"reason":"The desktop file picker is unavailable."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.browse",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "upload-browse", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.wigle", "label": "Upload to WiGLE", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Upload to WiGLE · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.wigle",
+      "requestSchema": {"path":"string","donate":"boolean"}, "confirmation": "required",
+      "outputs": [{"type": "upload-wigle", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.wdgwars", "label": "Queue for WDG Wars", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Queue for WDG Wars · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.wdgwars",
+      "requestSchema": {"path":"string","confirm":"boolean"}, "confirmation": "required",
+      "outputs": [{"type": "upload-wdgwars", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.preview", "label": "Preview", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Preview"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.preview",
+      "requestSchema": {"files":"string","services":"string"}, "confirmation": "none",
+      "outputs": [{"type": "upload-preview", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.queue", "label": "Queue selected", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Queue selected · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.queue",
+      "requestSchema": {"files":"string","services":"string","confirm":"boolean"}, "confirmation": "required",
+      "outputs": [{"type": "upload-queue", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.retry", "label": "Retry refusals", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Retry refusals · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.retry",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "upload-retry", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.save", "label": "Save key", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Save key · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.save",
+      "requestSchema": {"service":"string","keyEntered":"boolean"}, "confirmation": "required",
+      "outputs": [{"type": "upload-save", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.clear", "label": "Clear key", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Clear key · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.clear",
+      "requestSchema": {"service":"string"}, "confirmation": "required",
+      "outputs": [{"type": "upload-clear", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.test", "label": "Test", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Test · SHARES"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.test",
+      "requestSchema": {"service":"string"}, "confirmation": "required",
+      "outputs": [{"type": "upload-test", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.sign-in", "label": "Sign in", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Sign in · SHARES · WRITES"], "shortcut": null,
+      "dangerClass": ["SHARES","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.sign-in",
+      "requestSchema": {"usernameEntered":"boolean","passwordEntered":"boolean"}, "confirmation": "required",
+      "outputs": [{"type": "upload-sign-in", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.sign-out", "label": "Sign out", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Sign out · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.sign-out",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "upload-sign-out", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    },
+    {
+      "id": "sharing.refresh", "label": "Refresh statistics", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Refresh statistics · SHARES · WRITES"], "shortcut": null,
+      "dangerClass": ["SHARES","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a simulated upload session."},
+        {"capability":"madeHere","equals":true,"reason":"Use Sharing on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["sharing"], "handler": "sharing.refresh",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "upload-refresh", "redact": ["key", "password", "username", "token", "path", "files"]}]
+    }
+  ]
+}
