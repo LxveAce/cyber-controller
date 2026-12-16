@@ -299,6 +299,53 @@ def test_a_typed_line_never_reaches_a_board_that_replaced_a_reviewed_one_mid_sen
     assert (com7.wire, com9.wire, later[0].wire) == (["scanall\n"], [], [])
 
 
+def test_a_typed_line_with_a_board_at_its_gate_is_refused_before_the_route(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    reviewed = ws.hub.broadcast.connection("COM9")
+    later = []
+
+    def gate_com7_and_replace_com9():
+        com7.emit(PROMPT_LINE)
+        later.append(ws.relink("COM9"))
+
+    ws.between_confirmation_and_send(gate_com7_and_replace_com9)
+    routed = []
+    real = send.fixed_view
+
+    def route(app, endpoint, path, body=None):
+        routed.append(json.loads(body))
+        return real(app, endpoint, path, body=body)
+
+    with patch.object(send, "fixed_view", route):
+        _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
+                              consent=False)
+    assert ws.hub.broadcast.connection("COM9") != reviewed
+    assert sent.status_code == 409 and "COM7" in sent.json["error"], sent.json
+    assert "Nothing was sent to any device." in sent.json["error"]
+    assert routed == []
+    assert (com7.wire, com9.wire, later[0].wire) == ([], [], [])
+
+
+def test_a_typed_line_gives_the_route_the_connections_the_review_saw(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    seen = {port: ws.hub.broadcast.connection(port) for port in ("COM7", "COM9")}
+    routed = []
+    real = send.fixed_view
+
+    def route(app, endpoint, path, body=None):
+        routed.append(json.loads(body))
+        return real(app, endpoint, path, body=body)
+
+    with patch.object(send, "fixed_view", route):
+        _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
+                              consent=False)
+    assert sent.status_code == 200, sent.json
+    assert [body["connections"] for body in routed] == [seen]
+    assert com7.wire == com9.wire == ["scanall\n"]
+
+
 def test_the_broadcast_route_writes_a_line_only_on_the_connection_it_is_given(ws):
     com7 = ws.board("COM7")
     ws.start()

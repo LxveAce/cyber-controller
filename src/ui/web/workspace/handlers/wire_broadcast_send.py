@@ -7,7 +7,9 @@ gates, the consent check and the per-board receipts stay exactly as those routes
 The decision is bound to each checked board as the review saw it: its firmware, its connection
 number, its lines and their danger, or why it was left out. A board that changed after the
 confirmation and before the send is taken out of the send and gets its own receipt saying so.
-A board at its Dead Man's Switch prompt still stops the whole send, as the routes decide.
+A board at its Dead Man's Switch prompt still stops the whole send, as the routes decide. A
+typed line stops here, before any route, and gives the route only the connection numbers the
+review saw.
 """
 
 import hashlib
@@ -17,6 +19,7 @@ from flask import abort, current_app, make_response
 
 from src.core import safety
 from src.core.broadcast import BROADCAST_ACTIONS, KIND_AT_GATE, ActionCategory, BroadcastVerb
+from src.core.device_manager import gate_is_sure, gates_refusal
 from src.ui.web import broadcast_api
 
 from ..kit.dispatch import fixed_view
@@ -129,6 +132,14 @@ def bind(services):
                                          excluded=raw.kinds.get(port) or reason)
         return boards
 
+    def refuse_at_gate(ports):
+        """Stop the whole line when a checked board is at its gate, in the route's words."""
+        gates = [(port, devices().gate(port)) for port in ports]
+        gates = [(port, {"sure": gate_is_sure(gate), "relay": gate.relay,
+                         "erase_asked": gate.erase_asked}) for port, gate in gates if gate is not None]
+        if gates:
+            _refuse(gates_refusal(gates, "any device"), 409)
+
     def typed(call):
         command = call.request["command"]
         if not command.strip():
@@ -196,15 +207,15 @@ def bind(services):
 
     def line(call):
         command, ports = typed(call), checked(call.request["ports"])
+        refuse_at_gate(ports)
         reviewed = _reviewed(call.subjects)
         now = line_boards(command, ports)
-        # A board at its gate stops the whole send in the route, changed or not.
-        gated = any(devices().gate(port) is not None for port in ports)
-        changed = [] if gated else [port for port in ports if now[port] != reviewed.get(port)]
+        changed = [port for port in ports if now[port] != reviewed.get(port)]
         rest = [port for port in ports if port not in changed]
         # The route writes each line on the connection the review saw, or on none.
         body = {"command": command, "ports": rest, "consent": call.request["consent"],
-                "connections": {port: json.loads(now[port][6:])["connection"] for port in rest}}
+                "connections": {port: json.loads(reviewed[port][6:])["connection"]
+                                for port in rest}}
         if rest:
             result = _post("api_broadcast", "/api/broadcast", body)
         else:
