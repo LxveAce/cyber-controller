@@ -164,13 +164,23 @@ def discover(root=ROOT):
     return [module for module, _ in module_bundles(root)]
 
 
-def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda: False, root=ROOT):
+def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda: False, root=ROOT,
+          services=None):
     """Register after access middleware. Callbacks resolve references for the current user."""
     bp = Blueprint("workspace", __name__)
-    modules = discover(root)
+    open_document = None
+    if services is not None or "cc_field" in app.extensions:
+        from . import bindings, dispatch
+
+        services = services or dispatch.Services(app.extensions["cc_field"])
+        book = bindings.catalogue(root, required=services.required)
+        modules = book.modules
+        open_document = dispatch.register(app, bp, book, services, requires_auth, authorize)
+    else:
+        modules = discover(root)
     catalog = {**MANIFEST, "modules": modules}
     assets = {
-        name
+        name: _local(root, name)
         for item in modules
         for name in [item["script"], item["style"], *item["extensions"]]
         if name
@@ -213,6 +223,27 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         response.cache_control.no_store = True
         return response
 
+    @bp.before_request
+    def guard():
+        if not enabled():
+            abort(404)
+
+    @bp.after_request
+    def no_store(response):
+        response.cache_control.no_store = True
+        return response
+
+    def show(route):
+        if not open_document:
+            return private(render(route, catalog))
+        from .frame import render_shell
+
+        context = {}
+        app.update_template_context(context)
+        boot = open_document(route)
+        return private(render_shell(csp_nonce=context["csp_nonce"], standalone=False,
+                                    boot=boot, catalog=catalog))
+
     @bp.get("/api/work/routes")
     @requires_auth
     def routes():
@@ -224,7 +255,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         if name not in assets:
             abort(404)
         try:
-            path = _local(root, name)
+            path = _local(root, assets[name].relative_to(root).as_posix())
         except ValueError:
             abort(404)
         return private(send_file(path))
@@ -232,9 +263,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
     @bp.get("/work/<stage>/<slug>")
     @requires_auth
     def workspace(stage, slug):
-        if not enabled():
-            abort(404)
-        return private(render(resolve(slug, stage=stage), catalog))
+        return show(resolve(slug, stage=stage))
 
     @requires_auth
     def open_entry(rule):
@@ -242,7 +271,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
             return None
         if rule in ("/", "/reform"):
             # Fragments reach only the browser. Keep the original URL until client resolution.
-            return private(render(resolve(MANIFEST["entry"]), catalog))
+            return show(resolve(MANIFEST["entry"]))
         slug, _, pane = MANIFEST["aliases"][rule].partition("/")
         fixed = {"pane": pane} if pane else {}
         if "<port>" in rule:
@@ -254,7 +283,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
 
     @bp.before_app_request
     def existing_entry():
-        if request.method not in ("GET", "HEAD") or not request.url_rule:
+        if not enabled() or request.method not in ("GET", "HEAD") or not request.url_rule:
             return None
         rule = request.url_rule.rule
         if rule not in MANIFEST["aliases"] and rule not in ("/", "/reform"):

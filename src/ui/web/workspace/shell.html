@@ -4,9 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cyber Controller</title>
+  {% if boot %}
+  {% for style in styles %}<link rel="stylesheet" href="/work/assets/{{ style }}">
+  {% endfor %}
+  <script id="workspace-config" type="application/json" nonce="{{ csp_nonce }}">{{ [boot, catalog] | tojson }}</script>
+  {% for script in scripts %}<script defer nonce="{{ csp_nonce }}" src="/work/assets/{{ script }}"></script>
+  {% endfor %}
+  {% else %}
   <link rel="stylesheet" href="{{ asset_root }}/frame.css">
+  {% endif %}
   <script id="frame-config" type="application/json" nonce="{{ csp_nonce }}">{{ frame | tojson }}</script>
-  <script defer nonce="{{ csp_nonce }}" src="{{ asset_root }}/frame.js"></script>
+  {% if not boot %}<script defer nonce="{{ csp_nonce }}" src="{{ asset_root }}/frame.js"></script>{% endif %}
 </head>
 <body id="workspace"{% if standalone %} data-standalone{% endif %}>
   <header>

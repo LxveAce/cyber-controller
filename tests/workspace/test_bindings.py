@@ -1,5 +1,6 @@
 import json
 import shutil
+import sys
 
 import pytest
 
@@ -12,6 +13,7 @@ from tests.workspace.test_routes import module, write_module
 
 @pytest.fixture
 def installed(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "modules", sys.modules.copy())
     folder = tmp_path / "handlers"
     folder.mkdir()
     (folder / "__init__.py").write_text("")
@@ -80,9 +82,7 @@ def test_bad_declaration_precedes_all_imports(installed, change):
     "raise RuntimeError()", "def bind(s): return {}", "def bind(s): return {'broken': 1}",
     "def bind(s): return {'broken': print, 'extra': print}",
 ])
-def test_failed_module(installed, source, monkeypatch):
-    import sys
-    monkeypatch.setattr(sys, "modules", sys.modules.copy())
+def test_failed_module(installed, source):
     path = pair(installed, "broken")
     path.with_suffix(".py").write_text(source)
     with pytest.raises(ValueError, match="wire_broken.py"):

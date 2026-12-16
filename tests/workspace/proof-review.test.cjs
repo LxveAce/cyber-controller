@@ -52,6 +52,8 @@ function shell() {
     "tree-split", "filter", "dock"];
   const assets = [...kit.map(name => "kit/" + name), ...pages.map(page => page.base)];
   const html = read("shell.html")
+    .replace(/{% if boot %}[^]+?{% else %}([^]+?){% endif %}/, "$1")
+    .replace(/{% if not boot %}([^]+?){% endif %}/, "$1")
     .replace(/<link rel="stylesheet".*?>/, () => assets.map(base =>
       "<style>" + read(base + ".css") + "</style>").join(""))
     .replace("{{ frame | tojson }}", () => read("kit/frame.json"))
