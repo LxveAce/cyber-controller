@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "slug": "listen",
+  "page": "listen",
+  "commands": [
+    {
+      "id": "listen.acknowledge", "label": "I understand · Listen", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "I understand · Listen"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.acknowledge",
+      "requestSchema": {"line":"string"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.play", "label": "Play", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Play"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.play",
+      "requestSchema": {"line":"string"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.stop", "label": "Stop", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.stop",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.record", "label": "Record", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Record"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.record",
+      "requestSchema": {"id":"string","receiver_id":"string","freq_hz":"integer","mode":"string"}, "confirmation": "required",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.stopRecording", "label": "Stop recording", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Stop recording"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.stopRecording",
+      "requestSchema": {"id":"string"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.down", "label": "− Step", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "− Step"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.down",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.up", "label": "+ Step", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "+ Step"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.up",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.tune", "label": "Tune", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Tune"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.tune",
+      "requestSchema": {"freq_hz":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.refresh", "label": "Refresh", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.wav", "label": "Play WAV", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Play WAV"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.wav",
+      "requestSchema": {"name":"string"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.delete", "label": "Delete", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Delete"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.delete",
+      "requestSchema": {"name":"string"}, "confirmation": "required",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.previous", "label": "Previous", "page": "listen",
+      "menuPath": ["Go", "Capture", "Listen", "Previous"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.previous",
+      "requestSchema": {"cursor":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.next", "label": "Next", "page": "listen",
+      "menuPath": ["Go", "Capture", "Listen", "Next"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.next",
+      "requestSchema": {"cursor":"integer"}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.copy", "label": "Copy", "page": "listen",
+      "menuPath": ["Edit", "Capture", "Listen", "Copy"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.copy",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    },
+    {
+      "id": "listen.history", "label": "History", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "History"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Open a Listen preview."},
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.history",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"status","redact":[]}]
+    }
+  ]
+}

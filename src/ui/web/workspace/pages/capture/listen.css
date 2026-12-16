@@ -1,0 +1,64 @@
+.listen {
+  min-inline-size: 0;
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.listen [hidden], .listen .listen-line:empty { display: none; }
+
+.listen .listen-line, .listen .listen-line label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: var(--ws-gap-sm);
+}
+
+.listen .listen-line {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  min-block-size: var(--ws-form-height);
+}
+
+.listen .listen-line > * { max-inline-size: 100%; }
+.listen .listen-line label { color: var(--ws-secondary); }
+.listen .listen-line :is(input, select) { color: var(--ws-text); }
+.listen .listen-end, .listen-header button:first-of-type { margin-inline-start: auto; }
+.listen .listen-header {
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+}
+
+.listen .listen-note, .listen .listen-bar, .listen .listen-monitor {
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.listen .listen-monitor h2 {
+  color: var(--ws-focus);
+  font-variant-numeric: tabular-nums;
+  min-inline-size: min(100%, var(--ws-pane-min));
+}
+
+.listen .listen-monitor meter { flex: 1 1 var(--ws-dock-open); }
+.listen .listen-note span, .listen .listen-bar input { flex: 1 1 var(--ws-list-min); }
+.listen .listen-bar { min-block-size: var(--ws-command-height); }
+.listen .listen-bar [aria-invalid="true"] { border-color: var(--ws-danger); }
+.listen .listen-table { block-size: var(--ws-list-min); min-inline-size: 0; }
+.listen summary { color: var(--ws-focus); cursor: pointer; }
+.listen dialog {
+  inline-size: var(--ws-list-min);
+  max-inline-size: 100%;
+  padding: var(--ws-dialog-inset);
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  border-radius: var(--ws-radius);
+}
+
+.listen dialog h2 { margin-block: var(--ws-gap-md); }
+.listen dialog .listen-line { justify-content: end; padding: 0; }
+
+@media (max-width: 640px) {
+  .listen .listen-end, .listen-header button:first-of-type { margin-inline-start: 0; }
+  .listen .listen-line { padding-inline: var(--ws-control-inset); }
+}
