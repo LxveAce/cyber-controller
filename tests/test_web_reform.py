@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import itertools
 import re
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from unittest.mock import patch
 
 import pytest
 
@@ -821,6 +822,19 @@ def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
         socket.disconnect()
 
 
+@contextmanager
+def _visible_route(client, rule, path, method):
+    if not rule.endpoint.startswith("workspace."):
+        yield
+        return
+
+    # The disabled workspace must be hidden. Enable it to exercise the same guards as every
+    # other route, then restore the default so legacy URLs still reach their own views.
+    assert client.open(path, method=method).status_code == 404, path
+    with patch.dict(client.application.config, WORKSPACE_ENABLED=True):
+        yield
+
+
 def test_every_mutating_route_is_csrf_gated():
     class RouteAudit:
         def __init__(self):
@@ -846,8 +860,9 @@ def test_every_mutating_route_is_csrf_gated():
         path = re.sub(r"<int:[^>]+>", "1", rule.rule)
         path = re.sub(r"<[^>]+>", "x", path)
         for method in sorted(methods):
-            audit.events.clear()
-            resp = c.open(path, method=method)
+            with _visible_route(c, rule, path, method):
+                audit.events.clear()
+                resp = c.open(path, method=method)
             token_refused = any(
                 action == "web_csrf_fail" and details.get("path") == path
                 for action, details in audit.events)
@@ -913,7 +928,8 @@ def test_every_private_route_requires_sign_in():
         path = re.sub(r"<int:[^>]+>", "1", rule.rule)
         path = re.sub(r"<[^>]+>", "x", path)
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
-            response = c.open(path, method=method)
+            with _visible_route(c, rule, path, method):
+                response = c.open(path, method=method)
             assert response.status_code == 401, (
                 f"Add @requires_auth to {method} {rule.rule}: answered "
                 f"{response.status} with no session")
