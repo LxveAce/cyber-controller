@@ -1,0 +1,121 @@
+.op-console {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+  --oc-border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.op-console :is(h2, h3, p, summary, .oc-row, .oc-receipts, .oc-output) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  margin: 0;
+}
+
+.op-console :is(h2, h3) {
+  min-block-size: var(--ws-header-height);
+  background: var(--ws-header);
+  border-block: var(--oc-border);
+}
+
+.op-console h3 {
+  font-size: var(--ws-control-size);
+  background: var(--ws-chrome);
+}
+
+.op-console .oc-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-block-size: var(--ws-form-height);
+  gap: var(--ws-gap-sm);
+}
+
+.op-console > .oc-row {
+  background: var(--ws-chrome);
+  border-block-end: var(--oc-border);
+}
+
+.op-console .oc-row > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.op-console .oc-end { margin-inline-start: auto; }
+.op-console input { flex: 1 1 var(--ws-pane-min); }
+.op-console button { white-space: normal; }
+.op-console summary { cursor: pointer; min-block-size: var(--ws-control-height); }
+.op-console details > button { margin: var(--ws-gap-sm); }
+
+.op-console .oc-panels {
+  display: grid;
+  grid-template-columns: var(--ws-inventory-details) minmax(0, 1fr);
+}
+
+.op-console section { min-inline-size: 0; }
+.op-console section + section { border-inline-start: var(--oc-border); }
+
+.op-console .oc-choices button {
+  display: grid;
+  inline-size: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  text-align: start;
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+  border: 0;
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+  border-radius: 0;
+  background: var(--ws-canvas);
+}
+
+.op-console .oc-choices small {
+  margin-inline-start: var(--ws-gap-sm);
+  font-size: var(--ws-status-size);
+}
+
+.op-console .oc-choices code {
+  grid-column: 1 / -1;
+  color: var(--ws-secondary);
+  white-space: pre-wrap;
+}
+
+.op-console .oc-choices button:hover { background: var(--ws-header); }
+.op-console .oc-choices button[aria-pressed="true"] {
+  background: var(--ws-selection);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+}
+
+.op-console .oc-status {
+  color: var(--ws-warning);
+  min-block-size: var(--ws-status-height);
+}
+
+.op-console .oc-receipts {
+  max-block-size: var(--ws-dock-open);
+  overflow: auto;
+  line-height: var(--ws-raw-line);
+  white-space: pre-wrap;
+  background: var(--ws-chrome);
+}
+
+.op-console .oc-output {
+  block-size: var(--ws-pane-min);
+  white-space: pre-wrap;
+  border-block: var(--oc-border);
+}
+
+.op-console .oc-output > div { min-block-size: var(--ws-raw-line); }
+.op-console dialog { padding: var(--ws-dialog-inset); }
+.op-console dialog button:focus {
+  outline: var(--ws-focus-width) solid var(--ws-focus);
+  outline-offset: calc(-1 * var(--ws-focus-width));
+}
+.op-console dialog h2 { background: none; border: 0; }
+.op-console dialog p { white-space: pre-wrap; }
+
+@media (max-width: 980px) {
+  .op-console .oc-panels { grid-template-columns: minmax(0, 1fr); }
+  .op-console section + section { border: 0; }
+}
+
+@media (max-width: 640px) {
+  .op-console input { flex-basis: 100%; }
+  .op-console .oc-end { margin-inline-start: 0; }
+}

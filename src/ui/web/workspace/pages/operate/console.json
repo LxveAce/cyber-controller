@@ -1,0 +1,127 @@
+{
+  "version": 1,
+  "slug": "console",
+  "commands": [
+    {
+      "id": "console.catalog", "label": "Load commands", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Load commands · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.catalog",
+      "requestSchema": {"port": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "quick-commands", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.read", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.stop", "label": "Stop", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Stop · STOP"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.tx", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · TX"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.lab", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.restricted", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.write", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.erase", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.command",
+      "requestSchema": {"port": "string", "command": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.arm", "label": "Arm…", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Arm… · ADMIN"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.gate",
+      "requestSchema": {"port": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.confirm", "label": "Confirm token", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Confirm token · ADMIN"], "shortcut": null,
+      "dangerClass": ["ADMIN"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.gate",
+      "requestSchema": {"port": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    },
+    {
+      "id": "console.disarm", "label": "Disarm", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Disarm · STOP"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated device."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["console"], "handler": "console.gate",
+      "requestSchema": {"port": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "command-result", "redact": ["command", "token"]}]
+    }
+  ]
+}
