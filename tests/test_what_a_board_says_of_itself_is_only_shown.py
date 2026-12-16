@@ -22,6 +22,8 @@ READERS = {
     # It makes no decision about the board.
     "src/ui/web/diagnostics_api.py",
     "src/ui/web/static/views/device-dash.js",
+    # The workspace shows reported capabilities and telemetry as text in device details.
+    "src/ui/web/workspace/pages/devices/inventory.js",
     # Qt device details and lamp.
     "src/ui/qt/device_dashboard.py",
     "src/ui/qt/device_tab.py",
@@ -49,7 +51,7 @@ def _readers() -> set[str]:
             if path.suffix in (".py", ".js", ".html") and path.is_file() and _reads(path)}
 
 
-def test_only_the_card_and_the_arm_view_read_what_a_board_says_of_itself():
+def test_only_listed_readers_use_what_a_board_says_of_itself():
     assert _readers() == READERS
 
 
