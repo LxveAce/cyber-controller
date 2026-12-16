@@ -1,0 +1,68 @@
+.ws-detached {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  block-size: 100dvh;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-detach-bar,
+.ws-detach-home {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-detach-bar {
+  min-block-size: var(--ws-toolbar-height);
+}
+
+.ws-detach-bar h1 {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-detach-bar .ws-danger {
+  order: 1;
+  border-color: currentColor;
+}
+
+.ws-detached > main {
+  overflow: auto;
+  padding: var(--ws-pane-inset);
+}
+
+.ws-detached table {
+  min-inline-size: 0;
+}
+
+.ws-detached th {
+  color: var(--ws-secondary);
+}
+
+.ws-detach-status:not(:empty),
+.ws-detach-receipt:not(:empty) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  min-block-size: var(--ws-status-height);
+  overflow-wrap: anywhere;
+}
+
+.ws-detach-receipt:not(:empty) {
+  background: var(--ws-header);
+}
+
+.ws-detach-menu {
+  position: fixed;
+  margin: 0;
+  padding: var(--ws-gap-xs);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+}

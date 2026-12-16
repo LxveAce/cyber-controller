@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "slug": "detach",
+  "commands": [
+    {
+      "id": "redock", "label": "Re-dock", "page": "inventory",
+      "menuPath": ["View", "Re-dock"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "documents.redock",
+      "requestSchema": {}, "confirmation": "none", "outputs": []
+    }
+  ]
+}
