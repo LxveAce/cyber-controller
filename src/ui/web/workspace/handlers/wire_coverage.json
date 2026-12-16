@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "scanner-nodes",
+    "id": "scanners.coverage",
+    "handler": "scanners.coverage",
+    "classes": ["READ"],
+    "freeText": ["assignments", "observations", "downtime"]
+  }]
+}

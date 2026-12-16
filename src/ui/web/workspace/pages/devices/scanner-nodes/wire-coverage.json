@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "extends": "scanner-nodes",
+  "name": "wire-coverage",
+  "title": "Coverage",
+  "commands": [{
+    "id": "scanners.coverage",
+    "page": "scanner-nodes",
+    "label": "Compare coverage",
+    "menuPath": ["Statistics", "Devices", "Scanner nodes", "Compare coverage"],
+    "shortcut": null,
+    "dangerClass": ["READ"],
+    "qualifiers": [],
+    "prerequisites": [
+      {"capability": "local", "equals": true, "reason": "Open the local workspace to read the hub registry."}
+    ],
+    "roles": ["operator"],
+    "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"],
+    "handler": "scanners.coverage",
+    "requestSchema": {"assignments": "string", "observations": "string", "downtime": "string"},
+    "confirmation": "none",
+    "outputs": [{"type": "coverage", "redact": []}]
+  }]
+}
