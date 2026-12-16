@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "slug": "messages",
+  "commands": [
+    {
+      "id": "messages.chat", "label": "Chat", "page": "messages",
+      "menuPath": ["Tools", "Operate", "Messages", "Chat"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated chat."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["messages"], "handler": "messages.chat",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "public-messages", "redact": ["text", "sender"]}]
+    },
+    {
+      "id": "messages.save", "label": "Save preferences", "page": "messages",
+      "menuPath": ["Tools", "Operate", "Messages", "Save preferences · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated chat."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["messages"], "handler": "messages.save",
+      "requestSchema": {"alias_mt": "string", "short_mt": "string", "alias_mc": "string", "sending": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "public-identity", "redact": ["alias_mt", "short_mt", "alias_mc"]}]
+    },
+    {
+      "id": "messages.send", "label": "Send", "page": "messages",
+      "menuPath": ["Tools", "Operate", "Messages", "Send · TX · lab-only"], "shortcut": "Ctrl+Enter",
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated chat."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["messages"], "handler": "messages.send",
+      "requestSchema": {"network": "string", "text": "string"}, "confirmation": "required",
+      "outputs": [{"type": "public-message", "redact": ["text", "sender"]}]
+    },
+    {
+      "id": "messages.stop", "label": "Stop sending", "page": "messages",
+      "menuPath": ["Run", "Operate", "Messages", "Stop sending · STOP"], "shortcut": "Shift+F5",
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Select a simulated chat."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["messages"], "handler": "messages.stop",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "stop-request", "redact": []}]
+    }
+  ]
+}
