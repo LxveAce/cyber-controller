@@ -316,13 +316,23 @@ def register(app, ctx):
         ctx.audit("sdr_sweep")
         return result.to_json()
 
+    @app.route("/api/sdr/spectrum")
+    @ctx.requires_auth
+    @_refusals
+    def sdr_saved_sweeps():
+        cursor, limit = _bounds()
+        rows, skipped = spectrum.library()
+        batch = rows[cursor:cursor + limit]
+        page = codec.Page(batch, cursor + len(batch), skipped)
+        return {**page.to_json(), "has_more": page.next_cursor < len(rows)}
+
     @app.route("/api/sdr/spectrum/<result_id>")
     @ctx.requires_auth
     @_refusals
     def sdr_spectrum(result_id):
         result = spectrum.load(result_id)
         if result is None:
-            return {"error": "not_found", "message": "No such spectrum check."}, 404
+            return {"error": "not_found", "message": "Saved sweep is missing or unreadable."}, 404
         return result.to_json()
 
     @app.route("/api/sdr/bands")

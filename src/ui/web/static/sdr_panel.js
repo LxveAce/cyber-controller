@@ -87,13 +87,13 @@
     }
 
     let active, timer, generation = 0;
-    let receivers = [], state = { operations: [], owners: {} };
+    let receivers, state = { operations: [], owners: {} };
     const tabs = ["receivers", "decoders", "spectrum"].map(name => {
       const root = doc.getElementById("sdr-" + name + "-root");
       const status = el("div", null, "field-note");
       const note = el("div", null, "field-note");
       note.setAttribute("role", "status");
-      const refresh = button("Refresh", () => refreshTab(true));
+      const refresh = button(name === "decoders" ? "Refresh" : "Find receivers", () => refreshTab(true));
       root?.classList.add("sdr-panel");
       root?.replaceChildren(group("field-row", refresh, status), note);
       return { name, root, status, note };
@@ -354,6 +354,81 @@
     }
     const range = el("div", "", "field-note");
     progress.setAttribute("role", "status");
+    const saved = el("select"), libraryNote = el("div", "", "field-note"), comparison = el("div");
+    libraryNote.setAttribute("role", "status");
+    const pageSize = 50;
+    let offset = 0;
+    const newer = button("Newer", () => listSaved(Math.max(0, offset - pageSize)), true);
+    const older = button("Older", () => listSaved(offset + pageSize), true);
+    const holder = el("div");
+    const browse = button("Saved sweeps", () => {
+      const show = !holder.children.length;
+      browse.setAttribute("aria-expanded", String(show));
+      holder.replaceChildren(...(show ? [library] : []));
+      if (show) listSaved(0);
+    });
+    browse.setAttribute("aria-expanded", "false");
+    const slots = ["A", "B"].map(name => {
+      const note = el("div", "", "field-note");
+      note.setAttribute("role", "status");
+      const slot = { note, plot: el("div") };
+      slot.open = button("Open " + name, async () => {
+        slot.open.disabled = true;
+        note.textContent = "Opening " + name + "…";
+        try {
+          const result = await request("spectrum/" + encodeURIComponent(saved.value));
+          renderSpectrum(result, slot.plot, name + " · " + savedTime(result.rows[0]?.[0]) + " · ");
+          slot.peak = result.peaks[0];
+          note.textContent = "";
+          compareSaved();
+        } catch (error) {
+          note.textContent = "Could not open " + name + ". " + error.message;
+        } finally {
+          slot.open.disabled = false;
+        }
+      });
+      return slot;
+    });
+    const picker = group("field-row", field("Time and receiver", saved), ...slots.map(s => s.open));
+    const library = group("field-card", group("field-row", el("h3", "Saved sweeps"),
+      button("Reload list", () => listSaved(0)), newer, older), libraryNote, picker,
+      ...slots.map(s => s.note), comparison, ...slots.map(s => s.plot));
+    picker.hidden = true;
+    function savedTime(seconds) {
+      return seconds == null ? "Time unknown" : new Date(seconds * 1000).toLocaleString();
+    }
+    async function listSaved(cursor) {
+      if (browse.disabled) return;
+      browse.disabled = true;
+      libraryNote.textContent = "Loading saved sweeps…";
+      try {
+        const page = await request("spectrum?cursor=" + cursor + "&limit=" + pageSize);
+        choices(saved, page.rows.map(r => [r.id, [savedTime(r.time_utc), r.receiver_id,
+          mhz(r.start_hz) + " to " + mhz(r.stop_hz), r.state, r.id].join(" · ")]));
+        offset = cursor;
+        newer.disabled = !offset;
+        older.disabled = !page.has_more;
+        picker.hidden = !page.rows.length;
+        libraryNote.textContent = (picker.hidden ? "No saved sweeps on this page." :
+          "Open two sweeps to compare their strongest bins. Power is relative to each receiver.") +
+          (page.dropped ? " Unreadable entries skipped: " + page.dropped + "." : "");
+      } catch (error) {
+        libraryNote.textContent = error.message;
+      } finally {
+        browse.disabled = false;
+      }
+    }
+    function compareSaved() {
+      const [a, b] = slots.map(s => s.peak);
+      comparison.replaceChildren();
+      if (!a || !b) return;
+      comparison.append(table(["Strongest bin", "A", "B", "B minus A"], [
+        ["Frequency (Hz)", a.freq_hz, b.freq_hz, b.freq_hz - a.freq_hz],
+        ["Relative power (dB)", a.power_db.toFixed(1), b.power_db.toFixed(1),
+          (b.power_db - a.power_db).toFixed(1)],
+      ]));
+    }
+    spectrum.root?.append(group("field-row", browse), holder);
     spectrum.root?.append(group("field-card", el("h3", "Receive-only sweep"),
       group("field-row", field("Receiver", source), field("Band", band)), sweepActions,
       el("div", "Take a snapshot, then start the waterfall to compare it with live readings. " +
@@ -366,11 +441,11 @@
         el("p", "Use the grid as a floor plan. Each sweep updates the selected spot with its peak in dB. " +
           "Select the spot again to pause mapping. Changing receiver or band resets the grid.", "field-note"),
         heatmap, detail));
-    function renderSpectrum(result) {
+    function renderSpectrum(result, target = chart, prefix = "") {
       const bins = result.rows.flatMap(row => row[1]);
-      const box = group("field-card", el("h3", result.receiver_id + " · " + mhz(result.start_hz) +
+      const box = group("field-card", el("h3", prefix + result.receiver_id + " · " + mhz(result.start_hz) +
         " to " + mhz(result.stop_hz)));
-      chart.replaceChildren(box);
+      target.replaceChildren(box);
       if (!bins.length) {
         box.append(el("p", result.empty_reason || "No measurement. Check the receiver, permissions and power.", "field-warn"));
         return;
@@ -419,7 +494,7 @@
     }
     function receiverBusy() {
       const id = source.value;
-      return Object.hasOwn(state.owners, id) ? state.owners[id] : receivers.find(r => r.id === id)?.owner;
+      return Object.hasOwn(state.owners, id) ? state.owners[id] : receivers?.find(r => r.id === id)?.owner;
     }
     function updateControls() {
       start.disabled = !state.local || !state.available || !device.value || !decoder.value;
@@ -430,9 +505,10 @@
     }
     let lastInventory;
     function renderState() {
-      const rows = receivers.map(r => ({ ...r, owner: Object.hasOwn(state.owners, r.id) ? state.owners[r.id] : r.owner }));
+      const rows = (receivers || []).map(r => ({ ...r, owner: Object.hasOwn(state.owners, r.id) ? state.owners[r.id] : r.owner }));
       active.status.textContent = (!state.local ? "Start at this computer only · " : "") +
-        (rows.length ? "Receivers " + rows.length + " · Active decoders " + state.active : "No receivers detected.");
+        (rows.length ? "Receivers " + rows.length + " · Active decoders " + state.active :
+          receivers ? "No receivers detected." : "Saved sweeps work without a receiver.");
       if (active === sticks) {
         const key = JSON.stringify([rows, state.operations, state.local]);
         if (key !== lastInventory) inventory.replaceChildren(...rows.map(receiverCard));
@@ -453,7 +529,7 @@
     }
     for (const input of [source, band]) input.addEventListener("change", selectSpectrum);
     for (const input of [device, source, band, decoder]) input.addEventListener("change", updateControls);
-    async function refreshTab(full, pollState = true) {
+    async function refreshTab(full, pollState = true, discover = true) {
       env.clearTimeout(timer);
       const token = ++generation;
       const tab = active;
@@ -461,8 +537,8 @@
       let retrySetup = full;
       try {
         if (full) {
-          tab.status.textContent = "Checking receivers…";
-          const [list, config] = await Promise.all([request("receivers"),
+          tab.status.textContent = discover ? "Checking receivers…" : "Loading bands…";
+          const [list, config] = await Promise.all([discover ? request("receivers") : { rows: receivers },
             request(tab === sticks ? "programs" : tab === decoders ? "decoders" : "bands")]);
           if (token !== generation) return;
           receivers = list.rows;
@@ -496,7 +572,7 @@
         }
       } finally {
         if (token === generation) timer = env.setTimeout(
-          () => refreshTab(retrySetup, retrySetup || tab !== decoders || !pollState), tab === decoders ? 1000 : 2000);
+          () => refreshTab(retrySetup, retrySetup || tab !== decoders || !pollState, discover), tab === decoders ? 1000 : 2000);
       }
     }
     function syncVisibility() {
@@ -504,7 +580,13 @@
       if (active === next) return;
       if (active === spectrum) endWaterfall("Stopped when this tab was hidden.");
       active = next;
-      return refreshTab(true);
+      if (active === sticks && spectrum.root && !receivers) {
+        env.clearTimeout(timer);
+        generation++;
+        sticks.status.textContent = "Choose Spectrum to open saved sweeps without a receiver.";
+        return;
+      }
+      return refreshTab(true, true, active !== spectrum);
     }
     return { syncVisibility };
   }

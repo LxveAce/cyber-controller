@@ -18,7 +18,8 @@ from .owner import ReceiverOwner
 _WINDOW = 65536
 _MAX_SPAN = 40_000_000
 _MAX_STEP = 5_000_000
-_RESULT_ID = codec.pattern(r"[A-Za-z0-9_-]{1,64}")
+_RESULT_ID = codec.pattern(r"(?!(?i:con|prn|aux|nul|com[0-9]|lpt[0-9])$)[A-Za-z0-9_-]{1,64}")
+_MAX_SAVED_BYTES = 4 * 1024 * 1024
 
 
 def parse_power_line(text: str, *, start_hz=0, stop_hz=math.inf) -> list[SpectrumBin]:
@@ -132,7 +133,8 @@ def run_sweep(owner: ReceiverOwner, receiver_id: str, start_hz: int, stop_hz: in
 
 
 def _path(result_id: str) -> Path:
-    return install.sdr_dir() / "spectrum" / (_RESULT_ID(result_id) + ".json")
+    name = _RESULT_ID(result_id) + ".json"
+    return install.sdr_dir() / "spectrum" / name
 
 
 def save(result: SpectrumResult) -> None:
@@ -143,22 +145,39 @@ def save(result: SpectrumResult) -> None:
 def load(id: str) -> SpectrumResult | None:
     try:
         path = _path(id)
-        if path.is_symlink() or not path.is_file():
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             return None
-        result = SpectrumResult.from_json(json.loads(path.read_bytes()))
+        with path.open("rb") as stream:
+            data = stream.read(_MAX_SAVED_BYTES + 1)
+        if len(data) > _MAX_SAVED_BYTES:
+            return None
+        result = SpectrumResult.from_json(json.loads(data))
     except (OSError, ValueError, RecursionError):
         return None
-    return result if result.id == id else None
+    return result if result.id == id and result.start_hz < result.stop_hz else None
+
+
+def library() -> tuple[list[dict], int]:
+    """Return newest measurements first and count unreadable entries separately."""
+    folder = install.sdr_dir() / "spectrum"
+    if folder.is_symlink():
+        raise OSError("Invalid spectrum directory.")
+    summaries = []
+    skipped = 0
+    for path in folder.glob("*.json"):
+        result = load(path.stem)
+        if result is None:
+            skipped += 1
+            continue
+        summaries.append({"id": result.id, "receiver_id": result.receiver_id,
+                          "time_utc": result.rows[0][0] if result.rows else None,
+                          "start_hz": result.start_hz, "stop_hz": result.stop_hz,
+                          "bin_hz": result.bin_hz, "state": result.state,
+                          "empty_reason": result.empty_reason, "rows": len(result.rows),
+                          "peaks": [cell.to_json() for cell in result.peaks]})
+    summaries.sort(key=lambda row: (-(row["time_utc"] or 0), row["time_utc"] is None, row["id"]))
+    return summaries, skipped
 
 
 def list_results() -> list[dict]:
-    summaries = []
-    for path in sorted((install.sdr_dir() / "spectrum").glob("*.json")):
-        result = load(path.stem)
-        if result:
-            summaries.append({"id": result.id, "receiver_id": result.receiver_id,
-                              "start_hz": result.start_hz, "stop_hz": result.stop_hz,
-                              "bin_hz": result.bin_hz, "state": result.state,
-                              "empty_reason": result.empty_reason, "rows": len(result.rows),
-                              "peaks": [cell.to_json() for cell in result.peaks]})
-    return summaries
+    return library()[0]
