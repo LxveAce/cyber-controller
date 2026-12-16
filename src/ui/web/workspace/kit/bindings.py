@@ -21,7 +21,8 @@ CAPABILITIES = {
     "clipboard", "detach", "hostShell", "local", "localOnly", "madeHere", "owed",
     "picker", "serial", "fixture",
 }
-LOCAL = {"palette"}
+# Commands that act inside this browser only: the palette and the second document window.
+LOCAL = {"palette", "detach", "redock"}
 RESERVED = {"stop-all": "frame", "palette": "palette"}
 
 

@@ -201,12 +201,9 @@
     paint();
   }
 
-  function install(doc, {route, hasTable, display}) {
-    const host = doc.getElementById("document");
+  // The shell calls this once its document, results and dock are in place.
+  function install(doc, {route, display, grid, signal}) {
     const surface = doc.body;
-    const life = new AbortController();
-    const {signal} = life;
-    win.addEventListener("pagehide", () => life.abort(), {once: true});
     surface.dataset.workspace = "";
     navigation(doc, signal);
 
@@ -220,9 +217,11 @@
     } else {
       add(doc.querySelector("main > .caption"), "span", "Saved layout unavailable. Reopen to retry.", "ws-warning");
     }
-    let dock;
+    if (grid) results(grid, signal);
+    const dock = doc.querySelector("#dock .ws-dock");
+    if (!dock) return;
     function fitDock() {
-      if (!dock || saved.dockHeight === undefined) return;
+      if (saved.dockHeight === undefined) return;
       const style = win.getComputedStyle(dock);
       const min = parseFloat(style.getPropertyValue("--ws-dock-open"));
       const max = Math.max(min, win.innerHeight - parseFloat(style.getPropertyValue("--ws-pane-min")));
@@ -232,32 +231,16 @@
       handle.setAttribute("aria-valuemax", max);
       handle.setAttribute("aria-valuenow", size);
     }
-    function connect() {
-      const grid = host.querySelector(".work-results > .cc-grid");
-      if (grid) results(grid, signal);
-      dock = doc.querySelector("#dock .ws-dock");
-      if (dock) {
-        fitDock();
-        const handle = dock.querySelector(".dock-split");
-        const changed = () => { saved.dockHeight = parseFloat(dock.style.getPropertyValue("--dock-height")); };
-        for (const event of ["pointerup", "keydown", "dblclick"]) {
-          handle.addEventListener(event, changed, {signal});
-        }
-      }
-      if ((!hasTable || grid || host.querySelector(".layout-split")) &&
-          (route.slug !== "inventory" || dock)) observer.disconnect();
+    fitDock();
+    const handle = dock.querySelector(".dock-split");
+    const changed = () => { saved.dockHeight = parseFloat(dock.style.getPropertyValue("--dock-height")); };
+    for (const event of ["pointerup", "keydown", "dblclick"]) {
+      handle.addEventListener(event, changed, {signal});
     }
-    const observer = new MutationObserver(connect);
-    observer.observe(host, {childList: true});
-    observer.observe(doc.getElementById("dock"), {childList: true});
-    signal.addEventListener("abort", () => observer.disconnect());
     win.addEventListener("resize", fitDock, {signal});
-    connect();
   }
 
-  if (typeof module === "object" && module.exports) module.exports = {arrangement, direction};
-  else win.document.addEventListener("DOMContentLoaded", () => {
-    const config = win.document.getElementById("workspace-config");
-    if (config) install(win.document, JSON.parse(config.textContent)[0]);
-  }, {once: true});
+  const api = {arrangement, direction, install};
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else win.CCLayouts = api;
 })(globalThis);

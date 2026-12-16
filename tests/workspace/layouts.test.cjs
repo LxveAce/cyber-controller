@@ -73,8 +73,6 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
       navigator.getGamepads = () => { presses++; return [null, pad]; };
     });
     await page.setContent(shell(slug, state).replace(/\r/g, ""));
-    assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
-    assert.equal(await page.locator("body").getAttribute("data-density"), "touch");
     await page.evaluate(() => {
       const get = id => document.getElementById(id);
       get("drawer").onclick = () => {
@@ -86,6 +84,11 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
         '<section data-workspace><button id="nested">Sample control</button></section>';
       get("dock").innerHTML = '<section class="ws-dock"><div class="dock-split"></div></section>';
     });
+    await page.evaluate(({slug, display}) => CCLayouts.install(document, {route: {slug}, display,
+      grid: document.querySelector(".work-results > .cc-grid"), signal: new AbortController().signal}),
+    {slug, display: state});
+    assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
+    assert.equal(await page.locator("body").getAttribute("data-density"), "touch");
     const split = page.locator(".layout-split");
     await split.waitFor();
     const dimensions = () => split.evaluate(box => ({
@@ -149,6 +152,8 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
   const page = await browser.newPage({offline: true, serviceWorkers: "block"});
   await page.route("**/*", route => route.abort());
   await page.setContent(shell("inventory", null).replace(/\r/g, ""));
+  await page.evaluate(() => CCLayouts.install(document, {route: {slug: "inventory"}, display: null,
+    signal: new AbortController().signal}));
   await page.getByText("Saved layout unavailable. Reopen to retry.").waitFor();
   assert.equal(await page.locator("body").getAttribute("data-theme"), null);
   await page.close();

@@ -18,7 +18,9 @@ async function page({menus} = {}) {
         if (value !== undefined) el.returnValue = value;
         el.onclose?.();
       },
-      remove() {}, replaceChildren() {}, dispatchEvent(event) {(el.events ||= []).push(event);}};
+      remove() {}, replaceChildren() {}, dispatchEvent(event) {(el.events ||= []).push(event);},
+      dataset: {}, style: {}, prepend() {}, addEventListener() {}, querySelector: () => null,
+      querySelectorAll: () => []};
     if (tag === "dialog") dialogs.push(el);
     return el;
   }
@@ -41,10 +43,13 @@ async function page({menus} = {}) {
       return registry;
     }, mount: () => ({})},
     CCWorkspacePalette: {mount: () => ({})},
+    CCWorkspaceTokens: {symbol: () => element("svg")},
+    CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
+    sessionStorage: {getItem: () => null, setItem() {}},
     // As the real frame does, STOP ALL first drops what is still waiting for a review.
-    WorkspaceFrame: {mount(doc, adapters) {
+    WorkspaceFrame: {compose: () => ({update() {}, files() {}, destroy() {}}), mount(doc, adapters) {
       log = stopLog(adapters);
-      return frame = {updateOwed() {}, requestStop() {
+      return frame = {updateOwed() {}, update() {}, destroy() {}, requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
       }};

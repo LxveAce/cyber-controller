@@ -357,7 +357,7 @@
     let pending;
     let palette;
     let dock;
-    let selected;
+    let detacher;
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
@@ -432,12 +432,11 @@
 
     function emit(name, event) {
       if (name?.type === "invoke") {
-        if (name.command.id === "context.filter") {
-          const input = output.querySelector("input");
-          input.value = name.command.request.expression;
+        if (name.command.id === "context.filter" && filterInput) {
+          filterInput.value = name.command.request.expression;
           requests[name.command.id] = name.command.request;
         }
-        return deliver(name.command);
+        return deliver(name.command, true);
       }
       // STOP ALL and edits drop open reviews, reviews still being asked for, and READs. The
       // reply of a command that may have run is still shown.
@@ -445,7 +444,7 @@
         ++serial;
         pending?.close();
       }
-      if (name === "invoke") return deliver(event);
+      if (name === "invoke") return deliver(event, true);
       if (name === "openDock") dock?.open(event.pane, doc.activeElement);
       if (name === "reconnect") win.location.reload();
     }
@@ -479,8 +478,8 @@
       throw new Error("Unknown report");
     }
 
-    async function deliver(event) {
-      return (await settle(event)).result;
+    async function deliver(event, own = false) {
+      return (await settle(event, false, own)).result;
     }
 
     function lost() {
@@ -495,7 +494,7 @@
       reopen.onclick = () => emit("reconnect");
     }
 
-    async function settle(event) {
+    async function settle(event, quiet = false, own = false) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
         for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
@@ -510,6 +509,9 @@
         return REFUSED;
       }
       if (command.id === "palette") return {state: "done", result: palette.open()};
+      if (command.id === "detach" || command.id === "redock") {
+        return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
+      }
       if (!win.navigator.onLine && !command.dangerClass.includes("STOP")) {
         status.textContent = "Offline. Command was not sent.";
         return REFUSED;
@@ -570,122 +572,381 @@
       }
       if (reply.documentId !== event.documentId || reply.id !== event.id ||
           (reviewed && reply.revision !== revision)) return ran ? lost() : REFUSED;
-      render(reply.result);
+      if (!quiet) render(reply.result, event.id, own);
       return {state: "done", result: reply.result};
     }
 
+    const pageHost = add(host, "section");
+    pageHost.className = "ws-page";
+    pageHost.setAttribute("aria-label", page.label);
+    host.dataset.page = route.slug;
     const output = add(host, "section");
     output.className = "work-results";
-    if (initial.hasTable) {
-      const label = add(output, "label", "Display filter");
-      const input = add(label, "input");
-      requests["context.filter"] = {expression: ""};
-      input.oninput = () => {
-        ++serial;
-        requests["context.filter"] = {expression: input.value};
-      };
-      const apply = () => invoke("context.filter");
-      add(output, "button", "Apply").onclick = apply;
-      input.onkeydown = e => { if (e.key === "Enter" && !e.repeat) apply(); };
-    }
+    const bar = add(output, "div");
+    bar.className = "ws-filter-bar";
+    const rawToggle = add(bar, "button", "Raw");
+    rawToggle.className = "ws-raw-toggle";
+    rawToggle.hidden = true;
+    rawToggle.title = "Show the reply as the app sent it";
     const raw = add(output, "pre");
-    raw.setAttribute("aria-label", "Result");
-    const rows = add(output, "div");
-    if (initial.hasTable) {
-      rows.className = "cc-grid";
-      snapshot.grid = {state: () => ({
-        start: 0, status: "ready", revision: snapshot.revision,
-        page: model.result?.page || [], columns: snapshot.columns,
-        expression: requests["context.filter"].expression
-      })};
-      views.push(win.CCContext.mount(output, snapshot));
+    raw.id = "work-raw";
+    rawToggle.setAttribute("aria-controls", raw.id);
+    rawToggle.setAttribute("aria-expanded", "false");
+    rawToggle.onclick = () => {
+      raw.hidden = !raw.hidden;
+      rawToggle.setAttribute("aria-expanded", String(!raw.hidden));
+      if (!raw.hidden) bar.hidden = false;
+    };
+    raw.hidden = true;
+    raw.setAttribute("aria-label", "Raw result");
+    const results = add(output, "div");
+    results.className = "ws-result-grids";
+    let filterInput;
+    let grid;
+    const shown = {};
+    // Panels draw the replies to their own commands. The shell draws replies to commands sent
+    // from the menus, the palette, shortcuts and the toolbar, and to every command of a page
+    // without panels.
+    const panelled = catalog.modules.some(item => item.panels?.length &&
+      [route.slug, initial.scope].includes(item.slug));
+    const owner = catalog.modules.find(item => item.page && item.slug === initial.scope);
+
+    function showStatus(change) {
+      Object.assign(shown, change);
+      const count = value => Number.isSafeInteger(value) ? value : "Unknown";
+      get("document-status").textContent = [
+        shown.file || page.label,
+        shown.total == null ? null : count(shown.shown) + "/" + count(shown.total) + " shown",
+        shown.selected == null ? null : count(shown.selected) + " selected",
+        shown.field
+      ].filter(Boolean).join(" · ");
     }
 
-    function render(result) {
+    function sameOrigin(url) {
+      return typeof url === "string" && /^\/(?!\/)/.test(url) && !/[\\\s]/.test(url);
+    }
+
+    // Pages read through these. Anything that changes state goes through the command list.
+    function readOnlyFetch(url, options = {}) {
+      const method = (options.method || "GET").toUpperCase();
+      const state = url === "/api/work/state" && ["GET", "PUT"].includes(method);
+      if (!sameOrigin(url) || (!["GET", "HEAD"].includes(method) && !state)) {
+        return Promise.reject(new Error("Not sent. Commands go through the command list."));
+      }
+      return win.fetch(url, {cache: "no-store", ...options, credentials: "same-origin", signal});
+    }
+
+    async function query(url, request) {
+      if (url !== "/api/work/query") throw new Error("Not sent. Commands go through the command list.");
+      const cursor = typeof request.cursor === "string" ? request.cursor : null;
+      const response = await win.fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store", signal,
+        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf},
+        body: JSON.stringify({tableRef: snapshot.documentId, schemaVersion: request.schemaVersion,
+          expression: request.expression, cursor, limit: request.limit, revision: request.revision,
+          sort: (request.sort || []).map(key => ({field: key.id, direction: key.direction}))})
+      });
+      if ([401, 403].includes(response.status)) return {status: "denied"};
+      if (!response.ok) return {status: response.status === 409 ? "stale" : "failed"};
+      return response.json();
+    }
+
+    // The decoded fields of one row, read through the command list without redrawing the results.
+    async function detail(request) {
+      const outcome = await settle(addressed("packets.fields",
+        {expression: "", cursor: "", frame: request.key}), true);
+      const reply = outcome.result;
+      if (outcome.state !== "done" || reply?.frame !== request.key) throw new Error("Unavailable");
+      const spans = new Map(reply.byteSpans.map(span => [span.path.join("."), span]));
+      const nodes = new Map();
+      const fields = [];
+      for (const item of reply.paths) {
+        const key = item.path.join(".");
+        const span = spans.get(key);
+        const node = {id: key, label: item.label, value: item.value, start: span?.start, end: span?.end,
+          children: []};
+        nodes.set(key, node);
+        (nodes.get(item.path.slice(0, -1).join("."))?.children || fields).push(node);
+      }
+      return {documentId: request.documentId, revision: request.revision, key: request.key, fields,
+        bytes: Array.from(reply.bytesHex.match(/../g) || [], pair => Number.parseInt(pair, 16))};
+    }
+
+    function pageEvent(event) {
+      if (event?.type === "document" && event.document) {
+        showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
+          selected: event.document.selected, field: event.document.field});
+      }
+      if (event?.type === "invoke" && event.command) return emit(event);
+    }
+
+    function gridEvent(event) {
+      if (event.type === "status") {
+        showStatus({shown: event.matched, total: event.total, selected: event.selected});
+      } else if ((event.type === "filterByValue" || event.type === "addToFilter") && filterInput) {
+        const column = initial.columns.find(field => field.id === event.id);
+        filterInput.value = event.type === "filterByValue" ? win.CCQuery.filterByValue(column, event.value)
+          : win.CCQuery.addToFilter(filterInput.value, column, event.value);
+        filterInput.oninput();
+        filterInput.focus();
+      }
+    }
+
+    function words(key) {
+      const text = String(key).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ");
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+
+    // Rows held in the page, sorted and paged for the grid. Filters run on app tables only.
+    function localTable(rows) {
+      return async (url, request) => {
+        if (request.expression) {
+          return {revision: request.revision, valid: false, page: [], matched: null, total: null,
+            diagnostic: {message: "Filter result rows with the column tools.", start: 0,
+              end: request.expression.length}};
+        }
+        const order = request.sort?.[0];
+        const sorted = !order ? rows : rows.slice().sort((a, b) => {
+          const x = a[order.id];
+          const y = b[order.id];
+          const compared = x == null ? 1 : y == null ? -1 : typeof x === "number" && typeof y === "number"
+            ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true});
+          return order.direction === "desc" ? -compared : compared;
+        });
+        const start = Number(request.cursor) || 0;
+        const part = sorted.slice(start, start + request.limit);
+        return {revision: request.revision, valid: true, page: part, matched: rows.length,
+          total: rows.length, nextCursor: start + part.length < rows.length ? String(start + part.length) : null};
+      };
+    }
+
+    const resultViews = [];
+    function tables(result, id, own) {
+      for (const view of resultViews.splice(0)) view.destroy();
+      results.replaceChildren();
+      if (!result || typeof result !== "object" || (panelled && !own)) return;
+      const title = snapshot.registry.commands.find(item => item.id === id)?.label || "Result";
+      for (const [key, value] of Object.entries(result)) {
+        if (!Array.isArray(value) || !value.length ||
+            !value.every(row => row && typeof row === "object" && !Array.isArray(row))) continue;
+        const ids = [...new Set(value.slice(0, 64).flatMap(Object.keys))].filter(name =>
+          value.every(row => row[name] == null || typeof row[name] !== "object" ||
+            (Array.isArray(row[name]) && row[name].every(item => typeof item !== "object"))));
+        const keyed = ids.includes("id") && new Set(value.map(row => row.id)).size === value.length &&
+          value.every(row => typeof row.id === "string" ? row.id.length : Number.isSafeInteger(row.id));
+        const rows = keyed ? value : value.map((row, index) => ({"#": index + 1, ...row}));
+        const fields = (keyed ? ids : ["#", ...ids]).map(name => {
+          const sample = rows.find(row => row[name] != null)?.[name];
+          return {id: name, label: name === "#" ? "#" : words(name), unit: null, cardinality: "one",
+            nullable: true, pinned: name === "#", type: typeof sample === "number" ? "number" :
+              typeof sample === "boolean" ? "boolean" : "string"};
+        });
+        const section = add(results, "section");
+        section.className = "ws-result";
+        add(section, "h2", title + " · " + words(key) + " · " + value.length).className = "ws-header";
+        resultViews.push(win.CCGrid.mount(section, {documentId: snapshot.documentId, table: key,
+          schemaVersion: 1, rowKey: keyed ? "id" : "#", fields, revision: snapshot.revision,
+          label: words(key), density: doc.body.dataset.density, post: localTable(rows), emit: () => {}}));
+      }
+    }
+
+    function render(result, id, own) {
       raw.textContent = JSON.stringify(result, null, 2);
-      rows.replaceChildren();
+      rawToggle.hidden = false;
       status.textContent = result?.interrupted ? "Interrupted. State unknown." : result?.error || "";
       model.result = result;
       model.shown = result?.page?.length;
       model.total = result?.total;
-      get("document-status").textContent = snapshot.page + (model.shown == null ? "" :
-        " ? " + model.shown + "/" + model.total + " shown");
       host.dispatchEvent(new win.CustomEvent("result", {detail: result}));
-      if (!Array.isArray(result?.page) || !result.page.length) return;
-      const table = add(rows, "table");
-      table.setAttribute("role", "grid");
-      const head = add(table, "tr");
-      const fields = snapshot.columns.length ? snapshot.columns.map(field => field.id) :
-        Object.keys(result.page[0]);
-      for (const field of fields) add(head, "th", field);
-      for (const [index, row] of result.page.entries()) {
-        const tr = add(table, "tr");
-        tr.setAttribute("aria-rowindex", index + 2);
-        const key = snapshot.rowKey ? row[snapshot.rowKey] : JSON.stringify(row);
-        tr.setAttribute("aria-selected", key === selected);
-        tr.onclick = () => {
-          table.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", false);
-          selected = key;
-          tr.setAttribute("aria-selected", true);
-        };
-        for (const field of fields) {
-          const cell = add(tr, "td", row[field] ?? "");
-          cell.setAttribute("role", "gridcell");
-          cell.tabIndex = 0;
-        }
+      if (id === "context.filter") {
+        grid?.load({expression: requests["context.filter"].expression});
+        return;
+      }
+      tables(result, id, own);
+    }
+
+    function mountOwnPage() {
+      const name = /^CC\w+\.mount$/.test(owner?.entry || "") ? owner.entry.slice(0, -6) :
+        "CC" + initial.scope.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join("");
+      const caps = snapshot.capabilities;
+      const context = {...snapshot, route, refs: route.refs, pane: route.refs.pane, manifest: catalog,
+        theme: doc.body.dataset.theme || "dark", density: doc.body.dataset.density || "default",
+        local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
+        table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
+        onEvent: pageEvent, stopAll: () => invoke("stop-all", {})};
+      try {
+        if (!win[name]) throw new Error("Page script missing.");
+        views.push(mountComponent(win[name], pageHost, context));
+        doc.body.dataset.component = "mounted";
+      } catch {
+        pageHost.replaceChildren();
+        add(pageHost, "p", page.label + " could not open its view. STOP ALL and the rest of the " +
+          "workspace still work.").className = "ws-warning";
+        doc.body.dataset.component = "failed";
       }
     }
+
+    // The page draws first. The app's table shows here only when the page draws none of its own.
+    mountOwnPage();
+    if (initial.hasTable) {
+      const label = add(bar, "label", "Display filter");
+      label.prepend(win.CCWorkspaceTokens.symbol("filter"));
+      filterInput = add(label, "input");
+      filterInput.className = "ws-data";
+      requests["context.filter"] = {expression: ""};
+      filterInput.oninput = () => {
+        ++serial;
+        requests["context.filter"] = {expression: filterInput.value};
+      };
+      const apply = () => invoke("context.filter");
+      add(bar, "button", "Apply").onclick = apply;
+      const clear = add(bar, "button", "Clear");
+      bar.append(rawToggle);
+      clear.onclick = () => {
+        filterInput.value = "";
+        filterInput.oninput();
+        apply();
+      };
+      filterInput.onkeydown = e => { if (e.key === "Enter" && !e.repeat) apply(); };
+      if (!pageHost.querySelector(".cc-grid")) {
+        grid = win.CCGrid.mount(output, {documentId: snapshot.documentId, table: snapshot.documentId,
+          schemaVersion: 1, rowKey: initial.rowKey, fields: initial.columns, revision: initial.revision,
+          label: page.label, density: doc.body.dataset.density, post: query, emit: gridEvent});
+        output.insertBefore(grid.root || output.lastElementChild, raw);
+        snapshot.grid = {state: () => grid.state()};
+        views.push({update() {}, destroy: () => grid.destroy()});
+        views.push(win.CCContext.mount(output, snapshot));
+      } else {
+        bar.hidden = true;
+      }
+    }
+    showStatus({});
 
     views.push(win.CCMenus.mount(get("menus"), snapshot));
     palette = win.CCWorkspacePalette.mount(get("tools"), snapshot);
     views.push(palette);
-    const nav = get("navigation");
     get("page-name").hidden = true;
     doc.querySelector(".stage").hidden = true;
-    const pane = route.refs.pane;
-    if (pane) get("breadcrumb").textContent += " / " + pane;
-    for (const group of catalog.stages) {
-      add(nav, "h3", group.label);
-      for (const item of group.pages) {
-        const link = add(nav, "a", item.label);
-        const address = "/work/" + group.id + "/" + item.slug;
-        try {
-          const target = router.resolve(address);
-          link.href = target.fallback || target.href;
-        } catch (error) {
-          if (!(error instanceof LocationError)) throw error;
-          link.href = "/reform?workspace=legacy";
-        }
-        if (route.slug === item.slug) link.setAttribute("aria-current", "page");
-      }
+    if (route.refs.pane) get("breadcrumb").textContent += " / " + route.refs.pane;
+    const opened = readFiles();
+    const composed = win.WorkspaceFrame.compose(doc, {catalog, router, files: opened,
+      route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
+    composed.update(snapshot);
+    views.push(composed);
+    dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
+    views.push(dock);
+    let tabs;
+    if (win.CCDocuments) {
+      tabs = openTabs();
+      views.push(tabs);
     }
-    if (route.slug === "inventory") {
-      dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
-      views.push(dock);
+    if (win.CCDetach) {
+      // Moving the document into a second window is local to this browser. It reaches no device.
+      const windowed = next => ({...next, capabilities: {...next.capabilities,
+        detach: typeof win.open === "function" && !win.opener}});
+      detacher = win.CCDetach.mount(host, windowed(snapshot));
+      views.push({update: next => detacher.update(windowed(next)), destroy: () => detacher.destroy()});
     }
-    const slots = new Set([route.slug, initial.scope]);
-    if (route.slug === "access") slots.add("startup");
-    if (!initial.hasTable && !catalog.modules.some(m => slots.has(m.slug) && m.panels?.length)) {
-      const hint = add(host, "p", "No commands are connected to this document yet. ");
-      add(hint, "a", "Open the previous interface").href = "/reform?workspace=legacy#" + page.legacy;
-    }
-    for (const slug of slots) {
+    for (const slug of new Set([route.slug, initial.scope, ...(route.slug === "access" ? ["startup"] : [])])) {
       const module = catalog.modules.find(item => item.slug === slug);
       if (!module?.panels?.length) continue;
       const view = await router.mountPage(slug, null, host, snapshot, dock);
       if (signal.aborted) view.destroy();
       else views.push(view);
     }
+    win.CCLayouts?.install(doc, {route, display: initial.display, grid: grid && output.querySelector(":scope > .cc-grid"),
+      raw, signal});
+
+    // A command of the page runs through the page's own control when it has one, so the
+    // request the page holds goes with it. Otherwise it is sent with the saved request.
+    function trigger(command) {
+      const file = command.menuPath[0] === "File" && /^Open\b/.test(command.label) &&
+        host.querySelector("input[type=file]:enabled");
+      const label = command.label.toLowerCase();
+      const control = file || Array.from(host.querySelectorAll("button:enabled")).find(node =>
+        node.textContent.trim().toLowerCase().startsWith(label));
+      if (control) {
+        control.focus();
+        control.click();
+      } else deliver(addressed(command.id, requests[command.id] || {}), true);
+    }
+
+    function readFiles() {
+      try {
+        const saved = JSON.parse(win.sessionStorage.getItem("workspace.files") || "[]");
+        return Array.isArray(saved) ? saved.filter(item => typeof item?.name === "string" &&
+          typeof item.href === "string" && sameOrigin(item.href)).slice(0, 12) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    // Opened captures stay in the session list for this browser tab.
+    let picked = "";
+    host.addEventListener("change", event => {
+      if (event.target.matches?.("input[type=file]")) picked = event.target.files?.[0]?.name || "";
+    }, {signal});
+    host.addEventListener("result", ({detail: result}) => {
+      if (result?.kind !== "capture" || !result.fileRef || !Array.isArray(result.frames)) return;
+      const href = "/work/analyze/packets?file=" + encodeURIComponent(result.fileRef);
+      const files = [{name: picked || result.fileRef.slice(0, 12), href},
+        ...readFiles().filter(item => item.href !== href)].slice(0, 12);
+      try {
+        win.sessionStorage.setItem("workspace.files", JSON.stringify(files));
+      } catch {
+        // Storage may be off. The list then shows this page's file only.
+      }
+      composed.files(files);
+    }, {signal});
+
+    // Open pages keep their tabs for this browser tab. Choosing a tab opens its page.
+    function openTabs() {
+      let saved = [];
+      try {
+        saved = JSON.parse(win.sessionStorage.getItem("workspace.tabs") || "[]");
+      } catch {
+        saved = [];
+      }
+      if (!Array.isArray(saved)) saved = [];
+      const here = route.href;
+      const state = win.history.state || {};
+      if (!state.documents) {
+        const match = saved.find(item => item?.href === here);
+        win.history.replaceState({...state, documents: saved.slice(-8),
+          active: match?.documentId}, "", win.location.href);
+      }
+      return win.CCDocuments.mount(get("tabs"), {host: win, router, manifest: catalog,
+        documentId: snapshot.documentId, revision: 0, emit(event) {
+          try {
+            win.sessionStorage.setItem("workspace.tabs", JSON.stringify(event.documents));
+          } catch {
+            // Tabs then last as long as this page.
+          }
+          if (event.route && event.route.href !== here) win.location.reload();
+        }});
+    }
+
     doc.addEventListener("keydown", event => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey ||
-          event.target.closest?.("input, textarea, select, [contenteditable], dialog, [data-terminal]")) return;
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey) return;
+      if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === "f" &&
+          !event.target.closest?.("dialog, [data-terminal]")) {
+        const find = get("tools").querySelector('[data-verb="find"]:not([aria-disabled="true"])');
+        const box = filterInput && !filterInput.closest("[hidden]") ? filterInput :
+          host.querySelector("input[type=search], .ws-page input:not([type]), .ws-page input[type=text]");
+        event.preventDefault();
+        if (find) find.click();
+        else if (box) box.focus();
+        else dock.find();
+        return;
+      }
+      if (event.target.closest?.("input, textarea, select, [contenteditable], dialog, [data-terminal]")) return;
       const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
       const chord = (event.ctrlKey ? "Ctrl+" : "") + (event.shiftKey ? "Shift+" : "") + key;
       const command = snapshot.registry.commands.find(item => item.shortcut === chord &&
         !snapshot.registry.reason(item.id, snapshot));
       if (!command || command.id === "palette" || command.id === "stop-all") return;
       event.preventDefault();
-      if (!event.repeat) invoke(command.id);
+      if (!event.repeat) deliver(addressed(command.id, requests[command.id] || {}), true);
     }, {signal});
     return {
       invoke, attempt, destroy,
