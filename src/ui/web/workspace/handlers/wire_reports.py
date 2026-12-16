@@ -2,25 +2,30 @@
 
 from flask import abort, current_app
 
+from ..kit.dispatch import fixed_view, redact
 
-def _report(endpoint):
+
+def _report(endpoint, path):
     def read(call):
         view = current_app.view_functions.get(endpoint)
         if view is None:
             abort(503)
-        response = current_app.make_response(view())
+        response = fixed_view(current_app, endpoint, path)
         if response.status_code != 200 or not response.is_json:
             abort(response.status_code if 400 <= response.status_code < 500 else 503)
-        return response.get_json()
+        report = response.get_json()
+        if endpoint == "inventory_health":
+            return redact(report, {"serial_number"})
+        return report
 
     return read
 
 
 def bind(services):
-    inventory = _report("inventory_health")
+    inventory = _report("inventory_health", "/api/health/inventory")
     return {
         "health.refresh": inventory,
         "health.refreshInventory": inventory,
-        "lora.refresh": _report("lora_state"),
-        "nodes.refresh": _report("api_nodes_status"),
+        "lora.refresh": _report("lora_state", "/api/lora/state"),
+        "nodes.refresh": _report("api_nodes_status", "/api/nodes-status"),
     }

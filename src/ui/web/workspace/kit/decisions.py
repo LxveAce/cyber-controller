@@ -43,6 +43,10 @@ class Decisions:
                 if expires > now and len(self._pending) < 256:
                     break
                 self._pending.popitem(last=False)
+            for previous, (_, saved) in self._pending.items():
+                if saved == digest:
+                    self._pending.pop(previous, None)
+                    break
             self._pending[token] = (now + 60, digest)
         return token
 

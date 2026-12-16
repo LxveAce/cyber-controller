@@ -65,6 +65,20 @@ paths, imports, URLs, process arguments or source code. Return JSON-safe,
 redacted output. Keep ordered stream records, timestamps, gaps, uncertainty,
 receipts, artifacts and run IDs intact when supplied by the service.
 
+A consequential binding must identify its current targets. The dispatcher
+resolves a single `port` against the document's board identities and can use
+the current Inventory, Drive or Library selection. For other targets attach
+`subjects(call)` to the returned function. Return a nonempty tuple of stable
+identities including their revisions, such as an authorized file digest.
+Return an empty tuple if any target cannot be resolved. The dispatcher
+checks again on confirmation. Use `call.subjects` and the service's own
+ownership checks when running the operation.
+
+A binding accepting command text, including terminal and broadcast lines,
+must provide `classify(call)` on the function. Return the pair of class and
+qualifier sets determined by the service for the actual text and targets.
+Missing or inconsistent evidence prevents dispatch.
+
 Use `context.invoke(id, request)` from the panel. Set `context.requests[id]`
 to the same inputs for menu and palette actions. The promise resolves to
 the service result. The latest result is also in `context.document.result`.

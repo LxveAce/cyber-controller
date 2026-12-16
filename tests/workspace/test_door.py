@@ -1,12 +1,55 @@
+import json
+import logging
 import tomllib
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from flask import g, request
 
 import build
+from src.ui.web import activity_words
 from src.ui.web.workspace.kit import bindings, routes
-from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, factory, sign_in
+from src.ui.web.workspace.kit.decisions import Decisions
+from tests.workspace.test_bindings import installed, pair  # noqa: F401
+from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, factory, sign_in
+
+
+@pytest.fixture
+def live():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        yield client, headers, app.extensions["cc_field"]
+
+
+def event(client, page, command_id, **data):
+    boot = bootstrap(client, page)[1]
+    return dict(id=command_id, request=data, revision=boot["revision"],
+                documentId=boot["documentId"],
+                registryRevision=client.get(COMMANDS).json["revision"])
+
+
+def test_stop_ignores_stale_or_missing_document(live):
+    client, headers, field = live
+    body = event(client, HOME, "stop-all")
+    field.device_manager.get_device("USB-A").connected = False
+    field.limited = Mock(return_value=True)
+    calls = []
+
+    def stop():
+        calls.append((request.path, request.json))
+        return {"results": []}
+
+    with patch.dict(client.application.view_functions, api_broadcast_intent=stop):
+        assert client.post(INVOKE, json=body).status_code == 403
+        for key in (body["documentId"], "gone"):
+            reply = client.post(INVOKE, headers=headers, json=dict(body, documentId=key))
+            assert reply.status_code == 200
+        assert calls == [("/api/broadcast/intent", {"verb": "stop_all"})] * 2
+        field.limited.assert_not_called()
 
 
 def test_same_installed_file_under_alias():
@@ -21,6 +64,176 @@ def test_same_installed_file_under_alias():
     with patch.object(bindings, "find_spec", return_value=Mock(origin=__file__)):
         with pytest.raises(ValueError, match="missing installed module"):
             bindings.catalogue(routes.ROOT)
+
+
+@contextmanager
+def temporary(root, *, name="review", classes=("WRITES",), schema=None):
+    pair(root, "review", slug="firmware", page="firmware", classes=list(classes))
+    path = root / "pages/devices/firmware/wire-review.json"
+    descriptor = json.loads(path.read_text())
+    descriptor["commands"][0].update(id=name, context=["document"],
+                                     requestSchema=schema or {"port": "string"},
+                                     confirmation="none" if classes == ("READ",) else "required")
+    path.write_text(json.dumps(descriptor))
+    declaration = root / "handlers/wire_review.json"
+    data = json.loads(declaration.read_text())
+    data["bindings"][0]["id"] = name
+    declaration.write_text(json.dumps(data))
+    declaration.with_suffix(".py").write_text(
+        f'def bind(services):\n    return {{"{name}": services.field.example}}\n'
+    )
+    handler = Mock(spec=[], return_value={"done": True})
+    mount = routes.mount
+
+    def mount_package(app, *, services, **kwargs):
+        services.field.example = handler
+        mount(app, root=root, services=replace(services, required=()), **kwargs)
+
+    with patch.object(routes, "mount", mount_package), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        field = app.extensions["cc_field"]
+        field.audit = Mock()
+
+        def send(**inputs):
+            body = event(client, "/work/devices/firmware", name, **inputs)
+
+            def post(decision=None):
+                extra = {"X-Workspace-Decision": decision,
+                         "X-Workspace-Confirm": "true"} if decision else {}
+                return client.post(INVOKE, json=body, headers=headers | extra)
+            return post
+
+        yield send, field, handler
+
+
+def test_board_replaced_on_firmware_page(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        post = send(port="USB-A")
+        token = post().json["decision"]
+        field.device_manager._firmware_generation["USB-A"] = 9
+        assert post(token).status_code == 409
+        handler.assert_not_called()
+
+
+def test_binding_subject_is_rechecked_and_passed_to_handler(installed):  # noqa: F811
+    with temporary(installed, schema={"name": "string"}) as (send, _, handler):
+        post = send(name="example")
+        assert post().status_code == 403
+        revision = ["first"]
+        handler.subjects = lambda call: tuple(revision)
+        old = post().json["decision"]
+        revision[0] = "second"
+        assert post(old).status_code == 403
+        handler.assert_not_called()
+        assert post(post().json["decision"]).status_code == 200
+        assert handler.call_args.args[0].subjects == ("second",)
+
+
+def test_unknown_subject_is_refused(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        reply = send(port="absent")()
+        assert reply.status_code == 403
+        assert "object" in reply.json["error"]
+        handler.assert_not_called()
+
+
+def test_text_needs_server_classification(installed):  # noqa: F811
+    with temporary(installed, name="remote.read", classes=("READ",),
+                   schema={"port": "string", "command": "string"}) as (send, _, handler):
+        post = send(port="USB-A", command="example")
+        assert post().status_code == 403
+        handler.classify = lambda call: ({"WRITES"}, set())
+        assert post().status_code == 403
+        handler.classify = lambda call: ({"READ"}, {"lab-only"})
+        assert post().status_code == 403
+        handler.assert_not_called()
+        handler.classify = lambda call: ({"READ"}, set())
+        assert post().status_code == 200
+
+
+def test_wrapped_report_isolated_and_redacted(live):
+    client, headers, _ = live
+    body = event(client, HOME + "?pane=health", "health.refreshInventory")
+    seen = []
+
+    from src.ui.web.workspace.handlers import wire_reports
+
+    fixed = wire_reports.fixed_view
+
+    def check_lease(*args, **kwargs):
+        lease = g._cc_runtime_lease
+        result = fixed(*args, **kwargs)
+        assert g._cc_runtime_lease is lease
+        return result
+
+    def view():
+        seen.append((request.path, request.method, request.query_string, request.data))
+        return {"ports": [{"serial_number": "private"}]}
+
+    with patch.dict(client.application.view_functions, inventory_health=view), patch.object(
+        wire_reports, "fixed_view", check_lease
+    ):
+        response = client.post(INVOKE, json=body, headers=headers)
+        assert seen == [("/api/health/inventory", "GET", b"", b"")]
+        assert response.status_code == 200 and b"private" not in response.data
+        assert client.post(INVOKE + "?extra=1", json=body, headers=headers).status_code == 400
+
+
+def test_off_hides_wrong_methods():
+    with factory() as app:
+        for client in (app.test_client(), sign_in(app)[0]):
+            for path, method in ((COMMANDS, "POST"), (INVOKE, "GET"), (HOME, "POST"),
+                                 ("/work/assets/kit/frame.js", "POST"),
+                                 ("/api/work/query", "GET"), ("/api/work/state", "DELETE")):
+                reply = client.open(path, method=method)
+                assert reply.status_code == 404 and "Allow" not in reply.headers
+
+
+def test_oldest_document_is_evicted_first(live):
+    client, _, _ = live
+    keys = iter("zyxwv")
+    with patch("src.ui.web.workspace.kit.dispatch.secrets", token_urlsafe=lambda n: next(keys)):
+        docs = [bootstrap(client)[1]["documentId"] for _ in range(5)]
+    for key in docs[1:]:
+        assert client.get(COMMANDS, headers={"X-Workspace-Document": key}).status_code == 200
+    assert client.get(COMMANDS, headers={"X-Workspace-Document": docs[0]}).status_code == 409
+
+
+def test_activity_and_start_guards(installed, caplog):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        post = send(port="USB-A")
+        field.limited = lambda: True
+        assert post().status_code == 429
+        field.limited = lambda: False
+        assert post("unknown").status_code == 403
+        field.starting = lambda: nullcontext(False)
+        assert post(post().json["decision"]).status_code == 503
+        handler.assert_not_called()
+        field.starting = lambda: nullcontext(True)
+        handler.side_effect = RuntimeError("private")
+        with caplog.at_level(logging.ERROR):
+            assert post(post().json["decision"]).status_code == 503
+        assert "RuntimeError" in caplog.text and "private" not in caplog.text
+        actions = {entry.args[0] for entry in field.audit.call_args_list}
+        assert {"workspace_review", "workspace_accepted", "workspace_refused",
+                "workspace_started", "workspace_failed"} <= actions
+        assert actions <= activity_words.load(routes.ROOT.parent / "static/activity_words").keys()
+
+
+@pytest.mark.parametrize("path", ["/device/USB-A", "/terminal/USB-A",
+                                  "/terminal/USB-A?workspace=legacy"])
+def test_unwired_alias_keeps_original_view(live, path):
+    client, _, _ = live
+    assert client.get(path).status_code == 200
+
+
+def test_only_latest_challenge_is_live():
+    decisions = Decisions()
+    old = decisions.issue("same")
+    new = decisions.issue("same")
+    assert decisions.take(old) is None
+    assert decisions.accepts(decisions.take(new), "same")
 
 
 def test_wheel_matches_frozen_assets():
@@ -46,28 +259,3 @@ def test_launcher_explicit_host_and_restricted_fallback():
             assert app.extensions["cc_workspace_host"] == host
         create_desktop_server(None, None, None, None)
         assert app.extensions["cc_workspace_host"] == "browser"
-
-
-@pytest.fixture
-def live():
-    with factory() as app:
-        app.config["WORKSPACE_ENABLED"] = True
-        client, headers = sign_in(app)
-        yield client, headers, app.extensions["cc_field"]
-
-
-def test_off_hides_wrong_methods():
-    with factory() as app:
-        for client in (app.test_client(), sign_in(app)[0]):
-            for path, method in ((COMMANDS, "POST"), (INVOKE, "GET"), (HOME, "POST"),
-                                 ("/work/assets/kit/frame.js", "POST"),
-                                 ("/api/work/query", "GET"), ("/api/work/state", "DELETE")):
-                reply = client.open(path, method=method)
-                assert reply.status_code == 404 and "Allow" not in reply.headers
-
-
-@pytest.mark.parametrize("path", ["/device/USB-A", "/terminal/USB-A",
-                                  "/terminal/USB-A?workspace=legacy"])
-def test_unwired_alias_keeps_original_view(live, path):
-    client, _, _ = live
-    assert client.get(path).status_code == 200

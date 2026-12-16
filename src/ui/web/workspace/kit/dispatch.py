@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import logging
 import secrets
-from dataclasses import dataclass, field
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
@@ -39,6 +41,7 @@ class Services:
     storage: Path | None = None
     decisions: Decisions | None = None
     required: tuple[str, ...] = ()
+    subjects: Callable = lambda call: ()
 
 
 @dataclass(frozen=True)
@@ -50,32 +53,61 @@ class Invocation:
     access: Access
     command: dict
     request: dict
+    subjects: tuple[str, ...] = ()
 
     def decision_key(self, revision):
         return json.dumps([
             self.user, self.document_id, self.document.objects, self.document.revision,
-            self.scope, self.command, self.request, revision, session["cred_gen"], session["csrf"],
+            self.scope, self.command, self.request, self.subjects, revision,
+            session["cred_gen"], session["csrf"],
         ], sort_keys=True, allow_nan=False)
 
 
-def _stop_all(app):
-    # Reuse the authenticated broadcast view, including its arbitration and audit.
-    body = b'{"verb":"stop_all"}'
-    env = {**request.environ, "PATH_INFO": "/api/broadcast/intent", "QUERY_STRING": "",
-           "wsgi.input": BytesIO(body), "CONTENT_LENGTH": str(len(body)),
-           "CONTENT_TYPE": "application/json"}
+def fixed_view(app, endpoint, path, *, body=b""):
+    """Keep the outer runtime lease and pass only the fixed view's own request."""
     identity = dict(session)
-    with app.request_context(env):
+    env = {**request.environ, "PATH_INFO": path, "QUERY_STRING": "", "REQUEST_URI": path,
+           "RAW_URI": path, "REQUEST_METHOD": "POST" if body else "GET",
+           "wsgi.input": BytesIO(body), "CONTENT_LENGTH": str(len(body)),
+           "CONTENT_TYPE": "application/json" if body else ""}
+    with app.app_context(), app.request_context(env):
         session.update(identity)
-        return app.make_response(app.view_functions["api_broadcast_intent"]())
+        return app.make_response(app.view_functions[endpoint]())
 
 
-def _redact(value, withheld):
+def _stop_all(app):
+    return fixed_view(app, "api_broadcast_intent", "/api/broadcast/intent",
+                      body=b'{"verb":"stop_all"}')
+
+
+def _classified(handler, call):
+    name = call.command["id"]
+    if name not in {"terminal.send", "broadcast.line"} and "command" not in call.request:
+        return True
+    classify = getattr(handler, "classify", None)
+    if not callable(classify):
+        return False
+    classes, qualifiers = classify(call)
+    return (bool(classes) and set(classes) <= set(call.command["dangerClass"])
+            and set(qualifiers) <= set(call.command["qualifiers"]))
+
+
+def _subjects(services, handler, call):
+    resolver = getattr(handler, "subjects", services.subjects)
+    values = resolver(call)
+    if not isinstance(values, (list, tuple)) or not values or not all(
+        isinstance(value, str) and value.strip() for value in values
+    ):
+        return None
+    return replace(call, subjects=tuple(values))
+
+
+def redact(value, withheld):
     if isinstance(value, dict):
-        return {key: "[withheld]" if key in withheld else _redact(item, withheld)
+        return {key: "[withheld]" if key in withheld else redact(item, withheld)
                 for key, item in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_redact(item, withheld) for item in value]
+        return [redact(item, withheld) for item in value]
     return value
 
 
@@ -83,7 +115,7 @@ def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
     csrf = services.field.requires_csrf_header
     if "api_broadcast_intent" in app.view_functions:
-        bound["stop-all"] = lambda call: _stop_all(app)
+        bound["stop-all"] = lambda: _stop_all(app)
     unavailable = "Not available in this build. "
 
     def user():
@@ -95,7 +127,7 @@ def register(app, bp, book, services, requires_auth, authorize):
             key = request.headers.get("X-Workspace-Document", session.get("workspace_last"))
         if not isinstance(key, str) or key not in active:
             abort(409)
-        owner, page, refs = active[key]
+        owner, page, refs = active[key][:3]
         if user() != owner or authorize(page, refs) is not True:
             abort(403)
         document = services.document(owner, page, refs)
@@ -130,9 +162,14 @@ def register(app, bp, book, services, requires_auth, authorize):
     def open_document(route):
         key = secrets.token_urlsafe(18)
         active = session.get("workspace", {})
+        # Cookie serialization sorts keys. Keep opening order independent of random IDs.
+        def order(doc):
+            return active[doc][3] if len(active[doc]) > 3 else 0
+
+        sequence = max(map(order, active), default=0) + 1
         while len(active) >= 4:
-            active.pop(next(iter(active)))
-        active[key] = (user(), route["slug"], route["refs"])
+            active.pop(min(active, key=order))
+        active[key] = (user(), route["slug"], route["refs"], sequence)
         session["workspace"] = active
         session["workspace_last"] = key
         _, document, scope, access = current(key)
@@ -163,21 +200,78 @@ def register(app, bp, book, services, requires_auth, authorize):
                                      document_id=key, revision=document.revision)
         return Invocation(user(), key, document, scope, access, item, event["request"])
 
+    def audit(action, call):
+        services.field.audit(action, workspace_command=call.command["id"], scope=call.scope)
+
+    def refused(call, reason, status=403):
+        audit("workspace_refused", call)
+        return jsonify(error=reason), status
+
+    def execute(event, call, handler, token, challenge):
+        stop = call.command["dangerClass"] == ["STOP"]
+        if not stop and services.field.limited():
+            return jsonify(error="Rate limited."), 429
+        if not _classified(handler, call):
+            return refused(call, "Command classification missing or inconsistent.")
+        review = call.command["confirmation"] == "required"
+        if review:
+            decisions = services.decisions
+            if decisions is None:
+                return refused(call, unavailable + "No decision service.")
+            selected = _subjects(services, handler, call)
+            if selected is None:
+                return refused(call, unavailable + "Cannot identify the selected objects.")
+            key = selected.decision_key(event["registryRevision"])
+            if token is None:
+                audit("workspace_review", call)
+                return jsonify(decision=decisions.issue(key),
+                               consequences=consequences(call.command)), 428
+            if (request.headers.get("X-Workspace-Confirm") != "true"
+                    or not decisions.accepts(challenge, key)):
+                return refused(call, "Decision expired or changed.")
+        elif token is not None:
+            return refused(call, "Unexpected decision.")
+
+        with services.field.starting() if review else nullcontext(True) as admitted:
+            if not admitted:
+                return refused(call, "The application is closing.", 503)
+            if review:
+                try:
+                    fresh = resolve(event)
+                except ValueError:
+                    return refused(call, "Invalid or stale command.", 409)
+                selected = _subjects(services, handler, fresh)
+                if (selected is None or selected.decision_key(event["registryRevision"]) != key
+                        or not _classified(handler, fresh)):
+                    return refused(call, "The selection changed.", 409)
+                call = selected
+                audit("workspace_accepted", call)
+                audit("workspace_started", call)
+            result = handler(call)
+        withheld = {key for output in call.command["outputs"] for key in output["redact"]}
+        return jsonify(id=event["id"], documentId=call.document_id,
+                       revision=call.document.revision, outputs=call.command["outputs"],
+                       result=redact(result, withheld))
+
     @bp.post("/api/work/invoke")
     @requires_auth
     @csrf
     def invoke():
-        if not request.is_json or not 0 < (request.content_length or 0) <= 65536:
+        if (request.query_string or not request.is_json
+                or not 0 < (request.content_length or 0) <= 65536):
             abort(400)
-        decisions = services.decisions
         token = request.headers.get("X-Workspace-Decision")
-        challenge = decisions.take(token) if decisions and token is not None else None
+        challenge = services.decisions.take(token) if services.decisions and token else None
         try:
             event = json.loads(request.get_data(), object_pairs_hook=_unique_keys)
             if not isinstance(event, dict) or not isinstance(event.get("id"), str):
                 abort(400)
+            if event["id"] == "stop-all" and "stop-all" in bound:
+                return bound["stop-all"]()
             call = resolve(event)
         except (ValueError, RecursionError) as error:
+            if token:
+                services.field.audit("workspace_refused")
             if isinstance(error, ValueError) and str(error) == "unavailable command":
                 reason = current(event.get("documentId"))[3].unavailable.get(event["id"])
                 return jsonify(error=reason or "Command unavailable."), 403
@@ -185,35 +279,15 @@ def register(app, bp, book, services, requires_auth, authorize):
         handler = bound.get(event["id"])
         if handler is None:
             return jsonify(error=unavailable + "Local action only."), 403
-        if call.command["confirmation"] == "required":
-            if decisions is None:
-                return jsonify(error=unavailable + "No decision service."), 403
-            key = call.decision_key(event["registryRevision"])
-            if token is None:
-                return jsonify(decision=decisions.issue(key),
-                               consequences=consequences(call.command)), 428
-            if (request.headers.get("X-Workspace-Confirm") != "true"
-                    or not decisions.accepts(challenge, key)):
-                return jsonify(error="Decision expired or changed."), 403
-            try:
-                call = resolve(event)
-            except ValueError:
-                abort(409)
-            if call.decision_key(event["registryRevision"]) != key:
-                abort(409)
-        elif token is not None:
-            abort(403)
         try:
-            result = handler(call)
-            if event["id"] == "stop-all":
-                return result
-            withheld = {key for output in call.command["outputs"] for key in output["redact"]}
-            return jsonify(id=event["id"], documentId=call.document_id,
-                           revision=call.document.revision, outputs=call.command["outputs"],
-                           result=_redact(result, withheld))
+            return execute(event, call, handler, token, challenge)
         except HTTPException:
             raise
-        except Exception:
+        except Exception as error:
+            # Exception messages and request values can contain credentials.
+            logging.getLogger(__name__).error("Workspace command %s interrupted (%s)",
+                                              call.command["id"], type(error).__name__)
+            audit("workspace_failed", call)
             return jsonify(error="Interrupted. State unknown."), 503
 
     return open_document

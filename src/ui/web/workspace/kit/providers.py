@@ -97,8 +97,18 @@ class FieldDocuments:
                                 tuple(row["id"] for row in rows))
             return _table([("id", "Recording", "string"), ("name", "Name", "string"),
                            ("origin", "Origin", "string"), ("state", "State", "string")], rows)
-        return Document(context=page if page in {"appearance", "hosts", "packets", "broadcast"}
-                        else "document")
+        rows = list(self._devices())
+        context = page if page in {"appearance", "hosts", "packets", "broadcast"} else "document"
+        return Document(int(_digest(rows)[:13], 16), context, tuple(d["id"] for d in rows))
+
+    def subjects(self, call):
+        """Resolve simple selections. A binding must resolve more complex targets itself."""
+        if "port" in call.request:
+            identity = self.resolve_port(call.request["port"])
+            return (identity,) if identity and identity in call.document.objects else ()
+        if call.scope in {"inventory", "drive", "library"}:
+            return call.document.objects
+        return ()
 
 
 def mount(app, field):
@@ -112,7 +122,8 @@ def mount(app, field):
         return "browser"
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
-                        decisions=Decisions(), required=("context.filter",))
+                        decisions=Decisions(), subjects=documents.subjects,
+                        required=("context.filter",))
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: app.config.get("WORKSPACE_ENABLED") is True)

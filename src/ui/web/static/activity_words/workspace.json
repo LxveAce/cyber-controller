@@ -1,0 +1,7 @@
+{
+  "workspace_review": "A workspace command was presented for review.",
+  "workspace_refused": "The workspace refused a command.",
+  "workspace_accepted": "A workspace command was confirmed.",
+  "workspace_started": "The workspace started a confirmed command.",
+  "workspace_failed": "A workspace command was interrupted. Its outcome is unknown."
+}

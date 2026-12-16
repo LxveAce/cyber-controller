@@ -286,7 +286,8 @@ def create_app(
     app.extensions["cc_runtime_work"] = work
     # Starting stoppable work and closing share this lock. A request admitted before
     # shutdown mustn't start a job after the last stop request.
-    _start_lock = threading.Lock()
+    # A workspace binding can enter the same start guard in an existing service.
+    _start_lock = threading.RLock()
     _closing = threading.Event()
 
     def _closing_answer():
