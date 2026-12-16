@@ -1,0 +1,109 @@
+.ws-window {
+  inline-size: calc(var(--ws-list-min) + var(--ws-pane-min));
+  max-inline-size: calc(100% - var(--ws-dialog-inset) * 2);
+  max-block-size: calc(100% - var(--ws-dialog-inset) * 2);
+  padding: 0;
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  font: var(--ws-body-size) var(--ws-font-ui);
+  overflow-wrap: anywhere;
+}
+
+.ws-window[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-window::backdrop {
+  background: var(--ws-canvas);
+  opacity: var(--ws-disabled-opacity);
+}
+
+.ws-window-bar,
+.ws-window-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-pane-inset) var(--ws-dialog-inset);
+}
+
+.ws-window-bar {
+  background: var(--ws-header);
+  justify-content: space-between;
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-window-bar button {
+  border-color: currentColor;
+}
+
+.ws-window-content {
+  overflow: auto;
+  padding-inline: var(--ws-dialog-inset);
+  min-block-size: var(--ws-form-height);
+}
+
+.ws-window-content > strong,
+.ws-window-content > p {
+  display: block;
+  margin-block-start: var(--ws-pane-inset);
+}
+
+.ws-window-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(var(--ws-pane-min));
+  gap: var(--ws-gap-xs) var(--ws-gap-sm);
+  padding-block: var(--ws-pane-inset);
+}
+
+.ws-window-work + .ws-window-work {
+  border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.ws-window-work strong {
+  font-weight: var(--ws-heading-weight);
+}
+
+.ws-window-work p {
+  grid-column: 1 / -1;
+  color: var(--ws-secondary);
+  margin: 0;
+}
+
+.ws-window [role="status"]:not(:empty) {
+  margin: 0;
+  padding: var(--ws-gap-sm) var(--ws-dialog-inset);
+  overflow: auto;
+}
+
+.ws-window-actions {
+  border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+  justify-content: flex-end;
+  overflow: auto;
+}
+
+.ws-window button {
+  white-space: normal;
+}
+
+.ws-window-status:not(:empty),
+.ws-window-summary:not(:empty) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  color: var(--ws-secondary);
+}
+
+.ws-window-status:not(:empty) {
+  color: var(--ws-warning);
+}
+
+@media (max-width: 640px) {
+  .ws-window-actions button {
+    flex-grow: 1;
+  }
+
+  .ws-window-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

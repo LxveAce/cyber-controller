@@ -1,0 +1,517 @@
+(function (global) {
+  "use strict";
+
+  const shortcuts = {
+    "window.quit": "Ctrl+Q",
+    "window.larger": "Ctrl+=",
+    "window.smaller": "Ctrl+-",
+    "window.setup": "Ctrl+Shift+S",
+    "palette": "Ctrl+Shift+P",
+    "detach": "Ctrl+Shift+D",
+  };
+
+  function decision(value) {
+    if (!value || !["requested", "waiting", "may_close"].every(k => typeof value[k] === "boolean") ||
+        typeof value.error !== "string" || !Array.isArray(value.work)) {
+      throw new TypeError("Invalid close status");
+    }
+    const work = value.work.map(item => {
+      const { kind, target, phase, consequence, stoppable, relation = "on" } = item;
+      if (![kind, target, phase, consequence, relation].every(v => typeof v === "string") ||
+          typeof stoppable !== "boolean") throw new TypeError("Invalid work record");
+      return Object.freeze({ kind, target, phase, consequence, stoppable, relation });
+    });
+    return Object.freeze({ requested: value.requested, waiting: value.waiting,
+      may_close: value.may_close, error: value.error, work: Object.freeze(work) });
+  }
+
+  function workText(item, review) {
+    let text = item.consequence;
+    if (!review || item.phase === "stopped") return text;
+    if (item.kind === "OS image" && ["writing", "read-back"].includes(item.phase)) {
+      text += " The app cannot stop this raw write.";
+    } else {
+      text += " The app will request a stop." + (item.stoppable ? "" : " This work may not stop.");
+    }
+    return text + " Work may continue in the background until it finishes or the 15-minute close limit is reached.";
+  }
+
+  function desktop(host) {
+    return host === "webview" || host === "qtwebengine";
+  }
+
+  async function postClose(context, action, event) {
+    const url = "/api/desktop-close/" + action;
+    const body = action === "end-now" ? { confirm: "end-this-work" } : {};
+    if (context.post) return decision(await context.post(url, body, event));
+    const response = await context.fetch(url, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": context.csrf() },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error("Desktop close unavailable");
+    return decision(await response.json());
+  }
+
+  function shortcut(event, host, bindings = shortcuts) {
+    if (!desktop(host) || event.defaultPrevented || event.isComposing || event.metaKey || event.altKey ||
+        event.key === "F12" || event.target.isContentEditable ||
+        !event.ctrlKey || event.target.closest(
+          'input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[data-terminal],#terminal'
+        )) return;
+    const key = "Ctrl+" + (event.shiftKey ? "Shift+" : "") + event.key.toUpperCase();
+    return Object.keys(shortcuts).find(id => bindings[id] === key);
+  }
+
+  function mount(root, context) {
+    const doc = root.ownerDocument;
+    const win = doc.defaultView;
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    const menus = doc.querySelector("#menus");
+    const popup = doc.querySelector("#popup");
+    const originalTitle = doc.title;
+    let current = context;
+    let answer, review, opener, notice, pending, generation = 0;
+    let warning = "";
+    let bindings = { ...shortcuts, ...context.windowKeys };
+
+    function element(tag, text, className) {
+      const node = doc.createElement(tag);
+      if (text) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function button(label, action, danger = false) {
+      const node = element("button", label, danger ? "ws-danger" : "");
+      node.type = "button";
+      node.addEventListener("click", action);
+      return node;
+    }
+
+    const status = element("div", "", "ws-window-status ws-status");
+    status.setAttribute("role", "status");
+    const summary = element("div", "", "ws-window-summary ws-status");
+    const dialog = element("dialog", "", "ws-window");
+    const title = element("h2");
+    title.id = "window-title";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const bar = element("div", "", "ws-window-bar");
+    const stop = button("STOP ALL", () => {
+      cancelReview();
+      doc.querySelector("#stop-all").click();
+    }, true);
+    stop.setAttribute("aria-keyshortcuts", "Control+Shift+F12");
+    stop.prepend(win.CCWorkspaceTokens.symbol("stop-all"));
+    bar.append(title, stop);
+    const content = element("div", "", "ws-window-content");
+    const feedback = element("p", "", "ws-warning");
+    feedback.setAttribute("role", "status");
+    const actions = element("div", "", "ws-window-actions");
+    dialog.append(bar, content, feedback, actions);
+    root.append(summary, status, dialog);
+
+    function command(id) {
+      return current.registry.commands.find(item => item.id === id);
+    }
+
+    function access(area) {
+      return { ...current, context: area, capabilities: current.capabilities || {} };
+    }
+
+    function reason(id, area = "global") {
+      return current.registry.reason(id, access(area)) ||
+        (id === "window.quit" || id === "window.end"
+          ? !current.post && !(current.fetch && current.csrf) && "Desktop close unavailable."
+          : typeof current.invoke !== "function" && "Command handler unavailable.");
+    }
+
+    function resolve(id, area) {
+      const event = { id, documentId: current.documentId, revision: current.revision,
+        registryRevision: current.registry.revision, request: {} };
+      current.registry.resolve(event, access(area));
+      Object.freeze(event.request);
+      return Object.freeze(event);
+    }
+
+    function close() {
+      review = notice = undefined;
+      if (dialog.open) {
+        dialog.close();
+        if (opener?.isConnected) opener.focus();
+        if (doc.activeElement === doc.body) menus?.firstElementChild?.focus();
+        opener = undefined;
+      }
+    }
+
+    function show(focus) {
+      if (!dialog.open) {
+        opener = doc.activeElement;
+        dialog.showModal();
+      }
+      focus.focus();
+    }
+
+    function cancelReview() {
+      if (!review) return;
+      if (pending === "end-now") {
+        ++generation;
+        pending = undefined;
+      }
+      review = undefined;
+      if (notice) drawNotice();
+      else draw();
+    }
+
+    function draw() {
+      if (!answer?.requested || answer.may_close) {
+        if (!notice) close();
+        status.textContent = warning || (answer?.error ? "Close reported an error. " + answer.error :
+          answer?.may_close ? "Closing Cyber Controller." : "");
+        return;
+      }
+      notice = undefined;
+      status.textContent = "";
+      const onStop = doc.activeElement === stop;
+      const { work, waiting, error } = answer;
+      title.textContent = work.length ? "Work is still running" : "Close requested";
+      content.replaceChildren();
+      if (review) {
+        content.append(element("strong", "Ending now can leave this work incomplete.", "ws-danger"));
+      }
+      for (const item of work) {
+        const row = element("div", "", "ws-window-work");
+        row.append(element("strong", item.kind + " " + (item.relation || "on") + " " + item.target),
+          element("span", item.phase || "Unknown", "ws-warning"),
+          element("p", workText(item, review)));
+        content.append(row);
+      }
+      feedback.textContent = warning || (error ? "Close did not finish. " + error + " The app is still open." :
+        waiting ? "The app will close when this work is safe to leave." :
+        !work.length ? "Work has ended. Check the close status." : "");
+      actions.replaceChildren();
+      if (review) {
+        const confirm = button("Yes, end this work and close now · WRITES", () => send("end-now"), true);
+        confirm.addEventListener("keydown", event => {
+          if (event.key === "Enter") event.preventDefault();
+        });
+        actions.append(button("Go back", cancelReview), confirm);
+      } else {
+        const keep = button("Keep the app open", () => send("dismiss"));
+        const wait = button(error ? "Keep waiting" : "Close when this work is safe to leave", () => send("when-safe"));
+        keep.disabled = wait.disabled = waiting;
+        actions.append(keep, wait);
+        const blocked = reason("window.end", "close");
+        if (!blocked && !warning) {
+          actions.append(button(command("window.end").label + " · WRITES", () => {
+            review = answer;
+            draw();
+          }, true));
+        }
+        if (blocked && command("window.end")?.roles.includes(current.role)) {
+          feedback.append(" " + blocked);
+        }
+        actions.append(button("Check status", refresh));
+      }
+      show(onStop ? stop : actions.querySelector("button:enabled:not(.ws-danger)"));
+    }
+
+    const errors = {
+      request: "Could not confirm the close request. Try Quit again.",
+      dismiss: "Could not dismiss the close request. Keep the app open.",
+      "when-safe": "Could not ask the app to close. Keep the app open.",
+      "end-now": "Could not confirm the request to end work. Check status before trying again.",
+      status: "Could not check the work. Keep the app open.",
+    };
+
+    async function send(action) {
+      if (signal.aborted || !desktop(current.host) || reason("window.quit") || pending && pending !== "status") return;
+      if (action === "status" && pending) return;
+      if (action === "end-now" && (!review || review !== answer || reason("window.end", "close"))) return;
+      if (action === "request" && (dialog.open || answer?.may_close)) return;
+      if (action === "dismiss" && (!answer?.requested || answer.waiting)) return;
+      const ending = action === "end-now";
+      const event = ending ? resolve("window.end", "close") : resolve("window.quit", "global");
+      const id = ++generation;
+      pending = action;
+      if (action !== "status") {
+        if (!ending) review = undefined;
+        if (dialog.open) {
+          feedback.textContent = "Checking close status…";
+          for (const node of actions.children) node.disabled = true;
+        }
+      }
+      try {
+        if (ending) {
+          const latest = await postClose(current, "status", resolve("window.quit", "global"));
+          if (id !== generation) return;
+          if (JSON.stringify(latest) !== JSON.stringify(review)) {
+            review = undefined;
+            answer = latest;
+            warning = latest.requested ? "Work changed. Check status before ending it." : "";
+            draw();
+            return;
+          }
+          review = undefined;
+        }
+        const next = await postClose(current, action, event);
+        if (id !== generation) return;
+        if (action === "status" && !warning && JSON.stringify(next) === JSON.stringify(answer)) return;
+        if (notice && !next.requested && !next.may_close) return;
+        warning = review && !notice && next.requested ? "Work changed. Check status before ending it." : "";
+        review = undefined;
+        answer = next;
+      } catch {
+        if (id !== generation) return;
+        if (!notice) review = undefined;
+        warning = errors[action];
+      } finally {
+        if (id === generation) pending = undefined;
+      }
+      draw();
+    }
+
+    function refresh() {
+      return send("status");
+    }
+
+    function drawNotice() {
+      const backup = notice.kind === "configuration";
+      title.textContent = {
+        configuration: "Existing configuration is from a newer version",
+        fresh: "Fresh start", authorized: "Authorized Use Only", update: "Update didn't finish",
+        confirm: "Confirm dangerous command", failed: "Send Error", offline: "No Connection",
+      }[notice.kind];
+      content.replaceChildren(element("p", notice.text));
+      feedback.textContent = "";
+      actions.replaceChildren();
+      if (backup && review) {
+        content.append(element("p", "The app will move the current configuration to a backup and use defaults.", "ws-danger"));
+        actions.append(button("Go back", cancelReview), button("Back up & Start Fresh · WRITES", () => {
+          if (!review || reason("window.backup", "startup")) return;
+          const event = resolve("window.backup", "startup");
+          close();
+          invokePeer(event);
+        }, true));
+      } else if (backup) {
+        actions.append(button("Keep & Continue", () => acknowledge("keep")));
+        if (!reason("window.backup", "startup")) {
+          actions.append(button(command("window.backup").label + " · WRITES", () => {
+            review = notice;
+            drawNotice();
+          }, true));
+        }
+      } else {
+        actions.append(button(notice.kind === "authorized" ? "I Understand" : "Close", () => acknowledge("close")));
+      }
+      show(actions.firstChild);
+    }
+
+    function acknowledge(choice) {
+      const kind = notice.kind;
+      close();
+      current.emit?.({ type: "windowNotice", kind, choice, documentId: current.documentId, revision: current.revision });
+    }
+
+    async function invokePeer(event) {
+      const source = current;
+      try {
+        const result = await source.invoke(event);
+        if (source === current && result?.notice) showNotice(result.notice);
+      } catch {
+        if (!signal.aborted && source === current) status.textContent = "Command failed. Try again.";
+      }
+    }
+
+    function showNotice(value) {
+      if (signal.aborted || dialog.open || pending && pending !== "status" || !desktop(current.host) ||
+          !["configuration", "fresh", "authorized", "update", "confirm", "failed", "offline"].includes(value.kind)) return;
+      notice = Object.freeze({ kind: value.kind, text: value.text });
+      drawNotice();
+    }
+
+    function invoke(id) {
+      if (signal.aborted || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
+      if (!desktop(current.host) || !(Object.hasOwn(shortcuts, id) ||
+          ["inventory.scan", "window.record", "window.send"].includes(id))) return;
+      const area = id === "inventory.scan" ? "document" : "global";
+      if (reason(id, area)) return;
+      if (id === "window.quit") {
+        const owner = menus?.querySelector('[aria-expanded="true"]');
+        owner?.click();
+        owner?.focus();
+        return send("request");
+      }
+      return invokePeer(resolve(id, area));
+    }
+
+    function extendMenu() {
+      if (!popup || popup.hidden || !desktop(current.host)) return;
+      const name = popup.getAttribute("aria-label");
+      for (const item of current.registry.commands) {
+        if (item.menuPath[0] !== name || !item.hosts.includes(current.host) || !item.roles.includes(current.role) ||
+            !(item.id.startsWith("window.") && item.context.includes("global") || item.id === "inventory.scan") ||
+            [...popup.children].some(child => child.dataset.command === item.id ||
+              child.firstChild?.textContent === item.label)) continue;
+        const blocked = reason(item.id, item.id === "inventory.scan" ? "document" : "global");
+        const entry = button(item.label, () => {
+          if (blocked) return;
+          const owner = menus.querySelector('[aria-expanded="true"]');
+          owner?.click();
+          owner?.focus();
+          invoke(item.id);
+        });
+        entry.dataset.command = item.id;
+        entry.dataset.windowItem = "";
+        entry.setAttribute("role", "menuitem");
+        entry.tabIndex = -1;
+        if (blocked) entry.setAttribute("aria-disabled", "true");
+        const hint = blocked || bindings[item.id];
+        if (hint) entry.append(element("span", hint));
+        popup.append(entry);
+      }
+    }
+
+    function keys(event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      const { key, target } = event;
+      if (dialog.open) {
+        if (shortcut(event, current.host, bindings) === "window.quit") event.preventDefault();
+        if (key === "Tab") {
+          const nodes = [...dialog.querySelectorAll("button:enabled")];
+          const index = nodes.indexOf(target);
+          nodes[(index + (event.shiftKey ? -1 : 1) + nodes.length) % nodes.length].focus();
+          event.preventDefault();
+        }
+        if (key === "Escape") {
+          event.preventDefault();
+          if (review) cancelReview();
+          else if (notice) acknowledge("cancel");
+          else if (!answer.waiting) send("dismiss");
+        }
+        if (key === "F6" || key === "F10" || key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
+      let id = shortcut(event, current.host, bindings);
+      if (desktop(current.host) && key === "F5" && !target.matches("input,textarea,select") &&
+          !target.isContentEditable && !event.ctrlKey && !event.altKey && !event.metaKey &&
+          !event.shiftKey && target.closest("#rail") && current.documentId === "inventory") id = "inventory.scan";
+      if (!id || reason(id, id === "inventory.scan" ? "document" : "global")) return;
+      event.preventDefault();
+      if (!event.repeat) invoke(id);
+    }
+
+    function navigate(event) {
+      if (event.defaultPrevented || event.isComposing || dialog.open || event.ctrlKey || event.metaKey ||
+          event.altKey || event.shiftKey) return;
+      const { key, target } = event;
+      const group = target.closest('#navigation, [role="tablist"], #toolbar');
+      const compact = win.matchMedia("(max-width: 980px)").matches;
+      const editing = target.matches("input,textarea,select") || target.isContentEditable;
+      if (target.closest('[role=grid],[role=tree],[role=menu],[data-terminal],dialog')) return;
+      if (compact && key === "Escape" && target.closest("main,#toolbar")) {
+        const edit = editing && [...doc.querySelectorAll("[data-window-edit]")].find(
+          button => button.dataset.windowEdit === target.id);
+        if (editing && !edit) return;
+        (edit || doc.getElementById("drawer"))?.focus();
+        event.preventDefault();
+        return;
+      }
+      if (editing) return;
+      if (group?.id === "navigation" && [" ", "Enter"].includes(key)) {
+        event.preventDefault();
+        if (!event.repeat) target.click();
+        return;
+      }
+      if (compact && key === "Enter" && target.matches("[data-window-edit]")) {
+        doc.getElementById(target.dataset.windowEdit)?.focus();
+        event.preventDefault();
+        return;
+      }
+      let scope = group;
+      const vertical = ["ArrowUp", "ArrowDown"].includes(key);
+      if (compact && vertical && target.closest("main,#toolbar") && !group?.matches('[role=tablist]')) {
+        scope = doc.querySelector("main");
+      } else if (!group || group.id === "toolbar" && (!compact || vertical)) return;
+      if (!["Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(key)) return;
+      const items = [...scope.querySelectorAll('button:enabled,a[href],[role=tab],input:enabled,select:enabled,textarea:enabled')]
+        .filter(item => item.getClientRects().length && !item.disabled);
+      if (!items.length) return;
+      const index = items.indexOf(target);
+      const delta = ["ArrowLeft", "ArrowUp"].includes(key) ? -1 : 1;
+      const next = key === "Home" ? items[0] : key === "End" ? items.at(-1) :
+        items[(index + delta + items.length) % items.length];
+      event.preventDefault();
+      if (scope === group && group.id !== "toolbar") {
+        for (const item of items) item.tabIndex = item === next ? 0 : -1;
+      }
+      next.focus();
+    }
+
+    function render() {
+      doc.title = "Cyber Controller" + (current.version ? " v" + current.version : "");
+      const devices = current.devices;
+      summary.textContent = current.systemHealth ? [
+        current.systemHealth, Array.isArray(devices) ? devices.length + " devices" : "Devices unknown",
+        devices?.length === 0 ? "No device connected" : "",
+        "Targets " + (current.targets ?? "Unknown"), "Mode Full",
+      ].filter(Boolean).join(" · ") : "";
+      popup?.querySelectorAll("[data-window-item]").forEach(item => item.remove());
+      extendMenu();
+    }
+
+    const observer = new MutationObserver(extendMenu);
+    if (popup) observer.observe(popup, { childList: true });
+    win.addEventListener("keydown", keys, { capture: true, signal });
+    doc.addEventListener("keydown", navigate, { signal });
+    doc.addEventListener("cancelConfirmation", cancelReview, { signal });
+    dialog.addEventListener("cancel", event => event.preventDefault(), { signal });
+    win.addEventListener("beforeunload", event => {
+      if (current.host === "browser" && (current.drive?.active || current.drive?.counts?.pending > 0 ||
+          current.uploads?.waiting > 0 || current.unsaved)) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    }, { signal });
+    win.addEventListener("focus", refresh, { signal });
+    const unsubscribe = context.subscribeClose?.(refresh);
+    render();
+    return {
+      ready: refresh(), refresh, invoke, showNotice,
+      update(next) {
+        if (signal.aborted || next.documentId === current.documentId && next.revision <= current.revision) return;
+        ++generation;
+        pending = undefined;
+        close();
+        answer = undefined;
+        warning = "";
+        status.textContent = "";
+        current = { ...current, ...next };
+        bindings = { ...shortcuts, ...current.windowKeys };
+        render();
+        return refresh();
+      },
+      destroy() {
+        ++generation;
+        listeners.abort();
+        unsubscribe?.();
+        observer.disconnect();
+        popup?.querySelectorAll("[data-window-item]").forEach(item => item.remove());
+        close();
+        status.remove();
+        summary.remove();
+        dialog.remove();
+        doc.title = originalTitle;
+      },
+    };
+  }
+
+  const api = Object.freeze({ version: 1, decision, workText, shortcut, mount });
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else global.CCWindow = api;
+})(globalThis);

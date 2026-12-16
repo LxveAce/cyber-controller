@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "slug": "window",
+  "commands": [
+    {
+      "id": "window.quit", "label": "Quit", "page": "inventory",
+      "menuPath": ["File", "Quit"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.quit", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"closeDecision", "redact":[]}]
+    },
+    {
+      "id": "window.end", "label": "End this work and close now", "page": "inventory",
+      "menuPath": ["File", "Running work", "End this work and close now"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["close"], "handler": "window.end", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"closeDecision", "redact":[]}]
+    },
+    {
+      "id": "window.larger", "label": "Increase Font Size", "page": "appearance",
+      "menuPath": ["View", "Increase Font Size"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.larger", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
+    },
+    {
+      "id": "window.smaller", "label": "Decrease Font Size", "page": "appearance",
+      "menuPath": ["View", "Decrease Font Size"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.smaller", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
+    },
+    {
+      "id": "window.setup", "label": "Dead Man's Switch Setup", "page": "access",
+      "menuPath": ["Tools", "Settings", "Access", "Dead Man's Switch Setup"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.openSetup", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
+    },
+    {
+      "id": "window.send", "label": "Send Command", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send Command"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.openCommandEditor", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
+    },
+    {
+      "id": "window.record", "label": "Start Macro", "page": "macros",
+      "menuPath": ["Tools", "Operate", "Macros", "Start Macro"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "window.openMacroRecorder", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
+    },
+    {
+      "id": "window.backup", "label": "Back up & Start Fresh", "page": "preferences",
+      "menuPath": ["File", "Configuration", "Back up & Start Fresh"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["startup"], "handler": "window.backup", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"configuration", "redact":[]}]
+    }
+  ]
+}
