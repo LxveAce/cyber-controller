@@ -590,8 +590,8 @@ This stable release includes work first published under `2.0.0-beta`. I used the
 - **pure op-spec seam (`src/core/op_spec.py`).** Derives the Biscuit `OperationDetail`'s
   inputs from a firmware `CommandInfo`: `op_help_spec` (title/description/args + the authoritative
   `safety.classify` danger label), `op_modes` (Run vs Manual), and `op_command` (bare verb or `verb <arg>`,
-  never doubled). Qt-free + tested, so OperationDetail reads one clean seam instead of
-  re-deriving arg/help logic in the widget. Sends nothing — the guarded send stays in `operate_tab._send`.
+  never doubled). The tests run without Qt. OperationDetail reads the command definition
+  instead of deriving the arguments and help text again. Sends nothing — the guarded send stays in `operate_tab._send`.
 - **pure navigation model (`src/core/nav_model.py`) + a nav-chrome axis on `LayoutProfile`.**
   The GUI overhaul's IA is now one Qt-free `NavNode` tree (5 verb job-surfaces RIG/HUNT/OPERATE/CRACK/MAP +
   a pinned Settings + a capability-gated Sense slot), with `nav_spec()` JSON round-trip and a `visible_nav()`
@@ -955,7 +955,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
   are live via bus events, but nothing re-ran the device push when a board connected or disconnected, so the
   always-visible chrome kept showing the startup state. Added `PageLayoutBinder.refresh_devices()` (re-runs the device
   push) and call it from `_refresh_sidebar_devices()` — the app's existing device-change refresh point (poll +
-  connect/disconnect), right next to the slice-E landing-summary refresh. 2 parity tests (refresh_devices re-pushes
+  connect/disconnect), right next to the landing summary refresh. 2 parity tests (refresh_devices re-pushes
   status; the device refresh point invokes it).
 
 ### Added
@@ -1009,7 +1009,7 @@ This stable release includes work first published under `2.0.0-beta`. I used the
 - **The device-sidebar folded into the one app-shell sidebar.** The top
   area previously had two left columns — the app-shell's nav sidebar AND the old device-sidebar (device list + scan)
   beside the tabs. The device-sidebar is now a child of the single app-shell sidebar (below the nav destinations), so
-  there's one sidebar, not two — the clean single-sidebar state the tab-bar-hide slice needs to land on. Additive: the
+  there's one sidebar. The tab bar can then be hidden. Additive: the
   device list, its refresh, and its selection→Devices-tab wiring are unchanged (only the frame's parent moved); new
   `PageLayout.add_sidebar_widget`. Parity-tested (the device-sidebar is inside the app-shell, the device list still
   works). The sidebar holds the main views; radio controls stay inside Operate.
