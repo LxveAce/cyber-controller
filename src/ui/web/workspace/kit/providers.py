@@ -5,6 +5,7 @@ import json
 
 from flask import abort, session
 
+from src.core.redaction import Known, redact
 from src.ui.web import gate_api
 
 from .decisions import Decisions
@@ -111,7 +112,9 @@ class FieldDocuments:
                            ("connected", "Connected", "boolean")],
                           rows)
         if page in {"drive", "library"} and ("run" in refs or not refs.get("pane")):
-            rows = [dict(id=s.id, name=s.name, origin=s.origin, state=s.state)
+            # A session is named by whoever recorded it, so its name is masked as the library's
+            # own replies mask it.
+            rows = [dict(id=s.id, name=redact(s.name, Known()).text, origin=s.origin, state=s.state)
                     for s in self._sessions() if refs.get("run", s.id) == s.id]
             if "run" in refs and not rows:
                 return None
