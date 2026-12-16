@@ -209,7 +209,7 @@ function realShell() {
     receiptKey: "sample-session", route: {stage: "devices", slug: "nodes", refs: {}}};
   const config = JSON.stringify([initial, {...routes, modules: []}]);
   const frame = fs.readFileSync(path.join(kit, "frame.json"), "utf8");
-  const scripts = ["registry", "menus", "tokens", "palette", "frame", "routes"].map(name =>
+  const scripts = ["registry", "menus", "tokens", "palette", "frame", "dock", "routes"].map(name =>
     fs.readFileSync(path.join(kit, name + ".js"), "utf8")).join(";\n");
   return shell.replace(/<head>[^]*?<\/head>/, () =>
     '<head><script id="frame-config" type="application/json">' + frame + '</script>' +
