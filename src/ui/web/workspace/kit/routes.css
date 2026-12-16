@@ -1,0 +1,16 @@
+.workspace-route-notice {
+  padding: 4px 8px;
+  background: var(--pane, #171E26);
+  color: var(--warning, #F4C177);
+  font: 400 13px "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="light"] .workspace-route-notice {
+  background: var(--pane, #F5F7FA);
+  color: var(--warning, #814800);
+}
+
+.workspace-route-notice:empty {
+  display: none;
+}

@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "slug": "routes",
+  "component": {
+    "mount": ["root", "context"],
+    "update": ["snapshot"],
+    "destroy": [],
+    "event": ["documentId", "revision"]
+  },
+  "signatures": {
+    "frame": {
+      "inputs": ["session", "devices", "currentDevice", "linkAge", "host", "registry"],
+      "events": ["deviceChanged", "reconnect", "stopRequested"]
+    },
+    "menus": {
+      "inputs": ["registry", "role", "selection", "prerequisites"],
+      "events": ["invoke", "dismiss"]
+    },
+    "run-bar": {
+      "inputs": ["descriptor", "requestRevision", "inputs", "history", "jobStatus"],
+      "events": ["requestChanged", "submit", "cancel"]
+    },
+    "grid": {
+      "inputs": ["rowKey", "fields", "rows", "cursor", "total", "sort"],
+      "events": ["select", "sort", "copy", "export"]
+    },
+    "tree-split": {
+      "inputs": ["recordId", "paths", "byteSpans", "limits", "ratios"],
+      "events": ["select", "expand", "collapse", "resize", "reset"]
+    },
+    "documents": {
+      "inputs": ["pageType", "documentIds", "active"],
+      "events": ["activate", "close"]
+    },
+    "filter": {
+      "inputs": ["schema", "expression", "cursor", "history"],
+      "events": ["apply", "clear", "restore"]
+    },
+    "dialog": {
+      "inputs": ["request", "dangerClass", "consequence", "opener"],
+      "events": ["accept", "cancel"]
+    },
+    "dock": {
+      "inputs": ["streams", "tasks", "device"],
+      "events": ["find", "follow", "returnToRow"]
+    },
+    "status": {
+      "inputs": ["counts", "jobs", "fieldId", "severity"],
+      "events": ["focusAlerts", "acknowledge"]
+    }
+  },
+  "kit": [
+    "routes", "tokens", "frame", "registry", "query", "grid", "run-bar",
+    "tree-split", "dock", "filter", "contract", "menus", "palette", "documents",
+    "persistence", "context", "window", "startup", "terminal", "host-adapters",
+    "development", "detach", "layouts"
+  ],
+  "references": ["device", "run", "file", "filter", "pane"],
+  "entry": "inventory",
+  "aliases": {
+    "/devices": "inventory",
+    "/flash": "firmware",
+    "/nodes": "nodes",
+    "/targets": "targets",
+    "/terminal/<port>": "inventory/terminal",
+    "/device/<port>": "remote"
+  },
+  "restricted": "/remote",
+  "anchors": {
+    "device": "inventory", "hunt": "ble", "operate": "console", "crack": "recovery",
+    "recon": "hosts", "ruview": "sensing", "drive": "drive", "scanners": "scanner-nodes",
+    "radio": "receivers", "lora": "lora-packets", "alerts": "inventory/alerts",
+    "map": "map", "offline-data": "offline", "terminal": "inventory/terminal",
+    "settings": "preferences"
+  },
+  "subtabs": {
+    "device-dash": "inventory", "device-fw": "firmware", "device-sw": "os-images",
+    "device-mesh": "mesh", "xcomm-pool": "targets", "xcomm-rules": "rules",
+    "xcomm-hist": "history", "xcomm-stream": "history",
+    "hunt-wifi": "wifi", "hunt-ble": "ble", "hunt-incidents": "incidents",
+    "hunt-targets": "targets", "hunt-tail": "followers", "hunt-sense": "sensing",
+    "hunt-graph": "graph", "operate-console": "console", "operate-macros": "macros",
+    "operate-broadcast": "broadcast", "operate-antenna": "calculator",
+    "drive-session": "drive", "drive-sources": "drive/inputs", "drive-files": "library",
+    "drive-report": "drive-report", "drive-share": "sharing",
+    "scanners-boards": "scanner-nodes", "scanners-plan": "survey",
+    "scanners-hub": "scanner-nodes", "scanners-firmware": "firmware",
+    "radio-receivers": "receivers", "radio-decoders": "decoders",
+    "radio-spectrum": "spectrum", "radio-listen": "listen", "radio-aircraft": "aircraft",
+    "lora-radio": "lora", "lora-nodes": "lora", "lora-chat": "messages",
+    "lora-packets": "lora-packets", "lora-operators": "lora-packets",
+    "alerts-feed": "inventory/alerts", "alerts-recon": "evidence",
+    "alerts-prefs": "notifications", "alerts-finder": "evidence",
+    "map-layers": "map", "map-flock": "map", "map-offline": "map/files"
+  },
+  "stages": [
+    {"id": "devices", "label": "Devices", "pages": [
+      {"slug": "inventory", "label": "Inventory", "legacy": "device",
+       "panes": {"health": "health", "identity": "identity", "alerts": null, "terminal": null}},
+      {"slug": "accessories", "label": "Accessories", "legacy": "device"},
+      {"slug": "firmware", "label": "Firmware", "legacy": "device",
+       "panes": {"jobs": "firmware-jobs", "files": "firmware-files"}},
+      {"slug": "lora", "label": "LoRa", "legacy": "lora"},
+      {"slug": "mesh", "label": "Mesh", "legacy": "device"},
+      {"slug": "nodes", "label": "Nodes", "legacy": "/nodes"},
+      {"slug": "os-images", "label": "OS images", "legacy": "device"},
+      {"slug": "protection", "label": "Protection", "legacy": "device"},
+      {"slug": "receivers", "label": "Receivers", "legacy": "radio"},
+      {"slug": "remote", "label": "Remote", "legacy": "/remote"},
+      {"slug": "scanner-nodes", "label": "Scanner nodes", "legacy": "scanners"}
+    ]},
+    {"id": "scan", "label": "Scan", "pages": [
+      {"slug": "wifi", "label": "Wi-Fi", "legacy": "hunt"},
+      {"slug": "ble", "label": "BLE", "legacy": "hunt"},
+      {"slug": "hosts", "label": "Hosts & services", "legacy": "recon"},
+      {"slug": "targets", "label": "Targets", "legacy": "hunt", "panes": {"actions": "target-actions"}},
+      {"slug": "sensing", "label": "Sensing", "legacy": "ruview"},
+      {"slug": "spectrum", "label": "Spectrum", "legacy": "radio"},
+      {"slug": "aircraft", "label": "Aircraft", "legacy": "radio"},
+      {"slug": "lora-packets", "label": "LoRa packets", "legacy": "lora"}
+    ]},
+    {"id": "capture", "label": "Capture", "pages": [
+      {"slug": "capture-packets", "label": "Packets"},
+      {"slug": "drive", "label": "Drive", "legacy": "drive", "panes": {"inputs": "drive-inputs"}},
+      {"slug": "listen", "label": "Listen", "legacy": "radio"},
+      {"slug": "decoders", "label": "Decoders", "legacy": "radio"},
+      {"slug": "library", "label": "Library", "legacy": "drive"}
+    ]},
+    {"id": "analyze", "label": "Analyze", "pages": [
+      {"slug": "packets", "label": "Packets", "panes": {"protocols": "protocols", "statistics": "statistics"}},
+      {"slug": "recovery", "label": "Recovery", "legacy": "crack", "panes": {"records": "recovery-records"}},
+      {"slug": "offline", "label": "Offline data", "legacy": "offline-data"},
+      {"slug": "followers", "label": "Followers", "legacy": "hunt"},
+      {"slug": "graph", "label": "Graph", "legacy": "hunt"},
+      {"slug": "map", "label": "Map", "legacy": "map", "panes": {"files": "map-files", "trails": "trails"}},
+      {"slug": "evidence", "label": "Evidence", "legacy": "alerts"}
+    ]},
+    {"id": "operate", "label": "Operate", "pages": [
+      {"slug": "console", "label": "Console", "legacy": "operate", "panes": {"retained-controls": "existing-controls"}},
+      {"slug": "macros", "label": "Macros", "legacy": "operate", "panes": {"history": "macro-history"}},
+      {"slug": "missions", "label": "Missions"},
+      {"slug": "broadcast", "label": "Broadcast", "legacy": "operate"},
+      {"slug": "rules", "label": "Rules", "legacy": "device"},
+      {"slug": "messages", "label": "Messages", "legacy": "lora"},
+      {"slug": "survey", "label": "Survey", "legacy": "scanners"},
+      {"slug": "calculator", "label": "Calculator", "legacy": "operate"}
+    ]},
+    {"id": "reports", "label": "Reports", "pages": [
+      {"slug": "drive-report", "label": "Drive", "legacy": "drive"},
+      {"slug": "history", "label": "History", "legacy": "device"},
+      {"slug": "incidents", "label": "Incidents", "legacy": "hunt"},
+      {"slug": "sharing", "label": "Sharing", "legacy": "drive"},
+      {"slug": "diagnostics", "label": "Diagnostics", "legacy": "settings"}
+    ]},
+    {"id": "settings", "label": "Settings", "pinned": true, "pages": [
+      {"slug": "appearance", "label": "Appearance", "legacy": "settings"},
+      {"slug": "preferences", "label": "Preferences", "legacy": "settings", "panes": {"equipment": "equipment"}},
+      {"slug": "access", "label": "Access", "legacy": "settings", "panes": {"setup": "access-setup"}},
+      {"slug": "notifications", "label": "Notifications", "legacy": "alerts"},
+      {"slug": "help", "label": "Help", "legacy": "settings"},
+      {"slug": "updates", "label": "Updates", "legacy": "settings"}
+    ]}
+  ]
+}
