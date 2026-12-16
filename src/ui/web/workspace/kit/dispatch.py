@@ -57,6 +57,7 @@ class Services:
     captures: object | None = None
     # The registered boards for the device picker: id, port, label, link and connection.
     boards: Callable = lambda: []
+    open_files: Callable = lambda: ()
 
 
 @dataclass(frozen=True)
@@ -237,6 +238,7 @@ def register(app, bp, book, services, requires_auth, authorize):
     def describe(key, document, scope, access):
         return dict(documentId=key, revision=document.revision, scope=scope,
                     context=document.context, role=access.role, host=access.host,
+                    openFiles=services.open_files() if access.role == "operator" else [],
                     capabilities=access.capabilities, hasTable=document.table is not None,
                     columns=document.table.fields if document.table else [],
                     rowKey=document.table.row_key if document.table else None)

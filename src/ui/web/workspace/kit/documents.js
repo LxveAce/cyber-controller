@@ -9,8 +9,9 @@
     return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join("-");
   }
 
-  function createDocuments({host, router, documentId, revision, emit = () => {}}, render = () => {}) {
+  function createDocuments({host, router, documentId, revision, sessionKey, emit = () => {}}, render = () => {}) {
     const {history, location} = host;
+    const scope = sessionKey ? {workspaceSession: sessionKey} : {};
     let tabs = [];
     let active;
     let destroyed = false;
@@ -60,7 +61,7 @@
 
     function commit(items, id, route, method, type, changedId = id, nextRevision = revision + 1) {
       const documents = Object.freeze(items);
-      history[method]({documents, active: id, subtab: route.subtab}, "", route.href);
+      history[method]({...scope, documents, active: id, subtab: route.subtab}, "", route.href);
       active = {documentId: id, route};
       tabs = documents;
       revision = nextRevision;
@@ -82,7 +83,7 @@
         active = {documentId: id, route: back};
         tabs = Object.freeze([tab(id, back)]);
       }
-      history.replaceState({workspaceReturn: back.href, subtab: back.subtab,
+      history.replaceState({...scope, workspaceReturn: back.href, subtab: back.subtab,
         active: id, documents: tabs}, "", back.href);
       location.assign(route.fallback);
       return true;
@@ -91,7 +92,7 @@
     function restore() {
       const url = new URL(location.href);
       const address = url.pathname + url.search + url.hash;
-      const saved = history.state;
+      const saved = sessionKey && history.state?.workspaceSession !== sessionKey ? null : history.state;
       const returning = saved && Object.hasOwn(saved, "workspaceReturn");
       let route = resolve(address, saved?.subtab);
       const items = checked(active ? tabs : saved?.documents);
@@ -198,7 +199,7 @@
     host.addEventListener("popstate", restore);
     host.addEventListener("pageshow", resume);
     return Object.freeze({
-      snapshot, activate, select, close, reorder, update,
+      snapshot, activate, select, close, reorder, update, recheck: restore,
       navigate: address => open(resolve(address), false),
       duplicate: () => open(resolve(active.route.href, active.route.subtab), true),
       destroy() {

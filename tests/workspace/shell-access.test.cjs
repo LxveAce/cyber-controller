@@ -36,11 +36,12 @@ async function workspace(t) {
   });
   const replies = createInterface({input: app.stdout})[Symbol.asyncIterator]();
   async function send(message) {
-    app.stdin.write(JSON.stringify(message) + "\n");
+    if (message) app.stdin.write(JSON.stringify(message) + "\n");
     const reply = await replies.next();
     assert.ok(!reply.done);
     return JSON.parse(reply.value);
   }
+  const capture = Buffer.from(await send(), "base64");
   const context = await browser.newContext({serviceWorkers: "block"});
   context.setDefaultTimeout(6000);
   context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
@@ -55,7 +56,7 @@ async function workspace(t) {
       headers: request.headers(), body: request.postData()});
     return route.fulfill(reply);
   });
-  return {page: await context.newPage()};
+  return {page: await context.newPage(), send, capture};
 }
 
 test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks", async t => {
@@ -110,3 +111,37 @@ test("Targets does not claim an unloaded pool is empty", async t => {
   await page.locator("[data-list=targets]").click();
   assert.equal(await page.locator("#target-list").innerText(), "Targets not loaded yet.");
 });
+
+for (const change of ["viewer", "renew"]) {
+  test("Files and tabs recheck access after " + change, async t => {
+    const app = await workspace(t);
+    if (!app) return;
+    const {page, send, capture} = app;
+    await page.goto(origin + "/work/analyze/packets");
+    const name = "operator-private.pcap";
+    await page.getByLabel("Local capture").setInputFiles({name, mimeType: "application/octet-stream",
+      buffer: capture});
+    await page.getByRole("button", {name: "Open capture", exact: true}).click();
+    const link = page.locator("#file-list a").filter({hasText: name});
+    await link.waitFor({state: "attached"});
+    const href = await link.getAttribute("href");
+    await page.goto(origin + href);
+    await page.locator("#tabs").getByText(name, {exact: false}).first().waitFor();
+    const tabs = page.locator("#tabs");
+    if (change === "viewer") {
+      await page.goto(inventory);
+      await page.locator("[data-list=files]").click();
+      await link.waitFor();
+    }
+    const before = await tabs.textContent();
+    await send({[change]: true});
+    await page.reload();
+    await page.locator("[data-list=files]").click();
+    assert.equal(await page.locator("#file-list a").count(), 0);
+    assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem("workspace.files")), /operator-private/);
+    assert.doesNotMatch(await tabs.textContent(), /operator-private/);
+    if (change === "renew") assert.equal(await tabs.getByRole("tab").count(), 1);
+    else assert.ok(!await page.evaluate(href => history.state.documents.some(d => d.href === href), href));
+    assert.match(before, /operator-private/);
+  });
+}

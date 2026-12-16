@@ -97,14 +97,30 @@ class FieldDocuments:
         if not found or found[1].fields_unavailable:
             return None
         owner, _ = found
-        _, key, revision = owner
-        opener = session.get("workspace", {}).get(key)
-        if not opener or opener[0] != user or opener[1] != "packets" or "file" in opener[2]:
-            return None
-        current = self.document(user, opener[1], opener[2])
-        if current is None or current.revision != revision:
+        if not self._current_opener(owner):
             return None
         return self.captures.renew(owner, ref)
+
+    def _current_opener(self, owner):
+        user, key, revision = owner
+        opener = session.get("workspace", {}).get(key)
+        if not opener or opener[0] != user or opener[1] != "packets" or "file" in opener[2]:
+            return False
+        current = self.document(user, opener[1], opener[2])
+        return current is not None and current.revision == revision
+
+    def open_files(self):
+        """List accessible references without renewing any capture's idle timeout."""
+        from ..handlers import wire_frames
+
+        if self.captures is None:
+            return []
+        user = session.get("user")
+        with self.captures.lock:
+            self.captures.expire(wire_frames.monotonic())
+            views = [(owner, ref) for (owner, ref), capture in self.captures.views.items()
+                     if owner[0] == user and not capture.fields_unavailable]
+        return [ref for owner, ref in views if self._current_opener(owner)]
 
     def authorize(self, page, refs):
         if page not in PAGES:
@@ -210,7 +226,8 @@ def mount(app, field):
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
                         decisions=Decisions(), subjects=documents.subjects,
-                        required=("context.filter",), captures=captures, boards=documents.boards)
+                        required=("context.filter",), captures=captures, boards=documents.boards,
+                        open_files=documents.open_files)
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: development.served(app.config),

@@ -205,6 +205,22 @@ def test_opening_more_files_elsewhere_preserves_the_current_page(opened):
     assert last.json["result"]["capturedHex"] == "0114aa"
 
 
+def test_listing_a_file_neither_renews_it_nor_bypasses_a_closed_opener(opened, monkeypatch):
+    client, post = opened
+    now = 0
+    monkeypatch.setattr("src.ui.web.workspace.handlers.wire_frames.monotonic", lambda: now)
+    ref = post(request(classic(170))).json["result"]["fileRef"]
+    now = 1799
+    assert bootstrap(client)[1]["openFiles"] == [ref]
+    now = 1800
+    assert bootstrap(client)[1]["openFiles"] == []
+
+    other = post(request(classic(171))).json["result"]["fileRef"]
+    assert bootstrap(client)[1]["openFiles"] == [other]
+    assert bootstrap(client)[1]["openFiles"] == []
+    assert client.get(PAGE + "?file=" + other).status_code == 404
+
+
 def test_full_viewer_refuses_new_files_until_a_view_is_idle(opened, monkeypatch):
     client, post = opened
     now = 0

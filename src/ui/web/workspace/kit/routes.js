@@ -581,8 +581,12 @@
         typeof win.open === "function" && !win.opener};
     }
     identity.capabilities = capabilities(identity.capabilities);
+    const fileHref = ref => "/work/analyze/packets?file=" + encodeURIComponent(ref);
+    const allowedFiles = new Set((initial.openFiles || []).map(fileHref));
     const router = createRouter(catalog, {
       authorize: (slug, refs) => !Object.keys(refs).length ||
+        (slug === "packets" && Object.keys(refs).length === 1 &&
+          refs.file && allowedFiles.has(fileHref(refs.file))) ||
         (slug === route.slug && JSON.stringify(refs) === JSON.stringify(route.refs))
     });
     if (win.location.hash && ["/", "/reform"].includes(win.location.pathname)) {
@@ -663,6 +667,10 @@
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
       ++serial;
+      allowedFiles.clear();
+      for (const ref of state.openFiles || []) allowedFiles.add(fileHref(ref));
+      composed.files(restoreFiles());
+      tabs?.recheck();
       for (const view of views) view.update?.(snapshot);
       status.textContent = "Refused. The page changed. Check the updated selection and try again.";
     }
@@ -1199,7 +1207,7 @@
     get("page-name").hidden = true;
     doc.querySelector(".stage").hidden = true;
     if (route.refs.pane) get("breadcrumb").textContent += " / " + route.refs.pane;
-    const opened = readFiles();
+    const opened = restoreFiles();
     const composed = frame.compose({catalog, router, files: opened,
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
@@ -1241,14 +1249,34 @@
       } else deliver(addressed(command.id, requests[command.id] || {}), true);
     }
 
-    function readFiles() {
+    function readSaved(key) {
       try {
-        const saved = JSON.parse(win.sessionStorage.getItem("workspace.files") || "[]");
-        return Array.isArray(saved) ? saved.filter(item => typeof item?.name === "string" &&
-          typeof item.href === "string" && sameOrigin(item.href)).slice(0, 12) : [];
+        const saved = JSON.parse(win.sessionStorage.getItem(key));
+        return initial.receiptKey && saved?.session === initial.receiptKey &&
+          Array.isArray(saved.items) ? saved.items : [];
       } catch {
         return [];
       }
+    }
+
+    function save(key, items) {
+      if (!initial.receiptKey) return;
+      try {
+        win.sessionStorage.setItem(key, JSON.stringify({session: initial.receiptKey, items}));
+      } catch {
+        // When storage is off, the list lasts only for this page.
+      }
+    }
+
+    function restoreFiles() {
+      const files = readFiles();
+      save("workspace.files", files);
+      return files;
+    }
+
+    function readFiles() {
+      return readSaved("workspace.files").filter(item => typeof item?.name === "string" &&
+        allowedFiles.has(item.href)).slice(0, 12);
     }
 
     // A port that opened or closed changes the picker. Inventory's Terminal opens the dock's
@@ -1263,45 +1291,33 @@
 
     // Opened captures stay in the session list for this browser tab.
     host.addEventListener("capture-selection", ({detail: {result, name}}) => {
-      if (!name || result?.kind !== "capture" || result.fieldsUnavailable ||
-          !result.fileRef || !Array.isArray(result.frames)) return;
-      const href = "/work/analyze/packets?file=" + encodeURIComponent(result.fileRef);
+      if (snapshot.role !== "operator" || !name || result?.kind !== "capture" ||
+          result.fieldsUnavailable || !result.fileRef || !Array.isArray(result.frames)) return;
+      const href = fileHref(result.fileRef);
+      allowedFiles.add(href);
       const files = [{name, href},
         ...readFiles().filter(item => item.href !== href)].slice(0, 12);
-      try {
-        win.sessionStorage.setItem("workspace.files", JSON.stringify(files));
-      } catch {
-        // Storage may be off. The list then shows this page's file only.
-      }
+      save("workspace.files", files);
       composed.files(files);
     }, {signal});
 
     // Open pages keep their tabs for this browser tab. Choosing a tab opens its page.
     function openTabs() {
-      let saved = [];
-      try {
-        saved = JSON.parse(win.sessionStorage.getItem("workspace.tabs") || "[]");
-      } catch {
-        saved = [];
-      }
-      if (!Array.isArray(saved)) saved = [];
       const here = route.href;
       const state = win.history.state || {};
-      if (!state.documents) {
+      const sessionKey = initial.receiptKey;
+      if (!state.documents || state.workspaceSession !== sessionKey) {
+        const saved = readSaved("workspace.tabs").slice(-8);
         const match = saved.find(item => item?.href === here);
-        win.history.replaceState({...state, documents: saved.slice(-8),
+        win.history.replaceState({workspaceSession: sessionKey, documents: saved,
           active: match?.documentId}, "", win.location.href);
       }
       // An opened capture's tab shows the file's name rather than its reference.
       const name = (key, value) => key === "file" && readFiles().find(item =>
         new URL(item.href, win.location.href).searchParams.get("file") === value)?.name;
-      return win.CCDocuments.mount(get("tabs"), {host: win, router, manifest: catalog, name,
+      return win.CCDocuments.mount(get("tabs"), {host: win, router, manifest: catalog, name, sessionKey,
         documentId: snapshot.documentId, revision: 0, emit(event) {
-          try {
-            win.sessionStorage.setItem("workspace.tabs", JSON.stringify(event.documents));
-          } catch {
-            // Tabs then last as long as this page.
-          }
+          save("workspace.tabs", event.documents);
           if (event.route && event.route.href !== here) win.location.reload();
         }});
     }

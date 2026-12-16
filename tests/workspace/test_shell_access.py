@@ -1,5 +1,6 @@
 """Exercise the assembled workspace over stdio, with no listening server."""
 
+import base64
 import json
 import sys
 from contextlib import redirect_stderr
@@ -12,7 +13,7 @@ from src.core.cross_comm import EventBus
 from src.ui.web.workspace.kit.dispatch import Document
 from src.ui.web.workspace.kit.providers import FieldDocuments
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap
-from tests.workspace.test_wire_frames import offline
+from tests.workspace.test_wire_frames import PAGE, classic, offline
 
 
 def test_detach_is_local_even_when_the_browser_can_open_a_window():
@@ -28,9 +29,16 @@ def test_detach_is_local_even_when_the_browser_can_open_a_window():
             assert "detach" in client.get(COMMANDS).json["disabled"]
 
 
-def respond(client, data):
+def respond(client, field, data):
+    if data.get("viewer"):
+        field.local_only = False
+        return {}
+    if data.get("renew"):
+        with client.session_transaction() as session:
+            session["csrf"] = "another-test-session"
+        return {}
     path = data["path"]
-    assert path.split("?")[0] in (HOME, COMMANDS, INVOKE, "/api/work/query",
+    assert path.split("?")[0] in (HOME, PAGE, COMMANDS, INVOKE, "/api/work/query",
                                   "/api/broadcast/intent") or path.startswith("/work/assets/")
     with client.open(path, method=data["method"], headers=data["headers"],
                      data=data["body"]) as response:
@@ -46,7 +54,8 @@ if __name__ == "__main__":
         bus = EventBus()
         engine = BroadcastEngine(manager, bus)
         client.application.config["cc_hub"] = SimpleNamespace(dm=manager, bus=bus, broadcast=engine)
+        print(json.dumps(base64.b64encode(classic(170)).decode()))
         with patch.object(engine, "dispatch", side_effect=AssertionError) as dispatch:
             for line in sys.stdin:
-                print(json.dumps(respond(client, json.loads(line))))
+                print(json.dumps(respond(client, field, json.loads(line))))
             dispatch.assert_not_called()
