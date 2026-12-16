@@ -6,6 +6,7 @@ always checked.
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -30,6 +31,10 @@ MESH_OWNER_NAMES = {"prepare_mesh_session", "MeshConnectionSession", "MeshWireOw
                     "OrderedSerialBinding"}
 
 ALLOWED = {
+    ("core/toolkit/block_file.py", "BlockFile.to_bytes", "self", "write"):
+        "encode a capture into an in-memory buffer",
+    ("core/toolkit/capture_flow.py", "CaptureFlow.encode_classic", "ClassicFile", "write"):
+        "encode a classic capture into an in-memory buffer",
     ("core/device_manager.py", "DeviceManager.unlock_gate.answer", "wire.conn", "write"):
         "the person's gate answer is the sole write allowed while the gate is held",
     ("core/device_manager.py", "DeviceManager.send_bytes", "conn", "write_bytes"):
@@ -76,6 +81,14 @@ ALLOWED = {
 }
 
 
+TWO_WRITES = {
+    ("core/netscan/probes.py", "_tcp", "writer", "write"):
+        "HTTP and PING requests on an asyncio TCP stream",
+    ("core/toolkit/classic_file.py", "ClassicFile.write", "staged", "write"):
+        "stage a record header and payload in a temporary file",
+}
+
+
 def _sites():
     """(file, enclosing function, receiver, writer) for every use of a writer name in src."""
     found = []
@@ -111,15 +124,16 @@ def _sites():
 
 def _unexplained(sites):
     out = []
-    seen = set()
+    seen = Counter()
     for rel, function, receiver, writer in sites:
         if rel in QT_WINDOW or rel in NOT_WIRED_IN:
             continue
         if rel not in LAYER and writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
             continue
         site = rel, function, receiver, writer
-        if site in ALLOWED and site not in seen:
-            seen.add(site)
+        limit = 2 if site in TWO_WRITES else 1 if site in ALLOWED else 0
+        if seen[site] < limit:
+            seen[site] += 1
             continue
         # A function nested in an allowed one (a closure that performs the write) is the same site.
         if any((rel, function[:end]) in ALLOWED
@@ -160,7 +174,10 @@ def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
 
 
 def test_every_allowance_still_names_a_real_site():
-    calls = set(_sites())
+    calls = Counter(_sites())
+    for site in TWO_WRITES:
+        assert calls[site] == 2, site
+        assert len(_unexplained([site] * 3)) == 1
     sites = {(rel, function) for rel, function, _receiver, _writer in calls}
     files = {rel for rel, _function in sites}
     stale = [key for key in ALLOWED if key not in calls and not any(
