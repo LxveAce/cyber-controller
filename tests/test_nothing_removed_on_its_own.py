@@ -1,12 +1,27 @@
 """The app must never discard a user's saved data on its own. Each removal needs a reason in
-REMOVALS, and obsolete entries fail too. The scan covers file removal and replacement, bounded
-collections, log rotation and pruning outside Qt, Tk and the terminal. It misses individual
+REMOVALS or tests/removal_reasons/*.json. Obsolete entries fail too.
+
+Name the JSON file after the module, for example tests/removal_reasons/serial_trace.json.
+Use the source path, then the qualified name (or <module> for top-level code).
+
+    {"src/core/toolkit/serial_trace.py": {"_inert.flush_control": {
+        "reason": "WORKING_STATE", "counts": {"del a slice": 1},
+        "why": "The parser discards bytes it has already consumed."
+    }}}
+
+Choose a reason from REASONS. Give a positive integer for each kind of removal and
+explain why in one sentence. Only A_LIVE_LIST also needs "count", the name of the
+counter reported as "dropped". List each place once across all files and REMOVALS.
+
+The scan covers file removal and replacement, bounded collections, log rotation and pruning
+outside Qt, Tk and the terminal. It misses individual
 mapping deletions, clear() and writes that overwrite files in place. The syntax alone cannot
 distinguish bookkeeping from user data in those cases.
 """
 from __future__ import annotations
 
 import ast
+import json
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
@@ -36,8 +51,7 @@ REASONS = (A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, A_LIVE_LIST,
            WRITES_ITS_NEW_COPY)
 
 #: What a removal that nobody has listed is asked.
-QUESTION = ("Is this a person's data? If it is, the app may not remove it on its own. "
-            "Add it to REMOVALS with its reason.")
+QUESTION = "Is this a person's data? If it is, the app may not remove it on its own."
 
 
 class Removal(NamedTuple):
@@ -49,6 +63,7 @@ class Removal(NamedTuple):
     kinds: dict
     why: str
     count: str = ""
+    origin: str = "REMOVALS"
 
 
 REMOVALS = {
@@ -736,6 +751,54 @@ def removals_under(root: Path) -> dict[str, dict[str, Counter]]:
     return found
 
 
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[key] = value
+    return result
+
+
+def _check_entry(file, place, entry: Removal):
+    where = f"{entry.origin}, {file}, in {place}"
+    assert entry.reason in REASONS, f"{where}: unknown reason {entry.reason!r}"
+    assert isinstance(entry.why, str) and entry.why.endswith(".") and len(entry.why.split()) > 2, (
+        f"{where}: explain why in one sentence")
+    assert isinstance(entry.kinds, dict) and entry.kinds and all(
+        type(n) is int and n > 0 for n in entry.kinds.values()), (
+        f"{where}: counts must be positive integers")
+    assert isinstance(entry.count, str) and bool(entry.count) == (entry.reason == A_LIVE_LIST), (
+        f"{where}: a live list names its count, and nothing else does")
+
+
+def _load_removals(folder: Path, table: dict) -> dict:
+    listed = {file: places.copy() for file, places in table.items()}
+    for path in sorted(folder.glob("*.json")):
+        try:
+            files = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+        except ValueError as error:
+            raise AssertionError(f"{path}: {error}") from error
+        assert isinstance(files, dict) and files, f"{path}: expected source paths"
+        for file, places in files.items():
+            assert isinstance(places, dict) and places, f"{path}: expected places for {file}"
+            entries = listed.setdefault(file, {})
+            for place, data in places.items():
+                where = f"{path}, {file}, in {place}"
+                assert place not in entries, f"{where}: also listed in {entries[place].origin}"
+                assert isinstance(data, dict), f"{where}: expected a removal"
+                keys = {"reason", "counts", "why"}
+                if data.get("reason") == A_LIVE_LIST:
+                    keys.add("count")
+                wrong_keys = data.keys() ^ keys
+                assert not wrong_keys, f"{where}: missing or unknown keys {sorted(wrong_keys)}"
+                entry = Removal(data["reason"], data["counts"], data["why"],
+                                data.get("count", ""), path.name)
+                _check_entry(file, place, entry)
+                entries[place] = entry
+    return listed
+
+
 def what_is_wrong(found: dict, listed: dict) -> list[str]:
     wrong = []
     for file in sorted(set(found) | set(listed)):
@@ -743,14 +806,19 @@ def what_is_wrong(found: dict, listed: dict) -> list[str]:
         for place in sorted(set(here) | set(said)):
             kinds = dict(sorted(here.get(place, {}).items()))
             if place not in said:
-                wrong.append(f'{file}, in {place}: {kinds}. {QUESTION} Under "{file}" add\n'
-                             f'    "{place}": Removal(<{", ".join(REASONS)}>, {kinds}, '
-                             '"<why, in one sentence>"),')
-            elif not kinds:
-                wrong.append(f"{file}, in {place}: listed in REMOVALS, and the source has no "
-                             "removal there now. Take the entry out of REMOVALS.")
+                entry = {"reason": "<reason>", "counts": kinds, "why": "<one true sentence>"}
+                wrong.append(f"{file}, in {place}: {kinds}. {QUESTION} "
+                             f"Add tests/removal_reasons/{Path(file).stem}.json. "
+                             f"Choose one of {', '.join(REASONS)} and explain why. "
+                             'For A_LIVE_LIST also name the counter in "count".\n'
+                             + json.dumps({file: {place: entry}}))
+                continue
+            origin = said[place].origin
+            if not kinds:
+                wrong.append(f"{file}, in {place}: listed in {origin}, and the source has no "
+                             f"removal there now. Take the entry out of {origin}.")
             elif kinds != said[place].kinds:
-                wrong.append(f"{file}, in {place}: the source has {kinds} where REMOVALS says "
+                wrong.append(f"{file}, in {place}: the source has {kinds} where {origin} says "
                              f"{said[place].kinds}. {QUESTION} Write the counts the source has, "
                              "and a reason that holds for each.")
     return wrong
@@ -824,8 +892,13 @@ def gives_the_count(source: str, count: str, place: str = "", kind: str = "") ->
     return False
 
 
-def test_every_way_the_app_removes_or_drops_is_listed_with_its_reason():
-    wrong = what_is_wrong(removals_under(ROOT), REMOVALS)
+@pytest.fixture(scope="module")
+def inventory():
+    return removals_under(ROOT), _load_removals(ROOT / "tests/removal_reasons", REMOVALS)
+
+
+def test_every_way_the_app_removes_or_drops_is_listed_with_its_reason(inventory):
+    wrong = what_is_wrong(*inventory)
 
     assert not wrong, "\n".join(wrong)
 
@@ -833,25 +906,28 @@ def test_every_way_the_app_removes_or_drops_is_listed_with_its_reason():
 def test_each_entry_has_one_of_the_reasons_and_a_sentence():
     for file, places in REMOVALS.items():
         for place, entry in places.items():
-            assert entry.reason in REASONS, (file, place)
-            assert entry.why.endswith(".") and len(entry.why.split()) > 2, (file, place)
-            assert all(type(n) is int and n > 0 for n in entry.kinds.values()), (file, place)
-            assert bool(entry.count) == (entry.reason == A_LIVE_LIST), (
-                file, place, "a live list names its count, and nothing else does")
+            _check_entry(file, place, entry)
 
 
-def test_a_live_list_counts_what_went_and_gives_the_count():
+def _check_live_lists(root, found, listed):
+    for file, places in listed.items():
+        for place, entry in places.items():
+            if entry.reason != A_LIVE_LIST:
+                continue
+            where = f"{entry.origin}, {file}, in {place}"
+            assert place in found.get(file, {}), f"{where}: no removal in the scanned source"
+            source = (root / file).read_text(encoding="utf-8")
+            assert gives_the_count(source, entry.count, place, next(iter(entry.kinds))), (
+                f"{where}: a live list must report {entry.count} as 'dropped'")
+
+
+def test_a_live_list_counts_what_went_and_gives_the_count(inventory):
     """A live list may drop its oldest entries only if it counts and reports the loss."""
-    lists = [(file, place, entry.count) for file, places in REMOVALS.items()
-             for place, entry in places.items() if entry.reason == A_LIVE_LIST]
-
-    without = [(file, place, count) for file, place, count in lists
-               if not gives_the_count((ROOT / file).read_text(encoding="utf-8"), count, place,
-                                      next(iter(REMOVALS[file][place].kinds)))]
-
-    assert not without, f"a live list with no count of what went, given as 'dropped': {without}"
-    assert len(lists) == 7, ("targets, BLE reports, Meshtastic messages, survey sightings, the "
-                             "event history, field ring and field table")
+    _check_live_lists(ROOT, *inventory)
+    original = sum(entry.reason == A_LIVE_LIST for places in REMOVALS.values()
+                   for entry in places.values())
+    assert original == 7, ("targets, BLE reports, Meshtastic messages, survey sightings, the "
+                           "event history, field ring and field table")
 
 
 def test_the_reading_finds_each_kind_by_its_place():
@@ -1008,6 +1084,93 @@ def test_a_count_in_another_method_does_not_cover_the_removal():
 FILE, PLACE = "src/core/backup.py", "let_go"
 
 
+def _write_reason(path, place="trim", **changes):
+    entry = {"reason": WORKING_STATE, "counts": {"del a slice": 1},
+             "why": "Only pending bytes leave the buffer."}
+    entry.update(changes)
+    path.write_text(json.dumps({FILE: {place: entry}}), encoding="utf-8")
+
+
+def test_a_new_module_can_use_the_suggested_json(tmp_path):
+    source = "def read():\n    def trim(rows): del rows[:2]\n"
+    found = {"src/reader.py": removals_in_source(source)}
+    message, = what_is_wrong(found, {})
+    instructions, template = message.split("\n")
+    assert instructions.index("Is this a person's data?") < instructions.index(
+        "tests/removal_reasons/reader.json")
+    data = json.loads(template)
+    entry = data["src/reader.py"]["read.trim"]
+    entry["reason"] = WORKING_STATE
+    entry["why"] = "The reader discards consumed bytes."
+    (tmp_path / "reader.json").write_text(json.dumps(data), encoding="utf-8")
+    assert what_is_wrong(found, _load_removals(tmp_path, {})) == []
+
+
+def test_a_module_can_list_another_place_without_changing_the_table(tmp_path):
+    assert _load_removals(tmp_path / "missing", REMOVALS) == REMOVALS
+    _write_reason(tmp_path / "backup.json")
+    _write_reason(tmp_path / "more.json", "flush")
+    listed = _load_removals(tmp_path, REMOVALS)
+
+    assert listed[FILE][PLACE] == REMOVALS[FILE][PLACE]
+    assert "trim" not in REMOVALS[FILE]
+    source = "def trim(rows): del rows[:2]\ndef flush(rows): del rows[:]"
+    added = {place: listed[FILE][place] for place in ("trim", "flush")}
+    assert what_is_wrong({FILE: removals_in_source(source)}, {FILE: added}) == []
+
+
+@pytest.mark.parametrize("first", ["REMOVALS", "first.json"])
+def test_duplicate_places_name_both_sources(tmp_path, first):
+    if first != "REMOVALS":
+        _write_reason(tmp_path / first, PLACE)
+    _write_reason(tmp_path / "second.json", PLACE)
+
+    with pytest.raises(AssertionError) as error:
+        _load_removals(tmp_path, REMOVALS if first == "REMOVALS" else {})
+    assert all(name in str(error.value) for name in (first, "second.json", FILE, PLACE))
+
+
+@pytest.mark.parametrize("changes", [
+    {"reason": "UNKNOWN"}, {"extra": 1}, {"why": "Too short."}, {"counts": {"unlink": True}},
+    {"reason": A_LIVE_LIST}, {"count": "dropped"},
+])
+def test_bad_entries_name_the_file(tmp_path, changes):
+    _write_reason(tmp_path / "bad.json", **changes)
+    with pytest.raises(AssertionError, match=r"bad\.json"):
+        _load_removals(tmp_path, {})
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"src/file.py": {}, "src/file.py": {}}'])
+def test_bad_json_names_the_file(tmp_path, text):
+    (tmp_path / "bad.json").write_text(text, encoding="utf-8")
+    with pytest.raises(AssertionError, match=r"bad\.json"):
+        _load_removals(tmp_path, {})
+
+
+def test_a_module_entry_must_still_match_the_source(tmp_path):
+    _write_reason(tmp_path / "backup.json")
+    listed = _load_removals(tmp_path, {})
+    wrong = what_is_wrong({}, listed)
+    assert len(wrong) == 1
+    assert "backup.json" in wrong[0] and "no removal" in wrong[0]
+    wrong = what_is_wrong({FILE: {"trim": {"unlink": 1}}}, listed)
+    assert len(wrong) == 1
+    assert "backup.json" in wrong[0] and "unlink" in wrong[0]
+
+
+def test_a_module_live_list_must_report_its_count(tmp_path):
+    _write_reason(tmp_path / "backup.json", reason=A_LIVE_LIST, count="lost")
+    listed = _load_removals(tmp_path, {})
+    path = tmp_path / FILE
+    path.parent.mkdir(parents=True)
+    source = "def trim(rows, lost):\n    del rows[:1]\n    lost += 1\n"
+    path.write_text(source, encoding="utf-8")
+    with pytest.raises(AssertionError, match=r"backup\.json.*dropped"):
+        _check_live_lists(tmp_path, removals_under(tmp_path), listed)
+    path.write_text(source + '    return {"dropped": lost}\n', encoding="utf-8")
+    _check_live_lists(tmp_path, removals_under(tmp_path), listed)
+
+
 def _wrong_in_a_copy(tmp_path, change) -> list[str]:
     """Compare a modified copy against the original file's entries in REMOVALS."""
     copy = tmp_path / FILE
@@ -1024,14 +1187,16 @@ def _new_function(body: str):
 
 
 #: What the test asks of a removal nobody has listed, in its own words.
-ASKED = ("Is this a person's data? If it is, the app may not remove it on its own. Add it to "
-         "REMOVALS with its reason.")
+ASKED = "Is this a person's data? If it is, the app may not remove it on its own."
 
 
 def _asked(place: str, kinds: dict) -> str:
-    return (f'{FILE}, in {place}: {kinds}. {ASKED} Under "{FILE}" add\n'
-            f'    "{place}": Removal(<A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, '
-            f'A_LIVE_LIST, WRITES_ITS_NEW_COPY>, {kinds}, "<why, in one sentence>"),')
+    expected = {"reason": "<reason>", "counts": kinds, "why": "<one true sentence>"}
+    return (f"{FILE}, in {place}: {kinds}. {ASKED} Add tests/removal_reasons/backup.json. "
+            "Choose one of A_PERSONS_ACT, NEVER_FINISHED, WORKING_STATE, NOT_DATA, "
+            "A_LIVE_LIST, WRITES_ITS_NEW_COPY and explain why. "
+            'For A_LIVE_LIST also name the counter in "count".\n'
+            + json.dumps({FILE: {place: expected}}))
 
 
 def test_the_copy_as_it_is_has_nothing_wrong(tmp_path):
