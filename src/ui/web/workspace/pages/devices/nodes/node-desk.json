@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "extends": "nodes",
+  "name": "node-desk",
+  "title": "Pairing and gateway status",
+  "commands": [
+    {
+      "id": "nodes.pair", "label": "Pair new node", "page": "nodes",
+      "menuPath": ["Tools", "Devices", "Nodes", "Pair new node"], "shortcut": null,
+      "dangerClass": ["ADMIN", "WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "nodes.pair",
+      "requestSchema": {"node_id": "integer", "label": "string", "rotate": "boolean"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": ["key", "current"]}]
+    },
+    {
+      "id": "nodes.pairAgain", "label": "Pair again", "page": "nodes",
+      "menuPath": ["Tools", "Devices", "Nodes", "Pair again"], "shortcut": null,
+      "dangerClass": ["ADMIN", "WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "nodes.pairAgain",
+      "requestSchema": {"node_id": "integer", "label": "string", "rotate": "boolean"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": ["key", "current"]}]
+    },
+    {
+      "id": "nodes.status", "label": "Request status", "page": "nodes",
+      "menuPath": ["Tools", "Devices", "Nodes", "Request status"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "nodes.status",
+      "requestSchema": {"node_id": "integer"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": ["key", "current"]}]
+    },
+    {
+      "id": "nodes.parser", "label": "Apply parser", "page": "nodes",
+      "menuPath": ["Tools", "Devices", "Nodes", "Apply parser"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "nodes.parser",
+      "requestSchema": {"port": "string", "firmware": "string", "generation": "integer", "previous": "string"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": ["key", "current"]}]
+    }
+  ]
+}
