@@ -74,7 +74,13 @@
     const current = () => ({ documentId, revision, role, context: "graph", host: platform,
       capabilities: { fixture: fixture?.synthetic === true } });
     const reason = key => registry.reason("graph." + key, current());
-    const descriptor = key => registry.commands.find(c => c.id === "graph." + key);
+    // The app lists no Graph commands until target reports have a source. The buttons keep
+    // their names and say why they are off.
+    const titles = { previous: "Previous", next: "Next", rebuild: "Rebuild", arrange: "Auto-arrange",
+      reset: "Reset all positions", in: "Zoom in", out: "Zoom out", fit: "Fit graph",
+      actions: "Node actions" };
+    const descriptor = key => registry.commands.find(c => c.id === "graph." + key) ||
+      { id: "graph." + key, label: titles[key] };
     const event = (key, request = {}) => ({ id: "graph." + key, documentId, revision,
       registryRevision: registry.revision, request });
 
