@@ -357,7 +357,11 @@ def _page(body, table, parser, test):
             abort(400)
     offset = 0
     cursor = body["cursor"]
-    if cursor is not None:
+    if cursor is not None and re.fullmatch(r"seek:[1-9][0-9]{0,3}", cursor):
+        if body["revision"] != table.revision:
+            abort(409)
+        offset = int(cursor[5:])
+    elif cursor is not None:
         if not re.fullmatch(r"[1-9][0-9]{0,4}\.[a-f0-9]{64}", cursor):
             abort(409)
         offset = int(cursor.split(".")[0])
@@ -377,8 +381,10 @@ def _page(body, table, parser, test):
     end = offset + body["limit"]
     page = [{k: row[k] for k in parser.fields if k in row} for row in matches[offset:end]]
     next_cursor = _cursor(body, table, end) if end < len(matches) else None
-    return jsonify(revision=body["revision"], valid=True, diagnostic=None, total=len(table.rows),
-                   matched=len(matches), page=page, nextCursor=next_cursor)
+    response = jsonify(revision=body["revision"], valid=True, diagnostic=None,
+                       total=len(table.rows), matched=len(matches), page=page, nextCursor=next_cursor)
+    response.headers["X-Workspace-Offset"] = str(offset)
+    return response
 
 
 def register(app, *, requires_auth, requires_csrf, resolve_table: Callable[[str], Table | None]):

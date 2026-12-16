@@ -942,7 +942,8 @@
 
     async function query(url, request) {
       if (url !== "/api/work/query") throw new Error("Not sent. Commands go through the command list.");
-      const cursor = typeof request.cursor === "string" ? request.cursor : null;
+      const seek = Number.isSafeInteger(request.cursor) && request.cursor > 0;
+      const cursor = seek ? "seek:" + request.cursor : request.cursor || null;
       const response = await win.fetch(url, {
         method: "POST", credentials: "same-origin", cache: "no-store", signal,
         headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf},
@@ -953,6 +954,9 @@
       if ([401, 403].includes(response.status)) return {status: "denied"};
       if (!response.ok) return {status: response.status === 409 ? "stale" : "failed"};
       const reply = await response.json();
+      if (seek && reply.valid && response.headers.get("X-Workspace-Offset") !== String(request.cursor)) {
+        return {status: "stale"};
+      }
       // When the page's own table holds the display filter, the panels beside it follow the
       // same filter through the command list, after the table has its answer.
       const expression = typeof request.expression === "string" ? request.expression : "";

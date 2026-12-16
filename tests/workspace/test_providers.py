@@ -88,6 +88,21 @@ def test_capture_view_opens_as_a_read_only_table_of_typed_fields(desk):
                  expression="udp.dst_port == 53").status_code == 409
 
 
+def test_seek_uses_the_current_filtered_order_and_checks_access(desk):
+    client, headers, ref = desk
+    _, document, _ = bootstrap(client, f"{PAGE}?file={ref}")
+    seek = dict(cursor="seek:1", expression="exists(udp.dst_port)",
+                sort=[dict(field="frame.number", direction="desc")])
+    response = query(client, headers, document, **seek)
+    assert response.status_code == 200
+    assert response.headers["X-Workspace-Offset"] == "1"
+    assert [row["frame.number"] for row in response.json["page"]] == [1]
+    assert query(client, headers, document, **seek, revision=0).status_code == 409
+    assert query(client, headers | VIEWER, document, **seek).status_code == 403
+    for cursor in ("seek:2", "seek:-1", "seek:0", "seek:10000"):
+        assert query(client, headers, document, **(seek | {"cursor": cursor})).status_code == 409
+
+
 def test_capture_view_needs_the_operator_its_document_and_the_same_devices(desk):
     client, headers, ref = desk
     path = f"{PAGE}?file={ref}"

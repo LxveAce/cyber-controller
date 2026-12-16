@@ -137,7 +137,8 @@ def browser(desk, message):
     if "path" not in message:
         return dict(path=desk.path, calls=desk.evaluate.call_count + desk.decode.call_count)
     path = message["path"]
-    assert path in (desk.path, COMMANDS, INVOKE, "/api/work/query") or path.startswith(
+    assert path in (desk.path, desk.path + "&pane=protocols", COMMANDS, INVOKE,
+                    "/api/work/query") or path.startswith(
         "/work/assets/")
     headers = message["headers"]
     if path in (INVOKE, "/api/work/query"):
@@ -146,10 +147,14 @@ def browser(desk, message):
         response = desk.client.get(path, headers=headers)
     with response:
         return dict(status=response.status_code, contentType=response.content_type,
+                    headers={k: v for k, v in response.headers if k.startswith("X-Workspace-")},
                     body=response.get_data(as_text=True))
 
 
 if __name__ == "__main__":
-    with opened(udp("10.0.0.1", "10.0.0.2", 53), udp("10.0.0.3", "10.0.0.2", 123), SHORT) as desk:
+    sample = [udp("10.0.0.1", "10.0.0.2", 53), udp("10.0.0.3", "10.0.0.2", 123), SHORT]
+    if "large" in sys.argv:
+        sample = [b"X" * 5000] + [SHORT] * 502
+    with opened(*sample) as desk:
         for line in sys.stdin:
             print(json.dumps(browser(desk, json.loads(line))), flush=True)

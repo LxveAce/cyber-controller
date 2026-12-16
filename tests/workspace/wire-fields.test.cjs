@@ -8,8 +8,8 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 const {chromium} = require("playwright-core");
 
-function desktop(t) {
-  const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_fields"], {
+function desktop(t, ...args) {
+  const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_fields", ...args], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
   const exit = once(child, "exit");
@@ -26,11 +26,11 @@ function desktop(t) {
   };
 }
 
-test("Decoded fields follow the display filter and link each field to its bytes", async t => {
+async function viewer(t, ...args) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
-  const send = desktop(t);
+  const send = desktop(t, ...args);
   const {path} = await send({});
   const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
   page.setDefaultTimeout(10000);
@@ -44,7 +44,8 @@ test("Decoded fields follow the display filter and link each field to its bytes"
     const address = url.pathname + url.search;
     const asset = url.pathname.startsWith("/work/assets/") && !url.search;
     if (url.origin !== origin ||
-        !(asset || [path, "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(address))) {
+        !(asset || [path, path + "&pane=protocols", "/api/work/commands",
+          "/api/work/invoke", "/api/work/query"].includes(address))) {
       errors.push(address);
       return route.abort();
     }
@@ -58,6 +59,26 @@ test("Decoded fields follow the display filter and link each field to its bytes"
     await route.fulfill(response);
   });
 
+  return {page, origin, path, posts, send, errors};
+}
+
+test("A scrollbar jump shows the frame at that position", async t => {
+  const {page, origin, path} = await viewer(t, "large");
+  await page.goto(origin + path);
+  const grid = page.getByRole("grid", {name: "Packets", exact: true});
+  await grid.getByRole("gridcell").first().waitFor();
+  await grid.evaluate(el => { el.scrollTop = el.scrollHeight * 0.45; });
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.packet-list [role=row]:has([role=gridcell])');
+    return Number(row?.ariaRowIndex) > 130;
+  });
+  const row = grid.getByRole("row").filter({has: page.getByRole("gridcell")}).first();
+  assert.equal(Number(await row.getByRole("gridcell").first().innerText()),
+    Number(await row.getAttribute("aria-rowindex")) - 1);
+});
+
+test("Decoded fields follow the display filter and link each field to its bytes", async t => {
+  const {page, origin, path, posts, send, errors} = await viewer(t);
   const show = page.getByRole("button", {name: "Show frames", exact: true});
   const list = page.getByRole("table", {name: "Frames with decoded fields"});
   const filter = page.getByLabel("Display filter");
