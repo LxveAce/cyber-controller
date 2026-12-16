@@ -13,6 +13,7 @@ import random
 import re
 import socket
 import string
+import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
@@ -1222,6 +1223,20 @@ def _near_misses() -> str:
     lines = [*_NEAR, *(" ".join(_NEAR_WORDS) for _ in range(300))]
     text = "\n".join(lines)
     return (text * (1 + (1 << 20) // len(text)))[: 1 << 20]
+
+
+def test_a_long_run_of_password_labels_is_masked_within_the_time_limit():
+    # A runaway pattern must not strand the test process.
+    script = """
+import json
+from src.core.redaction import Known, redact
+
+done = redact("password " * 5000, Known())
+print(json.dumps([done.text, done.removed]))
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                            check=True, timeout=15)
+    assert json.loads(result.stdout) == ["<secret><secret> ", {"secret": 2}]
 
 
 def test_a_mebibyte_of_near_misses_with_the_most_values_comes_back_whole():
