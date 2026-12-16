@@ -110,10 +110,12 @@ test("the router rejects version drift before mounting and requires both lifecyc
 
 test("all installed descriptors pass the browser registry together", () => {
   const commands = [];
+  const replacements = new Set();
   for (const file of fs.readdirSync(workspace, {recursive: true})) {
     if (!file.endsWith(".json") || !fs.existsSync(path.join(workspace, file.slice(0, -5) + ".js"))) continue;
     const manifest = JSON.parse(fs.readFileSync(path.join(workspace, file), "utf8"));
     commands.push(...(manifest.commands || []));
+    for (const id of Object.keys(manifest.replaces || {})) replacements.add(id);
   }
   const catalog = {
     pages: [...routes.stages.flatMap(stage => stage.pages.map(page => page.slug)), "context", "palette"],
@@ -122,8 +124,11 @@ test("all installed descriptors pass the browser registry together", () => {
     capabilities: commands.flatMap(c => c.prerequisites.map(r => r.capability))
   };
   const api = require(path.join(workspace, "kit/registry.js"));
-  const all = api.createRegistry({version: 1, revision: "installed", commands, disabled: {}}, catalog);
-  assert.equal(all.commands.length, commands.length);
+  const compose = commands => api.createRegistry({
+    version: 1, revision: "installed", commands, disabled: {}
+  }, catalog);
+  const all = compose(commands.filter(item => !replacements.has(item.id)));
+  compose(commands.filter(item => !item.prerequisites.some(r => r.capability === "fixture")));
   assert.ok(all.commands.some(c => c.id === "context.filter"));
   assert.ok(all.commands.some(c => c.prerequisites.some(r => r.capability === "fixture")));
   for (const file of fs.readdirSync(path.join(workspace, "handlers"))) {

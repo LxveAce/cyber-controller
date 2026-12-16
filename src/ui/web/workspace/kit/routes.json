@@ -3,7 +3,7 @@
   "slug": "routes",
   "extension": {
     "manifest": ["version", "extends", "name", "title"],
-    "optional": ["commands"],
+    "optional": ["commands", "replaces"],
     "binding": ["scope", "id", "handler", "classes"],
     "invoke": ["id", "request"],
     "registerExtension": ["slug", "name", "mount"],

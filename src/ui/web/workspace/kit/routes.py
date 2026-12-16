@@ -1,6 +1,5 @@
-"""Authenticated, read-only workspace navigation and local module catalog."""
+"""Authenticated workspace navigation, assets and service composition."""
 
-import json
 import re
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode
@@ -10,13 +9,53 @@ from flask import Blueprint, abort, make_response, redirect, request, send_file
 from .registry import read_manifest, validate_command
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = json.loads((ROOT / "kit/routes.json").read_text(encoding="utf-8"))
+MANIFEST = read_manifest(ROOT / "kit/routes.json")
 PAGES = {
     page["slug"]: (stage["id"], page)
     for stage in MANIFEST["stages"]
     for page in stage["pages"]
 }
 REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+KIT_METADATA = {
+    "routes": (
+        "aliases anchors component entry extension kit references restricted signatures "
+        "stages subtabs"
+    ),
+    "tokens": "breakpoints density layout narrow spacing symbols themes type",
+    "frame": "menus receipts stubs toolbar",
+    "registry": "",
+    "query": (
+        "authentication comparisons contract corpus csrfHeader field id ip limits method "
+        "numberUnit ordered path precedence predicates request response sort timestamp "
+        "types valueActions"
+    ),
+    "grid": "entry events limit operations output query schema script style",
+    "run-bar": (
+        "adapter context contract descriptor entry events field identity job keys kind "
+        "stream styles"
+    ),
+    "tree-split": "emit entry events inputs script selectBytes selection snapshot style",
+    "dock": "entry events identity inputs kind panes raw receive review snapshot",
+    "filter": "actions context contract entry events inputs schema script shortcuts style",
+    "contract": "entry groups guide kind preview route symbols",
+    "menus": (
+        "context contract entry events identity inputs keys kind menus script snapshot "
+        "source style"
+    ),
+    "palette": "",
+    "documents": "entry events history identity inputs kind script style",
+    "persistence": (
+        "client column entry kind layout methods path ratios references request response "
+        "selection state taskStates"
+    ),
+    "context": "",
+    "window": "",
+    "startup": "",
+    "terminal": "adapters aliases entry identity inputs kind uses",
+    "host-adapters": "entry inputs picker",
+}
 
 
 def _approved_modules():
@@ -32,6 +71,10 @@ def _approved_modules():
 def _local(root, relative):
     path = root
     for part in relative.split("/"):
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*(?:\.[a-z]+)?|__init__\.py", part):
+            raise ValueError(f"Invalid local asset: {part}")
+        if PureWindowsPath(part).is_reserved():
+            raise ValueError(f"Reserved asset: {part}")
         path = path / part
         if path.is_symlink() or path.is_junction():
             raise ValueError(f"Linked workspace asset: {path.name}")
@@ -42,6 +85,11 @@ def _read_manifest(path, slug, page):
     data = read_manifest(path)
     if not isinstance(data, dict):
         raise ValueError("Invalid workspace manifest")
+
+    if page is None:
+        allowed = {"version", "slug", "commands", *KIT_METADATA.get(slug, "").split()}
+        if data.keys() - allowed:
+            raise ValueError("Invalid workspace manifest")
 
     if page is None and "slug" not in data:
         # The theme table is data for the approved script, never a source of commands.
@@ -68,7 +116,7 @@ def _valid_name(name):
             and not PureWindowsPath(name).is_reserved())
 
 
-def _extensions(root, base, slug, page, listed, commands):
+def _extensions(root, base, slug, page, listed, commands, replacements):
     if (not isinstance(listed, list) or not all(map(_valid_name, listed))
             or len(set(listed)) != len(listed)):
         raise ValueError("Invalid extension list")
@@ -76,7 +124,14 @@ def _extensions(root, base, slug, page, listed, commands):
     panels = []
     folder = _local(root, base)
     if (page or slug == "startup") and folder.is_dir():
-        for path in sorted(folder.iterdir(), key=lambda p: p.stem):
+        children = {path.name for path in folder.iterdir()}
+        for filename in sorted(children):
+            path = folder / filename
+            if filename.lower().startswith("wire-") and path.suffix.lower() == ".js":
+                if not _valid_name(path.stem) or filename != path.stem + ".js" or (
+                    path.stem + ".json" not in children
+                ):
+                    raise ValueError(f"Orphan extension script: {filename}")
             if path.suffix.lower() != ".json":
                 continue
             name = path.stem
@@ -85,17 +140,24 @@ def _extensions(root, base, slug, page, listed, commands):
             if name in names:
                 raise ValueError(f"Duplicate extension: {name}")
             path = _local(folder, path.name)
-            if not path.is_file():
+            if not path.is_file() or path.stat().st_nlink != 1:
                 raise ValueError(f"Invalid extension manifest: {path.name}")
+            if name + ".js" not in children:
+                raise ValueError(f"Missing workspace script: {name}.js")
             data = read_manifest(path)
             fields = {"version", "extends", "name", "title"}
-            if (not isinstance(data, dict) or data.keys() - {"commands"} != fields
+            if (not isinstance(data, dict) or data.keys() - {"commands", "replaces"} != fields
                     or type(data["version"]) is not int or data["version"] != 1
                     or data["extends"] != slug or data["name"] != name
                     or not isinstance(data["title"], str) or not data["title"].isprintable()
                     or not data["title"] or data["title"] != data["title"].strip()
                     or not isinstance(data.get("commands", []), list)):
                 raise ValueError(f"Invalid extension manifest: {path.name}")
+            aliases = data.get("replaces", {})
+            if not isinstance(aliases, dict) or not all(
+                isinstance(v, str) for v in aliases.values()
+            ):
+                raise ValueError(f"Invalid replacements: {path.name}")
             for item in data.get("commands", []):
                 try:
                     validate_command(item)
@@ -103,15 +165,21 @@ def _extensions(root, base, slug, page, listed, commands):
                     raise ValueError(f"{path.name}: {error}") from error
                 if item["page"] != (page or "access"):
                     raise ValueError(f"Invalid extension command page: {path.name}")
+                if item["id"] in aliases:
+                    replacements[item["id"]] = aliases.pop(item["id"])
                 commands.append(item)
+            if aliases:
+                raise ValueError(f"Unknown replacement command: {path.name}")
             names.add(name)
             panels.append({"name": name, "title": data["title"]})
     return [f"{base}/{name}.js" for name in sorted(names)], panels
 
 
-def module_bundles(root, approved=None):
+def module_bundles(root, approved=None, *, replacements=None):
     """Pair public module metadata with private command bundles in navigation order."""
     commands = set()
+    if replacements is None:
+        replacements = {}
     for folder, slug, page in _approved_modules():
         base = f"{folder}/{slug}"
         if approved is not None and base + ".json" not in approved:
@@ -126,14 +194,17 @@ def module_bundles(root, approved=None):
                 data = _read_manifest(path, slug, page)
             except ValueError as error:
                 raise ValueError(f"{path.name}: {error}") from error
-            if page and data.keys() - {"slug", "page", "version", "entry", "extensions", "commands"}:
+            allowed = {"slug", "page", "version", "entry", "extensions", "commands"}
+            if page and data.keys() - allowed:
                 raise ValueError(f"{path.name}: unexpected page fields")
 
         declared = data.get("commands", [])
         if not isinstance(declared, list):
-            raise ValueError("Invalid command list")
+            raise ValueError(f"{path.name}: Invalid command list")
         try:
-            extensions, panels = _extensions(root, base, slug, page, data.get("extensions", []), declared)
+            extensions, panels = _extensions(
+                root, base, slug, page, data.get("extensions", []), declared, replacements
+            )
         except ValueError as error:
             raise ValueError(f"{base}: {error}") from error
         for command in declared:
@@ -148,7 +219,8 @@ def module_bundles(root, approved=None):
                 continue
             script = None
         for item in extensions + ([script] if script else []):
-            if not _local(root, item).is_file():
+            file = _local(root, item)
+            if not file.is_file() or file.stat().st_nlink != 1:
                 raise ValueError(f"Missing workspace script: {item}")
         module = {
             "slug": slug, "page": page, "script": script, "extensions": extensions,
@@ -180,7 +252,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         modules = discover(root)
     catalog = {**MANIFEST, "modules": modules}
     assets = {
-        name: _local(root, name)
+        name: name
         for item in modules
         for name in [item["script"], item["style"], *item["extensions"]]
         if name
@@ -255,7 +327,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         if name not in assets:
             abort(404)
         try:
-            path = _local(root, assets[name].relative_to(root).as_posix())
+            path = _local(root, assets[name])
         except ValueError:
             abort(404)
         return private(send_file(path))

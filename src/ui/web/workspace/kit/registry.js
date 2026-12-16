@@ -106,15 +106,16 @@
       && Array.isArray(snapshot.commands) && record(snapshot.disabled), 'registry');
     const { commands, revision, disabled } = structuredClone(snapshot);
     const byId = new Map();
-    const paths = new Set();
+    const paths = [];
     const shortcuts = new Map();
     for (const item of commands) {
       validate(item, catalog);
       check(!byId.has(item.id), 'duplicate id');
       byId.set(item.id, item);
-      const path = JSON.stringify(item.menuPath.map(part => part.toLowerCase().replace(/\s+/g, ' ')));
-      check(!paths.has(path), 'duplicate menuPath');
-      paths.add(path);
+      const path = item.menuPath.map(part => part.toLowerCase().replace(/\s+/g, ' '));
+      check(!paths.some(other => other.slice(0, path.length).every((part, i) => path[i] === part)),
+        'duplicate menuPath');
+      paths.push(path);
       if (item.shortcut) {
         const used = shortcuts.get(item.shortcut) || new Set();
         check(!used.size || (!used.has('global') && !item.context.includes('global')

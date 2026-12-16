@@ -22,7 +22,7 @@ CAPABILITIES = {
     "picker", "serial", "fixture",
 }
 LOCAL = {"palette"}
-RESERVED = LOCAL | {"stop-all"}
+RESERVED = {"stop-all": "frame", "palette": "palette"}
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,8 @@ def _pairs(root):
     files = set()
     for path in folder.iterdir():
         if path.name == "__pycache__":
+            if path.is_symlink() or path.is_junction() or not path.is_dir():
+                raise ValueError("Invalid handler cache directory")
             continue
         path = _local(folder, path.name)
         if not path.is_file() or path.stat().st_nlink != 1:
@@ -108,35 +110,58 @@ def _declarations(root, commands, owners):
 
 def catalogue(root, *, preview=False, required=()):
     modules, owners, all_commands = [], {}, {}
-    for module, bundle in module_bundles(root):
+    replacements = {}
+    for module, bundle in module_bundles(root, replacements=replacements):
         modules.append(module)
         slug = module["slug"]
         for item in bundle["commands"]:
             try:
                 validate_command(item)
+                if not set(item["roles"]) <= ROLES:
+                    raise ValueError("unknown role")
+                if not set(item["context"]) <= CONTEXTS | {"global"}:
+                    raise ValueError("unknown context")
+                if any(r["capability"] not in CAPABILITIES for r in item["prerequisites"]):
+                    raise ValueError("unknown capability")
                 if module["page"] and item["page"] != module["page"]:
                     raise ValueError("command belongs to another page")
-                if item["id"] in RESERVED and slug != {"stop-all": "frame", "palette": "palette"}[item["id"]]:
+                if item["id"] in RESERVED and slug != RESERVED[item["id"]]:
                     raise ValueError("reserved command")
             except ValueError as error:
                 raise ValueError(f"{slug}.json: {error}") from error
-            owners[item["id"]] = slug if module["page"] or slug in {"context", "startup"} else item["page"]
+            scoped = module["page"] or slug in {"context", "startup"}
+            owners[item["id"]] = slug if scoped else item["page"]
             all_commands[item["id"]] = item
-    names = dict(pages=set(PAGES) | {"context", "palette"}, roles=ROLES, contexts=CONTEXTS,
-                 capabilities=CAPABILITIES, handlers={item["handler"] for item in all_commands.values()})
-    commands = {}
-    for key, item in all_commands.items():
-        fixture = any(rule["capability"] == "fixture" for rule in item["prerequisites"])
-        if preview or not fixture:
-            commands[key] = item
-    try:
-        registry = Registry([{"version": 1, "commands": list(all_commands.values())}], **names)
-        if not preview:
-            registry = Registry([{"version": 1, "commands": list(commands.values())}], **names)
-    except ValueError as error:
-        raise ValueError(f"Workspace command manifests: {error}") from error
-    declarations = _declarations(root, commands, owners)
-    missing = set(required).difference(RESERVED, *declarations.values())
+    names = dict(
+        pages=set(PAGES) | {"context", "palette"}, roles=ROLES, contexts=CONTEXTS,
+        capabilities=CAPABILITIES, handlers={item["handler"] for item in all_commands.values()},
+    )
+    fixtures = {key for key, item in all_commands.items()
+                if any(rule["capability"] == "fixture" for rule in item["prerequisites"])}
+    replaced = set()
+    for new, old in replacements.items():
+        if (old not in fixtures or new in fixtures or old in replaced
+                or owners[old] != owners[new]):
+            raise ValueError(f"{new}: invalid fixture replacement")
+        source, target = all_commands[old], all_commands[new]
+        risk = set(source["dangerClass"])
+        prerequisites = [(r["capability"], r["equals"]) for r in source["prerequisites"]
+                         if r["capability"] != "fixture"]
+        supplied = {(r["capability"], r["equals"]) for r in target["prerequisites"]}
+        if (not supplied.issuperset(prerequisites)
+                or (risk != {"READ"} and not risk <= set(target["dangerClass"]))
+                or not set(source["qualifiers"]) <= set(target["qualifiers"])
+                or not set(target["roles"]) <= set(source["roles"])
+                or not set(target["hosts"]) <= set(source["hosts"])):
+            raise ValueError(f"{new}: weaker fixture replacement")
+        replaced.add(old)
+    production = {key: item for key, item in all_commands.items() if key not in fixtures}
+    sample = [item for key, item in all_commands.items() if key not in replacements]
+    sample_registry = Registry([{"version": 1, "commands": sample}], **names)
+    registry = Registry([{"version": 1, "commands": list(production.values())}], **names)
+    declarations = _declarations(root, production, owners)
+    missing = (set(required) | replacements.keys()).difference(RESERVED, *declarations.values())
     if missing:
         raise ValueError(f"Missing required bindings: {sorted(missing)}")
-    return Catalogue(modules, registry, {k: sorted(v) for k, v in names.items()}, declarations, owners)
+    return Catalogue(modules, sample_registry if preview else registry,
+                     {k: sorted(v) for k, v in names.items()}, declarations, owners)

@@ -92,8 +92,7 @@ test("rejects denied requests, duplicate paths, missing classifications and ambi
   await assert.rejects(loadWith(command("unknown", ["Tools", "Unknown"], { dangerClass: [] })), /dangerClass/);
   const parent = command("folder", ["File", "recent"]);
   for (const list of [[parent, commands[1]], [commands[1], parent]]) {
-    const conflict = createRegistry({ ...book, commands: list, disabled: {} }, catalog);
-    assert.throws(() => menus.compose({ ...context, registry: conflict }), /menuPath/);
+    assert.throws(() => createRegistry({ ...book, commands: list, disabled: {} }, catalog), /menuPath/);
   }
 });
 

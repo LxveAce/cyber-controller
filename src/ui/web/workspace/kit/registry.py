@@ -66,8 +66,10 @@ def load_manifests(approved: set[str], *, root=Path(__file__).resolve().parents[
     """Include declared extensions only through their approved host module."""
     from .routes import module_bundles
 
-    found = {module["script"][:-3] + ".json": bundle
-             for module, bundle in module_bundles(root, approved)}
+    found = {}
+    for module, bundle in module_bundles(root, approved):
+        base = (module["script"] or module["extensions"][0].rsplit("/", 1)[0] + ".js")
+        found[base[:-3] + ".json"] = bundle
     _require(found.keys() == approved, "unknown manifest")
     return [found[name] for name in sorted(found)]
 
@@ -186,7 +188,8 @@ class Registry:
                     disabled[item["id"]] = rule["reason"]
                     break
         view = {"version": VERSION, "commands": commands, "disabled": disabled}
-        content = json.dumps([access.role, access.host, access.audience, access.capabilities, view], sort_keys=True).encode()
+        state = [access.role, access.host, access.audience, access.capabilities, view]
+        content = json.dumps(state, sort_keys=True).encode()
         view["revision"] = hashlib.sha256(content).hexdigest()
         return view
 

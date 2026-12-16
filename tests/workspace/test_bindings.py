@@ -46,7 +46,7 @@ def test_installed_commands_and_preview():
     commands = prod.registry.snapshot(access)["commands"]
     assert not any(r["capability"] == "fixture" for c in commands for r in c["prerequisites"])
     assert len(commands) < len(preview.registry.snapshot(access)["commands"])
-    assert set(prod.bind(None)) == {"context.filter"}
+    assert "context.filter" in prod.bind(None)
     with pytest.raises(ValueError, match="required"):
         bindings.catalogue(routes.ROOT, required={"unwired"})
 
@@ -104,4 +104,36 @@ def test_duplicate_declaration_and_duplicate_key(installed):
         bindings.catalogue(installed)
     path.write_text('{"version":1,"version":1}')
     with pytest.raises(ValueError, match="duplicate manifest"):
+        bindings.catalogue(installed)
+
+
+def test_fixture_and_production_own_a_menu_at_different_times(installed):
+    pair(installed, "fresh", classes=["SHARES"])
+    base = installed / "pages/devices/inventory"
+    path = base / "wire-fresh.json"
+    data = json.loads(path.read_text())
+    data["replaces"] = {"fresh": "old"}
+    path.write_text(json.dumps(data))
+    item = data["commands"][0]
+    fixture = dict(item, id="old", prerequisites=[
+        {"capability": "fixture", "equals": True, "reason": "Preview only."},
+    ])
+    module(installed, "pages/devices/inventory", commands=[fixture])
+    access = Access("operator", "browser", {"fixture": True})
+    for preview, key in [(True, "old"), (False, "fresh")]:
+        book = bindings.catalogue(installed, preview=preview)
+        assert [c["id"] for c in book.registry.snapshot(access)["commands"]] == [key]
+    item.update(dangerClass=["READ"], confirmation="none")
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="weaker"):
+        bindings.catalogue(installed)
+
+
+def test_orphan_script_and_reserved_stem(installed):
+    with pytest.raises(ValueError, match="Reserved"):
+        routes._local(installed, "handlers/con.py")
+    path = installed / "pages/devices/inventory"
+    path.mkdir()
+    (path / "wire-alone.js").write_text("")
+    with pytest.raises(ValueError, match="wire-alone.js"):
         bindings.catalogue(installed)

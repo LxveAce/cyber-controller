@@ -23,8 +23,11 @@ def specimen_client(enabled=False):
     def nonce():
         return {"csp_nonce": 'test" value'}
 
+    def preview_assets():
+        return enabled and request.path.startswith(("/work/assets/", "/api/work/routes"))
+
     routes.mount(app, requires_auth=signed_in, render=None, authorize=None, resolve_port=None,
-                 enabled=lambda: enabled and request.path.startswith(("/work/assets/", "/api/work/routes")))
+                 enabled=preview_assets)
     contract.register(app, requires_auth=signed_in, enabled=lambda: enabled)
     return app.test_client()
 
