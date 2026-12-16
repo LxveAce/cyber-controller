@@ -572,6 +572,48 @@
       button.prepend(icon("emergency"));
       listen(button, "click", requestStop);
     }
+    // The server renders the authorized use notice while it is due. It holds the workspace
+    // until accepted. Its own STOP ALL button and Ctrl+Shift+F12 still reach requestStop.
+    const notice = get("first-use");
+    if (notice) {
+      const accept = get("first-use-accept");
+      const say = words => { get("first-use-status").textContent = words; };
+      let accepted = false;
+      notice.close();
+      notice.showModal();
+      listen(notice, "cancel", event => event.preventDefault());
+      listen(notice, "close", () => { if (!accepted && !notice.open) notice.showModal(); });
+      listen(doc.defaultView, "keydown", event => {
+        if (accepted || event.ctrlKey && event.shiftKey && event.key === "F12") return;
+        if (event.key === "Escape") event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+      listen(doc, "stopRequested", ({ detail }) => {
+        if (!accepted) say(`STOP ALL requested (press ${detail.press}). Accept to see whether each board stopped.`);
+      });
+      listen(accept, "click", async () => {
+        accept.disabled = true;
+        say("Saving acceptance…");
+        try {
+          const response = await adapters.fetch("/api/first-run", {
+            method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": adapters.csrf() },
+            body: "{}",
+          });
+          const result = await response.json();
+          if (!response.ok || result?.due !== false) throw Error("Acceptance unconfirmed.");
+          accepted = true;
+          notice.remove();
+          get("command-announcement").textContent = result.run_only
+            ? "Accepted until the app closes. Your settings could not be saved."
+            : result.problem || "";
+          doc.querySelector("main").focus();
+        } catch {
+          say("Could not save your acceptance. Check that the app is still running, then press Accept again.");
+          accept.disabled = false;
+        }
+      });
+    }
 
     function move(parent, current, step) {
       const items = Array.from(parent.children);

@@ -329,11 +329,16 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
             return private(render(route, catalog))
         from .frame import render_shell
 
+        from src.core import safety
+
         context = {}
         app.update_template_context(context)
         boot = open_document(route)
+        # Every workspace address opens here, so the authorized use notice is due here as well.
+        notice = (safety.legal_disclaimer_text().split("\n\n")
+                  if safety.needs_first_run_disclaimer(services.field.load_settings()) else None)
         return private(render_shell(csp_nonce=context["csp_nonce"], standalone=False,
-                                    boot=boot, catalog=catalog))
+                                    boot=boot, catalog=catalog, notice=notice))
 
     @bp.get("/api/work/routes")
     @requires_auth

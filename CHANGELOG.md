@@ -40,6 +40,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - Settings / Appearance alone decides whether the workspace or the existing pages open. A choice an earlier version kept in the browser no longer sends the app's addresses to the existing pages, and it is cleared.
 - Saving the default GUI in Settings / Appearance works while the computer has no network, as long as the app runs on this computer.
 - After a review, a workspace page says "Not sent" or "Not started" only when the app itself refused the command. A gateway timeout or any other unclear failure says the outcome is unknown and points to the log.
+- The workspace shows the authorized use notice at every address, including a direct link to a page, until it is accepted, as the existing pages do. The notice has its own STOP ALL button, and Ctrl+Shift+F12 still stops everything while it is open.
 - Every workspace page has an Existing pages link in its top line. It works even when the workspace fails to start, so the desktop window can always get back to the existing pages.
 - A workspace page closed by newer pages says so and offers to reopen it.
 - Workspace pages open with their saved theme, density and pane sizes.

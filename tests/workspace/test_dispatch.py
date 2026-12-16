@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.core import safety
 from src.core.device_manager import DeviceManager
 from src.core.drive.store import SessionStore
 from src.models.device import Device
@@ -21,6 +22,14 @@ COMMANDS = "/api/work/commands"
 
 
 class OfflineField(FieldContext):
+    """The app's context with no live service. Its profile has accepted the authorized use
+    notice: test_first_use.py tests the notice itself."""
+
+    def __init__(self, **context):
+        super().__init__(**context)
+        read = self.load_settings
+        self.load_settings = lambda: {**read(), safety.KEY_DISCLAIMER_ACK: True}
+
     def service(self, name):
         return self._services.get(name)
 
