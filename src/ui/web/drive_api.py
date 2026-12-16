@@ -19,7 +19,6 @@ from src.core.lora.files import write_mesh_files
 
 from . import gate_api
 
-
 _HARDWARE = (*SOURCE_NAMES, "position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
 _LIMITS = {"part_rows", "rssi_step", "relog_meters", "relog_seconds"}
 _DRIVE = {"row_policy", "ignore", *_LIMITS}
@@ -196,6 +195,30 @@ def register(app, ctx):
     def drive_preflight():
         sources = [name for group in request.args.getlist("sources") for name in group.split(",")]
         return service("drive").preflight({"sources": sources, "name": request.args.get("name", "")})
+
+    @app.route("/api/drive/preflight", methods=["POST"])
+    @ctx.requires_auth
+    @ctx.requires_csrf
+    @_respond
+    def drive_review():
+        fields = {
+            "drive": {"ignore", "row_policy", "part_rows"},
+            "scanners": {"country"}, "lora": {"country"}, "hostradio": {"log_hidden"},
+        }
+        data = _body({"sources", *fields})
+        if not isinstance(data.get("sources"), list):
+            raise ValueError
+        for name, allowed in fields.items():
+            values = data.get(name, {})
+            if not isinstance(values, dict) or values.keys() - allowed:
+                raise ValueError
+            if "country" in values:
+                code = text(values["country"], 2)
+                if not re.fullmatch("[A-Z]{2}|01" if name == "scanners" else "(?:[A-Z]{2})?", code):
+                    raise ValueError
+        boolean(data.get("hostradio", {}).get("log_hidden", True))
+        _validate_preferences(data)
+        return service("drive").review(data)
 
     @app.route("/api/drive/sessions", methods=["POST"])
     @ctx.requires_auth

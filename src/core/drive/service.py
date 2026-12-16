@@ -5,24 +5,38 @@ import os
 import shutil
 import time
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from threading import RLock
 
 from src.core.aircraft.files import write_drive_files
-from src.core.field.codec import Page, boolean, epoch, identifier, integer, optional, sequence, structure, text
+from src.core.field.codec import (
+    Page,
+    boolean,
+    epoch,
+    identifier,
+    integer,
+    optional,
+    sequence,
+    structure,
+    text,
+)
 from src.core.field.drive import DriveSession, DriveWarning
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 from src.core.lora.files import write_mesh_files
 from src.core.uploads.ledger import DONE, DUPLICATE, WAITING
 from src.core.wardrive import (
-    WIGLE_HEADER, WIGLE_NUMERIC, csv_line, to_wigle_row_full, wigle_preamble,
+    WIGLE_HEADER,
+    WIGLE_NUMERIC,
+    csv_line,
+    to_wigle_row_full,
+    wigle_preamble,
 )
 
 from .board_feed import BoardsUnavailable, selected_ports, session_ports
 from .recorder import DriveRecorder, IgnoreList, _journal, recover
-
 
 SOURCE_NAMES = ("hostradio", "boards", "scanners", "aircraft", "lora")
 _FAMILIES = {"boards": "board", "scanners": "qm_node", "aircraft": "aircraft", "lora": "lora"}
@@ -145,6 +159,7 @@ class _BoardRecorder(DriveRecorder):
 class _Drive:
     recorder: DriveRecorder
     inputs: ExitStack
+    choices: dict
     stopping: bool = False
 
     def finish(self, keep):
@@ -316,6 +331,22 @@ def _stop_input(name, source):
         raise RuntimeError(f"{name} did not stop.")
 
 
+def _choices(names, drive, inputs, *, active):
+    logging = dict(row_policy=drive.get("row_policy", "representative"),
+                   part_rows=drive.get("part_rows", 50_000))
+    entries = drive.get("ignore", [])
+    if active:
+        logging["ignore_count"] = len(entries)
+    else:
+        logging["ignore"] = list(entries)
+    choices = {"sources": list(names), "drive": logging}
+    for name, key, default in (("scanners", "country", "US"), ("lora", "country", ""),
+                               ("hostradio", "log_hidden", True)):
+        if not active or name in names:
+            choices[name] = {key: inputs.get(name, {}).get(key, default)}
+    return choices
+
+
 class DriveService:
     def __init__(self, ctx):
         self._ctx = ctx
@@ -389,14 +420,34 @@ class DriveService:
         if service("alert_watch") is None:
             reasons.append("alert_watch is not available.")
 
+        issues = reasons.copy()
         sources = {}
         for name in SOURCE_NAMES:
             reason = _unavailable(service(name))
             sources[name] = dict(ok=not reason, reason=reason)
             if name in selected and reason:
                 reasons.append(f"{name}: {reason}")
-        return dict(ok=not reasons, reason=" ".join(reasons), reasons=reasons,
+        return dict(ok=not reasons, reason=" ".join(reasons), reasons=reasons, issues=issues,
                     sources=sources, selected=selected, disk_free_bytes=free, preferences=prefs)
+
+    def review(self, draft) -> dict:
+        with self._lock:
+            check = self.preflight({**draft, **draft.get("drive", {})})
+            names = check["selected"]
+            prefs = check["preferences"]
+            if not prefs:
+                raise ValueError("Invalid recording preferences.")
+            requested = _choices(names, prefs["drive"], prefs, active=False)
+            for name in ("scanners", "lora", "hostradio"):
+                requested[name].update(draft.get(name, {}))
+            return {
+                "ok": check["ok"],
+                "issues": check["issues"],
+                "current": deepcopy(self._active.choices) if self._active else None,
+                "requested": requested,
+                "sources": check["sources"],
+                "usable": [name for name in names if check["sources"][name]["ok"]],
+            }
 
     def start(self, request) -> DriveSession:
         with self._lock:
@@ -462,7 +513,9 @@ class DriveService:
         recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
         recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
                                  self._ctx.health)
-        drive = _Drive(recorder, ExitStack())
+        # Source services receive the start request, not the merged settings.
+        choices = _choices(names, recorder.prefs, request, active=True)
+        drive = _Drive(recorder, ExitStack(), choices)
         with ExitStack() as rollback:
             rollback.callback(drive.finish, True)
             for channel in ("observation", "aircraft", "mesh_node", "mesh_packet", "alert"):
