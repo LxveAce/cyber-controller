@@ -1,0 +1,7 @@
+[
+  {
+    "table": "READERS",
+    "file": "src/ui/web/relay_api.py",
+    "why": "Show the reported firmware as text in Nodes. The selected parser comes from the separate relay setting."
+  }
+]

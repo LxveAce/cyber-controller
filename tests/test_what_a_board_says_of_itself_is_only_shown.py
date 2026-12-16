@@ -1,12 +1,15 @@
 """A nearby device can put a status line in its name (lxveos_cli.c:473-474). Treat reported
 capabilities as display text only. The app reads the chip through esptool and gets commands
 from the firmware table. Review every new reader of these fields for decisions a forged value
-could affect."""
+could affect. List new readers in tests/rows/what_a_board_says_of_itself_is_only_shown/*.json
+with table READERS, file and why."""
 from __future__ import annotations
 
 import ast
 import re
 from pathlib import Path
+
+from tests.rows_loader import Rows
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +32,8 @@ READERS = {
     "src/ui/qt/device_tab.py",
     "src/ui/qt/operate_tab.py",
 }
+
+READERS.update(Rows(__file__, READERS="file why").additions("READERS", READERS, "file"))
 
 FIELDS = {"telemetry", "runtime_capabilities"}
 _PAGE_READS = re.compile(r"\.(?:telemetry|runtime_capabilities)\b")
