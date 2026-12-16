@@ -228,3 +228,24 @@ def test_review_is_specific_and_consumed(installed, available):  # noqa: F811
         assert submit(stale).status_code == 409
         app.extensions["cc_field"].device_manager.get_device("USB-A").connected = True
         assert submit(stale).status_code == 403
+
+
+@pytest.mark.parametrize(("path", "name", "expected"), [
+    (HOME + "?pane=health", "health.refreshInventory", "ports"),
+    (HOME + "?pane=health", "health.refresh", "ports"),
+    ("/work/devices/nodes", "nodes.refresh", "unlocked"),
+    ("/work/devices/lora", "lora.refresh", "available"),
+])
+def test_installed_extension_reports(path, name, expected):
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        _, boot, _ = bootstrap(client, path)
+        snapshot = client.get(COMMANDS).json
+        event = dict(id=name, registryRevision=snapshot["revision"], request={},
+                     documentId=boot["documentId"], revision=boot["revision"])
+        reply = client.post(INVOKE, json=event, headers=headers)
+        assert reply.status_code == 200
+        assert expected in reply.json["result"]
+        other = "nodes.refresh" if name.startswith("health.") else "health.refresh"
+        assert client.post(INVOKE, json=dict(event, id=other), headers=headers).status_code == 403

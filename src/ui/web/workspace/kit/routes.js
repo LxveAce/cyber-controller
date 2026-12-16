@@ -344,7 +344,8 @@
     const page = stage.pages.find(item => item.slug === route.slug);
     let snapshot = {...identity, connected: true, safety: null, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
-      registry, router, requests, invoke, emit, document: model, request: command => requests[command.id] || {}};
+      localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
+      registry, router, requests, invoke, emit, get: readReport, document: model, request: command => requests[command.id] || {}};
     let serial = 0;
     let pending;
     let palette;
@@ -411,6 +412,22 @@
     function invoke(id, data = requests[id] || {}) {
       return deliver({id, request: structuredClone(data), documentId: snapshot.documentId,
         revision: snapshot.revision, registryRevision: snapshot.registry.revision});
+    }
+
+    // Older panels request these specific reports. Other URLs have no adapter.
+    async function readReport(path) {
+      if (path === "/api/health/inventory") return invoke("health.refreshInventory", {});
+      if (path === "/api/lora/state") return invoke("lora.refresh", {});
+      if (path === "/api/nodes-status") return invoke("nodes.refresh", {});
+      if (path === "/api/device/relayed-firmware" && route.slug === "nodes" &&
+          !registry.reason("nodes.refresh", snapshot)) {
+        const response = await win.fetch("/api/device/relayed-firmware", {
+          credentials: "same-origin", cache: "no-store", signal
+        });
+        if (!response.ok) throw Object.assign(new Error("Unavailable"), {status: response.status});
+        return response.json();
+      }
+      throw new Error("Unknown report");
     }
 
     async function deliver(event) {

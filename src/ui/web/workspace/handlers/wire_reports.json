@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "health", "id": "health.refresh", "handler": "health.refresh", "classes": ["READ"]},
+    {"scope": "health", "id": "health.refreshInventory", "handler": "health.refreshInventory", "classes": ["READ"]},
+    {"scope": "lora", "id": "lora.refresh", "handler": "lora.refresh", "classes": ["READ"]},
+    {"scope": "nodes", "id": "nodes.refresh", "handler": "nodes.refresh", "classes": ["READ"]}
+  ]
+}
