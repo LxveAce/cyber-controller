@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "extends": "broadcast",
+  "name": "wire-broadcast-send",
+  "title": "Send",
+  "commands": [
+    {
+      "id": "broadcast.sendPlan", "label": "Plan for checked boards", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Plan for checked boards"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.sendPlan",
+      "requestSchema": {"ports": "string", "command": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "intent-plans", "redact": ["command"]}]
+    },
+    {
+      "id": "broadcast.transmitLab", "label": "Send intent", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Send intent · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.intent",
+      "requestSchema": {"verb": "string", "signature": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.transmitIllegal", "label": "Send intent", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Send intent · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.intent",
+      "requestSchema": {"verb": "string", "signature": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.lineLab", "label": "Broadcast", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Broadcast · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.line",
+      "requestSchema": {"command": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    },
+    {
+      "id": "broadcast.lineIllegal", "label": "Broadcast", "page": "broadcast",
+      "menuPath": ["Tools", "Operate", "Broadcast", "Broadcast · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["broadcast"], "handler": "broadcast.line",
+      "requestSchema": {"command": "string", "ports": "string", "consent": "boolean"},
+      "confirmation": "required",
+      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
+    }
+  ]
+}

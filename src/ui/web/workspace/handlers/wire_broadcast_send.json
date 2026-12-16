@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "broadcast", "id": "broadcast.sendPlan", "handler": "broadcast.sendPlan", "classes": ["READ"], "freeText": ["ports", "command"]},
+    {"scope": "broadcast", "id": "broadcast.transmit", "handler": "broadcast.intent", "classes": ["TX"], "freeText": ["verb", "signature", "ports"]},
+    {"scope": "broadcast", "id": "broadcast.transmitLab", "handler": "broadcast.intent", "classes": ["TX"], "freeText": ["verb", "signature", "ports"]},
+    {"scope": "broadcast", "id": "broadcast.transmitIllegal", "handler": "broadcast.intent", "classes": ["TX"], "freeText": ["verb", "signature", "ports"]},
+    {"scope": "broadcast", "id": "broadcast.line", "handler": "broadcast.line", "classes": ["TX"], "freeText": ["command", "ports"]},
+    {"scope": "broadcast", "id": "broadcast.lineLab", "handler": "broadcast.line", "classes": ["TX"], "freeText": ["command", "ports"]},
+    {"scope": "broadcast", "id": "broadcast.lineIllegal", "handler": "broadcast.line", "classes": ["TX"], "freeText": ["command", "ports"]}
+  ]
+}

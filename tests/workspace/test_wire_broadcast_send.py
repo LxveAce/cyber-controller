@@ -1,0 +1,302 @@
+"""Operate / Broadcast sends through the workspace door into the app's own broadcast routes.
+
+The boards are the simulated serial boards of the broadcast tests: every line a board is sent
+lands in its ``wire`` list, and nothing reaches a port or a radio.
+"""
+
+import json
+from unittest.mock import patch
+
+import pytest
+
+from src.core.cross_comm_hub import CrossCommHub
+from src.core.device_manager import DeviceManager
+from src.core.port_arbitration import PortArbiter
+from src.core.serial_handler import ConnectionState
+from src.ui.web import app as webapp
+from src.ui.web.broadcast_api import CHANGED
+from src.ui.web.workspace.handlers import wire_broadcast_send as send
+from src.ui.web.workspace.kit import bindings, routes
+from src.ui.web.workspace.kit.registry import Access
+from tests import test_web_send_gate as send_gate
+from tests.ports import identified
+from tests.test_web_send_gate import PROMPT_LINE, FakeSerial
+from tests.test_web_target_actions import Workspace, _creds, safety_settings  # noqa: F401
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
+
+PAGE = "/work/operate/broadcast"
+DEAUTH_WIRE = ["select -a all\n", "attack -t deauth\n"]
+UNCLASSIFIED = "Command classification missing or inconsistent."
+
+
+class Board(FakeSerial):
+    """The simulated board, which also tells its port when it is let go, as a real one does."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._watchers = []
+
+    def on_state_change(self, cb):
+        self._watchers.append(cb)
+
+    def remove_state_callback(self, cb):
+        if cb in self._watchers:
+            self._watchers.remove(cb)
+
+    def disconnect(self):
+        super().disconnect()
+        for cb in list(self._watchers):
+            cb(ConnectionState.DISCONNECTED)
+
+
+class Boards(Workspace):
+    """The app with the workspace on, a real desktop sign-in and the hub the runtime builds.
+    Its ports have an arbiter of their own, so no other test's board holds one of them."""
+
+    def __init__(self, monkeypatch, apps):
+        super().__init__(monkeypatch, apps)
+        self.dm = DeviceManager(arbiter=PortArbiter())
+        monkeypatch.setattr(send_gate, "FakeSerial", Board)
+
+    def start(self):
+        with patch("src.security.win_acl._run_icacls", return_value=False):
+            self.app, self.sio = webapp.create_app(
+                self.dm, self.engine, self.bus, self.pool, audit=self.audit,
+                desktop_token="one-use", host_shell_loopback=True, field=OfflineField)
+        self._apps.append(self.app)
+        self.app.config["WORKSPACE_ENABLED"] = True
+        self.hub = CrossCommHub(self.dm, self.bus, self.pool, busy=self.engine.is_port_busy)
+        self.app.config["cc_hub"] = self.hub
+        self.client, self.headers = sign_in(self.app)
+        self.boot = bootstrap(self.client, PAGE)[1]
+        self.field = self.app.extensions["cc_field"]
+
+    def ask(self, command_id, **request):
+        body = dict(id=command_id, request=request, documentId=self.boot["documentId"],
+                    revision=self.boot["revision"],
+                    registryRevision=self.client.get(COMMANDS).json["revision"])
+
+        def post(decision=None, **changes):
+            extra = {"X-Workspace-Decision": decision,
+                     "X-Workspace-Confirm": "true"} if decision else {}
+            return self.client.post(INVOKE, json=body | changes, headers=self.headers | extra)
+        return post
+
+    def plan(self, ports, command=""):
+        reply = self.ask("broadcast.sendPlan", ports=json.dumps(ports), command=command)()
+        assert reply.status_code == 200, reply.json
+        return reply.json["result"]
+
+    def intent(self, verb, ports):
+        return next(item for item in self.plan(ports)["intents"] if item["verb"] == verb)
+
+    def reviewed(self, command_id, **request):
+        post = self.ask(command_id, **request)
+        review = post()
+        assert review.status_code == 428, review.json
+        return review.json, post(review.json["decision"])
+
+    def relink(self, port):
+        """The board on *port* drops and comes back: same firmware, another connection."""
+        self.dm.close_connection(port)
+        conn = self.dm.open_connection(port, owner="web")
+        identified(self.dm, port)
+        return conn
+
+    def between_confirmation_and_send(self, change):
+        audit = self.field.audit
+
+        def hooked(action, **details):
+            audit(action, **details)
+            if action == "workspace_started":
+                change()
+        self.field.audit = hooked
+
+
+@pytest.fixture
+def ws(monkeypatch, safety_settings):  # noqa: F811
+    apps = []
+    rig = Boards(monkeypatch, apps)
+    yield rig
+    if rig.hub is not None:
+        rig.hub.close()
+    for app in apps:
+        app.extensions["cc_begin_close"]()
+    for app in apps:
+        app.extensions["cc_finish_close"]()
+
+
+def test_production_binds_the_two_sends_with_their_labels_and_leaves_the_rest():
+    access = Access("operator", "browser", {})
+    book = bindings.catalogue(routes.ROOT, required={"context.filter"})
+    live = {c["id"]: c for c in book.registry.snapshot(access)["commands"]
+            if c["page"] == "broadcast"}
+    bound = set(book.bind(None))
+    mine = {"broadcast.sendPlan", *send.INTENT.values(), *send.LINE.values()}
+    assert mine <= bound and not {"broadcast.look", "broadcast.intent", "broadcast.stop"} & bound
+    for table in (send.INTENT, send.LINE):
+        for level, command_id in table.items():
+            item = live[command_id]
+            assert (item["dangerClass"], item["qualifiers"], item["confirmation"]) == (
+                ["TX"], list(level), "required")
+    assert live["broadcast.sendPlan"]["dangerClass"] == ["READ"]
+
+
+def test_the_plan_names_each_checked_board_and_the_label_of_each_send(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8", "flipper")
+    ws.start()
+    plan = ws.plan(["COM7", "COM8"], command="attack -t deauth")
+    intents = {item["verb"]: item for item in plan["intents"]}
+    assert "stop_all" not in intents
+    assert intents["find_aps"]["send"] == {"id": "broadcast.transmit", "dangerClass": ["TX"],
+                                           "qualifiers": []}
+    assert intents["deauth_all"]["send"]["id"] == "broadcast.transmitLab"
+    assert intents["find_aps"]["signature"] == ws.hub.broadcast.plan(
+        send.broadcast_api.INTENTS["find_aps"], ["COM7", "COM8"]).signature
+    assert plan["line"]["send"]["id"] == "broadcast.lineLab"
+    assert [(b["port"], b["connected"]) for b in plan["boards"]] == [
+        ("COM7", True), ("COM8", True)]
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_an_intent_is_reviewed_then_sent_with_a_receipt_for_every_board(ws):
+    com7, com8 = ws.board("COM7"), ws.board("COM8", "flipper")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7", "COM8"])
+    review, sent = ws.reviewed("broadcast.transmit", verb="find_aps",
+                               signature=listed["signature"], ports='["COM7", "COM8"]',
+                               consent=False)
+    assert review["consequences"] == "Transmit a signal."
+    assert sent.status_code == 200, sent.json
+    result = sent.json["result"]
+    assert [(r["port"], r["status"]) for r in result["results"]] == [("COM7", "sent")]
+    assert result["skipped_boards"][0]["port"] == "COM8"
+    assert (com7.wire, com8.wire) == (["scanall\n"], [])
+    assert "broadcast_intent" in ws.audit.actions()
+
+
+def test_a_labelled_intent_goes_only_through_its_labelled_command_and_its_consent(ws):
+    com7 = ws.board("COM7")
+    ws.start()
+    listed = ws.intent("deauth_all", ["COM7"])
+    request = dict(verb="deauth_all", signature=listed["signature"], ports='["COM7"]')
+    plain = ws.ask("broadcast.transmit", **request, consent=True)()
+    assert (plain.status_code, plain.json["error"]) == (403, UNCLASSIFIED)
+    review, refused = ws.reviewed("broadcast.transmitLab", **request, consent=False)
+    assert "CONTROLLED-LAB-ONLY WARNING" in review["consequences"]
+    assert refused.status_code == 403
+    assert refused.json["error"] == "This intent transmits. Confirm authorized use to send it."
+    assert com7.wire == []
+    _, sent = ws.reviewed("broadcast.transmitLab", **request, consent=True)
+    assert sent.status_code == 200, sent.json
+    assert com7.wire == DEAUTH_WIRE
+
+
+def test_the_decision_is_bound_to_the_boards_the_plan_and_the_revision(ws):
+    com7 = ws.board("COM7")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7"])
+    request = dict(verb="find_aps", signature=listed["signature"], ports='["COM7"]',
+                   consent=False)
+    post = ws.ask("broadcast.transmit", **request)
+    decision = post().json["decision"]
+    other = post(decision, request={**request, "ports": '["COM7", "COM8"]'})
+    assert other.status_code in {400, 403}
+    decision = post().json["decision"]
+    ws.relink("COM7")
+    after = post(decision)
+    assert (after.status_code, after.json["error"]) == (409, CHANGED)
+    com8 = ws.board("COM8")
+    stale = ws.ask("broadcast.transmit", **{**request, "ports": '["COM7", "COM8"]'})()
+    assert (stale.status_code, stale.json["error"]) == (409, "The document changed.")
+    ws.boot = bootstrap(ws.client, PAGE)[1]
+    looked = ws.ask("broadcast.transmit", **{**request, "ports": '["COM7", "COM8"]'})()
+    assert (looked.status_code, looked.json["error"]) == (409, CHANGED)
+    assert (com7.wire, com8.wire) == ([], [])
+
+
+def test_a_board_that_changed_after_the_confirmation_gets_its_own_refusal(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7", "COM9"])
+    later = []
+    ws.between_confirmation_and_send(lambda: later.append(ws.relink("COM9")))
+    _, sent = ws.reviewed("broadcast.transmit", verb="find_aps", signature=listed["signature"],
+                          ports='["COM7", "COM9"]', consent=False)
+    assert sent.status_code == 200, sent.json
+    result = sent.json["result"]
+    assert [(r["port"], r["status"], r.get("kind")) for r in result["results"]] == [
+        ("COM7", "sent", None), ("COM9", "skipped", send.CHANGED_KIND)]
+    assert result["results"][1]["detail"] == send.CHANGED_BOARD
+    assert (com7.wire, com9.wire, later[0].wire) == (["scanall\n"], [], [])
+
+
+def test_a_board_at_its_gate_still_stops_the_whole_send(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7", "COM9"])
+    ws.between_confirmation_and_send(lambda: com9.emit(PROMPT_LINE))
+    _, sent = ws.reviewed("broadcast.transmit", verb="find_aps", signature=listed["signature"],
+                          ports='["COM7", "COM9"]', consent=False)
+    assert sent.status_code == 409 and "COM9" in sent.json["error"]
+    assert (com7.wire, com9.wire) == ([], [])
+
+
+def test_a_typed_line_is_reviewed_labelled_and_sent_to_each_checked_board(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    ports = '["COM7", "COM9"]'
+    plain = ws.ask("broadcast.line", command="attack -t deauth", ports=ports, consent=True)()
+    assert (plain.status_code, plain.json["error"]) == (403, UNCLASSIFIED)
+    assert ws.plan(["COM7", "COM9"], "scanall")["line"]["send"]["id"] == "broadcast.line"
+    _, sent = ws.reviewed("broadcast.line", command="scanall", ports=ports, consent=False)
+    assert sent.status_code == 200, sent.json
+    result = sent.json["result"]
+    assert result["command"] == "[withheld]"
+    assert [(r["port"], r["status"]) for r in result["results"]] == [
+        ("COM7", "sent"), ("COM9", "sent")]
+    _, armed = ws.reviewed("broadcast.lineLab", command="attack -t deauth", ports=ports,
+                           consent=True)
+    assert armed.status_code == 200, armed.json
+    assert com7.wire == com9.wire == ["scanall\n", "attack -t deauth\n"]
+    assert ws.audit.actions().count("serial_broadcast") == 4
+
+
+def test_a_typed_line_skips_only_the_board_that_changed_after_the_confirmation(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    later = []
+    ws.between_confirmation_and_send(lambda: later.append(ws.relink("COM9")))
+    _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
+                          consent=False)
+    assert sent.status_code == 200, sent.json
+    result = sent.json["result"]
+    assert [(r["port"], r["status"]) for r in result["results"]] == [
+        ("COM7", "sent"), ("COM9", "skipped")]
+    assert result["results"][1]["error"] == send.CHANGED_BOARD
+    assert (result["sent"], result["failed"]) == (1, 1)
+    assert (com7.wire, com9.wire, later[0].wire) == (["scanall\n"], [], [])
+
+
+@pytest.mark.parametrize("request_, words", [
+    ({"verb": "stop_all", "signature": "", "ports": '["COM7"]'}, "STOP ALL has its own button"),
+    ({"verb": "jam", "signature": "", "ports": '["COM7"]'}, "verb must be one of"),
+    ({"verb": "find_aps", "signature": "", "ports": '["COM5"]'}, "does not know: COM5"),
+    ({"verb": "find_aps", "signature": "", "ports": "COM7"}, "Check boards from the list"),
+    ({"verb": "find_aps", "signature": "", "ports": '["COM7", "COM7"]'}, "more than once"),
+])
+def test_a_send_names_only_known_boards_and_intents(ws, request_, words):
+    com7 = ws.board("COM7")
+    ws.start()
+    reply = ws.ask("broadcast.transmit", **request_, consent=False)()
+    assert reply.status_code == 400 and words in reply.json["error"], reply.json
+    assert com7.wire == []
+
+
+def test_without_the_device_layer_the_page_says_so(ws):
+    ws.board("COM7")
+    ws.start()
+    ws.app.config["cc_hub"] = None
+    reply = ws.ask("broadcast.sendPlan", ports="", command="")()
+    assert reply.status_code == 503
+    assert reply.json["error"] == send.broadcast_api.NO_HUB
