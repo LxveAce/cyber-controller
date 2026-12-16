@@ -1,0 +1,213 @@
+.graph-page {
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.graph-page [hidden],
+.graph-notice:empty {
+  display: none;
+}
+
+.graph-page button {
+  white-space: normal;
+}
+
+.graph-bar,
+.graph-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+  min-block-size: var(--ws-toolbar-height);
+}
+
+.graph-title,
+.graph-details,
+.graph-dialog {
+  background: var(--ws-chrome);
+}
+
+.graph-title .ws-warning,
+.graph-dialog h2 {
+  margin-inline-end: auto;
+}
+
+.graph-notice,
+.graph-help {
+  padding: var(--ws-gap-sm) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.graph-help p {
+  margin: 0;
+  line-height: var(--ws-raw-line);
+}
+
+.graph-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--ws-host-index);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.graph-labels {
+  background: var(--ws-header);
+  justify-content: space-between;
+  min-block-size: var(--ws-header-height);
+}
+
+.graph-viewport {
+  block-size: max(var(--ws-list-min), calc(100dvh - var(--ws-list-min)));
+  overflow: auto;
+}
+
+.graph-board {
+  position: relative;
+  min-block-size: calc((var(--ws-header-height) * 2 + var(--ws-gap-lg)) * var(--graph-count));
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.graph-board:active {
+  cursor: grabbing;
+}
+
+.graph-board svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: var(--ws-secondary);
+  stroke-width: var(--ws-divider-width);
+}
+
+.graph-board line.linked {
+  stroke: var(--ws-focus);
+  stroke-width: var(--ws-focus-width);
+}
+
+.graph-page button.graph-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--ws-rail-width), var(--ws-packet-tree));
+  height: calc(var(--ws-header-height) * 2);
+  cursor: move;
+  gap: 0;
+  text-align: start;
+  align-items: stretch;
+}
+
+.graph-node span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: var(--ws-raw-line);
+}
+
+.graph-node span:first-child {
+  font-weight: var(--ws-heading-weight);
+}
+
+.graph-node span + span {
+  font: var(--ws-data-size) var(--ws-font-data);
+}
+
+.graph-page button.graph-node[aria-pressed="true"] {
+  background: var(--ws-selection);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-focus);
+  z-index: 1;
+}
+
+.graph-page .graph-node.linked {
+  border-color: var(--ws-focus);
+  border-style: dashed;
+}
+
+.graph-page button.graph-node:focus-visible {
+  z-index: 2;
+}
+
+.graph-details,
+.graph-content,
+.graph-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ws-gap-sm);
+  min-inline-size: 0;
+  padding: var(--ws-pane-inset);
+}
+
+.graph-details {
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.graph-details h3 {
+  font-size: var(--ws-control-size);
+  color: var(--ws-secondary);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+  padding-block-end: var(--ws-gap-xs);
+}
+
+.graph-details strong {
+  font-size: var(--ws-heading-size);
+}
+
+.graph-page :is(.graph-details, .graph-menu) button {
+  text-align: start;
+  justify-content: flex-start;
+  background: var(--ws-canvas);
+  flex-wrap: wrap;
+}
+
+.graph-dialog {
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: 0;
+  width: min(100%, calc(var(--ws-host-index) * 2));
+  max-inline-size: calc(100% - var(--ws-dialog-inset));
+  max-block-size: calc(100% - var(--ws-dialog-inset));
+}
+
+.graph-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.graph-content {
+  overflow: auto;
+}
+
+.graph-content pre {
+  white-space: pre-wrap;
+  margin: 0;
+  flex: none;
+}
+
+.graph-menu {
+  padding: 0;
+}
+
+@media (max-width: 980px) {
+  .graph-area {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .graph-details {
+    border-inline-start: 0;
+    border-block-start: var(--ws-divider-width) solid var(--ws-divider);
+  }
+}
+
+@media (forced-colors: active) {
+  .graph-board line {
+    stroke: CanvasText;
+  }
+
+  .graph-board line.linked {
+    stroke: Highlight;
+  }
+}

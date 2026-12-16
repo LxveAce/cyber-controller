@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "slug": "graph",
+  "commands": [
+    {
+      "id": "graph.previous", "label": "Previous", "page": "graph",
+      "menuPath": ["Go", "Analyze", "Graph", "Previous"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.previous",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.next", "label": "Next", "page": "graph",
+      "menuPath": ["Go", "Analyze", "Graph", "Next"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.next",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.rebuild", "label": "Rebuild", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Rebuild"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.rebuild",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.arrange", "label": "Auto-arrange", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Auto-arrange"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.arrange",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.reset", "label": "Reset all positions", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Reset all positions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.reset",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.in", "label": "Zoom in", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Zoom in"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.in",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.out", "label": "Zoom out", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Zoom out"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.out",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.fit", "label": "Fit graph", "page": "graph",
+      "menuPath": ["View", "Analyze", "Graph", "Fit graph"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.fit",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.actions", "label": "Node actions", "page": "graph",
+      "menuPath": ["Tools", "Analyze", "Graph", "Node actions"], "shortcut": "Shift+F10",
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.actions",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "graph.write", "label": "Review command", "page": "graph",
+      "menuPath": ["Tools", "Analyze", "Graph", "Review command"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.write",
+      "requestSchema": {"node": "string", "port": "string", "firmware": "string", "action": "string", "lines": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["node", "lines"]}]
+    },
+    {
+      "id": "graph.lab", "label": "Review transmission", "page": "graph",
+      "menuPath": ["Tools", "Analyze", "Graph", "Review transmission · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.lab",
+      "requestSchema": {"node": "string", "port": "string", "firmware": "string", "action": "string", "lines": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["node", "lines"]}]
+    },
+    {
+      "id": "graph.restricted", "label": "Review restricted transmission", "page": "graph",
+      "menuPath": ["Tools", "Analyze", "Graph", "Review restricted transmission · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["graph"], "handler": "graph.restricted",
+      "requestSchema": {"node": "string", "port": "string", "firmware": "string", "action": "string", "lines": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["node", "lines"]}]
+    }
+  ]
+}
