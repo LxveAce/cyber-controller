@@ -1,0 +1,93 @@
+.receivers {
+  font-size: var(--ws-control-size);
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+  overflow-wrap: anywhere;
+}
+
+.receivers .rx-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--ws-list-min), var(--ws-packet-tree));
+}
+
+.receivers .rx-columns > div + div {
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.receivers :is(.rx-bar, .rx-actions, h2) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+}
+
+.receivers .rx-bar {
+  min-height: var(--ws-toolbar-height);
+  background: var(--ws-chrome);
+  border-bottom: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.receivers .rx-bar span {
+  margin-inline-end: auto;
+  color: var(--ws-warning);
+}
+
+.receivers h2 {
+  justify-content: space-between;
+  min-height: var(--ws-header-height);
+  background: var(--ws-header);
+}
+
+.receivers h2 span {
+  font-size: var(--ws-control-size);
+  font-weight: var(--ws-regular-weight);
+}
+
+.receivers .rx-fact {
+  display: grid;
+  grid-template-columns: var(--ws-dock-open) minmax(0, 1fr);
+  gap: var(--ws-gap-sm);
+  align-items: baseline;
+  min-height: var(--ws-row-height);
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-bottom: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.receivers .rx-actions {
+  min-height: var(--ws-form-height);
+  padding-block: var(--ws-gap-sm);
+}
+
+.receivers .rx-actions label {
+  display: flex;
+  align-items: center;
+  flex: 1 1 var(--ws-pane-min);
+  gap: var(--ws-gap-sm);
+  min-width: 0;
+}
+
+.receivers input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--ws-font-data);
+}
+
+.receivers button { white-space: normal; }
+.receivers .rx-actions:empty, .receivers .rx-result:empty { display: none; }
+
+.receivers .rx-result {
+  margin: 0;
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  min-height: var(--ws-status-height);
+}
+
+@media (max-width: 980px) {
+  .receivers .rx-columns { display: block; }
+  .receivers .rx-columns > div + div { border-inline-start: 0; }
+}
+
+@media (max-width: 640px) {
+  .receivers .rx-actions label { flex-basis: 100%; }
+  .receivers .rx-fact { grid-template-columns: var(--ws-inventory-details) minmax(0, 1fr); }
+}

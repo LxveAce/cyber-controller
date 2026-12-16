@@ -1,0 +1,88 @@
+{
+  "slug": "receivers",
+  "page": "receivers",
+  "version": 1,
+  "commands": [
+    {
+      "id": "receivers.refresh", "label": "Refresh", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "receivers", "redact": ["serial", "path"]}]
+    },
+    {
+      "id": "receivers.stop", "label": "Stop", "page": "receivers",
+      "menuPath": ["Run", "Devices", "Receivers", "Stop"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.stop",
+      "requestSchema": {"job_id": "string"}, "confirmation": "none",
+      "outputs": [{"type": "operation", "redact": []}]
+    },
+    {
+      "id": "receivers.samples", "label": "Check samples", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Check samples"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.samples",
+      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
+      "outputs": [{"type": "diagnostic", "redact": []}]
+    },
+    {
+      "id": "receivers.check", "label": "Check receiver", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Check receiver"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.check",
+      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
+      "outputs": [{"type": "diagnostic", "redact": []}]
+    },
+    {
+      "id": "receivers.measure", "label": "Measure clock", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Measure clock"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.measure",
+      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
+      "outputs": [{"type": "diagnostic", "redact": []}]
+    },
+    {
+      "id": "receivers.apply", "label": "Apply correction", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Apply correction"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.apply",
+      "requestSchema": {"receiver_id": "string", "ppm": "integer"}, "confirmation": "required",
+      "outputs": [{"type": "diagnostic", "redact": []}]
+    },
+    {
+      "id": "receivers.reset", "label": "Reset to 0 ppm", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Reset to 0 ppm"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.reset",
+      "requestSchema": {"receiver_id": "string", "ppm": "integer"}, "confirmation": "required",
+      "outputs": [{"type": "diagnostic", "redact": []}]
+    },
+    {
+      "id": "receivers.save", "label": "Save", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Save"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.save",
+      "requestSchema": {"name": "string", "path": "string"}, "confirmation": "required",
+      "outputs": [{"type": "program", "redact": ["path"]}]
+    },
+    {
+      "id": "receivers.clear", "label": "Clear", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Clear"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.clear",
+      "requestSchema": {"name": "string", "path": "string"}, "confirmation": "required",
+      "outputs": [{"type": "program", "redact": ["path"]}]
+    }
+  ]
+}
