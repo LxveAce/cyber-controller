@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "slug": "targets",
+  "commands": [
+    {
+      "id": "targets.refresh", "label": "Refresh", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.refresh", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.export", "label": "Export CSV", "page": "targets",
+      "menuPath": ["File", "Targets", "Export CSV"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.export", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"report","redact":[]}]
+    },
+    {
+      "id": "targets.select", "label": "Select visible", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Select visible"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.select", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.actions", "label": "Actions", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Actions"], "shortcut": "Shift+F10",
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.actions", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.mac", "label": "Copy MAC", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Copy MAC"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.mac", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.ssid", "label": "Copy SSID", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Copy SSID"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.ssid", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.preview", "label": "Preview macro inputs", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Preview macro inputs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.preview", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.draft", "label": "Create local device drafts…", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Create local device drafts…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.draft", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.review", "label": "Review target actions", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Review target actions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.review", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.operate", "label": "Open in Operate", "page": "targets",
+      "menuPath": ["Go", "Targets", "Open in Operate"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.operate", "requestSchema": {"port":"string"},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.deselect", "label": "Clear local selection", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Clear local selection"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.deselect", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.discard", "label": "Clear local device drafts", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Clear local device drafts"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.discard", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.unselect", "label": "Remove", "page": "targets",
+      "menuPath": ["Edit", "Targets", "Remove"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.unselect", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.remove", "label": "Remove", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Remove · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.remove", "requestSchema": {"record":"string"},
+      "confirmation": "required", "outputs": [{"type":"document","redact":[]}]
+    },
+    {
+      "id": "targets.clear-pool", "label": "Clear Pool", "page": "targets",
+      "menuPath": ["Tools", "Targets", "Clear Pool · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Open a synthetic target pool."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["targets"], "handler": "targets.clear-pool", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"document","redact":[]}]
+    }
+  ]
+}
