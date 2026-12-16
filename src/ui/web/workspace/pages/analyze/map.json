@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "slug": "map",
+  "commands": [
+    {
+      "id": "map.open", "label": "Map", "page": "map",
+      "menuPath": ["Go","Analyze","Map","Map"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.open", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.layers", "label": "Layers", "page": "map",
+      "menuPath": ["View","Analyze","Map","Layers"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.layers", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.split", "label": "Map split", "page": "map",
+      "menuPath": ["View","Analyze","Map","Map split"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.split", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.cameras", "label": "Flock / ALPR camera map", "page": "map",
+      "menuPath": ["View","Analyze","Map","Flock / ALPR camera map"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.cameras", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.follow", "label": "Follow GPS", "page": "map",
+      "menuPath": ["View","Analyze","Map","Follow GPS"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.follow", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.load", "label": "Load cameras", "page": "map",
+      "menuPath": ["Tools","Analyze","Map","Load cameras"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.load", "requestSchema": {"bbox":"string"},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.log", "label": "Open log", "page": "map",
+      "menuPath": ["File","Analyze","Map","Open log"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."},
+        {"capability":"localOnly","equals":true,"reason":"Open camera logs in local-only mode."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.log", "requestSchema": {"file":"string"},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.clear", "label": "Clear", "page": "map",
+      "menuPath": ["Edit","Analyze","Map","Clear"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.clear", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.retry", "label": "Retry outline", "page": "map",
+      "menuPath": ["View","Analyze","Map","Retry outline"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.retry", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.previous", "label": "Previous", "page": "map",
+      "menuPath": ["Go","Analyze","Map","Previous"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.previous", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.next", "label": "Next", "page": "map",
+      "menuPath": ["Go","Analyze","Map","Next"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.next", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.browse", "label": "Browse…", "page": "map",
+      "menuPath": ["File","Analyze","Map","Browse…"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."},
+        {"capability":"picker","equals":true,"reason":"Use the desktop file picker."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["webview","qtwebengine"],
+      "context": ["map"], "handler": "map.browse", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.survey", "label": "Plot survey", "page": "map",
+      "menuPath": ["File","Analyze","Map","Plot survey"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.survey", "requestSchema": {"file":"string"},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.list", "label": "List saved trails", "page": "map",
+      "menuPath": ["File","Analyze","Map","List saved trails"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.list", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.trail", "label": "Plot trail", "page": "map",
+      "menuPath": ["File","Analyze","Map","Plot trail"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.trail", "requestSchema": {"name":"string"},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.drive", "label": "Use trail loaded in Drive", "page": "map",
+      "menuPath": ["File","Analyze","Map","Use trail loaded in Drive"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer to review local data."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.drive", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.sessions", "label": "Clear preview and return to sessions", "page": "map",
+      "menuPath": ["View","Analyze","Map","Clear preview and return to sessions"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.sessions", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.zoom-in", "label": "Zoom in", "page": "map",
+      "menuPath": ["View","Analyze","Map","Zoom in"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.zoom-in", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.zoom-out", "label": "Zoom out", "page": "map",
+      "menuPath": ["View","Analyze","Map","Zoom out"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.zoom-out", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.fit", "label": "Fit", "page": "map",
+      "menuPath": ["View","Analyze","Map","Fit"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.fit", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.refresh", "label": "Refresh", "page": "map",
+      "menuPath": ["View","Analyze","Map","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.refresh", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.center", "label": "Center on GPS", "page": "map",
+      "menuPath": ["View","Analyze","Map","Center on GPS"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.center", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    },
+    {
+      "id": "map.point", "label": "Point", "page": "map",
+      "menuPath": ["Go","Analyze","Map","Point"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"fixture","equals":true,"reason":"Select a synthetic map fixture."}
+      ],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["map"], "handler": "map.point", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"geo","redact":["path"]}]
+    }
+  ]
+}
