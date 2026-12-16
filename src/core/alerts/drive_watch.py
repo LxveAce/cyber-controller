@@ -9,12 +9,14 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
+from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.codec import Page
 from src.core.field.files import BoundedTable, LiveRing
 
 from .categories import load_categories
 from .classify import GRADES, Verdict, classify_ble, classify_frame, classify_operator, classify_wifi
+from .evidence_log import EvidenceLog
 
 
 FIRST_HIT = {"flock", "alpr", "axon", "ring", "camera", "glasses", "drone", "hacker", "lorawan", "mine"}
@@ -52,13 +54,14 @@ def _matches(entry, address, name, *, prefix=False):
 
 
 class DriveWatch:
-    def __init__(self, hub, load_settings, alerts_dir, patch_settings=None):
+    def __init__(self, hub, load_settings, alerts_dir, patch_settings=None, *, store=None):
         self.hub = hub
         self.load_settings = load_settings
         self.patch_settings = patch_settings
         self.alerts_dir = Path(alerts_dir)
-        self._urgent = queue.Queue(maxsize=256)
-        self._other = queue.Queue(maxsize=256)
+        self._store = store
+        self._evidence = None
+        self._inbox = queue.Queue(maxsize=512)
         self._stop = threading.Event()
         self._worker = None
         self._subscriptions = []
@@ -85,13 +88,22 @@ class DriveWatch:
             raise ValueError("invalid session")
         with self._lock:
             if self._session is not None:
-                return self._session == session_id
+                return {"ok": not self._stop.is_set() and self._session == session_id,
+                        "session_id": self._session}
             if self._worker is not None and self._worker.is_alive():
-                return False
-            self._session = session_id
+                return {"ok": False, "reason": "Alert watch is still stopping."}
             loaded = self.load_settings()
             self._settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
             self._drive_settings = loaded.get("drive", {}) if isinstance(loaded, dict) else {}
+            recorder = DriveRecorder.active(self._store, session_id)
+            if recorder is not None:
+                self._drive_settings = recorder.prefs
+                self._evidence = recorder.evidence
+            elif self._store is not None:
+                self._evidence = drive_evidence(self._store, session_id)
+            else:
+                self._evidence = EvidenceLog(self.alerts_dir / f"drive_{session_id}.jsonl")
+            self._session = session_id
             self._history = LiveRing(100)
             self._devices = BoundedTable(4096, lambda row: (row["last"],))
             self._aps = BoundedTable(2048, lambda row: (row["last"],))
@@ -109,13 +121,12 @@ class DriveWatch:
             ]
             self._worker = threading.Thread(target=self._run, name="drive-alerts", daemon=True)
             self._worker.start()
-            return True
+            return {"ok": True, "session_id": session_id}
 
     def stop(self):
         with self._lock:
             if self._session is None:
                 return
-            self._session = None
             subscriptions = self._subscriptions
             self._subscriptions = []
             self._stop.set()
@@ -124,6 +135,8 @@ class DriveWatch:
             unsubscribe()
         if worker and worker is not threading.current_thread():
             worker.join(timeout=2)
+            if worker.is_alive():
+                return {"ok": False, "reason": "Alert watch is still saving evidence."}
 
     def cancel_all(self):
         self.stop()
@@ -132,32 +145,32 @@ class DriveWatch:
         self.stop()
 
     def _offer(self, channel, item):
-        if self._session is None:
-            return
         urgent = channel in ("frame", "detector", "mesh_packet")
         if channel == "observation":
-            urgent = bool(item.name or item.mfgr_id is not None or item.address.startswith(("82:6B:F2", "02:C0:CA", "02:13:37")))
-        target = self._urgent if urgent else self._other
-        try:
-            target.put_nowait((channel, item))
-        except queue.Full:
-            self.dropped += 1
+            urgent = bool(item.name or item.mfgr_id is not None
+                          or (item.address or "").startswith(("82:6B:F2", "02:C0:CA", "02:13:37")))
+        with self._lock:
+            if self._session is None or self._stop.is_set():
+                return
+            if getattr(item, "session_id", None) not in (None, "", self._session):
+                return
+            # Reserve half the queue for urgent inputs without reordering accepted sightings.
+            if self._inbox.qsize() >= (self._inbox.maxsize if urgent else 256):
+                self.dropped += 1
+                return
+            self._inbox.put_nowait((channel, item))
 
     def _run(self):
-        while not self._stop.is_set() or not (self._urgent.empty() and self._other.empty()):
+        while not self._stop.is_set() or not self._inbox.empty():
             try:
-                try:
-                    channel, item = self._urgent.get_nowait()
-                except queue.Empty:
-                    channel, item = self._other.get(timeout=0.1)
+                channel, item = self._inbox.get(timeout=0.1)
                 self._process(channel, item)
             except queue.Empty:
                 continue
             except Exception:
                 self.errors += 1
-
-    def _watch_match(self, address, name):
-        return next((entry for entry in self.lists()["watch"] if _matches(entry, address, name, prefix=True)), None)
+        with self._lock:
+            self._session = None
 
     def lists(self):
         settings = self._settings
@@ -177,6 +190,8 @@ class DriveWatch:
 
     def _process(self, channel, item):
         if channel == "observation":
+            if any(_matches(v, item.address or "", item.name) for v in self.lists()["ignore"]):
+                return
             verdicts = classify_wifi(item) if item.kind == "wifi" else classify_ble(item)
             if item.kind == "wifi":
                 self._twin(item)
@@ -195,7 +210,7 @@ class DriveWatch:
             self._consider(item.transport, item.key, item.name, item.rssi_peak, item.time_utc,
                            item.sources[0] if item.sources else None,
                            [Verdict(item.category, item.label, item.confidence, "; ".join(item.evidence), item.vendor)],
-                           item.receiver, "")
+                           item.receiver, "", detector=item)
 
     def _twin(self, item):
         if not item.name or item.auth == "":
@@ -269,10 +284,14 @@ class DriveWatch:
         self.hub.publish("alert", revision)
         return revision
 
-    def _consider(self, transport, address, name, rssi, now, source, verdicts, receiver, address_type, incident=""):
-        if not address or not verdicts and not self._watch_match(address, name):
+    def _consider(self, transport, address, name, rssi, now, source, verdicts, receiver, address_type,
+                  incident="", detector: Alert | None = None):
+        if not address:
             return
-        watch = self._watch_match(address, name)
+        lists = self.lists()
+        watch = next((v for v in lists["watch"] if _matches(v, address, name, prefix=True)), None)
+        if not watch and not verdicts:
+            return
         verdict = Verdict("mine", "My alert", "high", f"My alerts: {watch}") if watch else verdicts[0]
         if GRADES[verdict.confidence] < 1:
             return
@@ -283,6 +302,24 @@ class DriveWatch:
         if settings.get("enabled", True) is False or verdict.category not in categories:
             return
         key = (transport, address_type, address)
+        if (any(_matches(v, address, name) for v in lists["ignore"])
+                or GRADES[verdict.confidence] < GRADES.get(settings.get("min", "medium"), 2)
+                or rssi is not None and rssi < settings.get("floor", -100)):
+            return
+        skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
+                   or any(_matches(v, address, name) for v in lists["skip"]))
+        priority = next((v["priority"] for v in load_categories() if v["key"] == verdict.category), 10)
+        hit = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
+                    confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
+                    key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=rssi,
+                    count=1, first_seen=now, last_seen=now, sources=(source,) if source else (),
+                    receiver=receiver, priority=priority,
+                    state="silenced" if skipped or time.time() < self._quiet_until else "new",
+                    incident=incident or (verdict.category if verdict.category in INCIDENTS else ""),
+                    session_id=self._session)
+        original = replace(detector, session_id=self._session) if detector else hit
+        self._evidence.append(original)
+
         old = self._devices.get(key)
         count = old["count"] + 1 if old and now - old["last"] <= 30 else 1
         first = old["first"] if old and now - old["last"] <= 30 else now
@@ -292,15 +329,7 @@ class DriveWatch:
         self._devices.put(key, {"last": now, "first": first, "count": count,
                                 "notified_at": notified_at, "best": best,
                                 "alert": prior_alert})
-        lists = self.lists()
-        skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
-                   or any(_matches(v, address, name) for v in lists["skip"]))
-        ignored = any(_matches(v, address, name) for v in lists["ignore"])
-        floor = settings.get("floor", -100)
-        minimum = settings.get("min", "medium")
-        qualifies = (not skipped and not ignored and GRADES[verdict.confidence] >= GRADES.get(minimum, 2)
-                     and (rssi is None or rssi >= floor)
-                     and (verdict.category in FIRST_HIT | INCIDENTS or count >= 2 and now - first >= 0.4))
+        qualifies = not skipped and (verdict.category in FIRST_HIT | INCIDENTS or count >= 2 and now - first >= 0.4)
         if incident or verdict.category in INCIDENTS:
             tag = (incident or verdict.category, address)
             again = settings.get("again", 0)
@@ -314,6 +343,9 @@ class DriveWatch:
             qualifies = (qualifies and verdict.category not in FIXED and isinstance(again, (int, float))
                          and again > 0 and now - old["last"] >= max(600, again))
             if not qualifies and prior_alert is not None:
+                update = self._updates.get(prior_alert.id)
+                if update:
+                    prior_alert = update["alert"]
                 sources = (*prior_alert.sources, source) if source is not None and source not in prior_alert.sources else None
                 prior_alert = self._revise(prior_alert, now, best, sources)
                 self._devices.put(key, {"last": now, "first": first, "count": count,
@@ -331,9 +363,9 @@ class DriveWatch:
                 self._flood_notice(verdict.category, now, source, transport, 30)
             if verdict.category not in FLOOD_EXEMPT and self._muted.get(verdict.category, 0) > now:
                 qualifies = False
-        if not qualifies and not (skipped or ignored or count == 1):
+        if not qualifies:
             return
-        if qualifies and not incident and source is not None:
+        if not incident and source is not None:
             for prior in reversed(self._history.items()):
                 if prior.category != verdict.category or now - prior.last_seen > 30 or not prior.sources or source in prior.sources:
                     continue
@@ -354,19 +386,11 @@ class DriveWatch:
                 self._devices.put(key, {"last": now, "first": first, "count": count,
                                         "notified_at": now, "best": best, "alert": revision})
                 return
-        alert = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
-                      confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
-                      key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=best,
-                      count=count, first_seen=first, last_seen=now, sources=(source,) if source else (),
-                      receiver=receiver, priority=next((v["priority"] for v in load_categories() if v["key"] == verdict.category), 10),
-                      state="silenced" if skipped or time.time() < self._quiet_until else "new",
-                      incident=incident or (verdict.category if verdict.category in INCIDENTS else ""),
-                      session_id=self._session)
-        if qualifies:
-            self._devices.put(key, {"last": now, "first": first, "count": count,
-                                    "notified_at": now, "best": best, "alert": alert})
-            self._history.add(alert)
-            self.hub.publish("alert", alert)
+        alert = replace(hit, count=count, first_seen=first, rssi_peak=best)
+        self._devices.put(key, {"last": now, "first": first, "count": count,
+                                "notified_at": now, "best": best, "alert": alert})
+        self._history.add(alert)
+        self.hub.publish("alert", alert)
 
     def feed(self, cursor=0, limit=100):
         page = self._history.since(cursor)
@@ -396,11 +420,15 @@ class DriveWatch:
         self._silenced.put(key, {"at": time.monotonic()})
 
     def status(self):
+        log = self._evidence
+        missed = log.dropped + log.errors if log else 0
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
-                "errors": self.errors, "quiet": time.time() < self._quiet_until}
+                "evidence_saved": log.saved if log else 0, "evidence_missed": missed,
+                "errors": self.errors + missed, "quiet": time.time() < self._quiet_until}
 
 
 def build(ctx):
     from src.core import install
 
-    return DriveWatch(ctx.hub, ctx.load_settings, install.alerts_dir(), ctx.patch_settings)
+    return DriveWatch(ctx.hub, ctx.load_settings, install.alerts_dir(), ctx.patch_settings,
+                      store=ctx.service("drive_store"))

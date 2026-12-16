@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from threading import Event, Lock, Thread
 
+from src.core.alerts.evidence_log import EvidenceLog
 from src.core.field import files
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
@@ -209,6 +210,11 @@ def _append_missing(store, session_id, stream, cursor, rows):
     return page.next_cursor + len(missing)
 
 
+def drive_evidence(store: SessionStore, session_id: str) -> EvidenceLog:
+    """Original sightings live with the drive, independent of display checkpoints."""
+    return EvidenceLog(store.session_dir(session_id) / "evidence.jsonl")
+
+
 def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
     """Read the last revision of each alert in first notification order."""
     latest = {}
@@ -278,6 +284,15 @@ def _snapshot(limit):
 
 
 class DriveRecorder:
+    # The drive service starts the watch separately, passing only the session id.
+    _active = weakref.WeakValueDictionary()
+    _active_lock = Lock()
+
+    @classmethod
+    def active(cls, store: SessionStore, session_id: str) -> DriveRecorder | None:
+        with cls._active_lock:
+            return cls._active.get((store, session_id))
+
     def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health):
         if session.origin == "import" or session.state == "discarded":
             raise ValueError("session cannot be recorded")
@@ -336,6 +351,9 @@ class DriveRecorder:
             for row in store.read(session.id, "mesh_nodes", 0, 20_000).rows:
                 self._nodes.put((row["network"], row["node_id"].lower()), row)
         store.save(self.session)
+        self.evidence = drive_evidence(store, session.id)
+        with self._active_lock:
+            self._active[store, session.id] = self
         Thread(target=_upkeep, args=(weakref.ref(self), self._stop), daemon=True).start()
 
     def on_observation(self, obs: Observation):
@@ -452,6 +470,8 @@ class DriveRecorder:
 
     def warnings(self) -> list[DriveWarning]:
         with self._lock:
+            if self.evidence.dropped or self.evidence.errors:
+                self._warn("storage", "Some alert evidence could not be saved.", lasting=True)
             return list(self._warnings.values())
 
     def _warn(self, code, text, lasting=False):
@@ -615,6 +635,8 @@ class DriveRecorder:
         with self._writer:
             if not self._stop.is_set():
                 self._stop.set()
+                with self._active_lock:
+                    self._active.pop((self.store, self.session.id), None)
                 self._check_health()
                 self._flush("stopped" if keep else "discarded")
             return self.session

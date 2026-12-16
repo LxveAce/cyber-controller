@@ -1,15 +1,23 @@
 from dataclasses import replace
+from errno import ENOSPC
+from types import SimpleNamespace
 
 import pytest
 
-from src.core.drive.recorder import DriveRecorder, IgnoreList, latest_alerts, recover
+from src.core.alerts import drive_watch, evidence_log
+from src.core.alerts.dragon import DragonLink
+from src.core.drive import service
+from src.core.drive.recorder import DriveRecorder, IgnoreList, drive_evidence, latest_alerts, recover
 from src.core.drive.store import SessionStore
+from src.core.field import files
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
 from src.core.field.geo import Fix
+from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
+from src.protocols.dragon_detector import DragonDetectorProtocol
 
 
 class Position:
@@ -227,3 +235,166 @@ def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path)
     assert resumed.finish(keep=True).counts["alerts"] == 1
     assert not resumed.update_alert(replace(fourth, count=5))
     assert latest_alerts(reopened, session.id) == [fourth]
+
+
+def test_drive_saves_each_sighting_before_publishing_merged_cards(tmp_path):
+    store = SessionStore(tmp_path)
+    radio = SimpleNamespace(status=lambda: {}, start=lambda *_: None, stop=lambda: None)
+    services = {"drive_store": store, "hostradio": radio}
+    hub = FieldHub()
+    ctx = SimpleNamespace(hub=hub, service=services.get, health=lambda: {},
+                          load_settings=lambda: {"alerts": {"watch": ["test"]}}, patch_settings=None)
+    watch = services["alert_watch"] = drive_watch.build(ctx)
+    drive = service.build(ctx)
+    observers = []
+    parser = DragonDetectorProtocol()
+    ingestor = SimpleNamespace(parser_for=lambda _: parser, add_event_observer=observers.append,
+                               remove_event_observer=observers.remove)
+    link = DragonLink(ingestor, None, hub)
+    reports = []
+    hub.subscribe("detector", reports.append)
+    session = drive.start({"sources": ["hostradio"], "ignore": ["02:00:00:00:00:01"]})
+    log = drive_evidence(store, session.id)
+    seen = []
+    hub.subscribe("alert", lambda card: seen.append((card.count, len(list(log.entries())))))
+    first = replace(sighting(session.started_at, rssi=-42), lat=1.0, lon=2.0)
+    second = replace(first, heard_at=first.heard_at + 1, lat=3.0, rssi=-75,
+                     source=replace(first.source, id="second"))
+    try:
+        hub.publish("observation", first)
+        hub.publish("observation", sighting(session.started_at, 1))
+        hub.publish("observation", second)
+        observers[0](parser.parse_line("ALERT Flock: North / -57 dBm / payload marker"), "replay")
+    finally:
+        link.close()
+        saved = drive.stop(session.id, keep=True)
+
+    assert hub.callback_errors == 0 and watch.status()["errors"] == 0
+    assert seen == [(1, 1), (2, 2), (1, 3)]
+    assert saved.counts["alerts"] == 2
+    card, dragon = latest_alerts(store, session.id)
+    assert (card.count, card.rssi_peak, card.sources) == (2, -42, (first.source, second.source))
+    assert dragon.transport == "dragon"
+    assert watch.feed().rows == [card.to_json(), dragon.to_json()]
+    rows = list(drive_evidence(SessionStore(tmp_path), session.id).entries())
+    assert len({r.id for r in rows}) == 3
+    assert [r.count for r in rows] == [1, 1, 1]
+    assert [r.rssi_peak for r in rows] == [-42, -75, -57]
+    assert [r.sources for r in rows[:2]] == [(first.source,), (second.source,)]
+    assert [r.receiver["lat"] for r in rows[:2]] == [1, 3]
+    assert rows[1].first_seen == rows[1].last_seen == second.heard_at
+    assert rows[2] == replace(reports[0], session_id=session.id)
+
+
+def test_related_reports_keep_their_own_keys_and_sources_on_one_card(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    hub = FieldHub()
+    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, store=store)
+    t = session.started_at
+    first = sighting(t)
+    second = replace(sighting(t + 1, 1), kind="ble", address_type="public",
+                     source=SourceRef("host_ble", "other", "", None, False))
+    report = Alert(
+        id="dragon-1", time_utc=t + 2, category="mine", label="Watch list hit", confidence="high",
+        evidence=("first clue", "second clue"), transport="dragon", key=first.address, name="test",
+        vendor="", rssi_peak=-62, count=1, first_seen=t + 2, last_seen=t + 2,
+        sources=(SourceRef("dragon", "replay", "", None, False),), receiver=None,
+        priority=3, state="new", incident="", session_id=None,
+    )
+    watch.start(session.id)
+    hub.publish("observation", first)
+    hub.publish("observation", second)
+    hub.publish("detector", report)
+    hub.publish("observation", replace(first, heard_at=t + 3))
+    watch.stop()
+
+    card, = watch.feed().rows
+    assert card["count"] == 4 and len(card["sources"]) == 3
+    rows = list(drive_evidence(store, session.id).entries())
+    assert [r.key for r in rows] == [first.address, second.address, report.key, first.address]
+    assert [r.transport for r in rows] == ["wifi", "ble", "dragon", "wifi"]
+    assert rows[2] == replace(report, session_id=session.id)
+    assert all(r.count == 1 and len(r.sources) == 1 for r in rows)
+
+
+def test_restart_keeps_complete_evidence_once_and_separates_the_torn_tail(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    hub = FieldHub()
+    settings = {"alerts": {"watch": ["test"]}}
+    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=store)
+    watch.start(session.id)
+    for offset in (0, 1):
+        hub.publish("observation", sighting(session.started_at + offset))
+    watch.stop()
+    log = drive_evidence(store, session.id)
+    original = list(log.entries())
+    assert len(original) == 2
+    files.append_bytes(log.path, b'{"id":"torn\xe2')
+    prefix = log.path.read_bytes()
+
+    reopened = SessionStore(tmp_path)
+    for _ in range(2):
+        recover(reopened, session.id)
+        assert list(drive_evidence(reopened, session.id).entries()) == original
+    resumed = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=reopened)
+    resumed.start(session.id)
+    hub.publish("observation", sighting(session.started_at + 2))
+    resumed.stop()
+    assert log.path.read_bytes().startswith(prefix)
+    rows = list(log.entries())
+    assert rows[:2] == original
+    assert [r.time_utc for r in rows] == [session.started_at + i for i in range(3)]
+
+
+@pytest.mark.parametrize("low_space", [True, False])
+def test_full_storage_reports_missed_evidence_and_preserves_prior_rows(tmp_path, monkeypatch, low_space):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    hub = FieldHub()
+    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, store=store)
+    watch.start(session.id)
+    hub.publish("observation", sighting(session.started_at))
+    watch.stop()
+    log = drive_evidence(store, session.id)
+    before = log.path.read_bytes()
+    recorder = DriveRecorder(store, session, None, {}, None)
+
+    def full(*args):
+        raise OSError(ENOSPC, "disk full")
+
+    if low_space:
+        monkeypatch.setattr(evidence_log.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+    else:
+        monkeypatch.setattr(evidence_log, "append_private_lines", full)
+    watch.start(session.id)
+    for offset in (1, 2):
+        hub.publish("observation", sighting(session.started_at + offset))
+    watch.stop()
+    assert watch.status()["evidence_missed"] == 2
+    assert watch.status()["evidence_saved"] == 0
+    assert watch.feed().rows[0]["count"] == 2
+    assert log.path.read_bytes() == before
+    assert len(list(log.entries())) == 1
+    recorder.finish(keep=True)
+    saved = store.load(session.id)
+    assert any(w.lasting and "alert evidence" in w.text for w in saved.warnings)
+
+
+def test_evidence_respects_session_ignore_and_signal_filters_before_merging(tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "survey")
+    hub = FieldHub()
+    settings = {"alerts": {"watch": ["test*"], "floor": -80}, "drive": {"ignore": ["test private"]}}
+    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=store)
+    watch.start(session.id)
+    watch.quiet(1)
+    hit = sighting(session.started_at)
+    for row in (hit, replace(hit, name="test private"), replace(hit, rssi=-90),
+                replace(hit, session_id="other"), replace(hit, heard_at=hit.heard_at + 1)):
+        hub.publish("observation", row)
+    watch.stop()
+    rows = list(drive_evidence(store, session.id).entries())
+    assert [r.state for r in rows] == ["silenced", "silenced"]
+    assert watch.feed().rows[0]["count"] == 2
