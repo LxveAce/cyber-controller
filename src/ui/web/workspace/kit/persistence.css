@@ -1,0 +1,9 @@
+.ws-persistence {
+  color: var(--ws-secondary);
+  font-size: var(--ws-status-size);
+  overflow-wrap: anywhere;
+}
+
+.ws-persistence.ws-warning {
+  color: var(--ws-warning);
+}

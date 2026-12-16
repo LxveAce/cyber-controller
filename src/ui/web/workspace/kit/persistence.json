@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "slug": "persistence",
+  "kind": "kit",
+  "entry": "CCPersistence.mount",
+  "commands": [],
+  "path": "/api/work/state",
+  "methods": ["GET", "PUT"],
+  "request": ["version", "revision", "state"],
+  "response": ["version", "revision", "state", "outdated", "tasks"],
+  "state": ["sessionRef", "page", "selection", "layouts", "theme", "density", "filterRefs", "history"],
+  "selection": ["device", "file", "run", "pane", "row"],
+  "layout": ["ratios", "dockHeight", "columns"],
+  "ratios": ["fields", "details"],
+  "column": ["id", "width", "hidden", "pinned"],
+  "taskStates": ["state unknown", "Uncertain write", "state unknown · Uncertain write"],
+  "references": {
+    "sessionRef": "Opaque session ID or null.",
+    "page": "Registered page slug. Layouts use the same slugs as keys.",
+    "selection": "Available route references and optional row ID.",
+    "filterRefs": "Applied filter IDs for the current page, oldest first. The last valid one is active.",
+    "history": "Run IDs in history order.",
+    "tasks": "Read-only recovery summaries from the server. Each has runId and state."
+  },
+  "client": {
+    "context": ["documentId", "revision", "fetch", "csrf", "catalog", "router", "tokens", "width", "height"],
+    "load": "Read a snapshot and resolve its route without navigating.",
+    "save": "Replace state at the last read revision. Reload on conflict.",
+    "update": "A newer document revision invalidates in-flight responses."
+  }
+}
