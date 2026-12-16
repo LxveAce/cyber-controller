@@ -1,0 +1,113 @@
+.ble-page {
+  min-width: 0;
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.ble-page button { white-space: normal; }
+.ble-page :where(summary, p, .ble-line, .ble-selection, .ble-trace) {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+}
+.ble-page summary {
+  cursor: pointer;
+  color: var(--ws-danger);
+  font-weight: var(--ws-strong-weight);
+  min-height: var(--ws-control-height);
+}
+.ble-page .run-bar { height: auto; }
+.ble-page .rb-output { max-height: var(--ws-pane-min); }
+.ble-page .rb-command, .ble-page .rb-tools { flex-wrap: wrap; }
+.ble-page .ble-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  min-height: var(--ws-toolbar-height);
+}
+.ble-page .ble-heading {
+  background: var(--ws-header);
+  gap: var(--ws-gap-md);
+}
+.ble-page .ble-tabs {
+  background: var(--ws-chrome);
+  border-block: var(--ws-divider-width) solid var(--ws-divider);
+  gap: var(--ws-gap-xs);
+  padding-block: 0;
+  min-height: var(--ws-tabs-height);
+}
+.ble-page [role="tab"] {
+  border: 0;
+  border-radius: 0;
+  min-height: var(--ws-tabs-height);
+}
+.ble-page [role="tab"][aria-selected="true"] {
+  color: var(--ws-focus);
+  border-bottom: var(--ws-active-width) solid currentColor;
+}
+.ble-page .ble-metrics {
+  gap: var(--ws-gap-lg);
+  color: var(--ws-secondary);
+  background: var(--ws-chrome);
+}
+.ble-page .ble-metrics strong {
+  color: var(--ws-text);
+  font-size: var(--ws-heading-size);
+  padding-inline-start: var(--ws-gap-xs);
+}
+.ble-page .ble-filter { min-height: var(--ws-filter-height); }
+.ble-page .ble-filter label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  flex: 1 1 var(--ws-pane-min);
+  min-width: 0;
+}
+.ble-page .ble-filter input { flex: 1 1 var(--ws-pane-min); }
+.ble-page .ble-grid {
+  min-width: 0;
+}
+.ble-page .cg-cell button { white-space: nowrap; }
+.ble-page .cg-row[aria-selected] { border-inline-start: none; }
+.ble-page .cc-grid { height: auto; }
+.ble-page .cg-viewport { flex: none; height: calc(var(--ws-row-height) * 8 + var(--ws-header-height)); }
+.ble-page .ble-notice:empty, .ble-page .ble-selection:empty { display: none; }
+.ble-page .ble-selection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  background: var(--ws-chrome);
+}
+.ble-page .ble-notice { color: var(--ws-warning); }
+.ble-page .ble-trace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-md);
+  border-bottom: var(--ws-divider-width) solid var(--ws-row-line);
+}
+.ble-page .ble-trace strong { flex: 0 1 var(--ws-dock-open); }
+.ble-page .ble-trace svg {
+  flex: 1 1 var(--ws-pane-min);
+  min-width: 0;
+  height: var(--ws-form-height);
+  background: var(--ws-chrome);
+  color: var(--ws-focus);
+}
+.ble-page .ble-trace path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--ws-focus-width);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.ble-page dialog {
+  max-width: min(100%, calc(var(--ws-pane-min) + var(--ws-list-min)));
+  background: var(--ws-chrome);
+  color: var(--ws-text);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+}
+.ble-page dialog p { white-space: pre-wrap; padding: var(--ws-pane-inset) 0; }
+.ble-page dialog h2 { margin-top: var(--ws-gap-sm); }
+.ble-page dialog .ble-line { justify-content: end; padding: 0; }
