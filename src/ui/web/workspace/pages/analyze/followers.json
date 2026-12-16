@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "slug": "followers",
+  "page": "followers",
+  "commands": [
+    {
+      "id": "followers.view",
+      "label": "Tail Detect",
+      "page": "followers",
+      "menuPath": ["View", "Followers", "Tail Detect"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open synthetic observations."}],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["followers"],
+      "handler": "followers.view",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "followers.threshold",
+      "label": "Minimum persistence",
+      "page": "followers",
+      "menuPath": ["Edit", "Followers", "Minimum persistence"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open synthetic observations."}],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["followers"],
+      "handler": "followers.threshold",
+      "requestSchema": {
+        "min_persistence": "number"
+      },
+      "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "followers.ignore",
+      "label": "Ignore",
+      "page": "followers",
+      "menuPath": ["Edit", "Followers", "Ignore"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open synthetic observations."}],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["followers"],
+      "handler": "followers.ignore",
+      "requestSchema": {
+        "device": "string"
+      },
+      "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "followers.restore",
+      "label": "Restore device",
+      "page": "followers",
+      "menuPath": ["Edit", "Followers", "Restore device"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open synthetic observations."}],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["followers"],
+      "handler": "followers.restore",
+      "requestSchema": {
+        "device": "string"
+      },
+      "confirmation": "none",
+      "outputs": [{"type": "fixture", "redact": []}]
+    }
+  ]
+}

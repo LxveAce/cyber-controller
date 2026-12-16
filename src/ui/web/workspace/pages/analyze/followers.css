@@ -1,0 +1,76 @@
+.followers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-pane-inset);
+  overflow-wrap: anywhere;
+  font-size: var(--ws-control-size);
+}
+
+.followers p { margin: 0; }
+
+.followers-line,
+.followers-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  min-inline-size: 0;
+}
+
+.followers-line[hidden] { display: none; }
+.followers h2 { margin-inline-end: auto; }
+
+.followers-controls,
+.followers-actions,
+.followers details {
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+  min-block-size: var(--ws-form-height);
+  background: var(--ws-chrome);
+  border-block: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.followers-controls input {
+  margin: 0;
+  inline-size: var(--ws-pane-min);
+  max-inline-size: 100%;
+  min-block-size: var(--ws-control-height);
+}
+
+.followers-controls output {
+  color: var(--ws-focus);
+  font-weight: var(--ws-heading-weight);
+}
+
+.followers-controls span { margin-inline-start: auto; }
+.followers-actions span { flex: 1 1 var(--ws-pane-min); }
+
+.followers-table {
+  border: var(--ws-divider-width) solid var(--ws-divider);
+  min-inline-size: 0;
+}
+
+.followers .cc-grid { height: auto; }
+.followers .cg-viewport { flex: none; block-size: var(--ws-pane-min); }
+.followers .cg-bar form { min-inline-size: 0; }
+.followers .cg-bar label { min-inline-size: 0; }
+.followers .cc-grid [aria-selected="true"] { border-inline-start: 0; }
+.followers .cg-header button { min-block-size: 0; }
+.followers .cg-cell.cg-number { text-align: right; }
+.followers .cg-header .cg-number button { justify-content: end; }
+.followers .cg-header .cg-cell:not(.cg-number) button { justify-content: start; }
+
+.followers summary {
+  min-block-size: var(--ws-control-height);
+  line-height: var(--ws-control-height);
+  cursor: pointer;
+  font-weight: var(--ws-heading-weight);
+}
+
+.followers details .followers-line {
+  padding-block: var(--ws-gap-xs);
+  max-block-size: var(--ws-dock-open);
+  overflow: auto;
+}
+
+.followers details button { white-space: normal; }
