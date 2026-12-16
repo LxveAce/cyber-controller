@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"spectrum","id":"spectrum.receivers","handler":"spectrum.receivers","classes":["READ"]},
+    {"scope":"spectrum","id":"spectrum.measure","handler":"spectrum.measure","classes":["WRITES"],"freeText":["receiver"]},
+    {"scope":"spectrum","id":"spectrum.live","handler":"spectrum.live","classes":["READ"]},
+    {"scope":"spectrum","id":"spectrum.halt","handler":"spectrum.halt","classes":["STOP"],"freeText":["job"]},
+    {"scope":"spectrum","id":"spectrum.library","handler":"spectrum.library","classes":["READ"]},
+    {"scope":"spectrum","id":"spectrum.snapshot","handler":"spectrum.snapshot","classes":["READ"],"freeText":["id"]}
+  ]
+}
