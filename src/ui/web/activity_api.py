@@ -23,6 +23,7 @@ from src.core.redaction import Known, from_home, names_a_secret
 from src.core.session_activity import SessionActivityStore, session_activity_response
 from src.security import audit_trail
 from src.security.audit_trail import AuditTrail
+from src.ui.web import activity_words
 from src.ui.web.gate_api import asked_here, proved, refusals, sent
 
 #: The card shows the newest records first.
@@ -58,7 +59,8 @@ activity_log_file_deleted app_start arm_step arm_warning_removed backup backup_d
 ble_history_cleared ble_report_removed ble_reports_cleared board_read broadcast_intent
 capture_delete crack_defender_exclusion crack_enable_bundled crack_enable_bundled_async
 crack_file_run crack_install_tool crack_install_tool_async crack_job_cancel crack_run cyd_detect
-desktop_auth_fail desktop_auth_ok device_connect device_connect_failed device_disconnect device_firmware_chosen
+desktop_auth_fail desktop_auth_ok device_connect device_connect_failed device_disconnect
+device_firmware_chosen
 device_firmware_cleared device_identify diagnostics_given erase firmware_file_add
 firmware_file_delete first_run_acknowledged flash flash_file gate_unlock host_shell_input
 host_shell_open hostradio_tshark_path kept_download_delete log_chain_restarted log_cleared
@@ -66,7 +68,8 @@ log_cleared_in_part log_continued log_file_delete log_not_written lora_send macr
 macro_record_start macro_run macro_saved mesh_message_sent mesh_messages_cleared node_attach
 node_deprovision node_detach node_provision node_rotate qflipper_control qflipper_install
 qm_import qm_link_fetch qm_node_control qm_node_link_close qm_node_link_open rayhunter_export
-rayhunter_install recon_board_line recon_cancel recon_delete recon_import recon_nmap_path recon_start
+rayhunter_install recon_board_line recon_cancel recon_delete recon_import recon_nmap_path
+recon_start
 restore
 rule_add rule_remove rule_toggle ruview_config ruview_recording_start ruview_recording_stop
 sdr_correction sdr_delete sdr_program_path sdr_start sdr_sweep serial_broadcast serial_command
@@ -226,6 +229,8 @@ class _SessionObserver:
 def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
              local_only: bool, behind_proxy: bool) -> None:
     """Keep a separate in-memory summary even when the app has no audit trail."""
+    words = (activity_words.load(Path(app.static_folder) / "activity_words")
+             if app.static_folder else activity_words.CARD_WORDS)
     if trail is not None:
         app.extensions["cc_activity_record"] = trail.record
     store = SessionActivityStore()
@@ -254,6 +259,7 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
         unsure = trail.unconfirmed
         said += [UNCONFIRMED.format(unsure)] if unsure is not None else []
         known = Known.here()
+        entries = trail.tail(SHOWN)
         return {
             "files": trail.described_files(),
             "full": full,
@@ -267,9 +273,11 @@ def register(app, *, requires_auth, requires_csrf, trail: AuditTrail | None,
             "limit_bytes": trail.limit_bytes,
             "older_records": trail.holds_older_records(),
             "shown": SHOWN,
+            "words": {entry.action: words[entry.action] for entry in entries
+                      if isinstance(entry.action, str) and entry.action in words},
             "records": [{"at": entry.timestamp, "action": entry.action,
                          "details": _shown_details(entry.details, known.homes, entry.action)}
-                        for entry in reversed(trail.tail(SHOWN))],
+                        for entry in reversed(entries)],
         }
 
     @app.route("/api/activity-log")

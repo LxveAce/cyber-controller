@@ -8,6 +8,7 @@ import errno
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security import access_gate, audit_trail
 from src.security import physical_key as pk
-from src.ui.web import activity_api
+from src.ui.web import activity_api, activity_words
 from src.ui.web import app as webapp
 from tests.support.gate_home import GateHome
 
@@ -395,6 +396,33 @@ def test_a_device_on_the_network_that_is_signed_in_reads_the_log(home, rig):
     shown = rig.client.get("/api/activity-log", environ_base=ELSEWHERE)
 
     assert shown.status_code == 200 and shown.get_json()["records"][0]["action"] == "flash"
+
+
+def test_words_are_loaded_at_start_and_only_sent_for_the_records_shown(home, monkeypatch, tmp_path):
+    folder = tmp_path / "activity_words"
+    folder.mkdir()
+    path = folder / "sample_2-a.json"
+    path.write_text('{"example":"The report opened.","unused":"An older entry."}', "utf-8")
+    (folder / "other.json").write_text('{"second":"The report closed."}', "utf-8")
+    monkeypatch.setattr(webapp, "_STATIC_DIR", tmp_path)
+    made = app_for(home, monkeypatch)
+    try:
+        path.write_text("broken after startup", "utf-8")
+        made.trail.record("unused", {})
+        for _ in range(activity_api.SHOWN):
+            made.trail.record("app_start", {})
+        for action in ("example", "second", "unrecognized"):
+            made.trail.record(action, {})
+        assert made.log()["words"] == {
+            "app_start": "The app started.", "example": "The report opened.",
+            "second": "The report closed."}
+        assert made.log()["words"]["example"] == "The report opened."
+        denied = made.app.test_client().get("/api/activity-log")
+        assert denied.status_code == 401 and b"The report opened." not in denied.data
+        assert made.clear().get_json()["words"] == {"log_cleared": "The log was cleared."}
+    finally:
+        made.app.extensions["cc_begin_close"]()
+        made.app.extensions["cc_finish_close"]()
 
 
 @pytest.mark.parametrize("method, path", [
@@ -1018,20 +1046,117 @@ WRITES = re.compile(r'(?:\baudit|\b_audit|_audit_counted|_?audit_command|\brecor
                     r'|audit_trail\.note)\(\s*"([a-z_0-9]+)"')
 
 
+def _check_words(written, worded):
+    problems = []
+    for action in sorted(written.keys() - worded.keys()):
+        module = written[action]
+        row = json.dumps({action: "<One sentence describing what was recorded.>"})
+        problems.append(f"Add to src/ui/web/static/activity_words/{module}.json\n{row}")
+    for action in sorted(worded.keys() - written.keys()):
+        problems.append(f"Nothing writes the activity record {action!r}. Remove its words.")
+    assert not problems, "\n".join(problems)
+
+
 def test_the_card_has_words_for_every_record_the_app_writes_and_for_no_other():
-    # A new kind of record with no words would be shown by its name. Give it a sentence.
-    written = {audit_trail.CONTINUED, audit_trail.CLEARED, audit_trail.CLEARED_IN_PART,
-               audit_trail.UNWRITTEN}
-    for file in SOURCE.rglob("*.py"):
-        written |= set(WRITES.findall(file.read_text("utf-8")))
-    card = (SOURCE / "ui/web/static/activity_log.js").read_text("utf-8")
+    written = dict.fromkeys((audit_trail.CONTINUED, audit_trail.CLEARED,
+                             audit_trail.CLEARED_IN_PART, audit_trail.UNWRITTEN), "audit_trail")
+    for file in sorted(SOURCE.rglob("*.py")):
+        for action in WRITES.findall(file.read_text("utf-8")):
+            written.setdefault(action, file.stem.lower())
+    static = SOURCE / "ui/web/static"
+    card = (static / "activity_log.js").read_text("utf-8")
     start = card.index("const WORDS = {")
-    worded = set(re.findall(r"^    ([a-z_0-9]+): ", card[start:card.index("\n  };", start)],
-                            re.MULTILINE))
+    names = re.findall(r"^    ([a-z_0-9]+): ", card[start:card.index("\n  };", start)],
+                       re.MULTILINE)
 
     assert len(written) > 70, "the source was not read"
-    assert sorted(written - worded) == [], "records the card has no words for"
-    assert sorted(worded - written) == [], "words for records the app does not write"
+    assert sorted(names) == sorted(activity_words.CARD_WORDS)
+    _check_words(written, activity_words.load(static / "activity_words"))
+
+
+def test_missing_words_suggest_the_module_file_and_obsolete_words_fail(tmp_path):
+    written = {"example": "report_api"}
+    with pytest.raises(AssertionError) as error:
+        _check_words(written, {"obsolete": "An old report."})
+    hint, row, stale, *_ = str(error.value).splitlines()
+    assert "src/ui/web/static/activity_words/report_api.json" in hint
+    assert set(json.loads(row)) == {"example"}
+    assert "obsolete" in stale
+    (tmp_path / "report_api.json").write_text('{"example":"A report opened."}', "utf-8")
+    _check_words({**activity_words.CARD_WORDS, **written}, activity_words.load(tmp_path))
+
+
+def test_missing_and_empty_folders_use_only_the_card_words(tmp_path):
+    assert activity_words.load(tmp_path) == activity_words.CARD_WORDS
+    assert activity_words.load(tmp_path / "absent") == activity_words.CARD_WORDS
+
+
+@pytest.mark.parametrize("folder_link", [False, True])
+@pytest.mark.parametrize("link", ["symlink", "reparse"])
+def test_activity_words_never_follow_a_link(tmp_path, monkeypatch, folder_link, link):
+    file = tmp_path / "example.json"
+    file.write_text("{}", encoding="utf-8")
+    target = tmp_path if folder_link else file
+    original = Path.lstat
+
+    def inspect(path):
+        if path != target:
+            return original(path)
+        if link == "symlink":
+            return SimpleNamespace(st_mode=stat.S_IFLNK)
+        return SimpleNamespace(st_mode=stat.S_IFDIR if folder_link else stat.S_IFREG,
+                               st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    monkeypatch.setattr(Path, "lstat", inspect)
+    monkeypatch.setattr(activity_words, "_open_without_following_links",
+                        lambda *_: pytest.fail("opened a link"))
+    with pytest.raises(ValueError, match="without links") as error:
+        activity_words.load(tmp_path)
+    assert target.name in str(error.value)
+
+
+def test_activity_words_reject_a_device_name_before_looking_it_up(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "iterdir", lambda path: iter([path / "con.json"]))
+    original = Path.lstat
+
+    def inspect(path):
+        assert path == tmp_path
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", inspect)
+    with pytest.raises(ValueError, match=r"con\.json"):
+        activity_words.load(tmp_path)
+
+
+@pytest.mark.parametrize("name, content", [
+    ("broken.json", "{"), ("list.json", "[]"), ("nested.json", '{"example":{}}'),
+    ("number.json", '{"example":1}'), ("blank.json", '{"example":"   "}'),
+    ("Invalid.json", "{}"), ("two.parts.json", "{}"), ("script.js", "{}"),
+    ("bad_name.json", '{"not a record":"An example."}'),
+    ("twice.json", '{"example":"First.","example":"Second."}'),
+])
+def test_invalid_words_stop_startup_and_name_the_file(name, content, tmp_path):
+    from flask import Flask
+
+    folder = tmp_path / "activity_words"
+    folder.mkdir()
+    (folder / name).write_text(content, encoding="utf-8")
+    app = Flask(__name__, static_folder=str(tmp_path))
+    with pytest.raises(ValueError) as error:
+        activity_api.register(app, requires_auth=lambda f: f, requires_csrf=lambda f: f,
+                              trail=None, local_only=True, behind_proxy=False)
+    assert name in str(error.value)
+
+
+@pytest.mark.parametrize("first, action", [
+    ("activity_log.js", "app_start"), ("first.json", "example")])
+def test_repeated_words_name_the_record_and_both_sources(tmp_path, first, action):
+    if first == "first.json":
+        (tmp_path / first).write_text('{"example":"First."}', encoding="utf-8")
+    (tmp_path / "second.json").write_text(json.dumps({action: "Second."}), encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        activity_words.load(tmp_path)
+    assert all(part in str(error.value) for part in (action, first, "second.json"))
 
 
 def test_each_address_is_counted_apart(home, rig):

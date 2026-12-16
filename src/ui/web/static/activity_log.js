@@ -371,11 +371,15 @@
   }
 
   /* A summary counts repeats that have no individual log entries. */
-  function sentence(record) {
+  function sentence(record, served) {
     const given = record && typeof record === "object" ? record : {};
     const details = given.details && typeof given.details === "object" && !Array.isArray(given.details) ? given.details : {};
     const action = typeof given.action === "string" ? given.action : "";
-    let words = Object.prototype.hasOwnProperty.call(WORDS, action) ? WORDS[action](details) : unnamed(action, details);
+    let words;
+    if (Object.prototype.hasOwnProperty.call(WORDS, action)) words = WORDS[action](details);
+    else if (served && Object.prototype.hasOwnProperty.call(served, action) && message(served[action])) {
+      words = served[action];
+    } else words = unnamed(action, details);
     const repeats = count(details.repeats);
     const from = said(details.summary === true ? details.source : details.ip);
     if (from && from !== "gate" && !HERE.includes(from)) words += " From " + from + ".";
@@ -639,7 +643,7 @@
       records.forEach(record => {
         const line = el("tr");
         line.appendChild(el("td", "mono activity-when", when(record && record.at)));
-        line.appendChild(el("td", "activity-what", sentence(record)));
+        line.appendChild(el("td", "activity-what", sentence(record, log.words)));
         body.appendChild(line);
       });
       scroller.hidden = records.length === 0;
