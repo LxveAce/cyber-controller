@@ -18,6 +18,7 @@ from src.core.command_secrets import (
     without_secrets,
 )
 from src.protocols import get_protocol, list_protocols
+from src.security.audit_trail import AuditTrail
 
 PASSWORD = "hunter2 with spaces"
 PLACEHOLDER = re.compile(r"[<\[]([^<>\[\]]*)[>\]]")
@@ -384,3 +385,29 @@ def test_what_stands_before_a_key_that_could_not_be_placed_is_held_with_it():
     # No piece is too short to hold: the channel goes from the other lines of the run too.
     assert lines_without_secrets([f"#HUB;6;{KEY}", "channel -s 6", "channel -s 11"]) == (
         ["#HUB[removed]", "channel -s [removed]", "channel -s 11"], True)
+
+
+@pytest.mark.parametrize("lines, markers", [
+    (["join -p=Amber951 -p=Cedar763", "echo (amber951) tag=Cedar763"],
+     ["Amber951", "Cedar763"]),
+    (["token=", "", "Birch573", "echo [Birch573]"], ["Birch573"]),
+    (["#TO,board,", f"HUB,6,{KEY}*69", f"echo prefix{KEY.upper()}suffix"], [KEY]),
+    (["#HUB,6,", KEY + "*69", f"echo prefix{KEY}suffix"], [KEY]),
+    ([f"#HUBS,6,{KEY}*69", f"echo ({KEY})"], [KEY]),
+    (["wifi add Guest Pine804", "echo <pine804>"], ["Pine804"]),
+])
+def test_run_masks_echoes_before_each_audit_append(tmp_path, lines, markers):
+    trail = AuditTrail(tmp_path / "activity.jsonl")
+    run = command_secrets.Run()
+    for line in [*lines, "status ready"]:
+        shown, _ = run.without_secrets(line)
+        trail.record("serial_command", {"command": shown})
+        trail.flush()
+        disk = trail.path.read_text("utf-8")
+        assert all(marker.lower() not in disk.lower() for marker in markers)
+    assert "status ready" in disk
+    assert trail.verify_integrity() == (True, -1)
+    label = f"label={markers[0]}"
+    assert command_secrets.Run().without_secrets(label) == (label, False)
+    batch, removed = lines_without_secrets([label, *lines])
+    assert removed and all(marker.lower() not in str(batch).lower() for marker in markers)

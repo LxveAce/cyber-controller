@@ -4,9 +4,13 @@ details are fixtures. No board, port or network is involved.
 
 from __future__ import annotations
 
+import hashlib
+import logging
+
 import pytest
 
 from src.core import diagnostics
+from src.core.log_files import KeptLogHandler
 from src.core.cross_comm import AutoRouter, EventBus, RoutingRule, TargetPool
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.target_ingest import TargetIngestor
@@ -105,6 +109,78 @@ def test_a_split_secret_leaves_neither_the_note_nor_a_log_record(ring):
     assert "visible note" in made.text
     assert "record after it" in made.text
     assert made.removed["secret"] == 2
+
+
+@pytest.mark.parametrize("lines, markers", [
+    (["sent join -p=Amber951 -p=Cedar763", "echo (amber951) tag=Cedar763"],
+     ["Amber951", "Cedar763"]),
+    (["sent join -p=", "Quartz903", "reply=QUARTZ903"], ["Quartz903"]),
+    (["token=", "", "Birch573", "echo [Birch573]"], ["Birch573"]),
+    (["password=Blue756\rGreen824", "echo Blue756 Green824"], ["Blue756", "Green824"]),
+    (["sent #TO,board,", "HUB,6,Frost697*69", "echo preFrost697post"], ["Frost697"]),
+    (["sent #HUB,6,", "Flint389*69", "echo (FLINT389)"], ["Flint389"]),
+    (["sent:#HUB,6,Stone283*69", "echo xStone283y"], ["Stone283"]),
+    (["#HUB,6,ab2f91ce713238ac", "b643f9ba76217237*69", "echo b643f9ba76217237"],
+     ["ab2f91ce713238ac", "b643f9ba76217237"]),
+    (['password="Sky931', 'Lake732"', "echo Lake732"], ["Sky931", "Lake732"]),
+    (["sent AT+CWJAP=\"Guest\",\"Moss726\"", "echo: Moss726"], ["Moss726"]),
+    (["api_\x1b[32mkey=Cloud692\x1b[0m", "echo Cloud692"], ["Cloud692"]),
+    (["GET /?token=Fern914&sid=Dune682 HTTP/1.1", "echo Fern914 Dune682"],
+     ["Fern914", "Dune682"]),
+])
+def test_no_secret_reaches_a_flushed_log_or_export(ring, tmp_path, lines, markers):
+    path = tmp_path / "session.log"
+    handler = KeptLogHandler(str(path), 65536, 2, encoding="utf-8")
+    handler.setFormatter(diagnostics.LogLineFormatter(diagnostics._LOG_FORMAT))
+    diagnostics.note_log_file(path, handler)
+    logger = logging.Logger("board")
+    logger.addHandler(handler)
+    logger.addHandler(ring)
+    try:
+        for line in [*lines, "status ready"]:
+            logger.info("%s", line)
+            handler.flush()
+            disk = path.read_bytes()
+            assert all(marker.lower().encode() not in disk.lower() for marker in markers)
+            assert all(marker.lower() not in str(ring.records()).lower() for marker in markers)
+        assert b"status ready" in disk
+        for source in ("log_file", "this_run"):
+            made = report(logs=source)
+            data = made.text.encode()
+            assert hashlib.sha256(data).hexdigest() == made.sha256
+            assert b"status ready" in data
+            assert all(marker.lower().encode() not in data.lower() for marker in markers)
+    finally:
+        handler.close()
+    ring.clear()
+    said(ring, "label=" + markers[0])
+    assert markers[0] in report().text
+
+
+def test_note_and_terminal_find_earlier_echoes_and_keep_other_sessions_separate(ring):
+    owner = object()
+    for line in ("echo xJade963y", "sent #HUB,6,", "Jade963*69", "echo JADE963"):
+        ring.terminal_line(owner, 1, "INERT", line)
+    ring.terminal_line(owner, 2, "INERT", "label=Jade963")
+    made = report("echo [Reed735]\nsent join -p=\nReed735\nreply=REED735")
+    first, second = made.text.split("## Terminal source 2")
+    assert "jade963" not in first.lower()
+    assert "reed735" not in first.lower()
+    assert "label=Jade963" in second
+
+
+def test_terminal_remembers_a_secret_after_its_command_leaves_the_tail(monkeypatch):
+    ring = diagnostics.RingLogHandler(terminal_bytes=256)
+    monkeypatch.setattr(diagnostics, "_RING", ring)
+    owner = object()
+    ring.terminal_line(owner, 1, "INERT", "join -p=Willow824")
+    for _ in range(50):
+        ring.terminal_line(owner, 1, "INERT", "ok ...")
+    ring.terminal_line(owner, 1, "INERT", "reply: Willow824.")
+    ring.terminal_line(owner, 1, "INERT", "status ready")
+    shown = report().text
+    assert "status ready" in shown
+    assert "Willow824" not in shown
 
 
 def test_a_literal_line_end_after_a_signed_link_keeps_the_next_report_field(ring):

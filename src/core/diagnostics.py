@@ -33,9 +33,6 @@ _ISSUE_BASE = "https://github.com/LxveAce/cyber-controller/issues/new"
 
 _RING: "RingLogHandler | None" = None
 
-# Two query values in a URL are live credentials: the one-time sign-in token and the Socket.IO
-# session id.
-_URL_SECRET = re.compile(r"""\b((?:token|sid)=)[^&\s"']+""")
 # Werkzeug colours its lines for a terminal. Anywhere else the codes are noise.
 _TERMINAL_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 # The name of a Quartermaster node command, wherever it stands in a word: ``#HUB`` of
@@ -44,17 +41,23 @@ _NODE_NAME = re.compile(r"#[A-Za-z]*")
 
 
 class LogLineFormatter(logging.Formatter):
-    """The one way a log line is written, to the console, the log file and the ring: the values
-    of ``token=`` and ``sid=`` taken out, and terminal colour codes too unless *colour* keeps
-    them for the console."""
+    """Mask each record before the console, file or ring handler receives its text."""
 
     def __init__(self, fmt: str, datefmt: str | None = None, *, colour: bool = False) -> None:
         super().__init__(fmt, datefmt)
         self._colour = colour
+        self.run = redaction.SecretRun()
 
     def format(self, record: logging.LogRecord) -> str:
-        line = _URL_SECRET.sub(r"\1<redacted>", super().format(record))
-        return line if self._colour else _TERMINAL_COLOUR.sub("", line)
+        rendered = super().format(record)
+        # The app's formats end with the message. A timestamp must never consume a
+        # pending password, even when the message is empty.
+        header = self.formatMessage(record)
+        start = len(header) - len(record.message) if header.endswith(record.message) else 0
+        prefix = _TERMINAL_COLOUR.sub("", rendered[:start])
+        plain = _TERMINAL_COLOUR.sub("", rendered[start:])
+        masked = self.run.log_text(plain)
+        return rendered if self._colour and masked == plain else prefix + masked
 
 
 def first_word(command: str) -> str:
@@ -109,6 +112,7 @@ class RingLogHandler(logging.Handler):
         self.setFormatter(LogLineFormatter(_LOG_FORMAT))
         self._buf: deque[str] = deque(maxlen=capacity)
         self._terminal: deque[_TerminalLine] = deque()
+        self._runs: dict[tuple[object, int], redaction.SecretRun] = {}
         self._terminal_bytes = terminal_bytes
         self._terminal_size = 0
         self._terminal_truncated = False
@@ -121,12 +125,24 @@ class RingLogHandler(logging.Handler):
             pass
 
     def records(self) -> list[str]:
-        return list(self._buf)
+        with self.lock:
+            if isinstance(self.formatter, LogLineFormatter):
+                return [self.formatter.run.mask_echoes(record) for record in self._buf]
+            return list(self._buf)
 
     def terminal_line(self, owner: object, incarnation: int, port: str, line: str) -> None:
         """Keep a reader line with its app-owned identity, never inferred from its text."""
         size = len(line.encode("utf-8", "replace"))
         with self.lock:
+            source = (owner, incarnation)
+            if source not in self._runs:
+                if len(self._runs) >= TERMINAL_LINES:
+                    self._terminal_truncated = True
+                    return
+                self._runs[source] = redaction.SecretRun()
+            run = self._runs[source]
+            line = run.log_text(_TERMINAL_COLOUR.sub("", line))
+            size = max(size, len(line.encode("utf-8", "replace")))
             if size > self._terminal_bytes:
                 # The reader normally caps a line. A larger adapter result could have a
                 # BEGIN anywhere in it, so omit it and guard every later retained source.
@@ -151,7 +167,10 @@ class RingLogHandler(logging.Handler):
 
     def terminal_sources(self) -> tuple[_TerminalSource, ...]:
         with self.lock:
-            snapshot = tuple(self._terminal)
+            snapshot = []
+            for line in self._terminal:
+                run = self._runs[line.owner, line.incarnation]
+                snapshot.append(replace(line, text=run.mask_echoes(line.text)))
             excluded = self._terminal_excluded
             truncated = self._terminal_truncated
 
@@ -174,6 +193,9 @@ class RingLogHandler(logging.Handler):
     def clear(self) -> None:
         with self.lock:
             self._buf.clear()
+            if isinstance(self.formatter, LogLineFormatter):
+                self.formatter.run = redaction.SecretRun()
+            self._runs.clear()
             self._terminal.clear()
             self._terminal_size = 0
             self._terminal_truncated = False
@@ -541,6 +563,8 @@ def _end_of_log_file() -> _Log:
             if why := _not_plain(os.fstat(file.fileno())):
                 return _Log("End of the log file", (why,), [])
             lines = _whole_lines_at_the_end(file)
+            if isinstance(handler.formatter, LogLineFormatter):
+                lines = [handler.formatter.run.mask_echoes(line) for line in lines]
     except (OSError, UnicodeDecodeError):
         return unread
     finally:

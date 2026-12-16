@@ -15,8 +15,8 @@ where its password is due takes the next line with it. A word that is the same a
 out, or as one of its words, in its command or in another line of the run, goes too, its case
 and the quotes and white space around it aside: a network name typed as its own password would
 show it, and so would the second word of a password with a space. The words a table knows a
-command by stay at the start of its line, the name of an AT command too: every such command has
-them.
+command by stay at the start of its line. A value of four or more characters also takes out
+a field that contains it, including an echo with extra letters on either side.
 
 ``lines_without_secrets`` masks the lines of a run it is given at once. A caller that meets the
 lines of a run one at a time keeps one ``Run`` for the run's life: a line is then masked by what
@@ -93,7 +93,11 @@ _CHANNEL = re.compile(r"\d{0,2}")
 _PIECE = re.compile(r"(\*?)([^\W_]+)")
 _LETTER_OR_DIGIT = re.compile(r"\w")
 #: Split on spaces, commas and equals signs so an embedded AT command is still checked.
-_PART = re.compile(r"[^\s,=]+")
+_PART = re.compile(r"[^\s,=:]+")
+_ECHO_PREFIX = re.compile(r"^\s*(?:sent|wrote|echo|cmd|rx|tx)[\s:=]+", re.IGNORECASE)
+_ECHO_FIELD = re.compile(r"""[^\s,=:"'()\[\]<>*]+""")
+# A node can echo a misspelled command or lose the name of a relayed command.
+_NODE_KEY = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])", re.IGNORECASE)
 #: The quotes and white space at an end of a field, left aside when it is held against a password.
 _EDGE = re.compile(r"[\s\"']*")
 
@@ -160,11 +164,13 @@ def _key_starts(line: str) -> Iterator[int]:
     ``#TO <id> HUB 6 <key>`` and ``"#TO","<id>","HUB","6","<key>"`` are found too."""
     if "#" not in line:
         return
-    ends = [name.end() for name in _HUB.finditer(line)]
-    for name in _TO.finditer(line):
-        ends += [passed.end() for passed in _PASSED_HUB.finditer(line, name.end())]
-    for end in ends:
-        if (at := _key_start(line, end)) is not None:
+    if key := _NODE_KEY.search(line, line.index("#")):
+        yield key.start()
+    relay = _TO.search(line)
+    direct = _HUB.search(line)
+    passed = _PASSED_HUB.search(line, relay.end()) if relay else None
+    for name in (direct, passed):
+        if name and (at := _key_start(line, name.end())) is not None:
             yield at
 
 
@@ -245,8 +251,8 @@ def password_start(line: str) -> int | None:
     words. The line is split at commas and equals signs as well as spaces, so the cut falls at the
     start of the password or before it, never after. The key of a node's hub command is found
     wherever the command stands (see ``_key_starts``)."""
-    fields = [(found.start(), found.group()) for found in _PART.finditer(line)]
-    firsts = {head[0] for head, _flag, _offset in _rules()}
+    fields = [(found.start(), found.group().lstrip("\"'")) for found in _PART.finditer(line)]
+    firsts = _by_first_word()
     begins = [index for index, (_start, text) in enumerate(fields) if text.lower() in firsts]
     return min((*_table_starts(fields, begins), *_key_starts(line)), default=None)
 
@@ -285,8 +291,13 @@ def _cut(line: str) -> tuple[int, tuple[str, ...]] | None:
     if flags:
         fields = _fields(line, flags)
     starts = list(_table_starts(fields, (0,)))
+    if _ECHO_PREFIX.match(line) or "\n" in line or "\r" in line:
+        if (embedded := password_start(line)) is not None:
+            starts.append(embedded)
     for index, (start, text) in enumerate(fields):
         name, equals, value = text.partition("=")
+        if not equals:
+            name, equals, value = text.partition(":")
         if not _names_a_secret(name):
             continue
         if equals and value:
@@ -314,7 +325,94 @@ def _compared(field: str) -> str:
 def _values(*taken: str) -> set[str]:
     """What a cut took out, as it is held against the other fields of its run: each of *taken*
     whole and each of its words."""
-    return {_compared(value) for text in taken for value in (text, *text.split())} - {""}
+    words = {_compared(value) for text in taken for value in (text, *text.split())}
+    # The first AT argument here is the password. Later arguments can be public labels.
+    for word in tuple(words):
+        if not any(ch.isspace() for ch in word):
+            value = word.partition(",")[0].partition("*")[0]
+            words.add(_compared(value))
+            words.update(_compared(piece) for piece in re.split(r"[=:;&]", value)[1:])
+    return words - {""}
+
+
+class Echoes:
+    """Values for one source. Short values match whole fields only."""
+
+    _LIMIT = 256 * 1024
+
+    def __init__(self) -> None:
+        self._short: set[str] = set()
+        self._long: dict[str, set[str]] = {}
+        self._size = 0
+
+    def remember(self, *taken: str, hub: bool = False) -> None:
+        if hub:
+            taken = (*taken, *_key_pieces(taken[0], 0))
+        for value in _values(*taken):
+            if self._size > self._LIMIT:
+                return
+            bucket = self._short if len(value) < 4 else self._long.setdefault(value[:4], set())
+            if value not in bucket:
+                bucket.add(value)
+                self._size += len(value)
+
+    def spans(self, text: str) -> Iterator[tuple[int, int]]:
+        """Locations in the original text, even where case folding expands a letter."""
+        if self._size > self._LIMIT:
+            # Forgetting an older value would let a later echo through.
+            if text:
+                yield 0, len(text)
+            return
+        if self._short:
+            for match in _ECHO_FIELD.finditer(text):
+                if match.group().casefold() in self._short:
+                    yield match.span()
+        if not self._long:
+            return
+        folded = text.casefold()
+        positions = None
+        if len(folded) != len(text):
+            positions = [i for i, ch in enumerate(text) for _ in ch.casefold()]
+        for start in range(len(folded) - 3):
+            for value in self._long.get(folded[start:start + 4], ()):
+                if folded.startswith(value, start):
+                    end = start + len(value)
+                    yield ((positions[start], positions[end - 1] + 1) if positions
+                           else (start, end))
+
+
+class Continuation:
+    """Only a pending field, quote or partial hub key crosses a line boundary."""
+
+    def __init__(self) -> None:
+        self._due = False
+        self.hub = False
+        self._quote = ""
+        self._hex = 0
+        self._relay = False
+
+    def advance(self, line: str, at: int | None, due: bool) -> bool:
+        """Whether this line continues a secret. Blank lines consume no field."""
+        if not line.strip():
+            return False
+        relayed = self._relay and _PASSED_HUB.search(line) is not None
+        hide = self._due or relayed or bool(self._quote or self._hex)
+        named_hub = _HUB.search(line) or (_TO.search(line) and _PASSED_HUB.search(line))
+        self.hub = bool(relayed or self._hex or (self._due and self.hub)
+                        or ((at is not None or due) and named_hub))
+        self._relay = bool(_TO.search(line) and line.rstrip().endswith(","))
+        self._due = due
+        value = line.strip() if hide else line[at:].strip() if at is not None else ""
+        if self._quote:
+            if self._quote in value:
+                self._quote = ""
+        elif value.startswith(("'", '"')) and value[0] not in value[1:]:
+            self._quote = value[0]
+        if self.hub:
+            part = value.rsplit(",", 1)[-1] if relayed else value
+            size = self._hex + len(part)
+            self._hex = size if size < 32 and re.fullmatch("[a-fA-F0-9]+", part) else 0
+        return hide
 
 
 class _Kept(NamedTuple):
@@ -339,14 +437,13 @@ class Run:
     What a cut took is held whole and word by word, and so is the field the cut falls in, from
     the cut to that field's end: the second word of a password with a space and a second password
     after the first go wherever they stand. What the cut of a hub command took is held piece by
-    piece too (``_key_pieces``). A line that went whole is what was taken of it. A
-    part of a field is kept, and so are the words a table's entry begins with at the start of a
-    line: ``join`` of ``join -a 0 -p join``.
+    piece too (``_key_pieces``). A line that went whole is what was taken of it.
+    Keep the words a table's entry begins with at the start of a line.
     """
 
     def __init__(self) -> None:
-        self._values: set[str] = set()
-        self._before = ""
+        self._echoes = Echoes()
+        self._continuation = Continuation()
 
     def without_secrets(self, line: str) -> tuple[str, bool]:
         """*line*, the next of the run, as it may be recorded, and whether it lost anything: its
@@ -356,23 +453,19 @@ class Run:
 
     def _met(self, line: str) -> _Kept:
         """What is kept of *line*, the next of the run. What its cut took is held from now on."""
-        before, self._before = self._before, line
-        first = line.split(maxsplit=1)[:1]
-        # Where the word put after the line begins: after the space, or straight after the
-        # comma an AT command ends in.
-        due = _cut(f"{before} {first[0]}") if first else None
-        if due is not None and len(before) <= due[0] <= len(before) + 1:
-            # The field it falls in is read with the line whole: an AT argument may hold a space.
-            self._values |= _values(line, *_cut(f"{before} {line}")[1])
+        cut = _cut(line)
+        probe = cut or _cut(line + " x")
+        due = probe is not None and not line[probe[0]:].strip()
+        if self._continuation.advance(line, cut[0] if cut else None, due):
+            self._echoes.remember(line, hub=self._continuation.hub)
             return _Kept("", [], True)
         every = _fields(line)
         # The words a table knows the command by stay: every such command has them.
         fields = every[max((len(head) for head, _flag, _offset in _starting(every)), default=0):]
-        cut = _cut(line)
         if cut is None:
             return _Kept(line, fields, False)
         at, held = cut
-        self._values |= _values(line[at:], *held)
+        self._echoes.remember(line[at:], *held)
         return _Kept(line[:at], [(start, text) for start, text in fields
                                  if start + len(text) <= at], True)
 
@@ -381,7 +474,7 @@ class Run:
         and whether it lost anything."""
         pieces, after = [], 0
         for start, field in kept.fields:
-            if _compared(field) in self._values:
+            if next(self._echoes.spans(field), None) is not None:
                 pieces += [kept.text[after:start], REMOVED]
                 after = start + len(field)
         shown = "".join([*pieces, kept.text[after:], REMOVED if kept.ended else ""])

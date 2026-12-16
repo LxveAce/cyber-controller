@@ -18,7 +18,7 @@ import socket
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 
-from src.core.command_secrets import SECRET_WORDS, password_start
+from src.core.command_secrets import SECRET_NAMES, SECRET_WORDS, Continuation, Echoes, password_start
 
 
 @dataclass(frozen=True)
@@ -93,39 +93,108 @@ _SECRET_VALUE = re.compile(r"\"(?P<a>(?:[^\"\\\n]|\\.)+)|'(?P<b>[^'\n]+)|"
                            r"(?P<c>(?:[^\r\n]|\r(?!\n))*[^\r\n])")
 
 
-def _secret_words(text: str) -> Iterator[Found]:
+def _secret_words(text: str, *, streaming: bool = False) -> Iterator[Found]:
     at = 0
     while found := _SECRET_NAME.search(text, at):
         at = found.end()
         parts = {part.lower() for part in _NAME_PARTS.split(found["name"])}
-        if SECRET_WORDS.isdisjoint(parts) or not (found["flag"] or found["joint"].strip()):
+        spaced = streaming and found["name"].lower() in SECRET_NAMES
+        if SECRET_WORDS.isdisjoint(parts) or not (found["flag"] or found["joint"].strip() or spaced):
             continue
+        if streaming and found.start() and text[found.start() - 1] in "?&":
+            if query := _QUERY_VALUE.match(text, at):
+                yield at, query.end(), "<secret>", "secret"
+                at = query.end()
+                continue
         if value := _SECRET_VALUE.match(text, at):
             yield value.start(value.lastgroup), value.end(value.lastgroup), "<secret>", "secret"
             at = value.end()
+        elif streaming:
+            yield at, at, "<secret>", "secret"
 
 
-_LINE = re.compile(r"[^\r\n]+")
+_QUERY_VALUE = re.compile(r"""[^&\s"']+""")
+_LINE = re.compile(r"[^\n]+")
+_PENDING_FLAG = re.compile(r"(?<!\S)--?([\w-]+)\s*$")
 
 
-def _commands(text: str) -> Iterator[Found]:
-    """The password of each command that the firmware tables say carries one, to the end of its
-    line, as the activity log cuts it."""
-    for line in _LINE.finditer(text):
-        body = line.group()
-        if (at := password_start(body)) is not None:
-            value = body[at:].split(maxsplit=1)[0].strip("\"',")
-            if value:
-                prefix, needle = (body[:at].lower(), value.lower()) if value.isascii() else (body[:at], value)
-                cursor = 0
-                while (found := prefix.find(needle, cursor)) != -1:
-                    end = found + len(needle)
-                    if (found == 0 or not prefix[found - 1].isascii() or
-                            not prefix[found - 1].isalnum()) and (end == at or
-                            not prefix[end].isascii() or not prefix[end].isalnum()):
-                        yield line.start() + found, line.start() + end, "<secret>", "secret"
-                    cursor = end
-            yield line.start() + at, line.end(), "<secret>", "secret"
+class SecretRun:
+    """One log stream or report source. Discover values before matching earlier echoes."""
+
+    def __init__(self) -> None:
+        self._continuation = Continuation()
+        self._echoes = Echoes()
+        self._keys = _PrivateKeys()
+
+    def spans(self, text: str, *, log: bool = False) -> Iterator[tuple[int, int]]:
+        for line in _LINE.finditer(text):
+            body = line.group().removesuffix("\r")
+            if not body.strip():
+                continue
+            offset = line.start()
+            command = start = password_start(body)
+            probe = password_start(body + " x") if start is None else start
+            due = probe is not None and not body[probe:].strip()
+            if flag := _PENDING_FLAG.search(body):
+                due |= names_a_secret(flag[1])
+            for left, right, _, _ in _secret_words(body, streaming=True):
+                if left == right:
+                    due = True
+                    continue
+                quoted = left > 0 and body[left - 1] in "\"'"
+                if start is None or left < start:
+                    start = left - 1 if quoted else left
+                if log:
+                    # An unmatched opening quote would start a new continuation when
+                    # the already masked record is read back for a report.
+                    begin = left - 1 if quoted and right == len(body) else left
+                    yield offset + begin, offset + right
+                self._echoes.remember(body[left:right])
+            if self._continuation.advance(body, start, due) and not _KEY_BEGIN.search(body):
+                command = 0
+            if command is not None and command < len(body):
+                self._echoes.remember(body[command:], hub=self._continuation.hub)
+                yield offset + command, offset + len(body)
+        yield from self._echoes.spans(text)
+
+    def mask_echoes(self, text: str) -> str:
+        return _masked(text, self._echoes.spans(text))
+
+    def log_text(self, text: str) -> str:
+        """Mask the record before a handler can append or flush any part of it."""
+        spans = []
+        marks = {}
+        for start, end, _, _ in _signed_queries(text):
+            spans.append((start, end))
+            marks[start] = "?sig=redacted"
+            for value in re.findall(r"=([^&\s]+)", text[start:end]):
+                self._echoes.remember(value)
+        for pattern in (_AUTHORIZATION, _URL_USER, _CRACKED):
+            for found in pattern.finditer(text):
+                start, end = found.span("v" if "v" in pattern.groupindex else 0)
+                spans.append((start, end))
+                self._echoes.remember(text[start:end])
+        spans.extend(self.spans(text, log=True))
+        # Keep a synthetic opening for reports without retaining the original key data.
+        for line in _LINE.finditer(text):
+            first, hidden = self._keys.read(line.group())
+            if first:
+                marks[line.start()] = "-----BEGIN PRIVATE KEY-----"
+            if hidden:
+                spans.append(line.span())
+        return _masked(text, spans, marks)
+
+
+def _masked(text: str, spans: Iterable[tuple[int, int]],
+            marks: dict[int, str] | None = None) -> str:
+    out = []
+    at = 0
+    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if start >= at:
+            mark = (marks or {}).get(start, "<redacted>")
+            out.extend((text[at:start], mark))
+        at = max(at, end)
+    return "".join([*out, text[at:]])
 
 
 _V4 = r"(?<![0-9])(?<![0-9]\.)[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(?![0-9]|\.[0-9])"
@@ -419,6 +488,39 @@ _BLANKS = re.compile(r"[ \t]+")
 KEY_REACH = 32
 
 
+class _PrivateKeys:
+    """The private-key guard for one source, including across logging calls."""
+
+    def __init__(self) -> None:
+        self.dresses: set[str] = set()
+        self.headers: set[str] = set()
+        self.quiet: int | None = None
+
+    def read(self, body: str) -> tuple[bool, bool]:
+        opening = _KEY_BEGIN.search(body)
+        header = _PUTTY_PRIVATE.search(body)
+        if opening:
+            self.dresses.add(_shape(body[:opening.start()]))
+        if header:
+            self.headers.add(_shape(body[:header.start()]))
+        first = bool(opening or header)
+        if first:
+            self.quiet = 0
+            return True, True
+        if self.quiet is None:
+            return False, False
+        tail = _DRESSED_DATA.search(body)
+        prefix = _shape(body[:tail.start()]) if tail else ""
+        run = self.headers and _LAST_RUN.search(body)
+        possible = bool(_KEY_DATA.fullmatch(body.strip())
+                        or _LONG_RUN.search(body)
+                        or (prefix and prefix in self.dresses)
+                        or (run and _shape(body[:run.start("run")]) in self.headers))
+        hidden = possible or self.quiet < KEY_REACH
+        self.quiet = 0 if possible else min(self.quiet + 1, KEY_REACH)
+        return False, hidden
+
+
 def _key_lines(text: str) -> Iterator[Found]:
     """Each line of *text*, one source read once from its first line, that a private key may
     hold, whole and without its line end. A first line of a key is a BEGIN line or a PuTTY
@@ -427,36 +529,15 @@ def _key_lines(text: str) -> Iterator[Found]:
     could not stand before it in a row. A first line is counted as a key and adds what it wears
     before its BEGIN or its header to the dresses its data may be in. An END is board text and
     ends nothing: the reach lasts to the end of the source."""
-    dresses: set[str] = set()
-    # What PuTTY headers wear: a private line in that dress may end in signs, as in a list.
-    headers: set[str] = set()
-    # How many lines in a row could not be key data, or None while no key has begun.
-    quiet: int | None = None
+    keys = _PrivateKeys()
     read = 0
     while line := _KEY_LINE.match(text, read):
         read = line.end()
         if line.start("line") == len(text):
             break
-        body = line["line"]
-        opening = _KEY_BEGIN.search(body)
-        header = _PUTTY_PRIVATE.search(body)
-        if opening:
-            dresses.add(_shape(body[:opening.start()]))
-        if header:
-            headers.add(_shape(body[:header.start()]))
-        first = opening or header
-        if not first and quiet is None:
-            continue
-        tail = _DRESSED_DATA.search(body)
-        prefix = _shape(body[:tail.start()]) if tail else ""
-        run = headers and _LAST_RUN.search(body)
-        possible = bool(first or _KEY_DATA.fullmatch(body.strip())
-                        or _LONG_RUN.search(body)
-                        or (prefix and prefix in dresses)
-                        or (run and _shape(body[:run.start("run")]) in headers))
-        if possible or quiet < KEY_REACH:
+        first, hidden = keys.read(line["line"])
+        if hidden:
             yield line.start("line"), read, "<key>", "private-key" if first else None
-        quiet = 0 if possible else min(quiet + 1, KEY_REACH)
 
 
 def _shape(text: str) -> str:
@@ -525,7 +606,6 @@ _BEFORE_NAMES: tuple[Rule, ...] = (
     _marking("secret", _AUTHORIZATION),
     _marking("secret", _URL_USER),
     _marking("secret", _CRACKED),
-    _commands,
     _secret_words,
     _marking("email", _EMAIL),
 )
@@ -561,6 +641,11 @@ def redact(text: str, known: Known, *, ports: tuple[str, ...] = ()) -> Redacted:
     pieces: Pieces = [(text, None)]
     for rule in rules:
         pieces = _apply(rule, pieces, removed)
+    # Discover commands on the original source. A name or known value already replaced
+    # inside a command must not hide the rest of its password from the scanner.
+    for start, end in SecretRun().spans(text):
+        pieces.append(("<secret>", (start, end, "<secret>", "secret")))
+        removed["secret"] = removed.get("secret", 0) + 1
     done, key_lines = _with_keys(text, pieces, removed)
     return Redacted(done, removed, not_looked_for, tuple(table), key_lines)
 
