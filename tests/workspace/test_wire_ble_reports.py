@@ -40,7 +40,8 @@ def session():
                    for key, mode, board in [(FIRST, "bluetooth", "USB-1"),
                                             (SECOND, "bluetooth", "USB-2"),
                                             (WIFI, "wifi", "USB-3")]]
-        service = Mock(spec=["list", "exists", "get", "cancel"])
+        service = Mock(spec=["list", "exists", "get", "cancel", "boards"])
+        service.boards.return_value = []
         service.list.return_value = running
         scans = {scan.id: scan for scan in running}
         service.exists.side_effect = scans.__contains__
@@ -56,7 +57,7 @@ def test_addresses_samples_and_unverified_labels_remain_separate():
         boot = bootstrap(client, PAGE)[1]
         snapshot = client.get(COMMANDS).json
         ble = {c["id"]: c["dangerClass"] for c in snapshot["commands"] if c["page"] == "ble"}
-        assert ble == {READ: ["READ"], STOP: ["STOP"]}
+        assert ble == {READ: ["READ"], STOP: ["STOP"], "ble.startSurvey": ["TX", "WRITES"]}
         event = dict(id=READ, documentId=boot["documentId"], revision=boot["revision"],
                      registryRevision=snapshot["revision"], request={})
         assert client.post(INVOKE, json=event).status_code == 403

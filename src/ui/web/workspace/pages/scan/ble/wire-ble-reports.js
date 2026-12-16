@@ -1,10 +1,10 @@
 "use strict";
 
 WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => {
-  const read = "ble.liveReports", stop = "ble.stopSurvey";
+  const read = "ble.liveReports", start = "ble.startSurvey", stop = "ble.stopSurvey";
   const life = new AbortController();
   const options = {signal: life.signal};
-  let context, timer, running, waiting, stopping;
+  let context, timer, running, waiting, pending, followed;
   root.className = "ble-page";
 
   function add(parent, tag, text, style = "") {
@@ -22,13 +22,15 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   }
 
   const line = add(root, "div", "", "ble-line ble-heading");
-  const start = add(line, "button", "Start");
-  const reason = "Start unavailable. The Marauder BLE survey sends scan requests.";
-  disable(start, reason);
-  const select = add(add(line, "label", "Running survey "), "select", "");
-  const halt = add(line, "button", "Stop survey");
-  const refresh = add(line, "button", "Refresh reports");
-  add(root, "p", reason + " Reports below combine all boards. Disk history requires separate consent.");
+  const board = add(add(line, "label", "Board "), "select", "");
+  board.setAttribute("aria-label", "Board");
+  const begin = add(line, "button", "Start survey · TX · WRITES");
+  add(line, "span", "The board sends scan requests to ask nearby devices for their names.");
+  add(root, "p", "Recon saves the survey to disk. BLE history uses your separate storage choice.");
+  const actions = add(root, "div", "", "ble-line");
+  const select = add(add(actions, "label", "Running survey "), "select", "");
+  const halt = add(actions, "button", "Stop survey");
+  const refresh = add(actions, "button", "Refresh reports");
   const status = add(root, "p", "", "ble-notice");
   status.setAttribute("role", "status");
   const result = add(root, "p", "", "ble-notice");
@@ -59,7 +61,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     return {show(next) { rows = next; grid.load(); }, destroy: () => grid.destroy()};
   }
 
-  add(root, "p", "Hunt shows traces for up to six devices. Each trace shows the latest " +
+  add(root, "p", "Reports combine all boards. Hunt shows traces for up to six devices. Each trace shows the latest " +
     "12 samples from the last minute, oldest first.");
   const devices = table("ble.devices", "BLE devices", "addr", [
     ["addr", "Address", "string", 182], ["name", "Name"], ["rssi", "Signal (dBm)", "number"],
@@ -76,12 +78,19 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
 
   function controls() {
     const unavailable = context.connected ? context.registry.reason(read, context) : "Offline.";
-    disable(refresh, unavailable || (waiting || stopping ? "Waiting for a reply." : ""));
+    const busy = pending ? "Waiting for a reply." : "";
+    disable(refresh, unavailable || busy || (waiting ? "Refreshing reports." : ""));
+    disable(board, busy || (board.length < 2 ? "Connect a Marauder board in Inventory." : ""));
+    disable(begin, context.registry.reason(start, context) || unavailable || busy || board.title ||
+      (!running ? "Survey status unavailable." : !board.value ? "Choose a board." :
+        running.some(run => run.port === board.value) ? "This board is already scanning." : ""));
     const why = !running ? "Survey status unavailable." :
       !running.length ? "No BLE survey is running." : "";
-    disable(select, why || (stopping ? "Waiting for the stop reply." : ""));
+    disable(select, why || busy);
     disable(halt, context.registry.reason(stop, context) || select.title ||
       (select.value ? "" : "Choose a running survey."));
+    if (begin.disabled) delete context.requests[start];
+    else context.requests[start] = {port: board.value};
     if (halt.disabled) delete context.requests[stop];
     else context.requests[stop] = {runId: select.value};
     if (refresh.disabled) delete context.requests[read];
@@ -89,14 +98,27 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     if (unavailable) status.textContent = unavailable;
   }
 
+  function choices(control, items, placeholder) {
+    if (control.length === items.length + 1 && control[0].textContent === placeholder &&
+        items.every(([id, text], i) => control[i + 1].value === id && control[i + 1].textContent === text)) {
+      return;
+    }
+    const before = control.value;
+    control.replaceChildren();
+    add(control, "option", placeholder).value = "";
+    for (const [id, text] of items) add(control, "option", text).value = id;
+    if (items.some(([id]) => id === before)) control.value = before;
+  }
+
   function show(data) {
-    if (JSON.stringify(running) !== JSON.stringify(data.running)) {
-      const before = select.value;
-      running = data.running;
-      select.replaceChildren();
-      add(select, "option", running?.length ? "Choose a board" : "None").value = "";
-      for (const run of running || []) add(select, "option", run.board).value = run.runId;
-      if (running?.some(run => run.runId === before)) select.value = before;
+    choices(board, data.boards.map(port => [port, port]), data.boards.length ? "Choose a board" : "None");
+    running = data.running;
+    choices(select, (running || []).map(run => [run.runId, run.board]),
+      running?.length ? "Choose a survey" : "None");
+    const ended = data.latest.find(run => run.runId === followed);
+    if (ended) {
+      result.textContent = "Survey " + ended.state + ". " + ended.message;
+      followed = null;
     }
     devices.show(data.devices.map(row => ({
       ...row, name: row.name || null, vendor: row.vendor || null,
@@ -113,41 +135,67 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   async function updateReports() {
     clearTimeout(timer);
     if (refresh.disabled) return;
+    if (root.ownerDocument.querySelector("dialog[open]")) {
+      timer = setTimeout(updateReports, 3000);
+      return;
+    }
     const current = context;
     const request = waiting = {};
     controls();
     const data = await current.invoke(read, {});
-    if (request !== waiting || life.signal.aborted || stopping) return;
+    if (request !== waiting || life.signal.aborted) return;
     waiting = false;
     if (data) show(data);
     else {
-      reset();
-      status.textContent = "Refresh failed. Check the command message and retry.";
+      devices.show([]);
+      reports.show([]);
+      board.replaceChildren();
+      notice.textContent = "";
+      status.textContent = "Refresh failed. Survey status may be out of date. Refresh reports to retry.";
     }
     controls();
     if (data) timer = setTimeout(updateReports, 3000);
   }
 
-  async function requestStop() {
-    const current = context;
-    const request = current.requests[stop];
-    if (!request) return;
-    clearTimeout(timer);
-    stopping = true;
+  function started({detail}) {
+    if (detail?.kind !== "bleStart") return;
+    followed = detail.runId;
+    select.prepend(new Option(detail.port, followed));
+    select.value = followed;
+    running = [{runId: followed, port: detail.port, board: detail.port}, ...(running || [])];
+    result.textContent = "Survey requested on " + detail.port + ".";
     controls();
-    const reply = await current.attempt(stop, request);
+    if (!pending) updateReports();
+  }
+
+  async function act(id) {
+    const current = context;
+    const request = current.requests[id];
+    if (!request || pending) return;
+    clearTimeout(timer);
+    waiting = null;
+    pending = id;
+    controls();
+    const reply = await current.attempt(id, request);
     if (current !== context || life.signal.aborted) return;
-    result.textContent = reply.state === "done" ? "Stop requested. Check the board for confirmation." :
-      reply.state === "unknown" ? "Stop status unknown. Check the board." :
-      "Stop refused. Check the command message.";
-    stopping = waiting = false;
+    if (reply.state === "unknown") {
+      result.textContent = "Outcome unknown. Check the running surveys before trying again.";
+    } else if (reply.state === "refused") {
+      result.textContent = root.ownerDocument.getElementById("command-announcement").textContent ||
+        "Command cancelled.";
+    } else if (id === stop) {
+      followed = request.runId;
+      result.textContent = "Stop requested. Check the board for confirmation.";
+    }
+    pending = null;
     controls();
     if (reply.state !== "refused") updateReports();
     else timer = setTimeout(updateReports, 3000);
   }
 
   function reset() {
-    stopping = waiting = false;
+    pending = waiting = followed = null;
+    board.replaceChildren();
     select.replaceChildren();
     running = undefined;
     devices.show([]);
@@ -163,14 +211,25 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     updateReports();
   }
 
-  select.addEventListener("change", controls, options);
+  root.closest("#document").addEventListener("result", started, options);
+  board.addEventListener("change", () => {
+    select.value = running?.find(run => run.port === board.value)?.runId || "";
+    controls();
+  }, options);
+  select.addEventListener("change", () => {
+    const run = running?.find(run => run.runId === select.value);
+    if (run) board.value = run.port || "";
+    controls();
+  }, options);
   refresh.addEventListener("click", updateReports, options);
-  halt.addEventListener("click", requestStop, options);
+  begin.addEventListener("click", () => act(start), options);
+  halt.addEventListener("click", () => act(stop), options);
   update(initial);
   return {update, unmount() {
     life.abort();
     clearTimeout(timer);
     delete context.requests[read];
+    delete context.requests[start];
     delete context.requests[stop];
     devices.destroy();
     reports.destroy();

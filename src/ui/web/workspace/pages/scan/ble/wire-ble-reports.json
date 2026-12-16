@@ -3,8 +3,19 @@
   "extends": "ble",
   "name": "wire-ble-reports",
   "title": "Bluetooth Low Energy",
-  "replaces": {"ble.liveReports": "ble.refresh", "ble.stopSurvey": "ble.stop"},
+  "replaces": {
+    "ble.liveReports": "ble.refresh", "ble.stopSurvey": "ble.stop", "ble.startSurvey": "ble.start"
+  },
   "commands": [
+    {
+      "id": "ble.startSurvey", "label": "Start survey", "page": "ble",
+      "menuPath": ["Run", "BLE", "Start survey · TX · WRITES"], "shortcut": null,
+      "dangerClass": ["TX", "WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "ble.startSurvey",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "run", "redact": []}]
+    },
     {
       "id": "ble.liveReports", "label": "Refresh reports", "page": "ble",
       "menuPath": ["Tools", "BLE", "Refresh reports"], "shortcut": null,

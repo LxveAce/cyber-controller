@@ -1,4 +1,4 @@
-"""Run the signed-in Wi-Fi page for headless tests over standard input and output."""
+"""Run signed-in survey pages for headless tests over standard input and output."""
 
 import json
 import sys
@@ -13,7 +13,8 @@ def respond(client, request):
     if path == "/api/work/invoke":
         response = client.post(path, headers=request["headers"], data=request["body"])
     else:
-        assert path in ("/work/scan/wifi", "/api/work/commands") or path.startswith("/work/assets/")
+        assert path in ("/work/scan/wifi", "/work/scan/ble", "/api/work/commands") or path.startswith(
+            "/work/assets/")
         response = client.get(path, headers=request["headers"])
     with response:
         return dict(status=response.status_code, contentType=response.content_type,
@@ -21,7 +22,17 @@ def respond(client, request):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder, desktop(Path(folder)) as page:
-        page.stop(page.start("SIM8"))
+    ble = sys.argv[1:] == ["ble"]
+    path = "/work/scan/ble" if ble else "/work/scan/wifi"
+    with TemporaryDirectory() as folder, desktop(Path(folder), page_path=path) as page:
+        if not ble:
+            page.stop(page.start("SIM8"))
         for line in sys.stdin:
-            print(json.dumps(respond(page.client, json.loads(line))), flush=True)
+            reply = respond(page.client, json.loads(line))
+            if ble and reply["status"] == 200 and reply["contentType"] == "application/json":
+                command = json.loads(reply["body"]).get("id")
+                if command == "ble.startSurvey":
+                    assert page.heard.wait(60)
+                if command == "ble.stopSurvey":
+                    assert page.ended.wait(60)
+            print(json.dumps(reply), flush=True)

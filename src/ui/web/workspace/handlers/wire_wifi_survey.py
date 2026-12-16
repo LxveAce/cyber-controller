@@ -85,6 +85,25 @@ def _report(service, run_id):
     return report
 
 
+def start_survey(services, call, mode):
+    port = call.request["port"]
+    if not call.subjects or call.subjects != services.subjects(call):
+        abort(409, description="The board changed after review. Choose it again.")
+    device = services.field.device_manager.get_device(port)
+    service = current_app.extensions.get("cc_recon")
+    if service is None:
+        abort(503, description="The survey service is unavailable.")
+    if (not any(board.port == port for board in service.boards())
+            or safety.device_danger(MODES[mode].command, device) != safety.SAFE):
+        abort(409, description="Choose a connected board that supports this survey.")
+    body = json.dumps({"engine": "radio", "mode": mode, "board": port}).encode()
+    response = fixed_view(current_app, "recon_start", "/api/recon/scans", body=body)
+    data = response.get_json()
+    if response.status_code != 202:
+        abort(response.status_code, description=data.get("message") or data["error"])
+    return data["scan"]["id"]
+
+
 def bind(services):
     def recon():
         service = current_app.extensions.get("cc_recon")
@@ -93,19 +112,8 @@ def bind(services):
         return service
 
     def start(call):
-        port = call.request["port"]
-        if call.subjects != services.subjects(call) or not call.subjects:
-            abort(409, description="The board changed after review. Choose it again.")
-        device = services.field.device_manager.get_device(port)
-        if (not any(board.port == port for board in recon().boards())
-                or safety.device_danger(MODES["wifi"].command, device) != safety.SAFE):
-            abort(409, description="Choose a connected board that supports passive Wi-Fi surveys.")
-        body = json.dumps({"engine": "radio", "mode": "wifi", "board": port}).encode()
-        response = fixed_view(current_app, "recon_start", "/api/recon/scans", body=body)
-        data = response.get_json()
-        if response.status_code != 202:
-            abort(response.status_code, description=data.get("message") or data["error"])
-        return dict(kind="wifiStart", runId=data["scan"]["id"], port=port)
+        run_id = start_survey(services, call, "wifi")
+        return dict(kind="wifiStart", runId=run_id, port=call.request["port"])
 
     def stop(call):
         service = recon()

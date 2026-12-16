@@ -6,16 +6,18 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 
-test("BLE reads the analyzer and stops only the selected survey", async t => {
+async function openPage(t, simulated) {
   let chromium;
   try {
     ({chromium} = require("playwright-core"));
   } catch {
-    return t.skip("Playwright unavailable.");
+    t.skip("Playwright unavailable.");
+    return;
   }
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_ble_reports"], {
+  const driver = simulated ? ["tests.workspace.wifi_shell", "ble"] : ["tests.workspace.test_wire_ble_reports"];
+  const child = spawn("py", ["-3.12", "-m", ...driver], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
   const exit = once(child, "exit");
@@ -47,7 +49,7 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
     if (path === "/api/work/invoke") {
       const event = JSON.parse(body);
       if (event.id.startsWith("ble.")) posts.push(event);
-      if (event.id === "ble.liveReports" && ++reads === 3) {
+      if (event.id === "ble.liveReports" && ++reads === 3 && !simulated) {
         await command("ble.stopSurvey");
         return route.abort();
       }
@@ -58,6 +60,13 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
   });
   await page.goto(origin + "/work/scan/ble");
   const panel = page.locator(".ble-page");
+  return {page, panel, errors, posts, command, get reads() { return reads; }};
+}
+
+test("BLE reads the analyzer and stops only the selected survey", async t => {
+  const app = await openPage(t, false);
+  if (!app) return;
+  const {page, panel, errors, posts, command} = app;
   const devices = panel.getByRole("grid", {name: "BLE devices"});
   await devices.getByText("<img src=x>", {exact: true}).waitFor();
   assert.equal(await panel.locator("img").count(), 0);
@@ -70,20 +79,70 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
   await panel.getByLabel("Running survey").selectOption({label: "USB-2"});
   await page.clock.fastForward(3000);
   await devices.getByText("Bench", {exact: true}).waitFor();
-  assert.equal(reads, 2);
+  assert.equal(app.reads, 2);
   const pending = command("ble.liveReports");
   await page.clock.fastForward(3000);
   await pending;
   await panel.getByRole("button", {name: "Stop"}).click();
   await panel.getByText(/Stop requested/).waitFor();
   await panel.locator("button:enabled").filter({hasText: "Refresh reports"}).waitFor();
-  assert.equal(reads, 4);
+  assert.equal(app.reads, 4);
   const stopped = posts.filter(event => event.id === "ble.stopSurvey");
   assert.deepEqual(stopped.map(event => event.request), [{runId: "20250101-102030-1234"}]);
   assert.ok(posts.some(event => event.id === "ble.liveReports"));
   await page.evaluate(() => window.workspace.destroy());
   await page.clock.fastForward(6000);
-  assert.equal(reads, 4);
+  assert.equal(app.reads, 4);
   assert.equal(await devices.count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("BLE reviews the chosen board, shows its reports and stops that run", async t => {
+  const app = await openPage(t, true);
+  if (!app) return;
+  const {page, panel, errors, posts} = app;
+  const board = panel.getByLabel("Board", {exact: true});
+  const start = panel.getByRole("button", {name: /^Start/});
+  const stop = panel.getByRole("button", {name: /^Stop/});
+  const selected = panel.getByLabel("Running survey");
+  await panel.getByText(/scan requests.*names/).waitFor();
+  assert.equal(await start.isDisabled(), true);
+  await board.selectOption("SIM8");
+  await start.click();
+  const review = page.getByRole("dialog");
+  await review.waitFor();
+  assert.match(await review.textContent(), /TX.*WRITES.*SIM8/s);
+  await page.clock.fastForward(6000);
+  assert.equal(app.reads, 1);
+  await review.getByText("Cancel", {exact: true}).click();
+  assert.equal(await stop.isDisabled(), true);
+  await start.click();
+  await review.getByText("Confirm", {exact: true}).click();
+  const reports = panel.getByRole("grid", {name: "BLE scan reports"});
+  await reports.getByText("Tracker", {exact: true}).waitFor();
+  assert.match(await reports.textContent(), /SIM8/);
+  assert.doesNotMatch(await reports.textContent(), /SIM7/);
+  assert.equal(await start.isDisabled(), true);
+  const runId = await selected.inputValue();
+  assert.ok(runId);
+  await board.selectOption("SIM7");
+  assert.equal(await stop.isDisabled(), true);
+  await selected.selectOption(runId);
+  assert.equal(await board.inputValue(), "SIM8");
+  assert.equal(await start.isDisabled(), true);
+  for (const width of [1120, 760, 420]) {
+    await page.setViewportSize({width, height: 800});
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(
+      "html, main, #document, .ble-page, .ble-line"
+    )].filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), [],
+    "horizontal overflow at " + width);
+  }
+  await stop.click();
+  await panel.getByText(/Survey done/).waitFor();
+  await panel.locator("button:enabled").filter({hasText: /^Start/}).waitFor();
+  assert.equal(await stop.isDisabled(), true);
+  assert.deepEqual(posts.filter(p => p.id === "ble.startSurvey").map(p => p.request),
+    [{port: "SIM8"}, {port: "SIM8"}, {port: "SIM8"}]);
+  assert.deepEqual(posts.filter(p => p.id === "ble.stopSurvey").map(p => p.request), [{runId}]);
   assert.deepEqual(errors, []);
 });

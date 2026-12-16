@@ -1,4 +1,4 @@
-"""Read Hunt's in-memory Bluetooth data and let the operator stop a running survey."""
+"""Read Hunt's in-memory reports and run Bluetooth surveys through Recon."""
 
 import re
 
@@ -8,23 +8,35 @@ from src.core.recon.radio import MODES
 from src.core.redaction import Known, redact
 
 from .wire_reports import _report
+from .wire_wifi_survey import start_survey
 
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 
 
-def _survey(scan):
-    return (scan.engine == "radio" and scan.command == MODES["bluetooth"].command
-            and scan.state == "running")
+def _bluetooth(scan):
+    return scan.engine == "radio" and scan.command == MODES["bluetooth"].command
 
 
-def _running(service):
+def _surveys(service):
     if service is None:
-        return None
+        return [], None, []
     try:
-        return [{"runId": scan.id, "board": redact(scan.scanner, Known()).text}
-                for scan in service.list() if _survey(scan)]
+        scans = service.list()
     except OSError:
-        return None
+        return [], None, []
+    running, latest = [], {}
+    for scan in scans:
+        if not _bluetooth(scan):
+            continue
+        board = redact(scan.scanner, Known()).text
+        port = board.partition(" on ")[2]
+        if scan.state == "running":
+            running.append(dict(runId=scan.id, board=board, port=port))
+        elif port not in latest:
+            notes = [scan.message, scan.problem, *scan.warnings]
+            latest[port] = dict(runId=scan.id, state=scan.state,
+                                message=redact(" ".join(filter(None, notes)), Known()).text)
+    return [board.port for board in service.boards()], running, list(latest.values())
 
 
 def bind(services):
@@ -48,8 +60,13 @@ def bind(services):
         for report in reports["observations"]:
             report["label"] = redact(report["label"], Known()).text
             report["device_source"] = redact(report["device_source"], Known()).text
-        running = _running(current_app.extensions.get("cc_recon"))
-        return {"now": now, "devices": devices, "reports": reports, "running": running}
+        boards, running, latest = _surveys(current_app.extensions.get("cc_recon"))
+        return {"now": now, "devices": devices, "reports": reports,
+                "boards": boards, "running": running, "latest": latest}
+
+    def start(call):
+        run_id = start_survey(services, call, "bluetooth")
+        return dict(kind="bleStart", runId=run_id, port=call.request["port"])
 
     def stop(call):
         service = current_app.extensions.get("cc_recon")
@@ -62,10 +79,10 @@ def bind(services):
             scan, _ = service.get(run_id)
         except (OSError, ValueError):
             abort(409, description="The BLE survey could not be read.")
-        if not _survey(scan) or not service.cancel(run_id):
+        if not _bluetooth(scan) or scan.state != "running" or not service.cancel(run_id):
             abort(409, description="That BLE survey is not running.")
         services.field.audit("recon_cancel", scan=run_id)
         return {"runId": run_id, "state": "stopping"}
 
     stop.classify = lambda call: ({"STOP"}, set())
-    return {"ble.liveReports": read, "ble.stopSurvey": stop}
+    return {"ble.liveReports": read, "ble.startSurvey": start, "ble.stopSurvey": stop}

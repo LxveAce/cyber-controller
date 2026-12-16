@@ -26,11 +26,11 @@ AIR = (AccessPoint("02:00:00:aa:bb:01", "Bench AP", 6, -52),
 
 
 class SurveyPage:
-    def __init__(self, app, boards, heard, ended):
+    def __init__(self, app, boards, heard, ended, page_path):
         self.app, self.boards, self.heard, self.ended = app, boards, heard, ended
         self.service = app.extensions["cc_recon"]
         self.client, self.headers = sign_in(app)
-        self.boot = bootstrap(self.client, PAGE)[1]
+        self.boot = bootstrap(self.client, page_path)[1]
 
     def invoke(self, command, decision=None, **request):
         body = dict(id=command, request=request, documentId=self.boot["documentId"],
@@ -69,7 +69,7 @@ class SurveyPage:
 
 
 @contextmanager
-def desktop(tmp_path):
+def desktop(tmp_path, *, page_path=PAGE):
     heard, ended = Event(), Event()
 
     def recon(start_thread):
@@ -84,7 +84,7 @@ def desktop(tmp_path):
 
         def take_row(live, event, data):
             kept = take(live, event, data)
-            if kept and event == "client_found":
+            if kept and event in {"client_found", "ble_observation"}:
                 heard.set()
             return kept
 
@@ -94,7 +94,8 @@ def desktop(tmp_path):
     with pytest.MonkeyPatch.context() as changes:
         changes.setenv("CC_WEB_USER", "admin")
         changes.setenv("CC_WEB_PASS", "offline-test-only")
-        boards = plug({port: Marauder(AIR) for port in ("SIM7", "SIM8")},
+        screen = page_path == "/work/scan/ble"
+        boards = plug({port: Marauder(AIR, screen=screen) for port in ("SIM7", "SIM8")},
                       changes.setattr, speed=100)
         dm = DeviceManager(identify_on_connect=lambda: False, arbiter=PortArbiter())
         bus = EventBus()
@@ -110,7 +111,7 @@ def desktop(tmp_path):
                                     host_shell_loopback=True)
             app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
             try:
-                yield SurveyPage(app, boards, heard, ended)
+                yield SurveyPage(app, boards, heard, ended, page_path)
             finally:
                 app.extensions["cc_begin_close"]()
                 app.extensions["cc_finish_close"]()
