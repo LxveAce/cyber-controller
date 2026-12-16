@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "nodes", "id": "nodes.gateways", "handler": "nodes.gateways", "classes": ["READ"]}
+  ]
+}
