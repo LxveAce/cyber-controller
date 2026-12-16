@@ -433,11 +433,11 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         """Read local requests separately. The server reads every file to list its recordings."""
         if request.args.get("local") == "1":
             try:
-                rows = ledger.read()
+                history = ledger.snapshot()
             except recording_ledger.Unavailable:
                 return jsonify({"error": "The app could not read its recording history."}), 503
-            return jsonify({"requests": rows, "limit": recording_ledger.LIMIT,
-                            "remaining": recording_ledger.LIMIT - len(rows)})
+            return jsonify({**history, "limit": recording_ledger.LIMIT,
+                            "remaining": recording_ledger.LIMIT - len(history["requests"])})
         target = server()
         if target is None:
             return jsonify({"recordings": None, "problem": None})
@@ -446,19 +446,20 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         except RuViewError as error:
             return jsonify({"recordings": None, "problem": _problem(error)})
 
-    def check_or_record_start(name: str | None = None):
-        try:
-            if name is None:
-                ledger.check_room()
-            else:
-                ledger.record(name)
-        except recording_ledger.Full:
+    def history_refusal(error):
+        if isinstance(error, recording_ledger.Full):
             return jsonify({"error": "Local recording history is full. The app has kept "
                                      f"{recording_ledger.LIMIT:,} Start requests. "
                                      "No new recording was requested."}), 409
+        return jsonify({"error": "The app could not read or save its recording history. "
+                                 "No new recording was requested."}), 503
+
+    def save_outcome(request_id: str, outcome: recording_ledger.Outcome) -> str:
+        try:
+            ledger.resolve(request_id, outcome)
         except recording_ledger.Unavailable:
-            return jsonify({"error": "The app could not read or save its recording history. "
-                                     "No new recording was requested."}), 503
+            return "The app could not save this result. Local history may show it as unanswered."
+        return ""
 
     @app.route("/api/ruview/recording/start", methods=["POST"])
     @requires_auth
@@ -488,9 +489,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                                      "tick Use this exact name."}), 400
         if target.token and target.token in (name or typed):
             return jsonify({"error": "Choose a different recording name."}), 400
-        refusal = check_or_record_start()
-        if refusal:
-            return refusal
+        try:
+            ledger.check_room(name or typed)
+        except (recording_ledger.Full, recording_ledger.Unavailable) as error:
+            return history_refusal(error)
         try:
             listing = client.list_recordings(target)
         except RuViewError as error:
@@ -513,9 +515,10 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
                                          "Start again to draw new endings."}), 409
             if target.token and target.token in name:
                 return jsonify({"error": "Choose a different recording name."}), 400
-        refusal = check_or_record_start(name)
-        if refusal:
-            return refusal
+        try:
+            request_id = ledger.record(name)
+        except (recording_ledger.Full, recording_ledger.Unavailable) as error:
+            return history_refusal(error)
         note = {}
         if not checked:
             note = {"note": _NOT_CHECKED}
@@ -524,14 +527,19 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         try:
             reply = client.start_recording(target, name)
         except RuViewError as error:
-            if not error.maybe_done:
-                return jsonify({"error": str(error), "problem": _problem(error)}), 502
+            if not error.maybe_done and error.kind != "timeout":
+                warning = save_outcome(request_id, "failed")
+                return jsonify({"error": f"{error} {warning}".rstrip(),
+                                "problem": _problem(error)}), 502
             recorder["active"] = None
             audit("ruview_recording_start", id=name, exact=exact, success=None, checked=checked)
             return jsonify({"error": f"{error} The app cannot tell whether the server began "
                                      f"recording \"{name}\". Refresh the list of recordings "
                                      "before you start again.",
                             "problem": _problem(error), "recording": None, **note}), 502
+        warning = save_outcome(request_id, "started" if reply["success"] else "refused")
+        if warning:
+            note["note"] = (note.get("note", "") + " " + warning).strip()
         if reply["success"] is True:
             recorder["active"] = {"id": reply["recording_id"] or name, "started_here": True,
                                   "watermark": reply["watermark"]}

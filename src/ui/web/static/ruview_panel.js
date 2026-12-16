@@ -251,6 +251,13 @@
     return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
   }
   const recordingRows = list => (list || []).map(row => [row.id, shown(row.frames), bytes(row.size_bytes), when(row.modified_epoch)]);
+  const startOutcomes = {
+    started: "Server reported start",
+    refused: "Server refused",
+    failed: "Start failed",
+    unanswered: "Unanswered",
+  };
+  const validAttempt = row => isRecord(row) && text(row.name) && Number.isSafeInteger(row.requested_at);
 
   function stopWording(recording, notice) {
     if (notice) {
@@ -652,13 +659,14 @@
 
     const history = card("Local recording requests");
     history.box.hidden = true;
-    const historyTable = table("Local Start requests", ["Requested name", "Requested at"]);
+    const historyTable = table("Local Start requests", ["Requested name", "Requested at", "Outcome"]);
     const refreshHistory = el("button", "btn sm", "Refresh local history");
     refreshHistory.type = "button";
     refreshHistory.addEventListener("click", loadHistory);
     history.box.appendChild(capacity);
     history.box.appendChild(el("div", "footnote", "This app keeps Start requests across all servers, including failed " +
-      "and unanswered requests. It saves no recording files here. Only RuView can report which files it holds."));
+      "and unanswered requests. An unanswered request may have started a recording. " +
+      "The app saves no recording files here. Only RuView can report which files it holds."));
     history.box.appendChild(refreshHistory);
     history.box.appendChild(historyTable.scroll);
 
@@ -852,16 +860,24 @@
       try {
         const reply = await getJSON("/api/ruview/recordings?local=1");
         if (revision !== historyRequest) return;
-        const { requests, limit, remaining } = reply;
+        const { requests, limit, remaining, last_refusal: refusal } = reply;
         if (!Array.isArray(requests) || !Number.isSafeInteger(limit) || limit < 1 ||
             remaining !== limit - requests.length || remaining < 0 ||
-            !requests.every(row => isRecord(row) && text(row.name) && Number.isSafeInteger(row.requested_at))) {
+            (refusal != null && (remaining !== 0 || !validAttempt(refusal))) ||
+            !requests.every(row => validAttempt(row) && (row.outcome === undefined ||
+              (typeof row.outcome === "string" && Object.hasOwn(startOutcomes, row.outcome))))) {
           throw new Error(UNREADABLE);
         }
         historyBlocked = remaining === 0;
         capacity.textContent = requests.length + " of " + limit + " Start requests kept. " +
           (historyBlocked ? "No space left. Start is unavailable." : remaining + " remaining.");
-        fill(historyTable, requests.map(row => [row.name, when(row.requested_at)]).reverse(), false);
+        if (refusal) {
+          capacity.textContent += " Last local refusal at " + when(refusal.requested_at) +
+            ". Start for " + refusal.name + " was not sent.";
+        }
+        fill(historyTable, requests.map(row => [
+          row.name, when(row.requested_at), startOutcomes[row.outcome] || "Outcome unknown",
+        ]).reverse(), false);
       } catch {
         if (revision !== historyRequest) return;
         historyBlocked = true;
