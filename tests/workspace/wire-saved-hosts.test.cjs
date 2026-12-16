@@ -91,7 +91,7 @@ test("keyboard and page read the signed-in document through Flask", {
   await press("ArrowRight");
   assert.equal(await page.locator(":focus").textContent(), "Open saved inventory");
   await press("Enter");
-  const raw = page.locator('pre[aria-label="Raw output"]');
+  const raw = page.locator('pre.hosts-saved[aria-label="Raw output"]');
   await raw.waitFor();
   assert.equal(posts.length, 1);
   const {message, response} = posts[0];
