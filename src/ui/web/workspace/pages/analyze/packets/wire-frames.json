@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "extends": "packets",
+  "name": "wire-frames",
+  "title": "Capture frames",
+  "commands": [
+    {
+      "id": "packets.open",
+      "label": "Open capture",
+      "page": "packets",
+      "menuPath": ["File", "Open capture"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open captures on this computer."}
+      ],
+      "roles": ["operator"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["packets"],
+      "handler": "packets.open",
+      "requestSchema": {
+        "fileRef": "string", "data": "string", "offset": "integer",
+        "final": "boolean", "row": "integer", "byteOffset": "integer", "selectionId": "integer"
+      },
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}

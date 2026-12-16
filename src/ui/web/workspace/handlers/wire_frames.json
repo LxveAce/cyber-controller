@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "packets", "id": "packets.open", "handler": "packets.open", "classes": ["READ"], "freeText": ["fileRef", "data"]},
+    {"scope": "packets", "id": "packets.view", "handler": "packets.view", "classes": ["READ"]}
+  ]
+}
