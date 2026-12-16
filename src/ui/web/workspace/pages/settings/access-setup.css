@@ -1,0 +1,154 @@
+.access-setup {
+  display: grid;
+  align-content: start;
+  gap: var(--ws-gap-sm);
+  padding: var(--ws-pane-inset);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.access-setup :is(fieldset, section, div, label) {
+  min-inline-size: 0;
+}
+
+.access-setup :is(p, fieldset, ul) {
+  margin: 0;
+}
+
+.access-setup button {
+  white-space: normal;
+}
+
+.access-setup fieldset {
+  padding: 0;
+  border: 0;
+}
+
+.access-setup fieldset:not([hidden]),
+.access-setup .setup-grid,
+.access-setup .setup-body {
+  display: grid;
+  gap: var(--ws-gap-md);
+}
+
+.access-setup .setup-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--ws-list-min), (100% - var(--ws-gap-md)) / 2)), 1fr));
+}
+
+.access-setup fieldset section {
+  border: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.access-setup h3 {
+  min-block-size: var(--ws-header-height);
+  padding: var(--ws-gap-xs) var(--ws-cell-inset);
+  background: var(--ws-header);
+}
+
+.access-setup .setup-body {
+  gap: var(--ws-gap-sm);
+  align-content: start;
+  padding: var(--ws-pane-inset);
+}
+
+.access-setup .setup-row,
+.access-setup label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+  min-block-size: var(--ws-command-height);
+}
+
+.access-setup label {
+  flex: 1 1 var(--ws-pane-min);
+  min-block-size: var(--ws-form-height);
+}
+
+.access-setup :is(input, select) {
+  flex: 1 1 var(--ws-dock-open);
+}
+
+.access-setup input[inputmode="numeric"] {
+  flex: 0 1 var(--ws-dock-open);
+}
+
+.access-setup h2 {
+  margin-inline-end: auto;
+}
+
+.access-setup .setup-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-md);
+  background: var(--ws-chrome);
+}
+
+.access-setup .setup-summary > div {
+  display: grid;
+  gap: var(--ws-gap-xs);
+  flex: auto;
+  padding: var(--ws-control-inset) var(--ws-cell-inset);
+  border-inline-start: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.access-setup .setup-summary > p {
+  flex-basis: 100%;
+  padding: var(--ws-control-inset);
+}
+
+.access-setup [role="status"] {
+  min-block-size: var(--ws-status-height);
+}
+
+.access-setup dialog {
+  padding: 0;
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  inline-size: calc(var(--ws-list-min) + var(--ws-pane-min));
+  max-inline-size: calc(100% - var(--ws-dialog-inset));
+  max-block-size: calc(100% - var(--ws-dialog-inset));
+  font-size: var(--ws-body-size);
+}
+
+.access-setup dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.access-setup dialog::backdrop {
+  background: var(--ws-canvas);
+  opacity: var(--ws-disabled-opacity);
+}
+
+.access-setup dialog .setup-row {
+  padding: var(--ws-control-inset) var(--ws-dialog-inset);
+  background: var(--ws-header);
+  justify-content: flex-end;
+}
+
+.access-setup .emergency {
+  color: var(--ws-danger);
+  border-color: currentColor;
+  font-weight: var(--ws-strong-weight);
+}
+
+.access-setup dialog .setup-body {
+  overflow: auto;
+  padding: var(--ws-dialog-inset);
+}
+
+.access-setup ul {
+  padding-inline-start: var(--ws-list-indent);
+}
+
+.access-setup code {
+  user-select: all;
+  background: var(--ws-canvas);
+  padding: var(--ws-control-inset);
+}
+
+.access-setup [role="alert"]:empty {
+  display: none;
+}

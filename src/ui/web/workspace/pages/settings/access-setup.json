@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "slug": "access-setup",
+  "page": "access",
+  "commands": [
+    {
+      "id": "access-setup.status", "label": "Reload gate", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Reload gate"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.status", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.policy", "label": "Apply policy", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Apply policy · ADMIN + WRITES"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.policy", "requestSchema": {"policy":"string","without_code":"boolean"},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.password", "label": "Set / change admin password", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Set / change admin password · ADMIN + WRITES"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.password", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.drives", "label": "Refresh", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Physical USB key","Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.drives", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.key", "label": "Create physical key on this drive", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Physical USB key","Create physical key on this drive · ADMIN + WRITES"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.key", "requestSchema": {"drive":"string"},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.make", "label": "Make a recovery code", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Recovery code","Make a recovery code · ADMIN + WRITES"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.make", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.confirm", "label": "I have written it down", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Recovery code","I have written it down · ADMIN + WRITES + ERASES"], "shortcut": null,
+      "dangerClass": ["ADMIN","WRITES","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.confirm", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.remove", "label": "Remove it", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Recovery code","Remove it · ADMIN + ERASES"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.remove", "requestSchema": {"without_code":"boolean","gate_only":"boolean"},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.duress", "label": "Apply", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Duress self-wipe","Apply · ADMIN + ERASES"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.duress", "requestSchema": {"threshold":"integer"},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.clear", "label": "Clear gate (remove password + key)", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Clear gate (remove password + key) · ADMIN + ERASES"], "shortcut": null,
+      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Open the app on this computer with network access to the app turned off."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.clear", "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    },
+    {
+      "id": "access-setup.close", "label": "Close", "page": "access",
+      "menuPath": ["Tools","Settings","Access","Setup","Close"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "access-setup.close", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type":"gate","redact":["current","new","code","drive","drives","key_id"]}]
+    }
+  ]
+}
