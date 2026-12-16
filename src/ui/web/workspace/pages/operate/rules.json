@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "slug": "rules",
+  "commands": [
+    {
+      "id": "rules.list", "label": "View rules", "page": "rules",
+      "menuPath": ["Tools", "Operate", "Rules", "View rules · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.list",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "rules", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.add", "label": "Add rule", "page": "rules",
+      "menuPath": ["Tools", "Operate", "Rules", "Add rule · WRITES · TX"], "shortcut": null,
+      "dangerClass": ["WRITES", "TX"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.add",
+      "requestSchema": {"name": "string", "device_port": "string", "command_template": "string",
+        "target_type": "string", "ssid_pattern": "string", "min_rssi": "integer", "cooldown": "number"},
+      "confirmation": "required",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.enable", "label": "Enable", "page": "rules",
+      "menuPath": ["Tools", "Operate", "Rules", "Enable · WRITES · TX"], "shortcut": null,
+      "dangerClass": ["WRITES", "TX"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.enable",
+      "requestSchema": {"name": "string", "device_port": "string", "command_template": "string",
+        "target_type": "string", "ssid_pattern": "string", "min_rssi": "integer", "cooldown": "number"},
+      "confirmation": "required",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.disable", "label": "Disable", "page": "rules",
+      "menuPath": ["Tools", "Operate", "Rules", "Disable · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.disable",
+      "requestSchema": {"name": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.remove", "label": "Remove Rule", "page": "rules",
+      "menuPath": ["Tools", "Operate", "Rules", "Remove Rule · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.remove",
+      "requestSchema": {"name": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.clearHistory", "label": "Clear History", "page": "rules",
+      "menuPath": ["Edit", "Operate", "Rules", "Clear History · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.clearHistory",
+      "requestSchema": {},
+      "confirmation": "required",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    },
+    {
+      "id": "rules.clearLog", "label": "Clear Log", "page": "rules",
+      "menuPath": ["Edit", "Operate", "Rules", "Clear Log · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a simulated rules snapshot."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["rules"], "handler": "rules.clearLog",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "rule-result", "redact": ["command_template", "ssid_pattern"]}]
+    }
+  ]
+}
