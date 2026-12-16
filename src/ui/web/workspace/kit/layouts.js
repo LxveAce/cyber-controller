@@ -1,77 +1,6 @@
 (function (win) {
   "use strict";
 
-  const fixtures = {
-    symbols: [
-      ["devices", "scan", "capture", "analyze", "operate", "reports", "settings"],
-      ["open", "save", "start", "stop", "restart", "find", "export", "detach", "stop-all"],
-      ["filter", "valid", "warning", "collapsed", "expanded", "sort-up", "sort-down"]
-    ],
-    groups: [
-      {id: "frame", label: "Device picker", keys: "F6 · Shift+F6", samples: [
-        ["Connected", "Sample device · Updated 2 s ago", "valid"],
-        ["Disconnected", "Sample device · Last known state", "warning"],
-        ["No device", "Choose a device in Inventory."],
-        ["ARMED", "Sample device reports an active rule.", "danger"],
-        ["SAFE", "Sample devices report all clear.", "valid"],
-        ["NOT SURE", "No recent status report.", "warning"]
-      ]},
-      {id: "menus", label: "Menu and palette", keys: "F10 · Ctrl+K · Shift+F10", samples: [
-        ["Open", "File / Open recording"],
-        ["Filtered", "Open recording matches “rec”."],
-        ["Disabled", "Select a row to enable Export.", "warning"]
-      ]},
-      {id: "run-bar", label: "Run bar", keys: "F5 · Shift+F5 · Ctrl+Enter", samples: [
-        ["Draft", "READ · Preview sample rows"],
-        ["Custom", "READ · Show rows 1 and 2"],
-        ["Invalid", "Select a recording first.", "danger"],
-        ["Reviewed", "WRITES · Replace a sample label", "warning"],
-        ["Frozen", "READ · Request 3 is read-only."]
-      ]},
-      {id: "grid", label: "Grid", keys: "Arrows · Home · End · Space", samples: [
-        ["Sorted", "Lowest record number first"],
-        ["Selected", "Row 2 of 3 selected"],
-        ["Pinned", "Record number stays visible."],
-        ["Hidden selection", "Show the selected row to use it.", "warning"],
-        ["Appending", "3 rows shown · 2 new rows"]
-      ]},
-      {id: "tree-split", label: "Fields and bytes", keys: "Left · Right · Up · Down", samples: [
-        ["Expanded", "Header / Kind · 01"],
-        ["Collapsed", "Header · 2 fields"],
-        ["Selected", "Byte 0 · Kind"],
-        ["Derived", "Elapsed time from timestamps"],
-        ["Truncated", "Last 2 bytes missing.", "warning"]
-      ]},
-      {id: "documents", label: "Splitter and tabs", keys: "Arrows · Ctrl+Page Up/Down", samples: [
-        ["Active", "Sample recording · Details open"],
-        ["Detached", "Sample recording in another window"],
-        ["Unavailable", "Cannot open a second window.", "warning"]
-      ]},
-      {id: "filter", label: "Filter", keys: "/ · Enter · Esc", samples: [
-        ["Valid", "id == 2 · 1 match", "valid"],
-        ["Pending", "Checking id == 3"],
-        ["Invalid", "Expected a number at character 7. Still showing id == 2.", "danger"],
-        ["Last applied", "id == 2 · 1 of 3 shown"]
-      ]},
-      {id: "dialog", label: "Confirmation", keys: "Tab · Shift+Tab · Esc", samples: [
-        ["Invalidated", "Selection changed. Review again.", "warning"],
-        ["Cancelled", "Sample label unchanged."],
-        ["Accepted", "WRITES · Sample revision accepted."]
-      ]},
-      {id: "dock", label: "Raw output and dock", keys: "Ctrl+F · End", samples: [
-        ["Following", "Log · 3 sample records"],
-        ["Paused", "Scrolling paused. Collection continues."],
-        ["Stale", "Terminal offline. Reconnect to resume.", "warning"],
-        ["Lost", "Alerts · 2 bytes missing", "danger"]
-      ]},
-      {id: "status", label: "Status and alerts", keys: "Tab · Enter", samples: [
-        ["Current", "1 recording · 2 jobs · 1 warning"],
-        ["Stale", "Last update 3 min ago. Refresh.", "warning"],
-        ["Unknown", "Transmitting devices unknown.", "warning"]
-      ]}
-    ]
-  };
-
   function arrangement(state, page) {
     const saved = state.layouts?.[page];
     const sizes = {};
@@ -129,7 +58,7 @@
     }
     function move() {
       let step = 0;
-      if (doc.hasFocus() && !doc.querySelector("dialog[open], .layout-preview")) {
+      if (doc.hasFocus() && !doc.querySelector("dialog[open]")) {
         try {
           const pad = Array.from(win.navigator.getGamepads()).find(p => p?.mapping === "standard");
           step = direction(pad);
@@ -156,69 +85,6 @@
       move();
     };
     signal.addEventListener("abort", stop);
-  }
-
-  function sample(doc, opener) {
-    const host = doc.getElementById("document");
-    const main = host.parentNode;
-    const top = main.scrollTop;
-    const section = add(main, "section", null, "layout-preview");
-    section.setAttribute("aria-label", "Sample preview");
-    const bar = add(section, "div", null, "layout-sizes");
-    add(bar, "strong", "Sample preview");
-    const narrow = add(bar, "button", "Narrow");
-    const large = add(bar, "button", "Large desktop");
-    const back = add(bar, "button", "Return to Settings");
-    add(bar, "span", "Synthetic records only. Nothing here is saved or exported.", "ws-secondary");
-    const stage = add(section, "div", null, "layout-stage");
-    const view = win.CCWorkspaceContract.mount(stage, {
-      documentId: "sample", revision: 1, fixtures,
-      theme: doc.body.dataset.theme, density: doc.body.dataset.density
-    });
-    const kit = stage.querySelector(".kit-page");
-    kit.querySelector("h1").textContent = "Sample controls";
-    for (const stop of kit.querySelectorAll("button.ws-danger")) {
-      stop.lastChild.textContent = "Simulate STOP ALL";
-    }
-    kit.querySelector("dialog h2").textContent = "Replace sample label? · WRITES · Simulation";
-    function labelRows() {
-      const caption = kit.querySelector(".kit-details .ws-caption");
-      if (caption) caption.textContent = "SELECTED SAMPLE";
-      for (const row of kit.querySelectorAll("tbody tr")) {
-        row.cells[0].textContent = "Sample " + row.rowIndex;
-      }
-    }
-    labelRows();
-    kit.querySelector(".kit-preview select").addEventListener("change", labelRows);
-    function size(compact) {
-      stage.classList.toggle("layout-narrow", compact);
-      narrow.setAttribute("aria-pressed", compact);
-      large.setAttribute("aria-pressed", !compact);
-    }
-    function close() {
-      view.destroy();
-      section.remove();
-      host.hidden = false;
-      main.scrollTop = top;
-      opener.focus();
-    }
-    narrow.onclick = () => size(true);
-    large.onclick = () => size(false);
-    back.onclick = close;
-    section.onkeydown = event => {
-      event.stopPropagation();
-      if (event.isComposing || event.defaultPrevented || kit.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close();
-      } else if (event.key === "F5" || (event.ctrlKey && ["s", "p", "k"].includes(event.key.toLowerCase()))) {
-        event.preventDefault();
-      }
-    };
-    host.hidden = true;
-    size(false);
-    main.scrollTop = 0;
-    narrow.focus();
   }
 
   function results(grid, signal) {
@@ -343,24 +209,6 @@
     win.addEventListener("pagehide", () => life.abort(), {once: true});
     surface.dataset.workspace = "";
     navigation(doc, signal);
-    if (route.slug === "appearance") {
-      const attach = () => {
-        const picker = host.querySelector("#browser-theme");
-        if (!picker || !win.CCStartup?.screen || !win.CCWindow?.shortcut ||
-            !win.CCWorkspaceContract?.mount) return;
-        observer.disconnect();
-        const controls = add(host, "div", null, "layout-settings");
-        host.querySelector(".work-results").after(controls);
-        const open = add(controls, "button", "Sample preview");
-        add(controls, "span", "Try controls and icons with synthetic records.", "ws-secondary");
-        open.onclick = () => sample(doc, open);
-      };
-      const observer = new MutationObserver(attach);
-      observer.observe(host, {childList: true, subtree: true});
-      signal.addEventListener("abort", () => observer.disconnect());
-      attach();
-      return;
-    }
 
     const saved = display ? arrangement(display, route.slug) : {};
     if (display) {
@@ -407,7 +255,7 @@
     connect();
   }
 
-  if (typeof module === "object" && module.exports) module.exports = {arrangement, direction, fixtures};
+  if (typeof module === "object" && module.exports) module.exports = {arrangement, direction};
   else win.document.addEventListener("DOMContentLoaded", () => {
     const config = win.document.getElementById("workspace-config");
     if (config) install(win.document, JSON.parse(config.textContent)[0]);

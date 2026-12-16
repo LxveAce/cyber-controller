@@ -1,25 +1,15 @@
-#workspace .caption,
-.layout-settings,
-.layout-sizes {
+#workspace .caption {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ws-gap-sm);
   align-items: center;
 }
 
-.layout-settings,
-.layout-sizes {
-  padding: var(--ws-gap-sm) var(--ws-pane-inset);
-  font-size: var(--ws-control-size);
-  background: var(--ws-chrome);
-  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
-}
-
 #workspace .layout-gamepad {
   margin-inline-start: auto;
 }
 
-#workspace :is(.layout-gamepad, .layout-sizes button)[aria-pressed=true] {
+#workspace .layout-gamepad[aria-pressed=true] {
   border-color: var(--ws-focus);
   background: var(--ws-selection);
   font-weight: var(--ws-heading-weight);
@@ -94,58 +84,6 @@
   padding-block: var(--ws-gap-xs);
 }
 
-.layout-preview {
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
-.layout-stage {
-  max-inline-size: 1120px;
-  margin-inline: auto;
-}
-
-.layout-stage.layout-narrow {
-  max-inline-size: 640px;
-}
-
-.layout-preview .kit-page {
-  min-block-size: 0;
-}
-
-.layout-preview .kit-toolbar {
-  position: static;
-}
-
-.layout-preview button {
-  white-space: normal;
-}
-
-.layout-preview table {
-  min-inline-size: 0;
-}
-
-.layout-preview tbody td {
-  white-space: normal;
-  width: auto;
-  height: var(--ws-row-height);
-  border-color: var(--ws-row-line);
-}
-
-.layout-preview thead th {
-  color: var(--ws-secondary);
-  border-color: var(--ws-divider);
-}
-
-.layout-preview .kit-page dialog {
-  overflow: auto;
-}
-
-@container (max-width: 980px) {
-  .layout-preview .kit-sample {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (max-width: 640px) {
   #workspace .work-results label {
     display: flex;
@@ -159,8 +97,5 @@
   }
   #workspace .caption {
     gap: var(--ws-gap-xs);
-  }
-  .layout-stage .kit-page {
-    padding: var(--ws-gap-xs);
   }
 }
