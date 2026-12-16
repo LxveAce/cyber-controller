@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "slug": "firmware-files",
+  "page": "firmware",
+  "commands": [
+    {
+      "id": "firmware-files.backups", "label": "Refresh", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.backups",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.backup", "label": "Make backup", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Make backup"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.backup",
+      "requestSchema": {"port": "string", "label": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.check", "label": "Check SHA-256", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Check SHA-256"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.check",
+      "requestSchema": {"name": "string"}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.external", "label": "Choose external backup", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Choose external backup"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.external",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.compare", "label": "Compare backups", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Compare backups"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.compare",
+      "requestSchema": {"name": "string", "ref": "string"}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.restore", "label": "Restore to selected board", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Restore to selected board"], "shortcut": null,
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.restore",
+      "requestSchema": {"port": "string", "name": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.delete", "label": "Delete", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Delete"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.delete",
+      "requestSchema": {"name": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.files", "label": "Refresh files", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Refresh files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.files",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.choose", "label": "Choose a firmware file", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Choose a firmware file"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.choose",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.inspect", "label": "Inspect without saving", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Inspect without saving"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.inspect",
+      "requestSchema": {"ref": "string"}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.keep", "label": "Bring in file", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Bring in file"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.keep",
+      "requestSchema": {"ref": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.coverage", "label": "Check offline firmware coverage", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Check offline firmware coverage"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.coverage",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.flash", "label": "Flash to selected port", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Flash to selected port"], "shortcut": null,
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.flash",
+      "requestSchema": {"port": "string", "name": "string", "place": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.remove", "label": "Remove", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Remove"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.remove",
+      "requestSchema": {"name": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.downloads", "label": "Refresh", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Kept downloads", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.downloads",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.forget", "label": "Remove", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Kept downloads", "Remove"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.forget",
+      "requestSchema": {"name": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.updates", "label": "Check for updates", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Firmware updates", "Check for updates"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.updates",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.erase", "label": "Erase board", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board", "Erase board"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.erase",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    },
+    {
+      "id": "firmware-files.detect", "label": "Detect CYD panel", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board", "Detect CYD panel"], "shortcut": null,
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "firmware-files.detect",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+    }
+  ]
+}
