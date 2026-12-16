@@ -20,7 +20,16 @@ from typing import Any
 
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.device_manager import Origin, SendRefused
+from src.core.port_arbitration import (
+    PortArbiter,
+    PortBusy,
+    PortLease,
+    PortUnavailable,
+    desktop_ports,
+    serial_released,
+)
 from src.core.qmnode import wire
+from src.core.serial_handler import SerialConnection
 from src.protocols import resolve_protocol_name
 from src.protocols.quartermaster_node import HELLO, NAME, command_line, is_hello
 
@@ -122,8 +131,11 @@ class _Link:
     #: Monotonic: when a marked line was last read, and when a line was last written.
     heard: float
     said: float
+    lease: PortLease
+    bound: Any = None
+    io: threading.Lock = field(default_factory=threading.Lock)
     node_id: str = ""
-    state: str = "connecting"
+    state: str = "opening"
     running: bool = False
     last_heard_at: float | None = None
     hello_due: bool = False
@@ -163,6 +175,7 @@ class QmLinks:
     """Every open link, by port. There is one in the app."""
 
     def __init__(self, device_manager, ingestor, hub, audit, registry, feed, *,
+                 arbiter: PortArbiter | None = None,
                  clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
                  hello_wait_s: float = HELLO_WAIT_S, tick_s: float | None = TICK_S) -> None:
@@ -172,6 +185,7 @@ class QmLinks:
 
         *tick_s* None starts no watcher thread: the caller runs :meth:`pump` itself."""
         self._manager = device_manager
+        self._arbiter = arbiter if arbiter is not None else PortArbiter()
         self._ingestor = ingestor
         self._hub = hub
         self._audit = audit
@@ -183,12 +197,31 @@ class QmLinks:
         self._tick_s = tick_s
         self._lock = threading.RLock()
         self._links: dict[str, _Link] = {}
-        self._opening: set[str] = set()
+        self._opening: dict[str, tuple[threading.Thread, PortLease]] = {}
+        self._opened = threading.Condition(self._lock)
+        self._closed = False
         self._listeners: dict[object, Callable] = {}
         self._observing = False
         #: What stops the watcher thread that runs now, or None when none runs.
         self._watching: threading.Event | None = None
         self.listener_errors = 0
+        if hasattr(self._manager, "on_connection_opened"):
+            self._manager.on_connection_opened(self._track_serial)
+            for device in self._manager.list_devices():
+                connection = self._manager.get_connection(device.port)
+                if isinstance(connection, SerialConnection):
+                    self._arbiter.observe_connection(device.port, connection)
+
+    def _track_serial(self, port: str, connection) -> None:
+        if not isinstance(connection, SerialConnection):
+            return
+        with self._lock:
+            opening = self._opening.get(port)
+            lease = opening[1] if opening and opening[0] is threading.current_thread() else None
+        if not self._arbiter.observe_connection(port, connection, lease):
+            # A route can pass its busy check just before another writer claims the port.
+            # Retire only the new handle, never a replacement looked up by port name.
+            connection.disconnect()
 
     def candidates(self) -> list[dict]:
         """The ports that may hold a node, a board's own USB port first: by their USB identity,
@@ -219,7 +252,7 @@ class QmLinks:
         held under, as for ``DeviceManager.open_connection``.
 
         Gives ``{"ok": True}`` with the link as :meth:`links` shows it, also for a port that is
-        linked already, or ``{"ok": False, "reason": words}`` with the port released: when
+        linked already, or ``{"ok": False, "reason": words}`` when
         something else holds it open, when it is named another firmware, when the manager
         refused the question (a gate), or when no node answered within :data:`HELLO_WAIT_S`.
         """
@@ -231,21 +264,32 @@ class QmLinks:
         if self._manager is None or self._ingestor is None or self._registry is None:
             return _refusal(NOT_AVAILABLE)
         with self._lock:
-            link = self._links.get(port)
-            if link is not None:
-                return {"ok": True, **self._shown(link)}
+            if self._closed:
+                return _refusal(NOT_AVAILABLE)
             if port in self._opening:
                 return _refusal(f"{port} is already being opened.")
-            self._opening.add(port)
+            link = self._links.get(port)
+            if link is not None:
+                if link.closing:
+                    return _refusal(f"{port} has not been released.")
+                return {"ok": True, **self._shown(link)}
+            try:
+                lease = self._arbiter.reserve(port, require_unbound=True)
+            except (PortBusy, PortUnavailable, ValueError) as error:
+                return _refusal(str(error))
+            self._opening[port] = threading.current_thread(), lease
         try:
-            answer = self._open(port, owner or OWNER)
+            answer = self._open(port, owner or OWNER, lease)
         finally:
-            with self._lock:
-                self._opening.discard(port)
+            with self._opened:
+                del self._opening[port]
+                if port not in self._links:
+                    lease.close()
+                self._opened.notify_all()
         self.record("qm_node_link_open", port=port, opened=answer["ok"])
         return answer
 
-    def _open(self, port: str, owner: str) -> dict:
+    def _open(self, port: str, owner: str, lease: PortLease) -> dict:
         device = self._manager.get_device(port)
         if device is None:
             return _refusal(f"No device is registered on {port}.")
@@ -259,36 +303,50 @@ class QmLinks:
                             "there first.")
         try:
             conn = self._manager.open_connection(port, BAUD, owner)
-        except Exception:  # noqa: BLE001 -- whatever the serial layer raised, the port is not open
+        except Exception:  # noqa: BLE001 -- the serial layer refused the open
             return _refusal(f"{port} could not be opened.")
+        now = self._clock()
+        link = _Link(port, owner, conn, self._wall(), heard=now, said=now, lease=lease)
+        with self._lock:
+            self._links[port] = link
+        try:
+            return self._greet(link, named)
+        except BaseException:
+            self._close(link, "Opening the scanner link failed.")
+            raise
+
+    def _greet(self, link: _Link, named: str | None) -> dict:
+        port, conn = link.port, link.conn
 
         def release(reason: str) -> dict:
-            self._manager.close_connection(port, owner)
+            if not self._close(link, reason):
+                return _refusal(f"{reason} Release of {port} is still pending.")
             return _refusal(reason)
 
         if not conn.is_connected:
             return release(f"{port} could not be opened.")
+        if hasattr(self._manager, "bind"):
+            link.bound = self._manager.bind(port)
+            if link.bound is None or link.bound.conn is not conn:
+                return release(f"The connection on {port} changed.")
         if named is None:
-            refused = self._ask_who(port, conn)
+            refused = self._ask_who(link)
             if refused:
                 return release(refused)
             if not self._manager.set_firmware(port, NAME):
                 return release(f"{port} answered as a scanner node, but could not be named one.")
 
-        now = self._clock()
-        link = _Link(port, owner, conn, self._wall(), heard=now, said=now)
         with self._lock:
+            link.state = "connecting"
             if not self._observing:
                 self._ingestor.add_event_observer(self._on_event)
                 self._observing = True
-            self._links[port] = link
             self._watch()
         self._publish("opened", link)
         # The first acknowledgment has to come through the parser the port has now.
         went, words = self._write(link, _HELLO_LINE, Origin.PERSON)
         if not went:
-            self._close(link, words)
-            return _refusal(words)
+            return release(words)
         link.contact.wait(self._hello_wait_s)
         if link.closing:
             # A twin, which only the watcher or this thread can close, or a link already closed.
@@ -297,9 +355,10 @@ class QmLinks:
         with self._lock:
             return {"ok": True, **self._shown(link)}
 
-    def _ask_who(self, port: str, conn: Any) -> str:
+    def _ask_who(self, link: _Link) -> str:
         """Ask the board on *port* who it is. Gives "" when it answered with a node's identity,
         whole and checksummed, or why the port is no node's."""
+        port, conn = link.port, link.conn
         answered = threading.Event()
 
         def listen(line: str) -> None:
@@ -308,7 +367,7 @@ class QmLinks:
 
         conn.on_line(listen)
         try:
-            self._manager.send_text(port, _HELLO_LINE, origin=Origin.PERSON)
+            self._send_line(link, _HELLO_LINE, Origin.PERSON)
             if answered.wait(self._hello_wait_s):
                 return ""
             return f"No scanner node answered on {port}."
@@ -323,31 +382,57 @@ class QmLinks:
 
     def close_port(self, port: str) -> dict:
         """Close the link on *port* and release the port."""
-        with self._lock:
+        with self._opened:
+            opening = self._opening.get(port)
+            if opening and opening[0] is threading.current_thread():
+                return _refusal(f"{port} is still being opened.")
+            self._opened.wait_for(lambda: port not in self._opening)
             link = self._links.get(port)
-        if link is None or not self._close(link, "closed"):
+        if link is None:
             return _refusal(f"No link is open on {port}.")
+        if not self._close(link, "closed"):
+            return _refusal(f"{port} has not been released. Try closing the link again.")
         self.record("qm_node_link_close", port=port)
         return {"ok": True, "port": port}
 
     def _close(self, link: _Link, reason: str) -> bool:
         with self._lock:
             if self._links.get(link.port) is not link:
-                return False
-            del self._links[link.port]
+                return link.state == "closed"
             unanswered, link.waiting = link.waiting, []
-            link.state, link.closing = "closed", link.closing or reason
+            link.state, link.closing = "closing", link.closing or reason
         link.contact.set()
         for ticket in unanswered:
             ticket._settle("unanswered", LINK_CLOSED)
-        self._manager.close_connection(link.port, link.owner)
-        self._registry.disconnect(link.port)
+        with link.io:
+            with self._lock:
+                if self._links.get(link.port) is not link:
+                    return True
+            try:
+                current = self._manager.get_connection(link.port)
+                if current is link.conn:
+                    if self._manager.close_connection(link.port, link.owner) is False:
+                        return False
+                elif not serial_released(link.conn):
+                    return False
+                if self._manager.get_connection(link.port) is not None:
+                    return False
+                if isinstance(link.conn, SerialConnection) and not serial_released(link.conn):
+                    return False
+            except Exception:  # noqa: BLE001 -- keep ownership until a retry confirms release
+                log.warning("Scanner port release could not be confirmed")
+                return False
+            self._registry.disconnect(link.port)
+            with self._lock:
+                del self._links[link.port]
+                link.state = "closed"
+                link.lease.close()
         self._publish("closed", link, reason)
         return True
 
     def links(self) -> list[dict]:
         """Every open link: ``port``, ``owner``, ``node_id`` ("" until the board said it),
-        ``state`` (``connecting`` or ``ready``), ``running``, ``opened_at`` and
+        ``state`` (opening, connecting, ready or closing), ``running``, ``opened_at`` and
         ``last_heard_at`` (UTC seconds), ``records``, ``damaged``, ``held_back`` (sightings
         before the first acknowledgment), ``seq_lost``, ``restarts``, ``relayed`` (the boards a
         hub on this port reaches) and ``waiting`` (commands not yet answered)."""
@@ -381,10 +466,10 @@ class QmLinks:
         if not node_id:
             return None
         for link in self._links.values():
-            if link.node_id == node_id:
+            if not link.closing and link.node_id == node_id:
                 return link, False
         for link in self._links.values():
-            if node_id in link.relayed:
+            if not link.closing and node_id in link.relayed:
                 return link, True
         return None
 
@@ -439,11 +524,7 @@ class QmLinks:
                 name, *given)
         except ValueError:
             return ticket._settle("unsent", NOT_A_LINE)
-        # Listed before the write: the answer can be read before the write returns.
-        with self._lock:
-            self._give_up(link)
-            link.waiting.append(ticket)
-        went, words = self._write(link, line, origin)
+        went, words = self._write(link, line, origin, ticket)
         if not went:
             with self._lock:
                 link.waiting = [other for other in link.waiting if other is not ticket]
@@ -453,11 +534,27 @@ class QmLinks:
                 ticket.detail = words
         return ticket
 
-    def _write(self, link: _Link, line: str, origin: Origin) -> tuple[bool, str]:
+    def _send_line(self, link: _Link, line: str, origin: Origin) -> None:
+        if self._manager.get_connection(link.port) is not link.conn:
+            raise SendRefused(LINK_CLOSED)
+        options = {"bound": link.bound} if link.bound is not None else {}
+        with link.lease.access():
+            self._manager.send_text(link.port, line, origin=origin, **options)
+
+    def _write(self, link: _Link, line: str, origin: Origin,
+               ticket: Ticket | None = None) -> tuple[bool, str]:
         """Write *line* to the link's port. Gives whether it may have reached the board, and
         words for a person when it did not, or may not have."""
         try:
-            self._manager.send_text(link.port, line, origin=origin)
+            with link.io:
+                with self._lock:
+                    if link.closing or self._closed or self._links.get(link.port) is not link:
+                        return False, LINK_CLOSED
+                    if ticket is not None:
+                        # Answers may arrive before send_text returns.
+                        self._give_up(link)
+                        link.waiting.append(ticket)
+                self._send_line(link, line, origin)
         except SendRefused as refusal:
             return False, str(refusal)
         except Exception as failure:  # noqa: BLE001 -- the serial layer's: its receipt says what went
@@ -501,7 +598,7 @@ class QmLinks:
         at = self._wall()
         with self._lock:
             link = self._links.get(port)
-            if link is None or link.closing:
+            if link is None or link.closing or link.state == "opening":
                 return
             # A marked line shows the board is there, damaged or not.
             link.heard, link.last_heard_at = self._clock(), at
@@ -605,7 +702,7 @@ class QmLinks:
         link a person opened, which the manager still refuses at a gate, and then the link is
         closed with the manager's words."""
         with self._lock:
-            links = list(self._links.values())
+            links = [link for link in self._links.values() if link.port not in self._opening]
         for link in links:
             now = self._clock()
             with self._lock:
@@ -653,19 +750,25 @@ class QmLinks:
 
     def close(self) -> None:
         """Close every link and stop reading the boards' records."""
-        with self._lock:
+        with self._opened:
+            self._closed = True
+            self._opened.wait_for(lambda: not self._opening)
             if self._watching is not None:
                 self._watching.set()
                 self._watching = None
             links = list(self._links.values())
-        for link in links:
-            self._close(link, "closed")
+        pending = [link.port for link in links if not self._close(link, "closed")]
         with self._lock:
             if self._observing:
                 self._ingestor.remove_event_observer(self._on_event)
                 self._observing = False
+        if hasattr(self._manager, "remove_connection_opened_callback"):
+            self._manager.remove_connection_opened_callback(self._track_serial)
+        if pending:
+            raise RuntimeError("Scanner ports still held: " + ", ".join(pending))
 
 
 def build(ctx) -> QmLinks:
     return QmLinks(ctx.device_manager, ctx.ingestor, ctx.hub, ctx.audit,
-                   lambda: ctx.service("node_registry"), lambda: ctx.service("node_feed"))
+                   lambda: ctx.service("node_registry"), lambda: ctx.service("node_feed"),
+                   arbiter=desktop_ports)

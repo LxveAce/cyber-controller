@@ -3,9 +3,13 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from src.core.device_manager import DeviceManager, Origin, SendRefused
+from src.core.flash_engine import FirmwareProfile, FlashEngine
 from src.core.port_arbitration import (
     DeviceIdentity,
     IdentityProvenance,
@@ -15,6 +19,11 @@ from src.core.port_arbitration import (
     PortUnavailable,
     canonical_port,
 )
+from src.core.qmnode import wire
+from src.core.qmnode.link import QmLinks
+from src.core.serial_handler import ConnectionState, SerialConnection
+from src.models.device import Device
+from src.protocols.quartermaster_node import NAME
 
 DEVICE = DeviceIdentity(
     "usb-device-1", "example-cli", "serial", "text-cli", IdentityProvenance.DETECTED,
@@ -264,3 +273,213 @@ def test_context_unwinds_access_for_worker_finally_cleanup(failure):
         raise failure()
     lease.close()
     arbiter.reserve("COM4").close()
+
+
+PORT = "simulated-board"
+
+
+class SimulatedConnection(SerialConnection):
+    def __init__(self):
+        super().__init__(PORT)
+        self._state = ConnectionState.CONNECTED
+        self._serial = object()
+        self.retain_handle = False
+        self.lines = []
+
+    def connect(self):
+        raise AssertionError("Unexpected connect")
+
+    def write(self, command):
+        self.lines.append(command)
+
+    def disconnect(self):
+        if not self.retain_handle:
+            self._serial = None
+        self._state = ConnectionState.DISCONNECTED
+        for callback in tuple(self._state_callbacks):
+            callback(self._state)
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    ports = PortArbiter()
+    manager = DeviceManager()
+    device = Device(port=PORT, firmware=NAME)
+    manager.add_device(device)
+
+    def open_fake(port, baud, owner):
+        assert port == PORT
+        return manager.attach_connection(device, SimulatedConnection(), owner=owner)
+
+    monkeypatch.setattr(manager, "open_connection", open_fake)
+    links = QmLinks(manager, Mock(), None, None, Mock(), None, arbiter=ports,
+                    hello_wait_s=0, tick_s=None)
+    engine = FlashEngine(arbiter=ports)
+    tool = Mock(return_value=True)
+    monkeypatch.setitem(engine._backends, "simulated", tool)
+    profile = FirmwareProfile(backend="simulated")
+    yield SimpleNamespace(ports=ports, manager=manager, links=links, engine=engine,
+                          flash=lambda: engine.flash_outcome(PORT, profile), tool=tool)
+    links.close()
+
+
+def test_scanner_serial_writer_and_flash_take_turns(bench):
+    b = bench
+    assert b.links.open_port(PORT, "scanner")["ok"]
+    node = "a1b2c3d4e5f6"
+    hello = wire.Hello(1, node, "1.0", "test", 8, 0, "fake", (), "US", 1, "idle")
+    for kind, record in (("A", wire.Ack(1, "HELLO", "ok", "")), ("H", hello)):
+        frame = wire.Frame(kind, (), True, None, None)
+        b.links._on_event(SimpleNamespace(data={"frame": frame, "qm": record}), PORT)
+    assert b.links.reach(node)["state"] == "ready"
+    ticket = b.links.send(node, "HELLO", origin=Origin.PERSON)
+    assert ticket.state == "waiting"
+    assert b.engine.is_port_busy(PORT)
+    assert b.flash().busy
+    with pytest.raises(PortBusy):
+        b.ports.reserve(PORT)
+    assert b.links.close_port(PORT)["ok"]
+    assert ticket.state == "unanswered"
+
+    serial = b.manager.open_connection(PORT, 115200, "terminal")
+    writing, finish = threading.Event(), threading.Event()
+
+    def write(line):
+        writing.set()
+        assert finish.wait(3)
+        serial.lines.append(line)
+
+    serial.write = write
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        sent = pool.submit(b.manager.send_text, PORT, "status", origin=Origin.PERSON)
+        try:
+            assert writing.wait(3)
+            assert not b.links.open_port(PORT, "scanner")["ok"]
+            assert b.flash().busy
+            b.tool.assert_not_called()
+        finally:
+            finish.set()
+        sent.result(timeout=3)
+    assert serial.lines == ["status"]
+    assert b.flash().busy
+    b.manager.close_connection(PORT, "terminal")
+
+    def flash(port, profile, progress):
+        assert not b.links.open_port(PORT, "scanner")["ok"]
+        with pytest.raises(PortBusy):
+            b.ports.reserve(port)
+        late = b.manager.open_connection(port, 115200, "terminal")
+        assert not late.is_connected
+        with pytest.raises(SendRefused):
+            b.manager.send_text(port, "status", origin=Origin.PERSON)
+        assert late.lines == []
+        return True
+
+    b.tool.side_effect = flash
+    assert b.flash().ok
+    b.tool.assert_called_once()
+    assert not b.engine.is_port_busy(PORT)
+
+
+@pytest.mark.parametrize("failure", ["exception", "refused", "handle"])
+def test_release_must_be_confirmed_before_takeover(bench, monkeypatch, failure):
+    b = bench
+    assert b.links.open_port(PORT, "scanner")["ok"]
+    conn = b.manager.get_connection(PORT)
+    with monkeypatch.context() as patch:
+        if failure == "handle":
+            conn.retain_handle = True
+        else:
+            close = Mock(return_value=False)
+            if failure == "exception":
+                close.side_effect = OSError()
+            patch.setattr(b.manager, "close_connection", close)
+        assert not b.links.close_port(PORT)["ok"]
+        assert not b.links.open_port(PORT, "scanner")["ok"]
+        assert b.flash().busy
+        with pytest.raises(PortBusy):
+            b.ports.reserve(PORT)
+    if failure == "handle":
+        conn.retain_handle = False
+        conn.disconnect()
+    assert b.links.close_port(PORT)["ok"]
+    assert b.flash().ok
+
+
+def test_close_waits_for_scanner_write_before_releasing(bench):
+    b = bench
+    assert b.links.open_port(PORT, "scanner")["ok"]
+    conn = b.manager.get_connection(PORT)
+    writing, finish = threading.Event(), threading.Event()
+
+    def write(line):
+        writing.set()
+        assert finish.wait(3)
+
+    conn.write = write
+    link = b.links._links[PORT]
+    link.hello_due = True
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pump = pool.submit(b.links.pump)
+        try:
+            assert writing.wait(3)
+            closing = pool.submit(b.links.close)
+            assert link.contact.wait(3)
+            assert not closing.done()
+            assert b.manager.get_connection(PORT) is conn
+            assert b.flash().busy
+        finally:
+            finish.set()
+        pump.result(timeout=3)
+        closing.result(timeout=3)
+    assert not conn.is_connected
+    assert b.flash().ok
+
+
+def test_flash_cannot_take_an_idle_binding_or_an_alias(bench):
+    b = bench
+    bind(b.ports, port=PORT)
+    assert b.flash().busy
+    assert not b.links.open_port(PORT, "scanner")["ok"]
+    with b.engine._port_guard("com03", "board"):
+        assert b.engine.is_port_busy(r"\\.\COM3")
+        with pytest.raises(PortBusy):
+            b.ports.reserve("COM3")
+    assert not b.engine.is_port_busy("COM3")
+
+
+def test_shutdown_cannot_lose_a_scanner_still_opening(bench, monkeypatch):
+    b = bench
+    opening, finish = threading.Event(), threading.Event()
+    open_fake = b.manager.open_connection
+
+    def delayed_open(*args):
+        opening.set()
+        assert finish.wait(3)
+        return open_fake(*args)
+
+    waiting = threading.Event()
+    wait_for = b.links._opened.wait_for
+
+    def wait_for_open(predicate):
+        waiting.set()
+        return wait_for(predicate)
+
+    monkeypatch.setattr(b.links._opened, "wait_for", wait_for_open)
+    monkeypatch.setattr(b.manager, "open_connection", delayed_open)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        started = pool.submit(b.links.open_port, PORT, "scanner")
+        try:
+            assert opening.wait(3)
+            closing = pool.submit(b.links.close)
+            assert waiting.wait(3)
+            assert not closing.done()
+            assert b.flash().busy
+            with pytest.raises(PortBusy):
+                b.ports.reserve(PORT)
+        finally:
+            finish.set()
+        closing.result(timeout=3)
+        assert not started.result(timeout=3)["ok"]
+    assert b.manager.get_connection(PORT) is None
+    assert b.flash().ok

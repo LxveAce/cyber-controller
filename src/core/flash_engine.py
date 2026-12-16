@@ -27,7 +27,7 @@ import tempfile
 import threading
 import time
 import zlib
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -46,6 +46,13 @@ from src.core import (
     redaction,
     releases,
     tool_process,
+)
+from src.core.port_arbitration import (
+    PortArbiter,
+    PortBusy,
+    PortUnavailable,
+    canonical_port,
+    desktop_ports,
 )
 
 log = logging.getLogger(__name__)
@@ -1201,13 +1208,15 @@ class _Work:
     held: list = field(default_factory=list)
     #: The work has ended. It holds its port on while a tree it left is not seen gone.
     over: bool = False
+    ownership: ExitStack = field(default_factory=ExitStack)
 
 
 class FlashEngine:
     """Route each flash to its profile's backend."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, arbiter: PortArbiter = desktop_ports) -> None:
         self._status = FlashStatus.IDLE
+        self._arbiter = arbiter
         self._lock = threading.Lock()
         self._current_thread: threading.Thread | None = None
         # Two tools writing on the same UART can brick the board. Lock here so the UI and API
@@ -1242,10 +1251,14 @@ class FlashEngine:
         return FirmwareProfile.from_file(path)
 
     def is_port_busy(self, port: str) -> bool:
-        """True if *port* is currently mid flash/backup/erase on any surface. Lets a UI pre-disable or a
-        web endpoint return 409 rather than launch a second, board-bricking esptool on the same port."""
+        """Include serial writers and scanner links before a route disconnects a port."""
+        if not port:
+            return False
         with self._lock:
-            return bool(port) and self._holder(port) is not None
+            try:
+                return self._holder(port) is not None or self._arbiter.is_reserved(port)
+            except ValueError:
+                return True
 
     def active_ports(self) -> list[str]:
         """Snapshot active flashes, backups and erases by port for callers such as
@@ -1289,17 +1302,28 @@ class FlashEngine:
         that runs on it, and for a tool the app ended there and did not see gone, the words
         that say so and what frees the port."""
         with self._lock:
-            work = self._holder(port)
-            return _not_gone(port) if work is not None and work.over else running
+            try:
+                work = self._holder(port)
+            except ValueError:
+                return "Invalid port identifier."
+            if work is not None:
+                return _not_gone(port) if work.over else running
+            if port and self._arbiter.is_reserved(port):
+                return f"Port {port} is in use. Close its link or wait for the operation to end."
+            return running
 
     def _holder(self, port: str) -> "_Work | None":
         """The work that holds *port*, with the engine's lock held: work that runs, or work that
         is over and left a tool that the app ended and did not see gone. The port is let go of
         the first time each such tool is seen gone."""
+        if not port:
+            return None
+        port = canonical_port(port)
         work = self._busy_ports.get(port)
         if work is not None and work.over and all(tree.gone() for tree in work.held):
             for tree in work.held:
                 tree.close()
+            work.ownership.close()
             del self._busy_ports[port]
             return None
         return work
@@ -1314,11 +1338,20 @@ class FlashEngine:
         if not port:
             yield
             return
+        try:
+            port = canonical_port(port)
+        except ValueError as error:
+            raise _PortBusy(str(error)) from error
         work = _Work(port, kind, work_id, time.time())
         with self._lock:
             holder = self._holder(port)
             if holder is not None:
                 raise _PortBusy(_not_gone(port) if holder.over else "")
+            try:
+                lease = self._arbiter.reserve(port, require_unbound=True)
+            except (PortBusy, PortUnavailable) as error:
+                raise _PortBusy(str(error)) from error
+            work.ownership.callback(lease.close)
             self._busy_ports[port] = work
             if self._closing:
                 work.stop.set()
@@ -1333,6 +1366,7 @@ class FlashEngine:
                 if work.held:
                     work.over = True
                 else:
+                    work.ownership.close()
                     del self._busy_ports[port]
 
     def cancel(self, port: str, work_id: str = "", *, meant: bool = False) -> str:
@@ -1347,7 +1381,10 @@ class FlashEngine:
         start until it is flashed again. The work ends with its own last word: this answer is
         no proof that it has stopped."""
         with self._lock:
-            work = self._holder(port)
+            try:
+                work = self._holder(port)
+            except ValueError:
+                return NOT_RUNNING
             if work is None or work.over or (work_id and work_id != work.id):
                 return NOT_RUNNING
             if not work.can_stop:
@@ -1504,9 +1541,9 @@ class FlashEngine:
                         noted = _OfItsRelease()
                         token = _OF_ITS_RELEASE.set(noted)
                         try:
-                            # A flash with no port hands its tool none: what the app ended of that
-                            # tool and did not see gone holds nothing (``off_the_port``).
-                            tools = nullcontext() if port else tool_process.off_the_port()
+                            # qFlipper finds its own board even when no port was named.
+                            tools = (nullcontext() if port or backend == "qflipper"
+                                     else tool_process.off_the_port())
                             with tools, downloads.for_work(self._here.work.stop):
                                 outcome = noted.onto(_as_outcome(handler(port, profile, progress)))
                         except downloads.Cancelled:
@@ -2283,7 +2320,10 @@ class FlashEngine:
         # The firmware taken out of the package is in this flash's own folder, which goes
         # when the flash ends, refused or not.
         try:
-            with qflipper_tool.the_flipper("firmware flash"):
+            with ExitStack() as local:
+                work = getattr(self._here, "work", None)
+                ownership = work.ownership if work else local
+                ownership.enter_context(qflipper_tool.the_flipper("firmware flash"))
                 return self._tool_writes(ready.tool,
                                          qflipper_tool.build_firmware_argv(ready.tool, dfu),
                                          on_line, progress)

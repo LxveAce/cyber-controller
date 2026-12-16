@@ -3,8 +3,10 @@
 import subprocess
 import sys
 import threading
+from unittest.mock import Mock
 
 import psutil
+import pytest
 
 from src.core import qflipper_tool, tool_process
 
@@ -100,6 +102,48 @@ def test_engine_marks_qflipper_flash_as_a_write(monkeypatch, tmp_path):
 
     assert engine.flash_outcome("PORT-OF-A-TEST", profile).ok is True
     assert asks == [flash_engine.NOT_MEANT, False]
+
+
+@pytest.mark.parametrize("port", ["fake-flipper", ""])
+def test_close_and_takeover_wait_for_the_cli_tree(monkeypatch, port):
+    from src.core import flash_backends, flash_engine
+    from src.core.port_arbitration import PortArbiter, PortBusy
+
+    ports = PortArbiter()
+    engine = flash_engine.FlashEngine(arbiter=ports)
+    held = port or flash_backends.held_as("qflipper")
+    tree = Mock()
+    tree.gone.return_value = False
+    tree.process.returncode = 0
+    start = Mock(return_value=tree)
+    monkeypatch.setattr(tool_process, "_Tree", start)
+    monkeypatch.setattr(tool_process, "_pass_on", lambda *a, **kw: (None, False))
+    monkeypatch.setattr(engine, "_tool_and_file", lambda *a: flash_engine._Ready(
+        "fake-cli", "package.tgz", "package.tgz", "flipper"))
+    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", lambda *a: "test.dfu")
+    monkeypatch.setattr(qflipper_tool, "say_what_the_cli_leaves_out", lambda *a: None)
+    monkeypatch.setattr(flash_engine, "_in_a_scratch_folder",
+                        lambda name, progress, work: work("fake-folder"))
+    profile = flash_engine.FirmwareProfile(backend="qflipper")
+    try:
+        assert not engine.flash_outcome(port, profile).ok
+        assert engine.active_ports() == []
+        assert engine.held_ports() == [held]
+        with pytest.raises(TimeoutError):
+            engine.wait_for_close(0)
+        with pytest.raises(PortBusy):
+            ports.reserve(held)
+        with pytest.raises(qflipper_tool.FlipperBusy), qflipper_tool.the_flipper("backup"):
+            pytest.fail("The CLI tree still owns the board")
+        assert engine.flash_outcome(port, profile).busy
+        start.assert_called_once()
+        tree.close.assert_not_called()
+    finally:
+        tree.gone.return_value = True
+        engine.wait_for_close(0)
+    tree.close.assert_called_once()
+    with qflipper_tool.the_flipper("backup"):
+        ports.reserve(held).close()
 
 
 def test_default_flash_runner_ends_its_cli_child_on_cancel(tmp_path):

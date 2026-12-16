@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from uuid import uuid4
 
@@ -117,6 +117,12 @@ class _PortState:
     active_thread: threading.Thread | None = None
     access_id: object | None = None
     generation: int = 0
+    connections: dict[int, object] = field(default_factory=dict)
+
+
+def serial_released(connection) -> bool:
+    # SerialConnection retains its handle on cleanup failure even in DISCONNECTED.
+    return not connection.is_connected and getattr(connection, "_serial", None) is None
 
 
 class PortArbiter:
@@ -136,8 +142,49 @@ class PortArbiter:
         self._registry_id = uuid4().hex
         self._generation = 0
 
-    def reserve(self, port: str) -> PortLease:
-        """Reserve before launching a worker or beginning connection teardown."""
+    def observe_connection(self, port: str, connection, opener: PortLease | None = None) -> bool:
+        """Track the handle through disconnect. Return false if another owner got there first."""
+        port = canonical_port(port)
+        identity = id(connection)
+        with self._lock:
+            state = self._states.get(port)
+            if state is None:
+                if len(self._states) >= self._max_ports:
+                    return False
+                state = self._states[port] = _PortState()
+            if identity in state.connections:
+                return True
+            owns = opener is not None and state.reservation is opener._reservation
+            admitted = (not state.connections and state.binding is None
+                        and (state.reservation is None or owns))
+            state.connections[identity] = connection
+
+        def changed(_state=None):
+            if not serial_released(connection):
+                return
+            with self._lock:
+                if self._states.get(port) is state:
+                    state.connections.pop(identity, None)
+                    self._discard_idle(port, state)
+            connection.remove_state_callback(changed)
+
+        connection.on_state_change(changed)
+        changed()
+        return admitted
+
+    def _discard_idle(self, port: str, state: _PortState) -> None:
+        if state.reservation is None and state.binding is None and not state.connections:
+            del self._states[port]
+
+    def is_reserved(self, port: str) -> bool:
+        """A snapshot for callers that can refuse early. Only reserve grants access."""
+        port = canonical_port(port)
+        with self._lock:
+            state = self._states.get(port)
+            return state is not None and state.reservation is not None
+
+    def reserve(self, port: str, *, require_unbound: bool = False) -> PortLease:
+        """A new transport must also exclude an idle serial binding."""
         port = canonical_port(port)
         with self._lock:
             state = self._states.get(port)
@@ -147,10 +194,15 @@ class PortArbiter:
                 state = self._states[port] = _PortState()
             if state.reservation is not None:
                 raise PortBusy("Port is reserved by another operation")
+            if state.connections or (require_unbound and state.binding is not None):
+                raise PortBusy("Disconnect the serial connection first.")
             reservation = object()
             lease = PortLease(self, port, reservation)
             state.reservation = reservation
             return lease
+
+
+desktop_ports = PortArbiter()
 
 
 class PortLease:
@@ -189,8 +241,7 @@ class PortLease:
             if state.active_thread is not None:
                 raise InvalidLease("Cannot release a reservation during an operation")
             state.reservation = None
-            if state.binding is None:
-                del self._owner._states[self.port]
+            self._owner._discard_idle(self.port, state)
 
 
 class _PortAccessContext:
