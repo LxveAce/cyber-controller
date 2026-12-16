@@ -1,0 +1,72 @@
+.nodes {
+  min-inline-size: 0;
+  background: var(--ws-canvas);
+  color: var(--ws-text);
+  font-size: var(--ws-control-size);
+  overflow-wrap: anywhere;
+}
+
+.nodes [hidden], .nodes-line:empty { display: none; }
+
+.nodes-bar, .nodes-line {
+  padding: var(--ws-gap-xs) var(--ws-pane-inset);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.nodes-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ws-gap-sm) var(--ws-gap-md);
+  min-block-size: var(--ws-form-height);
+  background: var(--ws-chrome);
+}
+
+.nodes-bar h2, .nodes-bar h3 { margin-inline-end: auto; }
+.nodes-bar h3 { font-size: var(--ws-control-size); }
+.nodes-bar button { white-space: normal; }
+.nodes-bar button:enabled { border-color: currentColor; }
+.nodes-bar label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--ws-secondary);
+}
+
+.nodes-bar :is(input, select) {
+  color: var(--ws-text);
+  background: var(--ws-canvas);
+}
+
+.nodes-bar input[inputmode="numeric"] { inline-size: var(--ws-dock-open); }
+.nodes-bar select { max-inline-size: min(100%, var(--ws-list-min)); }
+.nodes-line { min-block-size: var(--ws-status-height); }
+.nodes-grid { block-size: var(--ws-list-min); }
+.nodes .cg-header button { min-block-size: 0; }
+.nodes .cg-bar form, .nodes .cg-bar label { min-width: 0; max-width: 100%; }
+.nodes .cg-body [aria-selected="true"] { border-inline-start: 0; }
+.nodes dialog {
+  background: var(--ws-canvas);
+  color: var(--ws-text);
+  padding: var(--ws-dialog-inset);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+}
+
+.nodes dialog .nodes-line {
+  display: block;
+  padding-block: var(--ws-pane-inset);
+  white-space: pre-wrap;
+}
+
+.nodes dialog .nodes-bar { justify-content: flex-end; }
+.nodes dialog .nodes-bar:first-child { position: sticky; top: 0; }
+
+@media (max-width: 640px) {
+  .nodes-bar label, .nodes-bar h3 { flex-basis: 100%; }
+  .nodes-bar :is(input, select) { flex: 1; }
+  .nodes-grid { block-size: auto; }
+  .nodes .cg-viewport { flex-basis: var(--ws-pane-min); }
+}
