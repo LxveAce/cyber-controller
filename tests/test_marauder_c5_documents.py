@@ -59,7 +59,7 @@ def test_the_beta_2_changelog_says_where_the_real_update_runs_and_what_slot_data
     """The update writes a board from the Firmware card of the existing pages. The workspace
     Firmware page only replays sample answers, so it is not said to offer the update."""
     log = read("CHANGELOG.md")
-    beta_2 = log[log.index("## [2.1.0-beta.2]"):log.index("## [2.1.0-beta.1]")]
+    beta_2 = log[log.index("## [2.1.0-beta.3]"):log.index("## [2.1.0-beta.1]")]
     offer = next(line for line in beta_2.splitlines() if "is offered \"Update to\"" in line)
 
     assert "on the Firmware card of the existing pages (Device → Firmware)" in offer

@@ -22,7 +22,7 @@
       ]
     }
   },
-  "cc_version": "2.1.0-beta.2",
+  "cc_version": "2.1.0-beta.3",
   "profile_count": 53,
   "parser_count": 15,
   "parsers": [
@@ -106,7 +106,7 @@
     "dead_mans_switch": "1.0.0",
     "catalyst_ui": "4.0.3",
     "tag_studio": "0.3.1",
-    "cyber_controller": "2.1.0-beta.2"
+    "cyber_controller": "2.1.0-beta.3"
   },
   "latest_release": {
     "tag": "v2.0.0",

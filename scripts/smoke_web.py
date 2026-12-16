@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start a built Cyber Controller in browser mode and check that it serves.
 
-    python scripts/smoke_web.py dist/CyberController.exe --expect-version 2.1.0-beta.2
+    python scripts/smoke_web.py dist/CyberController.exe --expect-version 2.1.0-beta.3
 
 The app is started with ``--ui web --no-browser --port 0`` and a home directory of its own, so it
 opens no browser and touches no real settings. The script waits for the app's log to name the

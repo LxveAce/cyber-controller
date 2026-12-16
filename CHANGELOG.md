@@ -2,7 +2,7 @@
 
 This log covers notable changes to Cyber Controller. Releases follow [Semantic Versioning](https://semver.org/).
 
-## [2.1.0-beta.2] (2026-12-16)
+## [2.1.0-beta.3] (2026-12-16)
 
 These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev) after the [v2.1.0-beta.1 tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1). Some have no controls in the app yet.
 
@@ -2836,7 +2836,7 @@ This release adds features and tightens security while keeping backward compatib
 
 The first official release included a rebuilt flash engine, the web remote, baseline security controls and the first set of firmware and profiles.
 
-[2.1.0-beta.2]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.2
+[2.1.0-beta.3]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.3
 [2.1.0-beta.1]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1
 [2.0.0-beta]: https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.0-beta
 [1.1.0]: https://github.com/LxveAce/cyber-controller/releases/tag/v1.1.0

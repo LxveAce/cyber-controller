@@ -1,8 +1,8 @@
 # Development status
 
-The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev), holds 2.1.0-beta.2, the prerelease after [v2.1.0-beta.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1). [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is the latest final release. For the code behind each download, use the [beta tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1) or the [final tag](https://github.com/LxveAce/cyber-controller/tree/v2.0.1).
+The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev), holds 2.1.0-beta.3, the prerelease after [v2.1.0-beta.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.1.0-beta.1). [v2.0.1](https://github.com/LxveAce/cyber-controller/releases/tag/v2.0.1) is the latest final release. For the code behind each download, use the [beta tag](https://github.com/LxveAce/cyber-controller/tree/v2.1.0-beta.1) or the [final tag](https://github.com/LxveAce/cyber-controller/tree/v2.0.1).
 
-## New in 2.1.0-beta.2
+## New in 2.1.0-beta.3
 
 | Area | What changed since 2.1.0-beta.1 |
 | --- | --- |
@@ -11,7 +11,7 @@ The default branch, [`dev`](https://github.com/LxveAce/cyber-controller/tree/dev
 | Saved logs | Readers summarize UNO Q surveys in CSV or JSON, count missing GPS fixes in StackChan surveys and distinguish optical from radio events in XIAO logs. |
 | Workspace | A beta, and running the source, open the new workspace after sign-in. The existing pages stay at `/reform?workspace=legacy`, and Settings / Appearance can make them the default again. Set `CC_WORKSPACE=0` to keep the existing pages or `CC_WORKSPACE=1` to open the workspace in any build. The workspace has a command bar with history and tables with sorting, column controls and pages of results. New preview pages in Scan, Capture, Analyze, Followers and Operate run on offline, synthetic or sample data. Their target actions are simulated reviews, and they send nothing to a device yet. |
 
-Some of this code has no controls in the app yet. The [changelog](../CHANGELOG.md#210-beta2-2026-12-16) lists these changes under 2.1.0-beta.2.
+Some of this code has no controls in the app yet. The [changelog](../CHANGELOG.md#210-beta2-2026-12-16) lists these changes under 2.1.0-beta.3.
 
 ## What you can check in the beta
 
