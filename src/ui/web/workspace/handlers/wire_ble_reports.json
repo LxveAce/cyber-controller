@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "ble", "id": "ble.liveReports", "handler": "ble.liveReports", "classes": ["READ"]},
+    {"scope": "ble", "id": "ble.stopSurvey", "handler": "ble.stopSurvey", "classes": ["STOP"], "freeText": ["runId"]}
+  ]
+}
