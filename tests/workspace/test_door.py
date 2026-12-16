@@ -378,6 +378,16 @@ def test_conflict_keeps_service_reason_and_strips_headers(live):
         assert not reply.json.get("stale")
 
 
+def test_a_confirmed_command_turned_away_by_the_door_says_refused(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        post = send(port="USB-A")
+        decision = post().json["decision"]
+        field.limited = lambda: True
+        limited = post(decision)
+        assert (limited.status_code, limited.json["refused"]) == (429, True)
+        handler.assert_not_called()
+
+
 def test_refusal_logging_obeys_limit(live):
     client, headers, field = live
     body = event(client, HOME, "context.filter", expression="connected == true")

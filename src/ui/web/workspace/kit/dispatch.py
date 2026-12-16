@@ -262,7 +262,7 @@ def register(app, bp, book, services, requires_auth, authorize):
     def prepare(event, call, handler, token, challenge):
         stop = call.command["dangerClass"] == ["STOP"]
         if not stop and services.field.limited():
-            return jsonify(error="Rate limited."), 429
+            return jsonify(error="Rate limited.", refused=True), 429
         if not _classified(book, handler, call):
             return refused(call, "Command classification missing or inconsistent.")
         review = call.command["confirmation"] == "required"
@@ -331,13 +331,13 @@ def register(app, bp, book, services, requires_auth, authorize):
             if isinstance(error, ValueError) and str(error) == "unavailable command":
                 access = current(event.get("documentId"), closed=True)[3]
                 reason = access.unavailable.get(event["id"])
-                return jsonify(error=reason or "Command unavailable."), 403
+                return jsonify(error=reason or "Command unavailable.", refused=True), 403
             if str(error) in {"stale registry", "stale revision"}:
                 return jsonify(error="The document changed.", stale=True, refused=True), 409
             return jsonify(error="Invalid command.", refused=True), 409
         handler = bound.get(event["id"])
         if handler is None:
-            return jsonify(error=unavailable + "Local action only."), 403
+            return jsonify(error=unavailable + "Local action only.", refused=True), 403
         try:
             prepared = prepare(event, call, handler, token, challenge)
         except HTTPException:

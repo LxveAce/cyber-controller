@@ -203,12 +203,18 @@ test("a lost reply after the review is unknown, never refused", async () => {
   assert.equal(p.nodes["command-announcement"].textContent, "Not sent. Check the connection.");
 });
 
-test("after the review, a reason is a refusal and an interruption or no reason is unknown", async () => {
+test("after the review, only the door's refusal is refused and any other failure is unknown", async () => {
   const p = await page();
   const answers = [
-    ["changed", {error: "Your workspace changed."}, 409, "refused", "Refused. Your workspace changed."],
+    ["changed", {error: "Your workspace changed.", refused: true}, 409, "refused",
+      "Refused. Your workspace changed."],
+    ["closing", {error: "The application is closing.", refused: true}, 503, "refused",
+      "Refused. The application is closing."],
     ["cut", {error: "Interrupted. State unknown.", interrupted: true}, 503, "unknown", null],
-    ["proxy", {}, 502, "unknown", null]];
+    ["proxy", {}, 502, "unknown", null],
+    ["gateway", {error: "Gateway timeout"}, 504, "unknown", null],
+    ["upstream", {error: "Bad gateway"}, 502, "unknown", null],
+    ["conflict", {error: "Busy."}, 409, "unknown", null]];
   for (const [id, reply, status, state, said] of answers) {
     p.hold(id + " confirmed");
     const pending = p.app.attempt(id, {});

@@ -555,9 +555,11 @@
       if (!ran && !current()) return REFUSED;
       if (!response.ok) {
         const given = typeof reply?.error === "string" && reply.error;
-        // A reason from the server is its refusal. A command that may have run is unknown when
-        // the server says it was interrupted, or when no reason came back.
-        if (ran && (reply?.interrupted || !given && ![401, 428].includes(response.status))) {
+        // A command that may have run did not only when the door refused it, marked "refused",
+        // or the app asked for a sign-in or a review instead. Anything else, such as a gateway's
+        // timeout with a reason of its own, is unknown.
+        if (ran && (reply?.interrupted ||
+            reply?.refused !== true && ![401, 428].includes(response.status))) {
           return lost();
         }
         const reason = given || "Command unavailable.";

@@ -34,6 +34,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - A send, scan or stop whose answer arrives after another command was pressed is shown as it came back. When the app cannot know the outcome, the page says so and points to the log instead of saying nothing was sent.
 - Stopping or cancelling a job is never refused by the request limit.
 - A host scan leaves out an excluded address however it is written, so `0:0:0:0:0:0:0:1` excludes `::1`. Hosts & services refuses a scan that would still reach an excluded address.
+- After a review, a workspace page says "Not sent" or "Not started" only when the app itself refused the command. A gateway timeout or any other unclear failure says the outcome is unknown and points to the log.
 - A workspace page closed by newer pages says so and offers to reopen it.
 - Workspace pages open with their saved theme, density and pane sizes.
 - The Marauder build list shows the newest dated file for each board and counts the older builds it hides.
