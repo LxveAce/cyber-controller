@@ -14,6 +14,14 @@ These changes landed on [`dev`](https://github.com/LxveAce/cyber-controller/tree
 - New readers summarize UNO Q surveys in CSV and JSON and count missing GPS fixes in StackChan surveys. A reader for XIAO event logs separates optical and radio observations.
 - Offline audio decoding converts recorded AM and FM signals to WAV files.
 - The first parts of a new workspace include a command bar with history and tables that support sorting, column selection and paging.
+- The Firmware card can read the version on a connected Marauder board and compare it with the listed release.
+- The Marauder device menu adds brightness, rainbow LED, SD directory, backup status and GPS checks.
+
+### Fixed
+
+- The Marauder build list shows the newest dated file for each board and counts the older builds it hides.
+- Firmware pages explain when a profile lacks boot files or an image targets a different chip.
+- Marauder no longer offers bare list commands as shortcuts for saving or loading settings.
 
 ## [2.1.0-beta.1] — 2026-12-16
 
