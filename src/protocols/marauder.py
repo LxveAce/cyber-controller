@@ -620,7 +620,12 @@ class MarauderProtocol(BaseProtocol):
         numbered from 0, geofences by rising slot. The first line that is no row ends the
         listing. A row with the form but not the number that comes next ends it too, with a
         list_not_sure: a name from the air can write a whole row, and the rows already given
-        may hold one."""
+        may hold one.
+
+        A Remote ID label is such a name, and the label of one row can write the next row whole,
+        with the number that comes next. Nothing tells that row from the board's own, and when
+        it is the last one no later row shows it up. So each Remote ID row after the first says
+        so itself (``row_not_sure``), wherever the listing ends."""
         kind = self._kept_list
         if not kind:
             return None
@@ -650,8 +655,10 @@ class MarauderProtocol(BaseProtocol):
                                data={"index": number, "mac": row.group(2)})
         if kind == "remote_ids":
             self._name_rows = True
-            return ParsedEvent(event_type="remote_id_listed", raw=line, data={
-                "index": number, "label": row.group(2)[:256], "names_from_the_air": True})
+            listed = {"index": number, "label": row.group(2)[:256], "names_from_the_air": True}
+            if number:
+                listed["row_not_sure"] = True
+            return ParsedEvent(event_type="remote_id_listed", raw=line, data=listed)
         return ParsedEvent(event_type="geofence", raw=line, data={
             "slot": number, "name": row.group(2), "lat": float(row.group(3)),
             "lon": float(row.group(4)), "radius_mi": float(row.group(5))})

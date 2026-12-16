@@ -54,6 +54,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - A full Marauder flash to an ESP32-C5 or ESP32-C6 writes the pinned v1.21.1 boot files only with a v1.21.1 build. A build of a later release, or a kept copy whose release is not known, is refused with the reason, so a new app is never paired with an older partition layout.
 - On the Firmware card, a board the app does not know as a Marauder board is no longer offered "Update" after Read running version refuses it. The card says why, and an update is offered only after the version was read from a board the app knows runs Marauder.
 - After a flash whose write is not known, the Firmware card says the board may have been written, not that it was. It still clears the version it read before.
+- Each row after the first of a Marauder Remote ID list is marked as not sure, because a drone's label can write a whole extra row, including the last one, which no later row shows up.
 
 ## [2.1.0-beta.1] (2026-12-16)
 

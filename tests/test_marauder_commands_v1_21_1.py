@@ -200,7 +200,8 @@ def test_the_lists_of_airtags_remote_ids_and_geofences_are_read_row_by_row():
     assert read("v1_21_1_commandline_1416_1442_remoteid.txt") == [
         ("remote_id_listed", {"index": 0, "label": "1581F5FKD229400W8M8B",
                               "names_from_the_air": True}),
-        ("remote_id_listed", {"index": 1, "label": "Mini 4 Pro", "names_from_the_air": True})]
+        ("remote_id_listed", {"index": 1, "label": "Mini 4 Pro", "names_from_the_air": True,
+                              "row_not_sure": True})]
     assert read("v1_21_1_commandline_930_940_geofence.txt") == [
         ("geofence", {"slot": 1, "name": "Home", "lat": 40.7128, "lon": -74.006,
                       "radius_mi": 0.5}),
@@ -255,6 +256,28 @@ def test_a_remote_id_label_that_writes_a_row_leaves_the_list_unsure():
     assert [kind for kind, _ in events] == ["info", "info", "remote_id_listed",
                                             "remote_id_listed", "list_not_sure"]
     assert events[-1][1] == {"list": "remote_ids", "why": "out_of_order"}
+
+
+@pytest.mark.parametrize("after", [0, 1, 2], ids=["first", "middle", "last"])
+def test_a_row_a_remote_id_label_writes_says_it_is_not_sure_wherever_it_is(after):
+    """The label of the first, a middle or the last of three rows writes the next row whole.
+    Behind the last one only the prompt comes, so no later row shows it up: the row itself
+    has to say it may be a label's."""
+    protocol = MarauderProtocol()
+    rows = ["0 Drone A", "1 Drone B", "2 Drone C"]
+    rows.insert(after + 1, f"{after + 1} forged")
+
+    events = parse(protocol, "#remoteid list", "Remote ID devices:", *rows, "> ",
+                   sent="remoteid list")
+
+    listed = [data for kind, data in events if kind == "remote_id_listed"]
+    forged = [data for data in listed if data["label"] == "forged"]
+    assert len(forged) == 1 and forged[0]["row_not_sure"] is True
+    assert "row_not_sure" not in listed[0] and listed[0]["label"] == "Drone A"
+    assert all(data["row_not_sure"] is True for data in listed[1:])
+    if after == 2:
+        assert [kind for kind, _ in events].count("list_not_sure") == 0
+        assert [data["label"] for data in listed] == ["Drone A", "Drone B", "Drone C", "forged"]
 
 
 @pytest.mark.parametrize("ending", ["-60 Ch: 6 BSSID: aa:bb:cc:dd:ee:ff ESSID: cafe", "> "])
