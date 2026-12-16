@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import tomllib
@@ -266,9 +267,44 @@ def test_launcher_explicit_host_and_restricted_fallback():
         assert app.extensions["cc_workspace_host"] == "browser"
 
 
+@pytest.mark.parametrize("target", ["name", "file", "path", "record"])
+def test_port_and_file_require_both_identities(installed, target):  # noqa: F811
+    schema = {"port": "string", target: "string"}
+    with temporary(installed, schema=schema) as (send, field, handler):
+        post = send(port="USB-A", **{target: "record"})
+        assert post().status_code == 403
+        handler.subjects = lambda call: call.document.objects[:1]
+        assert post().status_code == 403
+        artifact = installed / "example"
+        artifact.write_bytes(b"one")
+        handler.subjects = lambda call: (hashlib.sha256(artifact.read_bytes()).hexdigest(),)
+        token = post().json["decision"]
+        artifact.write_bytes(b"two")
+        assert post(token).status_code in (403, 409)
+        handler.assert_not_called()
+        assert post(post().json["decision"]).status_code == 200
+        assert len(handler.call_args.args[0].subjects) == 2
+
+
 @pytest.mark.parametrize("field", ["op", "literal", "other"])
 def test_undeclared_read_text_fails_discovery(installed, field):  # noqa: F811
     with pytest.raises(ValueError, match="freeText"), temporary(
         installed, classes=("READ",), schema={field: "string"}
     ):
         pytest.fail("unclassified input admitted")
+
+
+def test_confirmed_event_identifies_board(installed):  # noqa: F811
+    with temporary(installed) as (send, field, handler):
+        post = send(port="USB-A")
+        post(post().json["decision"])
+        receipt = next(c for c in field.audit.call_args_list if c.args[0] == "workspace_accepted")
+        assert receipt.kwargs["subjects"] == handler.call_args.args[0].subjects
+        assert receipt.kwargs["subjects"]
+
+
+def test_no_target_is_needed_for_empty_input(installed):  # noqa: F811
+    with temporary(installed, schema={}) as (send, _, handler):
+        post = send()
+        assert post(post().json["decision"]).status_code == 200
+        assert handler.call_args.args[0].subjects == ()

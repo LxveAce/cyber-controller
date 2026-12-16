@@ -167,7 +167,8 @@ def test_review_is_specific_and_consumed(installed, available):  # noqa: F811
 
     def temporary_package(app, *, services, **kwargs):
         review = Decisions(lambda: clock[0]) if available else None
-        services = replace(services, required=(), decisions=review)
+        services = replace(services, required=(), decisions=review,
+                           subjects=lambda call: call.document.objects)
         mount(app, root=installed, services=services, **kwargs)
 
     with patch.object(routes, "mount", temporary_package), factory() as app:

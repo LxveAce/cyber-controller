@@ -92,13 +92,23 @@ def _classified(book, handler, call):
 
 
 def _subjects(services, handler, call):
-    resolver = getattr(handler, "subjects", services.subjects)
-    values = resolver(call)
+    resolver = getattr(handler, "subjects", None)
+    if resolver is None and not call.request:
+        return call
+    board = ()
+    if "port" in call.request:
+        port = {"port": call.request["port"]}
+        board = tuple(services.subjects(replace(call, request=port)))
+        if not board:
+            return None
+    values = resolver(call) if resolver else services.subjects(call)
     if not isinstance(values, (list, tuple)) or not values or not all(
         isinstance(value, str) and value.strip() for value in values
     ):
         return None
-    return replace(call, subjects=tuple(values))
+    if board and len(call.request) > 1 and not set(values).difference(board):
+        return None
+    return replace(call, subjects=tuple(dict.fromkeys((*board, *values))))
 
 
 def redact(value, withheld):
@@ -200,7 +210,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         return Invocation(user(), key, document, scope, access, item, event["request"])
 
     def audit(action, call):
-        services.field.audit(action, workspace_command=call.command["id"], scope=call.scope)
+        services.field.audit(action, workspace_command=call.command["id"], scope=call.scope,
+                             subjects=call.subjects)
 
     def refused(call, reason, status=403):
         audit("workspace_refused", call)
@@ -222,7 +233,7 @@ def register(app, bp, book, services, requires_auth, authorize):
                 return refused(call, unavailable + "Cannot identify the selected objects.")
             key = selected.decision_key(event["registryRevision"])
             if token is None:
-                audit("workspace_review", call)
+                audit("workspace_review", selected)
                 return jsonify(decision=decisions.issue(key),
                                consequences=consequences(call.command)), 428
             if (request.headers.get("X-Workspace-Confirm") != "true"

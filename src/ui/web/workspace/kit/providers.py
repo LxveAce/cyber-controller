@@ -103,11 +103,9 @@ class FieldDocuments:
 
     def subjects(self, call):
         """Resolve simple selections. A binding must resolve more complex targets itself."""
-        if "port" in call.request:
+        if call.request.keys() == {"port"}:
             identity = self.resolve_port(call.request["port"])
             return (identity,) if identity and identity in call.document.objects else ()
-        if call.scope in {"inventory", "drive", "library"}:
-            return call.document.objects
         return ()
 
 
