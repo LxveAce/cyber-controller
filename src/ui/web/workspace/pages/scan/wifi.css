@@ -1,0 +1,39 @@
+.wifi-survey {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.wifi-survey :is(.wifi-controls, .wifi-history, .wifi-channels) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.wifi-survey label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.wifi-survey select { min-width: 0; text-overflow: ellipsis; }
+.wifi-survey .wifi-controls select { width: 12em; }
+.wifi-survey .wifi-controls button { max-width: 100%; white-space: normal; }
+.wifi-survey .wifi-history select { width: 34em; }
+.wifi-survey .wifi-start:enabled {
+  background: var(--selection);
+  border-color: var(--focus);
+}
+.wifi-survey .wifi-stop:enabled { color: var(--danger); border-color: currentColor; }
+.wifi-survey .wifi-note { color: var(--secondary); }
+.wifi-survey .wifi-message { color: var(--warning); }
+.wifi-survey .wifi-message:empty { display: none; }
+.wifi-survey .wifi-channels {
+  padding: 6px 8px;
+  border-block: 1px solid var(--divider);
+  background: var(--chrome);
+}
+.wifi-survey .wifi-channels strong { font-variant-numeric: tabular-nums; color: var(--focus); }
+.wifi-survey .wifi-table { height: clamp(220px, 46vh, 660px); min-width: 0; }

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "wifi", "id": "wifi.start", "handler": "wifi.start", "classes": ["WRITES"]},
+    {"scope": "wifi", "id": "wifi.stop", "handler": "wifi.stop", "classes": ["STOP"], "freeText": ["runId"]},
+    {"scope": "wifi", "id": "wifi.refresh", "handler": "wifi.refresh", "classes": ["READ"], "freeText": ["runId"]}
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "slug": "wifi",
+  "commands": [
+    {
+      "id": "wifi.start", "label": "Start survey", "page": "wifi",
+      "menuPath": ["Run", "Wi-Fi", "Start survey · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "wifi.start",
+      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "wifi.stop", "label": "Stop survey", "page": "wifi",
+      "menuPath": ["Run", "Wi-Fi", "Stop survey"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "wifi.stop",
+      "requestSchema": {"runId": "string"}, "confirmation": "none",
+      "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "wifi.refresh", "label": "Refresh surveys", "page": "wifi",
+      "menuPath": ["Tools", "Wi-Fi", "Refresh surveys"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "wifi.refresh",
+      "requestSchema": {"runId": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": []}]
+    }
+  ]
+}

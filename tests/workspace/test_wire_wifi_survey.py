@@ -1,0 +1,221 @@
+"""Wi-Fi surveys through the signed-in app and its simulated serial boards."""
+
+from contextlib import contextmanager
+from threading import Event
+from unittest.mock import patch
+
+import pytest
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.cross_comm_hub import CrossCommHub
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.core.port_arbitration import PortArbiter
+from src.core.recon.model import Scan
+from src.core.recon.scan_store import ScanStore
+from src.core.recon.service import ReconService
+from src.models.device import Device
+from src.ui.web.app import create_app
+from tests.support.sim_devices import plug
+from tests.support.sim_marauder import AccessPoint, Marauder, Station
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
+
+PAGE = "/work/scan/wifi"
+AIR = (AccessPoint("02:00:00:aa:bb:01", "Bench AP", 6, -52),
+       Station("02:00:00:cc:dd:01", ap="02:00:00:aa:bb:01"))
+
+
+class SurveyPage:
+    def __init__(self, app, boards, heard, ended):
+        self.app, self.boards, self.heard, self.ended = app, boards, heard, ended
+        self.service = app.extensions["cc_recon"]
+        self.client, self.headers = sign_in(app)
+        self.boot = bootstrap(self.client, PAGE)[1]
+
+    def invoke(self, command, decision=None, **request):
+        body = dict(id=command, request=request, documentId=self.boot["documentId"],
+                    revision=self.boot["revision"],
+                    registryRevision=self.client.get(COMMANDS).json["revision"])
+        extra = {"X-Workspace-Decision": decision,
+                 "X-Workspace-Confirm": "true"} if decision else {}
+        return self.client.post(INVOKE, json=body, headers=self.headers | extra)
+
+    def review(self, port):
+        reply = self.invoke("wifi.start", port=port)
+        assert reply.status_code == 428, reply.json
+        return reply.json["decision"]
+
+    def start(self, port="SIM7"):
+        self.heard.clear()
+        self.ended.clear()
+        reply = self.invoke("wifi.start", self.review(port), port=port)
+        assert reply.status_code == 200, reply.json
+        result = reply.json["result"]
+        assert result["kind"] == "wifiStart" and result["port"] == port
+        assert self.heard.wait(60)
+        return result["runId"]
+
+    def stop(self, run_id):
+        reply = self.invoke("wifi.stop", runId=run_id)
+        assert reply.status_code == 200, reply.json
+        assert reply.json["result"] == {"kind": "wifiStop", "runId": run_id}
+        assert self.ended.wait(60)
+
+    def refresh(self, run_id=""):
+        reply = self.invoke("wifi.refresh", runId=run_id)
+        assert reply.status_code == 200, reply.json
+        assert reply.json["result"]["kind"] == "wifiSurvey"
+        return reply.json["result"]
+
+
+@contextmanager
+def desktop(tmp_path):
+    heard, ended = Event(), Event()
+
+    def recon(start_thread):
+        def launch(run, label):
+            def work():
+                run()
+                ended.set()
+            start_thread(work, label)
+
+        service = ReconService(ScanStore(tmp_path / "scans"), start_thread=launch)
+        take = service._take
+
+        def take_row(live, event, data):
+            kept = take(live, event, data)
+            if kept and event == "client_found":
+                heard.set()
+            return kept
+
+        service._take = take_row
+        return service
+
+    with pytest.MonkeyPatch.context() as changes:
+        changes.setenv("CC_WEB_USER", "admin")
+        changes.setenv("CC_WEB_PASS", "offline-test-only")
+        boards = plug({port: Marauder(AIR) for port in ("SIM7", "SIM8")},
+                      changes.setattr, speed=100)
+        dm = DeviceManager(identify_on_connect=lambda: False, arbiter=PortArbiter())
+        bus = EventBus()
+        pool = TargetPool(bus)
+        hub = CrossCommHub(dm, bus, pool)
+        try:
+            for port in boards:
+                dm.add_device(Device(port=port, firmware="marauder"))
+                dm.open_connection(port, owner="web")
+            with patch("src.security.win_acl._run_icacls", return_value=False):
+                app, _ = create_app(dm, FlashEngine(), bus, pool, recon=recon, field=OfflineField,
+                                    analyzer_ingestor=hub.ingestor, desktop_token="one-use",
+                                    host_shell_loopback=True)
+            app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
+            try:
+                yield SurveyPage(app, boards, heard, ended)
+            finally:
+                app.extensions["cc_begin_close"]()
+                app.extensions["cc_finish_close"]()
+        finally:
+            hub.close()
+            for conn in boards.values():
+                conn.close()
+
+
+@pytest.fixture
+def page(tmp_path):
+    with desktop(tmp_path) as workspace:
+        yield workspace
+
+
+def test_survey_on_one_board_is_live_and_saved_after_stop(page):
+    initial = page.refresh()
+    assert sorted(initial["boards"]) == ["SIM7", "SIM8"]
+    assert not initial["runs"] and not initial["rows"]
+    run_id = page.start("SIM8")
+    live = page.refresh(run_id)
+    assert live["runs"][0]["state"] == "running" and live["runId"] == run_id
+    assert live["channels"] == [{"channel": 6, "count": 1}]
+    ap, station = live["rows"]
+    assert (ap["kind"], ap["address"], ap["name"], ap["channel"], ap["rssi"]) == (
+        "ap", AIR[0].bssid, "Bench AP", 6, -52)
+    assert (station["kind"], station["address"], station["ap"]) == (
+        "station", AIR[1].mac, AIR[0].bssid)
+    for row in (ap, station):
+        assert row["first_seen"] and row["last_seen"] and row["port"] == "SIM8"
+        assert row["security"] is None
+    assert station["rssi"] is None and station["channel"] is None
+    assert ap["id"] != station["id"]
+    analyzer = page.app.extensions["cc_analyzers"]
+    with analyzer.lock:
+        analyzer.wifi.observe("ap_found", {"bssid": AIR[0].bssid, "encryption": "WPA2"},
+                              analyzer.now())
+    assert page.refresh(run_id)["rows"][0]["security"] == "WPA2"
+    busy = page.invoke("wifi.start", page.review("SIM8"), port="SIM8")
+    assert busy.status_code == 409 and "already has" in busy.json["error"]
+    page.stop(run_id)
+    assert page.boards["SIM7"].written == []
+    assert page.boards["SIM8"].written == ["scanall\n", "stopscan\n"]
+    saved = page.refresh(run_id)
+    assert saved["runs"][0]["state"] == "done" and saved["runs"][0]["saved"]
+    assert saved["rows"] == live["rows"]
+    assert page.invoke("wifi.stop", runId=run_id).status_code == 409
+
+
+def test_workspace_stop_all_ends_the_survey_on_its_board(page):
+    run_id = page.start()
+    reply = page.invoke("stop-all")
+    assert reply.status_code == 200, reply.json
+    assert page.ended.wait(60)
+    assert page.boards["SIM7"].written == ["scanall\n", "stopscan\n"]
+    assert not page.boards["SIM7"].board.scanning
+    assert page.refresh(run_id)["runs"][0]["state"] == "done"
+
+
+def test_approval_is_bound_to_the_board_and_revision(page):
+    decision = page.review("SIM7")
+    assert page.invoke("wifi.start", decision, port="SIM8").status_code == 403
+    assert page.invoke("wifi.start", decision, port="SIM7").status_code == 403
+    decision = page.review("SIM8")
+    page.boot["revision"] += 1
+    stale = page.invoke("wifi.start", decision, port="SIM8")
+    assert stale.status_code == 409 and stale.json["stale"]
+    assert not page.service.list()
+
+
+def test_only_wifi_surveys_and_known_boards_are_accepted(page):
+    assert page.invoke("wifi.start", port="SIM7", mode="other").status_code == 409
+    assert page.invoke("wifi.start", port="other").status_code == 403
+    for command in ("wifi.stop", "wifi.refresh"):
+        for run_id in ("../", "20260101-123000-0001"):
+            assert page.invoke(command, runId=run_id).status_code in {400, 403, 404}
+    assert not page.service.list()
+    assert not any(conn.written for conn in page.boards.values())
+
+
+def test_different_radio_jobs_cannot_be_opened_or_stopped(page):
+    other = Scan(id="20260201-123000-abcd", engine="radio", command="other", state="done")
+    page.service.store.create(other)
+    assert page.refresh()["runs"] == []
+    with patch.object(page.service, "cancel") as cancel:
+        for command in ("wifi.stop", "wifi.refresh"):
+            assert page.invoke(command, runId=other.id).status_code == 404
+        cancel.assert_not_called()
+
+
+def test_missing_csrf_prevents_dispatch(page):
+    page.headers.clear()
+    assert page.invoke("wifi.start", port="SIM7").status_code == 403
+    assert not page.service.list()
+
+
+def test_saved_rows_mask_sensitive_names_and_keep_missing_data_explicit(page):
+    run_id = page.start()
+    page.stop(run_id)
+    store = page.service.store
+    rows, _ = store.load_sightings(run_id)
+    rows[0].name = "password=withholdthis"
+    store.save_sightings(run_id, rows, 3)
+    report = page.refresh(run_id)
+    assert report["dropped"] == 3 and "withholdthis" not in report["rows"][0]["name"]
+    with patch.object(store, "load_sightings", side_effect=ValueError):
+        missing = page.refresh(run_id)
+    assert missing["warnings"] and missing["rows"] == []
