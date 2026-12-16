@@ -4,32 +4,23 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.CCDevelopment = api;
-    const next = api.handoff(root.location, () => root.localStorage);
-    if (next) {
-      // Keep the workspace from starting on a page that is being left.
-      root.document.getElementById("workspace-config")?.remove();
-      root.location.replace(next);
-    }
+    api.forget(() => root.localStorage);
   }
 })(globalThis, function () {
   "use strict";
 
-  // Settings / Appearance keeps this browser's choice under this key.
+  // This browser's own choice of GUI was kept under this key. It sent the app's addresses to the
+  // existing pages whatever the app chose. Settings / Appearance alone decides now, so a choice
+  // left here is cleared.
   const key = "cc.workspace";
-  const existing = "/reform?workspace=legacy";
 
-  // Where this browser goes instead of the workspace when the app opens, or null to stay.
-  // Only the app's own entry addresses hand off, so every workspace page stays reachable.
-  function handoff(location, storage) {
-    if (!["/", "/reform"].includes(location.pathname) || location.search) return null;
-    let choice;
+  function forget(storage) {
     try {
-      choice = storage().getItem(key);
+      storage().removeItem(key);
     } catch {
-      return null;
+      // Blocked storage keeps the old value, and nothing reads it.
     }
-    return choice === "legacy" ? existing + location.hash : null;
   }
 
-  return Object.freeze({version: 1, handoff});
+  return Object.freeze({version: 1, forget});
 });

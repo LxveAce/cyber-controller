@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 const kitFile = path.join(workspace, "kit/development.js");
 const panelFile = path.join(workspace, "pages/settings/appearance/wire-development.js");
-const { handoff } = require(kitFile);
+const { forget } = require(kitFile);
 const { explain, mount } = require(panelFile);
 
 const POLICY = {gui: "workspace", build: "development", setBy: "build", served: true,
@@ -20,44 +20,22 @@ function place(address) {
   return {pathname: url.pathname, search: url.search, hash: url.hash};
 }
 
-function stored(value) {
-  return () => ({getItem: key => (key === "cc.workspace" ? value : null)});
-}
-
-test("this browser's choice of the existing pages hands off only at the app's entry addresses", () => {
-  assert.equal(handoff(place("/"), stored("legacy")), "/reform?workspace=legacy");
-  assert.equal(handoff(place("/reform#hunt"), stored("legacy")), "/reform?workspace=legacy#hunt");
-  // Safe return: every workspace page stays open, so the choice can be changed back.
-  for (const address of ["/work/settings/appearance", "/work/devices/inventory", "/reform?x=1"]) {
-    assert.equal(handoff(place(address), stored("legacy")), null, address);
-  }
-  for (const choice of ["new", "default", null, "Legacy"]) {
-    assert.equal(handoff(place("/"), stored(choice)), null, String(choice));
-  }
-  const blocked = () => { throw new Error("Storage blocked"); };
-  assert.equal(handoff(place("/"), blocked), null);
-});
-
-test("the kit script leaves before the workspace starts and stays put otherwise", () => {
+test("a choice of GUI left in this browser never overrides the app's and is cleared", () => {
   const source = fs.readFileSync(kitFile, "utf8");
-  for (const [address, choice, expected] of [
-    ["/", "legacy", "/reform?workspace=legacy"],
-    ["/work/settings/appearance", "legacy", null],
-    ["/", "new", null]
-  ]) {
+  for (const address of ["/", "/reform#hunt", "/work/settings/appearance"]) {
+    const values = new Map([["cc.workspace", "legacy"], ["cc.palette", "ocean"]]);
     const replaced = [];
     let removed = false;
-    const location = {...place(address), replace: next => replaced.push(next)};
     const world = vm.createContext({
-      location,
-      localStorage: {getItem: () => choice},
+      location: {...place(address), replace: next => replaced.push(next)},
+      localStorage: {getItem: key => values.get(key), removeItem: key => values.delete(key)},
       document: {getElementById: id => (id === "workspace-config" ? {remove() { removed = true; }} : null)}
     });
     vm.runInContext(source, world, {filename: "development.js"});
-    assert.equal(typeof world.CCDevelopment.handoff, "function");
-    assert.deepEqual(replaced, expected ? [expected] : [], address);
-    assert.equal(removed, !!expected, address);
+    assert.deepEqual([replaced, removed], [[], false], address);
+    assert.deepEqual([...values.keys()], ["cc.palette"], address);
   }
+  assert.doesNotThrow(() => forget(() => { throw new Error("Storage blocked"); }));
 });
 
 test("the panel says what opens, why, and offers the one change it can make", () => {

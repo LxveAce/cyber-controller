@@ -58,8 +58,8 @@
     button.type = "button";
     button.disabled = true;
     add(panel, "p", "The workspace stays at Settings / Appearance (/work/settings/appearance), " +
-      "so this choice can be changed back here. This browser's own choice is under Workspace " +
-      "on next open.", "ws-secondary");
+      "so this choice can be changed back here. It applies to every browser and the desktop " +
+      "window.", "ws-secondary");
 
     function show(policy, note = "") {
       shown = explain(policy);

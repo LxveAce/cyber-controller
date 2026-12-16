@@ -37,6 +37,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - Stopping or cancelling a job is never refused by the request limit.
 - A host scan leaves out an excluded address however it is written, so `0:0:0:0:0:0:0:1` excludes `::1`. Hosts & services refuses a scan that would still reach an excluded address.
 - A typed Broadcast line from the workspace goes only to the board connections the review showed. A board that reconnects during the send is skipped, and its receipt says it changed after the review.
+- Settings / Appearance alone decides whether the workspace or the existing pages open. A choice an earlier version kept in the browser no longer sends the app's addresses to the existing pages, and it is cleared.
 - After a review, a workspace page says "Not sent" or "Not started" only when the app itself refused the command. A gateway timeout or any other unclear failure says the outcome is unknown and points to the log.
 - A workspace page closed by newer pages says so and offers to reopen it.
 - Workspace pages open with their saved theme, density and pane sizes.
