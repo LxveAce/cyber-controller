@@ -1,0 +1,55 @@
+#sniffraw
+StartingRaw sniff. Stop with stopscan
+#sniffsae
+StartingCommit sniff. Stop with stopscan
+#sniffprobe
+StartingProbe sniff. Stop with stopscan
+#sniffdeauth
+StartingDeauth sniff. Stop with stopscan
+#sniffpwn
+StartingPwnagotchi sniff. Stop with stopscan
+#sniffpinescan
+StartingPinescan sniff. Stop with stopscan
+#sniffmultissid
+StartingMultiSSID sniff. Stop with stopscan
+#mactrack
+StartingMAC Tracker. Stop with stopscan
+#packetcount
+StartingPacket Count Scan. Stop with stopscan
+#wardrive
+StartingWardrive. Stop with stopscan
+#sniffbt -t airtag
+StartingAirtag sniff. Stop with stopscan
+#sniffbt -t ibeacon
+StartingiBeacon sniff. Stop with stopscan
+#sniffbt -t flipper
+StartingFlipper sniff. Stop with stopscan
+#sniffbt -t flock
+StartingFlock sniff. Stop with stopscan
+#sniffbt -t meta
+StartingMeta sniff. Stop with stopscan
+#foxhunt -w 3
+StartingFox Hunt. Stop with stopscan
+#foxhunt -s 1 4
+StartingStation Fox Hunt. Stop with stopscan
+#foxhunt -b 0
+StartingBluetooth Fox Hunt. Stop with stopscan
+#foxhunt -t 2
+StartingFindMy Fox Hunt. Stop with stopscan
+#foxhunt -f 0
+StartingFlipper Zero Fox Hunt. Stop with stopscan
+#foxhunt -p 1
+StartingWiFi Pineapple Fox Hunt. Stop with stopscan
+#foxhunt -m 0
+StartingMultiSSID Fox Hunt. Stop with stopscan
+#remoteid scan
+Starting Remote ID scan. Stop with stopscan
+#remoteid
+Starting Remote ID scan. Stop with stopscan
+#remoteid track 2
+Starting Remote ID target scan. Stop with stopscan
+#sniffpmkid
+Starting PMKID sniff on channel 1. Stop with stopscan
+#sniffpmkid -c 6
+Set channel: 6
+Starting PMKID sniff on channel 6. Stop with stopscan

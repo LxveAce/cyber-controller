@@ -101,6 +101,44 @@ _RE_NET_PORT = re.compile(rf"({_IPV4}): (\d{{1,5}})")           # WiFiScan.cpp:1
 _RE_NET_PROGRESS = re.compile(rf"Checking IP: ({_IPV4}) Port: (\d{{1,5}})")   # :11785-11788
 _RE_IP_LIST_ROW = re.compile(rf"\[(\d{{1,5}})\] ({_IPV4})")     # CommandLine.cpp:1717
 _MAX_PORT = 65535
+# Answers of ESP32 Marauder v1.21.1 (d693a13f), CommandLine.cpp. Each is read only as the answer
+# to a command the host sent, on the line right behind its echo or in the listing that echo
+# opens: a name from the air can hold a line end and write any of these lines whole.
+# startScanFromCLI prints "Starting", the scan's name and ". Stop with stopscan" (:253-256).
+_SCAN_NAMES = {
+    "sniffraw": ("Raw sniff", "raw"),                           # :1100
+    "sniffsae": ("Commit sniff", "sae_commit"),                 # :1107
+    "sniffprobe": ("Probe sniff", "probe"),                     # :1111
+    "sniffdeauth": ("Deauth sniff", "deauth"),                  # :1115
+    "sniffpwn": ("Pwnagotchi sniff", "pwnagotchi"),             # :1119
+    "sniffpinescan": ("Pinescan sniff", "pinescan"),            # :1123
+    "sniffmultissid": ("MultiSSID sniff", "multissid"),         # :1127
+    "mactrack": ("MAC Tracker", "mac_track"),                   # :1165
+    "packetcount": ("Packet Count Scan", "packet_count"),       # :927
+    "wardrive": ("Wardrive", "wardrive"),                       # :977
+}
+_BLUETOOTH_NAMES = {"airtag": "Airtag sniff", "ibeacon": "iBeacon sniff",        # :1456-1471
+                    "flipper": "Flipper sniff", "flock": "Flock sniff", "meta": "Meta sniff"}
+# foxhunt takes the first of its flags, in this order, that has its value behind it (:848-918).
+_FOX_NAMES = (("-w", "Fox Hunt", 1), ("-s", "Station Fox Hunt", 2),
+              ("-b", "Bluetooth Fox Hunt", 1), ("-t", "FindMy Fox Hunt", 1),
+              ("-f", "Flipper Zero Fox Hunt", 1), ("-p", "WiFi Pineapple Fox Hunt", 1),
+              ("-m", "MultiSSID Fox Hunt", 1))
+_RE_PMKID_CHANNEL = re.compile(r"Set channel: (\d{1,3})")                         # :1145
+_RE_PMKID_START = re.compile(                                                    # :1149
+    r"Starting PMKID sniff on channel (\d{1,3})\. Stop with stopscan")
+#: What `gps -g <word>` answers, by the word (:452-464).
+GPS_ANSWERS = {"fix": "Fix:", "sat": "Sats:", "lat": "Lat:", "lon": "Lon:", "alt": "Alt:",
+               "accuracy": "Accuracy:", "date": "Date/Time:"}
+_RE_GPS_TYPE = re.compile(r"GPS Output Type Set To: ([a-z_]{3,9})")             # :503-504
+_RE_AIRTAG_ROW = re.compile(rf"\[(\d{{1,5}})\]MAC: ({_MAC})")                    # :1846
+_REMOTE_ID_HEAD = "Remote ID devices:"                                           # :1423
+_RE_REMOTE_ID_ROW = re.compile(r"(\d{1,5}) (.+)")                                 # :1425
+_RE_GEOFENCE_ROW = re.compile(                                                   # :937
+    r"([1-5]): (.*) \| (-?\d{1,3}\.\d{6}), (-?\d{1,3}\.\d{6}) \| (\d{1,4}\.\d{2}) mi")
+_NO_GEOFENCES = "No geofences configured"                                        # :940
+#: The listings read row by row, by the command that asks for each.
+_KEPT_LISTS = {"list -t": "airtags", "remoteid list": "remote_ids", "geofence list": "geofences"}
 _RE_STATION_HEADING = re.compile(r"\[(\d{1,5})\] (.*) (-?\d{1,3}):")      # CommandLine.cpp:1743
 _RE_STATION_ENTRY = re.compile(rf"\[(\d{{1,5}})\] ({_MAC})( \(selected\))?")   # :1748-1754
 # Rows that carry a name from the air and nothing this parser gives a type: list rows,
@@ -245,6 +283,11 @@ class MarauderProtocol(BaseProtocol):
         self._net = ""
         # A `list -i` listing is being read.
         self._ip_listing = False
+        # One of _KEPT_LISTS is being read, the number its next row must have, and whether the
+        # line that may be its heading was read.
+        self._kept_list = ""
+        self._kept_next = 0
+        self._kept_head = False
         # A `list -c` listing is being read, and the heading it is under: (number, name).
         self._listing = False
         self._station_list: tuple[int, str] | None = None
@@ -371,6 +414,10 @@ class MarauderProtocol(BaseProtocol):
         if not line:
             return None
         self._lines += 1
+        if line.startswith(">"):
+            # The board prints its prompt once a command is done (CommandLine.cpp:83-90 of
+            # v1.21.1), so a listing that one opened is over.
+            self._kept_list = ""
         rest = line[1:].lstrip() if line.startswith(">") else ""
         if not rest:
             return self._parse(line)
@@ -444,6 +491,8 @@ class MarauderProtocol(BaseProtocol):
             self._echo = command if written else ""
             self._listing = self._echo == "list -c"
             self._ip_listing = self._echo == "list -i"
+            self._kept_list = _KEPT_LISTS.get(self._echo, "")
+            self._kept_next, self._kept_head = 0, False
             self._station_list = None
             words = self._echo.split()
             unsure = self._info_echo(echo.group(1), written)
@@ -500,7 +549,112 @@ class MarauderProtocol(BaseProtocol):
             # the command and does nothing (CommandLine.cpp:759).
             self._net = ""
             return ParsedEvent(event_type="scan_started", data={"scan": "bluetooth"}, raw=line)
+        words = confirmed.split()
+        channel = _RE_PMKID_CHANNEL.fullmatch(line) if words[:1] == ["sniffpmkid"] else None
+        if channel and "-c" in words:
+            # The channel is said first, and the start line comes behind it (:1141-1149).
+            self._echo, self._echo_late = confirmed, late
+            return ParsedEvent(event_type="channel_changed", raw=line,
+                               data={"channel": int(channel.group(1))})
+        started = self._scan_start(line, words)
+        if started is not None:
+            self._net = ""
+            if late:
+                started["after_other_lines"] = True
+            return ParsedEvent(event_type="scan_started", data=started, raw=line)
+        if line == "stopped" and words[:1] == ["recon"]:
+            # recon stop and recon status answer so (CommandLine.cpp:406-412 of v1.21.1).
+            return ParsedEvent(event_type="recon_state", data={"active": False}, raw=line)
+        return self._gps_answer(line, words)
+
+    @staticmethod
+    def _scan_start(line: str, words: list[str]) -> dict[str, Any] | None:
+        """The scan the board says it started, when *line* is the start line that answers the
+        command *words* (see _SCAN_NAMES). The board prints none while another scan runs."""
+        verb, data = words[:1], {}
+        name, scan = _SCAN_NAMES.get(verb[0], ("", "")) if verb else ("", "")
+        if verb == ["sniffbt"] and "-t" in words[1:-1]:
+            kind = words[words.index("-t") + 1]
+            name, scan = _BLUETOOTH_NAMES.get(kind, ""), "bluetooth_" + kind
+        elif verb == ["foxhunt"]:
+            for flag, fox, values in _FOX_NAMES:
+                if flag in words[1:] and words.index(flag) + values < len(words):
+                    name, scan = fox, "fox_hunt"
+                    data = {"target": flag[1]}
+                    break
+        elif verb == ["remoteid"]:
+            # The word behind remoteid is the action, and scan without one (:1417-1433).
+            action = words[1] if len(words) > 1 else "scan"
+            if action == "scan":
+                name, scan = " Remote ID scan", "remote_id"
+            elif action == "track" and len(words) > 2:
+                name, scan = " Remote ID target scan", "remote_id_target"
+        elif verb == ["sniffpmkid"] and "-d" not in words:
+            pmkid = _RE_PMKID_START.fullmatch(line)
+            return {"scan": "pmkid", "channel": int(pmkid.group(1))} if pmkid else None
+        if name and line == f"Starting{name}. Stop with stopscan":
+            return {"scan": scan, **data}
         return None
+
+    @staticmethod
+    def _gps_answer(line: str, words: list[str]) -> ParsedEvent | None:
+        """The answer to `gps -g <word>` or `gps -n <type>`. The board reads -g before -n
+        (CommandLine.cpp:446-504 of v1.21.1)."""
+        if words[:1] != ["gps"]:
+            return None
+        if "-g" in words[1:-1]:
+            field = words[words.index("-g") + 1]
+            said = GPS_ANSWERS.get(field)
+            if said and (line == said or line.startswith(said + " ")):
+                return ParsedEvent(event_type="gps_reading", raw=line,
+                                   data={"field": field, "value": line[len(said):].strip()})
+            return None
+        typed = _RE_GPS_TYPE.fullmatch(line) if "-n" in words[1:-1] else None
+        if typed:
+            return ParsedEvent(event_type="gps_output_type", data={"type": typed.group(1)},
+                               raw=line)
+        return None
+
+    def _kept_list_line(self, line: str) -> ParsedEvent | None:
+        """A row of `list -t`, `remoteid list` or `geofence list` (see _KEPT_LISTS). Rows come
+        numbered from 0, geofences by rising slot. The first line that is no row ends the
+        listing. A row with the form but not the number that comes next ends it too, with a
+        list_not_sure: a name from the air can write a whole row, and the rows already given
+        may hold one."""
+        kind = self._kept_list
+        if not kind:
+            return None
+        if not self._kept_head:
+            self._kept_head = True
+            if kind == "remote_ids":
+                if line == _REMOTE_ID_HEAD:
+                    return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+                self._kept_list = ""
+                return None
+            if kind == "geofences" and line == _NO_GEOFENCES:
+                self._kept_list = ""
+                return ParsedEvent(event_type="geofence_list_empty", data={}, raw=line)
+        row = {"airtags": _RE_AIRTAG_ROW, "remote_ids": _RE_REMOTE_ID_ROW,
+               "geofences": _RE_GEOFENCE_ROW}[kind].fullmatch(line)
+        if row is None:
+            self._kept_list = ""
+            return None
+        number = int(row.group(1))
+        if number != self._kept_next if kind != "geofences" else number < self._kept_next:
+            self._kept_list = ""
+            return ParsedEvent(event_type="list_not_sure", raw=line,
+                               data={"list": kind, "why": "out_of_order"})
+        self._kept_next = number + 1
+        if kind == "airtags":
+            return ParsedEvent(event_type="airtag_listed", raw=line,
+                               data={"index": number, "mac": row.group(2)})
+        if kind == "remote_ids":
+            self._name_rows = True
+            return ParsedEvent(event_type="remote_id_listed", raw=line, data={
+                "index": number, "label": row.group(2)[:256], "names_from_the_air": True})
+        return ParsedEvent(event_type="geofence", raw=line, data={
+            "slot": number, "name": row.group(2), "lat": float(row.group(3)),
+            "lon": float(row.group(4)), "radius_mi": float(row.group(5))})
 
     @staticmethod
     def _net_start(line: str, words: list[str]) -> dict[str, Any] | None:
@@ -776,8 +930,8 @@ class MarauderProtocol(BaseProtocol):
                 raw=line,
             )
 
-        for read in (self._station_list_line, self._ip_list_line, self._net_line,
-                     self._firmware_row):
+        for read in (self._station_list_line, self._ip_list_line, self._kept_list_line,
+                     self._net_line, self._firmware_row):
             event = read(line)
             if event is not None:
                 return event
@@ -923,12 +1077,44 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("scanall", "Scanning", "Scan for APs and stations (combined)"),
             CommandInfo("packetcount", "Scanning", "Passive per-channel packet-rate monitor"),
             CommandInfo("stopscan", "Scanning", "Stop current scan"),
+            # v1.21.1 CommandLine.cpp:379-387: -f also drops the network the board joined.
+            CommandInfo("stopscan -f", "Scanning", "Stop the scan and leave the joined network"),
+            # Recon lists networks or Bluetooth devices over time and only listens
+            # (CommandLine.cpp:405-427, ReconMission.cpp). It answers "active" or "stopped".
+            CommandInfo("recon wifi", "Scanning", "Start a Wi-Fi recon mission (listen only)"),
+            CommandInfo("recon ble", "Scanning", "Start a Bluetooth recon mission (listen only)"),
+            CommandInfo("recon status", "Scanning", "Say whether a recon mission runs"),
+            CommandInfo("recon stop", "Scanning", "Stop the recon mission"),
+            # Drone Remote ID broadcasts, received only (CommandLine.cpp:1416-1442).
+            CommandInfo("remoteid scan", "Scanning", "Scan for drone Remote ID broadcasts"),
+            CommandInfo("remoteid list", "Scanning", "List the Remote ID devices heard"),
+            CommandInfo("remoteid track <idx>", "Tracking", "Follow one Remote ID device by index",
+                        "idx"),
+            CommandInfo("remoteid clear", "Scanning", "Clear the Remote ID list"),
+            # Motion sensing from the channel state of an access point's frames, with the radio
+            # in promiscuous mode (CommandLine.cpp:1074-1096, CsiMotionMonitor.cpp:45, 90-92).
+            # Builds without HAS_CSI_MOTION ignore it.
+            CommandInfo("csimotion start <idx>", "Scanning",
+                        "Sense motion from an access point's frames (AP index)", "idx"),
+            CommandInfo("csimotion recalibrate", "Scanning", "Recalibrate motion sensing"),
+            CommandInfo("csimotion status", "Scanning", "Show motion sensing status"),
             CommandInfo("list -a", "Scanning", "List discovered APs"),
             CommandInfo("list -s", "Scanning", "List saved network names"),
             CommandInfo("list -c", "Scanning", "List stations by access point"),
             CommandInfo("list -b", "Scanning", "List discovered Bluetooth devices"),
+            # The other lists of CommandLine.cpp:1754-1850 (v1.21.1).
+            CommandInfo("list -t", "Scanning", "List AirTags heard"),
+            CommandInfo("list -f", "Scanning", "List Flipper Zero devices heard"),
+            CommandInfo("list -p", "Scanning", "List probe-requested network names"),
+            CommandInfo("list -x", "Scanning", "List Pineapple-like access points"),
+            CommandInfo("list -m", "Scanning", "List multi-SSID access points"),
+            CommandInfo("list -i", "Network", "List the addresses the last sweep found"),
+            CommandInfo("info -a <idx>", "Scanning", "Show one access point's details by index",
+                        "idx"),
             CommandInfo("clearlist -a", "Scanning", "Clear AP list"),
-            CommandInfo("clearlist -s", "Scanning", "Clear station list"),
+            # -s clears the SSID list and -c the stations (CommandLine.cpp:738-763).
+            CommandInfo("clearlist -s", "Scanning", "Clear the SSID list"),
+            CommandInfo("clearlist -c", "Scanning", "Clear the station list"),
             # Manually add a target to the list (h:111 ADD_CMD; SAFE list-management).
             CommandInfo("add -a -b <mac>", "Scanning", "Add an AP to the list by BSSID", "mac"),
             CommandInfo("add -c -b <mac> -ap <idx>", "Scanning",
@@ -936,15 +1122,25 @@ class MarauderProtocol(BaseProtocol):
             # These reads require a network connection.
             CommandInfo("join -a <idx> -p <pwd>", "Network", "Join an AP by index + password",
                         "index password"),
+            CommandInfo("join -s", "Network", "Join the network saved in settings"),
             CommandInfo("pingscan", "Network", "Ping-sweep the joined LAN"),
             CommandInfo("arpscan", "Network", "ARP-scan the joined LAN (add -f for full)"),
             CommandInfo("portscan -s <service>", "Network",
                         "Port-scan a service (ssh/telnet/dns/http/smtp/https/rdp) across the LAN",
                         "service"),
+            CommandInfo("portscan -a -t <idx>", "Network",
+                        "Scan every port of one address from list -i", "idx"),
+            # Each select toggles what it names. -a is access points, -s the SSID list and -c
+            # stations (CommandLine.cpp:1903-2060). -f selects the access points whose name
+            # equals or contains a text (:195-251).
             CommandInfo("select -a <idx>", "Selection", "Select AP by index", "idx"),
-            CommandInfo("select -s <idx>", "Selection", "Select station by index", "idx"),
+            CommandInfo("select -s <idx>", "Selection", "Select SSID by index", "idx"),
+            CommandInfo("select -c <idx>", "Selection", "Select station by index", "idx"),
             CommandInfo("select -a all", "Selection", "Select all APs"),
-            CommandInfo("select -s all", "Selection", "Select all stations"),
+            CommandInfo("select -s all", "Selection", "Select all SSIDs"),
+            CommandInfo("select -c all", "Selection", "Select all stations"),
+            CommandInfo('select -a -f "<equals|contains> <text>"', "Selection",
+                        "Select APs whose name equals or contains a text", "filter"),
             # The firmware has no separate deselect operation.
             CommandInfo("attack -t deauth", "Offensive", "Deauthentication attack on selected"),
             CommandInfo("attack -t deauth -c <ch>", "Offensive", "Deauth on a channel", "ch"),
@@ -977,6 +1173,8 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("sniffbeacon", "Sniffing", "Sniff beacon frames"),
             CommandInfo("sniffdeauth", "Sniffing", "Sniff deauth frames"),
             CommandInfo("sniffpmkid", "Sniffing", "Sniff PMKID frames"),
+            # Without -d it listens only (CommandLine.cpp:1130-1151).
+            CommandInfo("sniffpmkid -c <ch>", "Sniffing", "Sniff PMKID frames on a channel", "ch"),
             # RunPwnScan in WiFiScan.cpp only listens for beacons. It never transmits.
             CommandInfo("sniffpwn", "Sniffing", "Passively sniff Pwnagotchi beacons/handshakes"),
             CommandInfo("sniffraw", "Sniffing", "Raw 802.11 packet sniffing"),
@@ -1005,6 +1203,19 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("gps -g sat", "GPS", "Show satellite count"),
             CommandInfo("gps -g accuracy", "GPS", "Show GPS accuracy"),
             CommandInfo("gps -g date", "GPS", "Show GPS date and time"),
+            CommandInfo("gps -g lat", "GPS", "Show latitude"),
+            CommandInfo("gps -g lon", "GPS", "Show longitude"),
+            CommandInfo("gps -g alt", "GPS", "Show altitude"),
+            # CommandLine.cpp:486-510: -n sets which satellites the NMEA output names, -t
+            # starts the tracker the screen shows.
+            CommandInfo("gps -n <type>", "GPS",
+                        "NMEA output: native/all/gps/glonass/galileo/navic/qzss/beidou", "type"),
+            CommandInfo("gps -t", "GPS", "Start the GPS tracker view"),
+            # Up to five areas, kept in settings (CommandLine.cpp:930-971).
+            CommandInfo("geofence list", "GPS", "List the geofences"),
+            CommandInfo('geofence set <slot> <lat> <lon> <miles> "<name>"', "GPS",
+                        "Set geofence 1-5 with a radius of 0.1-1.0 mi", "slot lat lon miles name"),
+            CommandInfo("geofence clear <slot>", "GPS", "Clear geofence 1-5", "slot"),
             CommandInfo("nmea", "GPS", "Show raw NMEA data"),
             # gps queries ONE field (distinct from gpsdata's full dump).
             CommandInfo("gps -g <field>", "GPS",
@@ -1017,6 +1228,7 @@ class MarauderProtocol(BaseProtocol):
                         "Start/stop a GPX track log of the device's own path", "start|stop"),
             CommandInfo("sniffbt", "BLE", "Scan / sniff for BLE devices"),
             CommandInfo("sniffbt -t airtag", "BLE", "Sniff for AirTag / tracker beacons"),
+            CommandInfo("sniffbt -t ibeacon", "BLE", "Sniff for iBeacons"),
             # Device-type BLE detectors (cpp:989/993/996; passive scans, SAFE like the airtag one).
             CommandInfo("sniffbt -t flipper", "BLE", "Sniff for Flipper Zero devices"),
             CommandInfo("sniffbt -t flock", "BLE", "Sniff for Flock (ALPR) BLE"),
@@ -1059,13 +1271,32 @@ class MarauderProtocol(BaseProtocol):
             # Signal monitoring changed names in 1.14.0. Keep both spellings for compatibility.
             # Checked against justcallmekoko/ESP32Marauder source only.
             CommandInfo("sigmon", "Signal", "Signal-strength fox-hunt (Marauder <=v1.13.x)"),
-            CommandInfo("foxhunt -b", "Signal", "Fox-hunt a BLE device by RSSI (v1.14.0+)"),
-            CommandInfo("foxhunt -w", "Signal", "Fox-hunt a Wi-Fi target by RSSI (v1.14.0+)"),
+            # Without an index the board prints the fox-hunt help (CommandLine.cpp:917).
+            CommandInfo("foxhunt -b", "Signal", "Show the fox-hunt help (add an index)"),
+            CommandInfo("foxhunt -w", "Signal", "Show the fox-hunt help (add an index)"),
+            # Each takes the index of its own list (CommandLine.cpp:848-918).
+            CommandInfo("foxhunt -w <idx>", "Tracking", "Fox-hunt an access point (list -a)",
+                        "idx"),
+            CommandInfo("foxhunt -s <ap> <sta>", "Tracking",
+                        "Fox-hunt a station of an access point (list -c)", "ap sta"),
+            CommandInfo("foxhunt -b <idx>", "Tracking", "Fox-hunt a Bluetooth device (list -b)",
+                        "idx"),
+            CommandInfo("foxhunt -t <idx>", "Tracking", "Fox-hunt an AirTag (list -t)", "idx"),
+            CommandInfo("foxhunt -f <idx>", "Tracking", "Fox-hunt a Flipper Zero (list -f)", "idx"),
+            CommandInfo("foxhunt -p <idx>", "Tracking", "Fox-hunt a Pineapple-like AP (list -x)",
+                        "idx"),
+            CommandInfo("foxhunt -m <idx>", "Tracking", "Fox-hunt a multi-SSID AP (list -m)",
+                        "idx"),
             CommandInfo("mactrack", "Signal", "Track a selected MAC by RSSI (proximity/fox-hunt)"),
             CommandInfo("info", "System", "Show firmware info"),
             CommandInfo("help", "System", "Show help text"),
             CommandInfo("save", "System", "Save a list to storage", "list"),
             CommandInfo("load", "System", "Load a list from storage", "list"),
+            # -a is the access point list and -s the SSID list (CommandLine.cpp:2063-2097).
+            CommandInfo("save -a", "System", "Save the access point list"),
+            CommandInfo("save -s", "System", "Save the SSID list"),
+            CommandInfo("load -a", "System", "Load the saved access point list"),
+            CommandInfo("load -s", "System", "Load the saved SSID list"),
             # These operations use local storage without transmitting. Restore overwrites SPIFFS
             # from the SD backup and reboots on success. Checked against CommandLine.cpp in
             # v1.15.1 only.

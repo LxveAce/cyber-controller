@@ -1,0 +1,251 @@
+"""The Marauder commands for scanning, sniffing, lists, selection, tracking, GPS and wardriving of
+ESP32 Marauder v1.21.1 (d693a13f), esp32_marauder/CommandLine.cpp and CommandLine.h, and the
+answers to them.
+
+Each transcript under fixtures/marauder is named for the lines of CommandLine.cpp that print it.
+A line starting with # is the board's echo of a command the host sent. The words the board
+prints around a value are its own. The values (a satellite count, a drone's label, a geofence's
+name) are examples.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.core import safety
+from src.protocols.marauder import MarauderProtocol
+
+FIXTURES = Path(__file__).parent / "fixtures" / "marauder"
+NAMES = {info.name for info in MarauderProtocol().get_commands()}
+
+#: Every listen-only command of those kinds in v1.21.1, with the lines of CommandLine.cpp that
+#: handle it.
+LISTEN_ONLY = {
+    "scanall": ":1068-1072", "packetcount": ":926-928", "stopscan": ":379-404",
+    "stopscan -f": ":380-387", "recon wifi": ":417-419", "recon ble": ":421-423",
+    "recon status": ":406-407", "recon stop": ":409-412", "remoteid scan": ":1420-1421",
+    "remoteid list": ":1422-1426", "remoteid track <idx>": ":1427-1435",
+    "remoteid clear": ":1436-1438", "csimotion start <idx>": ":1075-1083",
+    "csimotion recalibrate": ":1084-1089", "csimotion status": ":1090-1092",
+    "pingscan": ":1643-1645", "arpscan": ":1649-1651", "portscan -s <service>": ":1719-1744",
+    "portscan -a -t <idx>": ":1706-1717", "join -a <idx> -p <pwd>": ":1872-1884",
+    "join -s": ":1885-1894",
+    "sniffraw": ":1099-1100", "sniffbeacon": ":1102-1104", "sniffprobe": ":1110-1112",
+    "sniffpwn": ":1118-1120", "sniffpinescan": ":1122-1124", "sniffmultissid": ":1126-1128",
+    "sniffdeauth": ":1114-1116", "sniffpmkid": ":1130-1151", "sniffpmkid -c <ch>": ":1141-1151",
+    "sniffsae": ":1106-1108", "sniffbt": ":1474-1476", "sniffbt -t airtag": ":1457-1459",
+    "sniffbt -t ibeacon": ":1460-1462", "sniffbt -t flipper": ":1463-1465",
+    "sniffbt -t flock": ":1466-1468", "sniffbt -t meta": ":1469-1471", "sniffskim": ":1572",
+    "list -a": ":1767-1778", "list -s": ":1810-1820", "list -c": ":1822-1841",
+    "list -t": ":1843-1847", "list -i": ":1798-1802", "list -p": ":1804-1808",
+    "list -b": ":1779-1783", "list -f": ":1784-1788", "list -x": ":1789-1792",
+    "list -m": ":1793-1796", "info -a <idx>": ":1852-1857",
+    "select -a <idx>": ":1909-1950", "select -s <idx>": ":1994-2040",
+    "select -c <idx>": ":1952-1992", "select -a all": ":1922-1934", "select -s all": ":1999-2010",
+    "select -c all": ":1956-1966", 'select -a -f "<equals|contains> <text>"': ":1915-1918",
+    "clearlist -a": ":743-748", "clearlist -s": ":750-755", "clearlist -c": ":757-762",
+    "save -a": ":2067-2072", "save -s": ":2073-2078", "load -a": ":2084-2089",
+    "load -s": ":2090-2095", "add -a -b <mac>": ":2099", "add -c -b <mac> -ap <idx>": ":2099",
+    "ssid -a -n <name>": ":2264", "ssid -a -g <count>": ":2264", "ssid -r <idx>": ":2264",
+    "mactrack": ":1163-1165", "foxhunt -w <idx>": ":857-864", "foxhunt -s <ap> <sta>": ":865-883",
+    "foxhunt -b <idx>": ":884-890", "foxhunt -t <idx>": ":891-899",
+    "foxhunt -f <idx>": ":900-908", "foxhunt -p <idx>": ":909-913",
+    "foxhunt -m <idx>": ":914-918",
+    "gpsdata": ":429-441", "gps -g <field>": ":448-481", "gps -n <type>": ":486-504",
+    "gps -t": ":505-511", "nmea": ":514-525", "gpspoi -s": ":1654-1699",
+    "gpstracker -c <start|stop>": "CommandLine.h:162", "wardrivepoi <label>": ":1605",
+    "geofence list": ":931-941", 'geofence set <slot> <lat> <lon> <miles> "<name>"': ":954-970",
+    "geofence clear <slot>": ":942-953", "wardrive": ":973-982",
+    "upload -d <wdg/wigle/both>": ":765-806",
+}
+
+#: The commands that transmit to disrupt, as the app had them before these were added: name,
+#: the danger the command itself declares, and the danger the app gives it.
+DISRUPTIVE = [
+    ("attack -t deauth", "", "lab-only"), ("attack -t deauth -c <ch>", "", "lab-only"),
+    ("attack -t beacon -l", "", "lab-only"), ("attack -t beacon -r", "", "lab-only"),
+    ("attack -t beacon -a", "", "lab-only"), ("attack -t probe", "", "lab-only"),
+    ("attack -t rickroll", "", "lab-only"), ("attack -t funny", "lab-only", "lab-only"),
+    ("attack -t badmsg", "lab-only", "lab-only"), ("attack -t sae", "lab-only", "lab-only"),
+    ("attack -t csa", "lab-only", "lab-only"), ("attack -t quiet", "lab-only", "lab-only"),
+    ("attack -t sleep", "lab-only", "lab-only"), ("stopscan", "", ""),
+    ("evilportal -c start", "lab-only", "lab-only"),
+    ("evilportal -c setap <idx>", "lab-only", "lab-only"),
+    ("evilportal -c sethtml <file>", "lab-only", "lab-only"),
+    ("blespam -t sourapple", "lab-only", "lab-only"),
+    ("blespam -t applejuice", "lab-only", "lab-only"),
+    ("blespam -t samsung", "lab-only", "lab-only"), ("blespam -t google", "lab-only", "lab-only"),
+    ("blespam -t windows", "lab-only", "lab-only"),
+    ("blespam -t flipper", "lab-only", "lab-only"), ("blespam -t all", "lab-only", "lab-only"),
+    ("spoofat -t <idx>", "lab-only", "lab-only"), ("findmy -t <idx>", "lab-only", "lab-only"),
+    ("karma -p <idx>", "", "lab-only"), ("randapmac", "lab-only", "lab-only"),
+    ("randstamac", "lab-only", "lab-only"), ("cloneapmac -a <idx>", "lab-only", "lab-only"),
+    ("clonestamac -s <idx>", "lab-only", "lab-only"),
+]
+
+#: Disruptive forms v1.21.1 has that the app does not send, with the lines that handle them.
+NOT_ADDED = {
+    "attack -t deauth -s <src mac> -d <dst mac>": ":1250-1251, 1260-1306",
+    "attack -t badmsg -c": ":1307-1328", "attack -t sleep -c": ":1329-1350",
+    "sniffpmkid -d": ":1156-1159", "sniffpmkid -d -l": ":1153-1156",
+    "evilportal -c start -w <html>": ":1016, 1027-1031",
+}
+
+
+def test_every_listen_only_command_of_those_kinds_is_offered():
+    assert sorted(set(LISTEN_ONLY) - NAMES) == []
+
+
+def test_the_disruptive_commands_are_as_they_were_and_none_is_new():
+    commands = MarauderProtocol().get_commands()
+    offensive = [(c.name, c.danger, safety.classify(c.name, c)) for c in commands
+                 if c.category == "Offensive"]
+
+    assert offensive == DISRUPTIVE
+    assert not set(NOT_ADDED) & NAMES
+    others = NAMES - {name for name, _, _ in DISRUPTIVE}
+    assert not any(name.startswith(("attack", "blespam")) for name in others)
+
+
+def test_no_added_command_is_offered_as_an_attack():
+    added = {c.name: c for c in MarauderProtocol().get_commands() if c.name in LISTEN_ONLY}
+
+    labelled = {name for name, info in added.items() if safety.classify(name, info)}
+    # The classifier reads "beacon" in "ibeacon": a listen-only sniff asks for consent.
+    assert labelled == {"sniffbt -t ibeacon"}
+
+
+def test_select_names_what_each_flag_selects():
+    info = {c.name: c.description for c in MarauderProtocol().get_commands()}
+
+    assert info["select -s <idx>"] == "Select SSID by index"
+    assert info["select -c <idx>"] == "Select station by index"
+    assert info["clearlist -c"] == "Clear the station list"
+
+
+def read(name: str, protocol: MarauderProtocol | None = None) -> list:
+    """Parse a transcript, noting each command the host sent before its echo."""
+    protocol = protocol or MarauderProtocol()
+    events = []
+    for line in (FIXTURES / name).read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            protocol.note_command(line[1:])
+        event = protocol.parse_line(line)
+        if event is not None and event.event_type != "info":
+            events.append((event.event_type, event.data))
+    return events
+
+
+def test_each_scan_says_it_started_in_the_words_startscanfromcli_prints():
+    events = read("v1_21_1_commandline_253_256_1100_1471_scan_starts.txt")
+
+    assert events == [("scan_started", {"scan": scan}) for scan in (
+        "raw", "sae_commit", "probe", "deauth", "pwnagotchi", "pinescan", "multissid",
+        "mac_track", "packet_count", "wardrive", "bluetooth_airtag", "bluetooth_ibeacon",
+        "bluetooth_flipper", "bluetooth_flock", "bluetooth_meta")] + [
+        ("scan_started", {"scan": "fox_hunt", "target": target}) for target in "wsbtfpm"] + [
+        ("scan_started", {"scan": "remote_id"}), ("scan_started", {"scan": "remote_id"}),
+        ("scan_started", {"scan": "remote_id_target"}),
+        ("scan_started", {"scan": "pmkid", "channel": 1}),
+        ("channel_changed", {"channel": 6}), ("scan_started", {"scan": "pmkid", "channel": 6})]
+
+
+def test_recon_says_whether_it_runs():
+    events = read("v1_21_1_commandline_405_427_recon.txt")
+
+    assert [kind for kind, _ in events] == ["recon_state", "ap_list_restarted",
+                                            "ap_list_restarted", "recon_state"]
+    assert events[0][1] == events[3][1] == {"active": False}
+
+
+def test_each_gps_answer_is_read_for_the_word_asked():
+    events = read("v1_21_1_commandline_446_504_gps.txt")
+
+    assert events == [
+        ("gps_reading", {"field": "fix", "value": "true"}),
+        ("gps_reading", {"field": "sat", "value": "7"}),
+        ("gps_reading", {"field": "lat", "value": "40.712800"}),
+        ("gps_reading", {"field": "lon", "value": "-74.006000"}),
+        ("gps_reading", {"field": "alt", "value": "10.50"}),
+        ("gps_reading", {"field": "accuracy", "value": "1.20"}),
+        ("gps_reading", {"field": "date", "value": "2026-12-16 14:00:00"}),
+        ("gps_output_type", {"type": "glonass"})]
+
+
+def test_the_lists_of_airtags_remote_ids_and_geofences_are_read_row_by_row():
+    assert read("v1_21_1_commandline_1843_1847_list_airtags.txt") == [
+        ("airtag_listed", {"index": 0, "mac": "4C:11:22:33:44:55"}),
+        ("airtag_listed", {"index": 1, "mac": "7A:AA:BB:CC:DD:EE"})]
+    assert read("v1_21_1_commandline_1416_1442_remoteid.txt") == [
+        ("remote_id_listed", {"index": 0, "label": "1581F5FKD229400W8M8B",
+                              "names_from_the_air": True}),
+        ("remote_id_listed", {"index": 1, "label": "Mini 4 Pro", "names_from_the_air": True})]
+    assert read("v1_21_1_commandline_930_940_geofence.txt") == [
+        ("geofence", {"slot": 1, "name": "Home", "lat": 40.7128, "lon": -74.006,
+                      "radius_mi": 0.5}),
+        ("geofence", {"slot": 3, "name": "Work yard", "lat": 40.758, "lon": -73.9855,
+                      "radius_mi": 1.0}),
+        ("geofence_list_empty", {})]
+
+
+def parse(protocol: MarauderProtocol, *lines: str, sent: str = "") -> list:
+    if sent:
+        protocol.note_command(sent)
+    return [(e.event_type, e.data) for e in map(protocol.parse_line, lines) if e is not None]
+
+
+@pytest.mark.parametrize("forged", [
+    "StartingRaw sniff. Stop with stopscan", "Starting Remote ID scan. Stop with stopscan",
+    "Starting PMKID sniff on channel 6. Stop with stopscan", "StartingFox Hunt. Stop with stopscan",
+    "stopped", "Fix: true", "Sats: 12", "GPS Output Type Set To: gps", "[0]MAC: 4C:11:22:33:44:55",
+    "Remote ID devices:", "0 forged", "1: Home | 40.712800, -74.006000 | 0.50 mi",
+])
+def test_a_name_from_the_air_that_writes_an_answer_is_not_read_as_one(forged):
+    """A network's name holds a line end, and what follows it is a whole line. Nothing the host
+    sent is echoed in front of it, so it is read as plain output."""
+    protocol = MarauderProtocol()
+    row = "-60 Ch: 6 BSSID: aa:bb:cc:dd:ee:ff ESSID: cafe"
+    events = parse(protocol, "#sniffbeacon", "StartingBeacon sniff. Stop with stopscan", row,
+                   forged, sent="sniffbeacon")
+
+    assert [kind for kind, _ in events[-1:]] in (["info"], ["status"]), events
+
+
+@pytest.mark.parametrize(("sent", "forged"), [
+    ("sniffraw", "StartingRaw sniff. Stop with stopscan"),
+    ("gps -g fix", "Fix: true"), ("recon stop", "stopped"),
+])
+def test_an_echo_the_host_did_not_send_starts_no_answer(sent, forged):
+    """The echo itself can come from the air. Only the echo of a command the host wrote opens
+    the line behind it."""
+    protocol = MarauderProtocol()
+
+    events = parse(protocol, "#" + sent, forged)
+
+    assert [kind for kind, _ in events] == ["info", "info"]
+
+
+def test_a_remote_id_label_that_writes_a_row_leaves_the_list_unsure():
+    protocol = MarauderProtocol()
+
+    events = parse(protocol, "#remoteid list", "Remote ID devices:", "0 Drone A", "1 forged",
+                   "1 Drone B", sent="remoteid list")
+
+    assert [kind for kind, _ in events] == ["info", "info", "remote_id_listed",
+                                            "remote_id_listed", "list_not_sure"]
+    assert events[-1][1] == {"list": "remote_ids", "why": "out_of_order"}
+
+
+@pytest.mark.parametrize("ending", ["-60 Ch: 6 BSSID: aa:bb:cc:dd:ee:ff ESSID: cafe", "> "])
+def test_a_listing_ends_at_its_first_line_that_is_no_row_and_at_the_prompt(ending):
+    """The board prints its prompt with no line end once the list is done, so the next line it
+    prints comes behind it."""
+    protocol = MarauderProtocol()
+
+    events = parse(protocol, "#list -t", "[0]MAC: 4C:11:22:33:44:55",
+                   ending + "[1]MAC: 7A:AA:BB:CC:DD:EE" if ending == "> " else ending,
+                   "[1]MAC: 7A:AA:BB:CC:DD:EE", sent="list -t")
+
+    assert [kind for kind, _ in events][:2] == ["info", "airtag_listed"]
+    assert "airtag_listed" not in [kind for kind, _ in events][2:]

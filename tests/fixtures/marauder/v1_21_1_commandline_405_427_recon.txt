@@ -1,0 +1,8 @@
+#recon status
+stopped
+#recon wifi
+active
+#recon status
+active
+#recon stop
+stopped

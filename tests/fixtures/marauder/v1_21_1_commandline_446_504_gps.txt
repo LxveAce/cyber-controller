@@ -1,0 +1,16 @@
+#gps -g fix
+Fix: true
+#gps -g sat
+Sats: 7
+#gps -g lat
+Lat: 40.712800
+#gps -g lon
+Lon: -74.006000
+#gps -g alt
+Alt: 10.50
+#gps -g accuracy
+Accuracy: 1.20
+#gps -g date
+Date/Time: 2026-12-16 14:00:00
+#gps -n glonass
+GPS Output Type Set To: glonass

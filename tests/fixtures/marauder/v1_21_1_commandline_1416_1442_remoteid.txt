@@ -1,0 +1,6 @@
+#remoteid list
+Remote ID devices:
+0 1581F5FKD229400W8M8B
+1 Mini 4 Pro
+#remoteid clear
+Remote ID list cleared

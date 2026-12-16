@@ -1,0 +1,5 @@
+#geofence list
+1: Home | 40.712800, -74.006000 | 0.50 mi
+3: Work yard | 40.758000, -73.985500 | 1.00 mi
+#geofence list
+No geofences configured
