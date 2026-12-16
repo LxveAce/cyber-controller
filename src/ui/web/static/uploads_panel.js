@@ -26,21 +26,31 @@
     });
   }
 
-  function mount(root) {
+  function mount(root, uploads = global.CCFieldStatus.uploads) {
     var timer = null;
     var status = element("p", "field-state", "Loading share status");
+    var errorNote = element("p", "field-note");
+    errorNote.hidden = true;
     var connection = element("p", "field-note", "Checking local access");
     var services = element("div", "uploads-services");
     var path = element("textarea", "uploads-path");
     var selection = element("div", "field-actions");
     var preview = element("pre", "field-note");
+    var queueHeading = element("h4", "", "Waiting files");
+    queueHeading.tabIndex = -1;
+    var requeue = element("pre", "field-note");
+    var remaining = element("h4", "", "Other waiting files");
     var waiting = element("pre", "field-note");
     var ledger = element("pre", "field-note");
     var stats = element("div", "uploads-services");
     var checks = {};
+    var markers = {};
     var results = {};
 
-    function say(error) { status.textContent = error.message || String(error); }
+    function say(error) {
+      errorNote.hidden = false;
+      errorNote.textContent = error.message || String(error);
+    }
     function chosen() { return SERVICES.filter(function (name) { return checks[name].checked; }); }
     function files() { return path.value.split(/\r?\n/).map(function (value) { return value.trim(); }).filter(Boolean); }
     function show(node, value) { node.textContent = JSON.stringify(value, null, 2); }
@@ -70,38 +80,55 @@
         stats.appendChild(card);
       });
     }
-    function refresh() {
-      return Promise.all([
-        request("/api/uploads/state"),
-        request("/api/uploads/ledger"),
-        request("/api/uploads/stats")
-      ]).then(function (values) {
-        var state = values[0];
-        status.textContent = state.available ?
-          (state.mode === "auto" ? "Automatic uploads" : "Manual uploads") +
-          " · " + state.waiting + " waiting" : "Uploads unavailable";
-        connection.textContent = state.connection && state.connection.local_only ?
-          "The workspace is listening on this computer only. Internet and handheld connectivity have not been checked." :
-          "The workspace may be available beyond this computer. Account checks are available only at this computer. Internet and handheld connectivity have not been checked.";
+    function showFiles(node, files) {
+      node.hidden = !files.length;
+      if (node.hidden) {
+        node.textContent = "";
+        return;
+      }
+      show(node, files.map(function (file) {
+        return { name: file.name, ready: file.ready, services: file.services };
+      }));
+    }
+    function showUploads(snapshot) {
+      var state = snapshot.state;
+      var needsFiles = snapshot.requeue.length > 0;
+      queueHeading.textContent = needsFiles ? "Files to requeue" : "Waiting files";
+      if (!needsFiles && !snapshot.waiting.length) queueHeading.textContent = snapshot.text;
+      showFiles(requeue, snapshot.requeue);
+      remaining.hidden = !needsFiles || !snapshot.waiting.length;
+      showFiles(waiting, snapshot.waiting);
+      if (!state) {
+        status.textContent = snapshot.text;
+        connection.textContent = "Connection status unavailable";
         SERVICES.forEach(function (name) {
-          var marker = root.querySelector('[data-upload-status="' + name + '"]');
-          var service = state.services && state.services[name];
-          if (marker) marker.textContent = service && service.configured ? "Key saved" : "Key needed";
-          var last = service && service.test;
-          if (results[name]) {
-            results[name].textContent = last ?
-              "Last account check: " + (last.ok ? "accepted" : "not accepted") +
-              (last.time ? " at " + new Date(last.time * 1000).toLocaleString() : "") +
-              (last.detail ? ". " + last.detail : "") +
-              ". This result may predate a key change." : "Account not checked in this session";
-          }
+          markers[name].textContent = "Key status unavailable";
+          results[name].textContent = "Account status unavailable";
         });
-        show(waiting, (state.waiting_files || []).map(function (file) {
-          return { name: file.name, ready: file.ready, services: file.services };
-        }));
-        show(ledger, values[1].entries || values[1]);
-        showStats(values[2]);
-      }).catch(say);
+        return;
+      }
+      status.textContent = (state.mode === "auto" ? "Automatic uploads" : "Manual uploads") + " · " + snapshot.text;
+      connection.textContent = state.connection && state.connection.local_only ?
+        "The workspace is listening on this computer only. Internet and handheld connectivity have not been checked." :
+        "The workspace may be available beyond this computer. Account checks are available only at this computer. Internet and handheld connectivity have not been checked.";
+      SERVICES.forEach(function (name) {
+        var service = state.services && state.services[name];
+        markers[name].textContent = service && service.configured ? "Key saved" : "Key needed";
+        var last = service && service.test;
+        results[name].textContent = last ?
+          "Last account check: " + (last.ok ? "accepted" : "not accepted") +
+          (last.time ? " at " + new Date(last.time * 1000).toLocaleString() : "") +
+          (last.detail ? ". " + last.detail : "") +
+          ". This result may predate a key change." : "Account not checked in this session";
+      });
+    }
+    function refresh() {
+      errorNote.hidden = true;
+      return Promise.all([
+        uploads.update(request("/api/uploads/state")),
+        request("/api/uploads/ledger").then(function (value) { show(ledger, value.entries || value); }).catch(say),
+        request("/api/uploads/stats").then(showStats).catch(say)
+      ]);
     }
     function button(label, action) {
       var node = element("button", "", label);
@@ -113,6 +140,7 @@
     root.textContent = "";
     root.classList.add("uploads-panel");
     root.appendChild(status);
+    root.appendChild(errorNote);
     root.appendChild(connection);
     root.appendChild(element("h3", "", "Services and keys"));
     SERVICES.forEach(function (name) {
@@ -120,6 +148,7 @@
       var title = element("h4", "", names[name]);
       var marker = element("span", "field-note", "Checking key");
       marker.setAttribute("data-upload-status", name);
+      markers[name] = marker;
       var result = element("p", "field-note", "Account not checked in this session");
       results[name] = result;
       var key = element("input", "uploads-key");
@@ -189,7 +218,9 @@
     }));
     root.appendChild(preview);
     root.appendChild(element("h3", "", "Upload ledger"));
-    root.appendChild(element("h4", "", "Waiting files"));
+    root.appendChild(queueHeading);
+    root.appendChild(requeue);
+    root.appendChild(remaining);
     root.appendChild(waiting);
     root.appendChild(ledger);
     root.appendChild(element("h3", "", "Statistics"));
@@ -240,8 +271,9 @@
         timer = global.setInterval(refresh, 2000);
       }
     }
+    uploads.subscribe(showUploads);
     syncVisibility();
-    return { syncVisibility: syncVisibility, refresh: refresh };
+    return { syncVisibility: syncVisibility, refresh: refresh, focusQueue: function () { queueHeading.focus(); } };
   }
 
   var root = global.document && global.document.getElementById("uploads-root");

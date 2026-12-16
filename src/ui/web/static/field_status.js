@@ -1,17 +1,45 @@
 (function () {
   "use strict";
 
-  function queueText(queue) {
-    if (!Number.isInteger(queue?.waiting)) return "Queue unavailable";
-    const requeue = (queue.waiting_files || []).filter(file => file.ready === false).length;
-    if (!requeue) return queue.waiting + " queued";
-    return queue.waiting + " waiting · " + requeue + " to requeue";
+  function uploadSnapshot(state) {
+    const queue = state?.waiting === undefined ? state?.queue : state;
+    if (state?.available === false || !Number.isSafeInteger(queue?.waiting) || queue.waiting < 0) {
+      return { text: "Queue unavailable", requeue: [], waiting: [] };
+    }
+    const requeue = [], waiting = [];
+    for (const file of Array.isArray(queue.waiting_files) ? queue.waiting_files : []) {
+      if (file?.ready === false) requeue.push(file);
+      else if (file) waiting.push(file);
+    }
+    const text = requeue.length
+      ? queue.waiting + " waiting · " + requeue.length + " to requeue"
+      : queue.waiting + " queued";
+    return { state, text, requeue, waiting };
+  }
+
+  function createUploadQueue() {
+    const listeners = [];
+    let latest = 0, snapshot;
+    return {
+      subscribe(render) {
+        listeners.push(render);
+        if (snapshot) render(snapshot);
+      },
+      async update(request, signal) {
+        const id = ++latest;
+        const state = await request.catch(() => null);
+        if (signal?.aborted || id !== latest) return;
+        snapshot = uploadSnapshot(state);
+        for (const render of listeners) render(snapshot);
+      }
+    };
   }
 
   function mount(win) {
     const doc = win.document;
+    const uploads = createUploadQueue();
     const root = doc.getElementById("field-status-root");
-    if (!root) return;
+    if (!root) return { uploads, refresh() {} };
 
     const button = doc.createElement("button");
     button.type = "button";
@@ -23,14 +51,27 @@
       tab.click();
       tab.focus();
     });
-    root.replaceChildren(button);
+    const queue = doc.createElement("button");
+    queue.type = "button";
+    queue.className = "drive-status";
+    queue.textContent = "Checking uploads";
+    queue.title = "Open upload queue in Share";
+    queue.setAttribute("aria-controls", "subpanel-drive-share");
+    queue.addEventListener("click", () => {
+      doc.getElementById("railtab-drive").click();
+      const tab = doc.getElementById("subtab-drive-share");
+      tab.click();
+      if (win.CCUploads?.focusQueue) win.CCUploads.focusQueue();
+      else tab.focus();
+    });
+    root.replaceChildren(button, queue);
+    uploads.subscribe(({ text }) => {
+      queue.textContent = text;
+      queue.setAttribute("aria-label", queue.title + " · " + text);
+    });
 
-    let drive = "Checking drive", queue = "";
+    button.textContent = "Checking drive";
     let timer, current, unsaved = false;
-
-    function render() {
-      button.textContent = queue ? drive + " · " + queue : drive;
-    }
 
     async function read(url, signal) {
       try {
@@ -51,7 +92,7 @@
       return Promise.all([
         read("/api/drive/state", signal).then(data => {
           if (signal.aborted) return;
-          drive = "Drive unavailable";
+          let drive = "Drive unavailable";
           const warning = data?.warnings?.some(item => item.code === "storage" && !item.acknowledged);
           button.classList.toggle("field-warn", !!warning);
           if (typeof data?.active === "boolean") {
@@ -61,13 +102,9 @@
             if (warning) drive += " · Storage warning";
             if (pending > 0) drive += " · " + pending + " pending";
           }
-          render();
+          button.textContent = drive;
         }),
-        read("/api/uploads/state", signal).then(data => {
-          if (signal.aborted) return;
-          queue = queueText(data?.queue);
-          render();
-        })
+        uploads.update(read("/api/uploads/state", signal), signal)
       ]);
     }
 
@@ -77,9 +114,8 @@
       event.returnValue = true;
     });
     doc.addEventListener("visibilitychange", refresh);
-    render();
     refresh();
-    return { refresh };
+    return { refresh, uploads };
   }
 
   if (typeof module === "object" && module.exports) module.exports = { mount };
