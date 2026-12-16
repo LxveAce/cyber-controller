@@ -30,7 +30,7 @@ build or have no downloadable image yet; a catalog entry is not a bundled firmwa
 
 | Firmware | Author / Org | Upstream | License |
 |----------|-------------|----------|---------|
-| ESP32 Marauder | justcallmekoko (JustCallMeKoko) | https://github.com/justcallmekoko/ESP32Marauder | `verify:` (no LICENSE file detected in repo) |
+| ESP32 Marauder | Just Call Me Koko (justcallmekoko) | https://github.com/justcallmekoko/ESP32Marauder | [MIT](https://github.com/justcallmekoko/ESP32Marauder/blob/master/LICENSE) |
 | Bruce | BruceDevices / Pr3y & contributors | https://github.com/BruceDevices/firmware | AGPL-3.0 |
 | GhostESP | GhostESP-Revival project | https://github.com/GhostESP-Revival/GhostESP | GPL-3.0 |
 | HaleHound (CYD) | Jesse C. Hale (JesseCHale) | https://github.com/JesseCHale/HaleHound-CYD | HaleHound-CYD proprietary license. CiferTech's ESP32-DIV retains its MIT notice. |
