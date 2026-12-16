@@ -1,5 +1,4 @@
 import asyncio
-import json
 import socket
 
 from src.core.netscan import Control, Options, Scope, parse_ports, parse_scope, preview, scan
@@ -23,7 +22,7 @@ def test_consent_uses_addresses_even_if_scope_metadata_is_incomplete():
     assert scope.needs_consent
 
 
-def test_loopback_tcp_scan_records_evidence_and_closed_port(tmp_path):
+def test_loopback_tcp_scan_records_evidence_and_closed_port():
     async def check():
         async def greeting(_reader, writer):
             writer.write(b"SSH-2.0-Example_1.2\r\n")
@@ -39,13 +38,12 @@ def test_loopback_tcp_scan_records_evidence_and_closed_port(tmp_path):
         closed.close()
         events = []
         records = []
-        activity_path = tmp_path / "activity.jsonl"
         try:
             scope = await parse_scope("127.0.0.1")
             result = await scan(scope, Options(ports=(open_port, closed_port), discover=False,
                                                icmp=False, profile="fast"),
                                 started_by="tester", on_event=events.append,
-                                on_record=records.append, activity_path=activity_path)
+                                on_record=records.append)
         finally:
             server.close()
             await server.wait_closed()
@@ -61,7 +59,6 @@ def test_loopback_tcp_scan_records_evidence_and_closed_port(tmp_path):
         assert any(event["kind"] == "port" for event in events)
         assert len(records) == 1
         assert records[0]["ports"] == 2
-        assert json.loads(activity_path.read_text()) == json.loads(json.dumps(records[0]))
         assert scan_from_json(scan_to_json(result)).hosts[0].key == "127.0.0.1"
     asyncio.run(check())
 

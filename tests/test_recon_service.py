@@ -22,8 +22,8 @@ from src.core.recon.targets import parse_targets
 from tests.recon_fakes import (
     NMAP,
     ONE_HOST_XML,
-    Engine,
     Clock,
+    Engine,
     StoreWrites,
     host,
     waits_not_made,
@@ -464,6 +464,7 @@ def test_engines_reports_nmap_and_the_built_in_engine(tmp_path, engine):
 
     assert service.engines("") == {"nmap": {"available": False, "path": "", "version": ""},
                                    "builtin": {"available": True},
+                                   "netscan": {"available": True},
                                    "radio": {"available": False, "boards": [],
                                              "services": service_module.radio_net.SERVICES},
                                    "unsaved_scans": 0}

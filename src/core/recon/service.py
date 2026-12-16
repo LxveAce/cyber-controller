@@ -6,6 +6,7 @@ left as "running" once its thread has ended.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import threading
@@ -14,6 +15,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from typing import BinaryIO, Callable
+
+from src.core import netscan
 
 from . import builtin_scan, nmap_runner, radio, radio_net
 from .builtin_scan import BuiltinOptions
@@ -64,6 +67,7 @@ class _Live:
     began: float           # the service's clock when the scan started
     tried_at: float        # the service's clock when the hosts were last tried to be written
     cancel: threading.Event = field(default_factory=threading.Event)
+    cancel_hook: Callable[[], None] | None = None
     progress: dict | None = None
     #: For a radio job: the port of its board, which takes no second job while this one runs.
     port: str = ""
@@ -184,6 +188,67 @@ class ReconService:
         live, _folder = self._begin("builtin", label or "Built-in scan", "", targets.specs, "")
         return self._launch(live, lambda **hooks: self._run_builtin(
             targets, options, scan_id=live.scan.id, **hooks))
+
+    def start_netscan(self, scope: netscan.Scope, options: netscan.Options, label: str,
+                      started_by: str, *, authorized: bool = False,
+                      previous: Scan | None = None) -> Scan:
+        """Run a native inventory scan through the same store and lifecycle as other engines."""
+        if scope.needs_consent and not authorized:
+            raise PermissionError("Confirm authorization for the network before starting.")
+        command = netscan.preview(scope, options, started_by)
+        if previous is not None and (previous.engine != "netscan"
+                                     or previous.state not in {"cancelled", "interrupted", "failed"}
+                                     or previous.targets != list(scope.targets)
+                                     or previous.command != command):
+            raise ValueError("The saved scan does not match this scope and its options.")
+        live, _folder = self._begin("netscan", label or "Active inventory scan", command,
+                                    scope.targets, "native")
+        if previous is not None:
+            with self._lock:
+                try:
+                    live.scan.hosts = [host for host in previous.hosts if host.ended_at is not None]
+                    self.store.save(live.scan)
+                except BaseException:
+                    live.output.close()
+                    self._live.pop(live.scan.id, None)
+                    self.store.mark_live(self._live)
+                    self.store.delete(live.scan.id)
+                    raise
+
+        def run(**hooks):
+            async def work():
+                control = netscan.Control()
+                loop = asyncio.get_running_loop()
+
+                def cancel():
+                    try:
+                        loop.call_soon_threadsafe(control.cancel)
+                    except RuntimeError:
+                        pass
+
+                with self._lock:
+                    live.cancel_hook = cancel
+                    if live.cancel.is_set():
+                        control.cancel()
+
+                def event(item: dict) -> None:
+                    if item["kind"] == "port" and item["total"]:
+                        hooks["on_progress"](100 * item["completed"] / item["total"])
+                    elif item["kind"] in {"started", "finished"}:
+                        hooks["on_output"](item["detail"])
+
+                try:
+                    return await netscan.scan(
+                        scope, options, started_by=started_by, authorized=authorized,
+                        on_event=event, on_host=hooks["on_host"], control=control,
+                        previous=previous)
+                finally:
+                    with self._lock:
+                        live.cancel_hook = None
+
+            return asyncio.run(work())
+
+        return self._launch(live, run)
 
     def start_radio_survey(self, port: str, mode: str, seconds: float | None) -> Scan:
         """Listen with the board on *port* for access points and stations (``wifi``) or for
@@ -523,12 +588,16 @@ class ReconService:
             if live is None:
                 return False
             live.cancel.set()
+            if live.cancel_hook is not None:
+                live.cancel_hook()
             return True
 
     def cancel_all(self) -> None:
         with self._lock:
             for live in self._live.values():
                 live.cancel.set()
+                if live.cancel_hook is not None:
+                    live.cancel_hook()
 
     def save_again(self, scan_id: str) -> Scan | None:
         """One try to save a scan that ended and could not be saved. Gives its record, saved or
