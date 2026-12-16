@@ -113,11 +113,11 @@ _SCAN_NAMES = {
     "sniffpwn": ("Pwnagotchi sniff", "pwnagotchi"),             # :1119
     "sniffpinescan": ("Pinescan sniff", "pinescan"),            # :1123
     "sniffmultissid": ("MultiSSID sniff", "multissid"),         # :1127
-    "mactrack": ("MAC Tracker", "mac_track"),                   # :1165
+    "mactrack": ("MAC Tracker", "mac_track"),                   # :1164
     "packetcount": ("Packet Count Scan", "packet_count"),       # :927
     "wardrive": ("Wardrive", "wardrive"),                       # :977
 }
-_BLUETOOTH_NAMES = {"airtag": "Airtag sniff", "ibeacon": "iBeacon sniff",        # :1456-1471
+_BLUETOOTH_NAMES = {"airtag": "Airtag sniff", "ibeacon": "iBeacon sniff",        # :1458-1471
                     "flipper": "Flipper sniff", "flock": "Flock sniff", "meta": "Meta sniff"}
 # foxhunt takes the first of its flags, in this order, that has its value behind it (:848-918).
 _FOX_NAMES = (("-w", "Fox Hunt", 1), ("-s", "Station Fox Hunt", 2),
@@ -127,16 +127,16 @@ _FOX_NAMES = (("-w", "Fox Hunt", 1), ("-s", "Station Fox Hunt", 2),
 _RE_PMKID_CHANNEL = re.compile(r"Set channel: (\d{1,3})")                         # :1145
 _RE_PMKID_START = re.compile(                                                    # :1149
     r"Starting PMKID sniff on channel (\d{1,3})\. Stop with stopscan")
-#: What `gps -g <word>` answers, by the word (:452-464).
+#: What `gps -g <word>` answers, by the word (:452-465).
 GPS_ANSWERS = {"fix": "Fix:", "sat": "Sats:", "lat": "Lat:", "lon": "Lon:", "alt": "Alt:",
                "accuracy": "Accuracy:", "date": "Date/Time:"}
-_RE_GPS_TYPE = re.compile(r"GPS Output Type Set To: ([a-z_]{3,9})")             # :503-504
-_RE_AIRTAG_ROW = re.compile(rf"\[(\d{{1,5}})\]MAC: ({_MAC})")                    # :1846
+_RE_GPS_TYPE = re.compile(r"GPS Output Type Set To: ([a-z_]{3,9})")             # :498-499
+_RE_AIRTAG_ROW = re.compile(rf"\[(\d{{1,5}})\]MAC: ({_MAC})")                    # :1848
 _REMOTE_ID_HEAD = "Remote ID devices:"                                           # :1423
 _RE_REMOTE_ID_ROW = re.compile(r"(\d{1,5}) (.+)")                                 # :1425
 _RE_GEOFENCE_ROW = re.compile(                                                   # :937
     r"([1-5]): (.*) \| (-?\d{1,3}\.\d{6}), (-?\d{1,3}\.\d{6}) \| (\d{1,4}\.\d{2}) mi")
-_NO_GEOFENCES = "No geofences configured"                                        # :940
+_NO_GEOFENCES = "No geofences configured"                                        # :939
 #: The listings read row by row, by the command that asks for each.
 _KEPT_LISTS = {"list -t": "airtags", "remoteid list": "remote_ids", "geofence list": "geofences"}
 _RE_STATION_HEADING = re.compile(r"\[(\d{1,5})\] (.*) (-?\d{1,3}):")      # CommandLine.cpp:1743
@@ -599,7 +599,7 @@ class MarauderProtocol(BaseProtocol):
     @staticmethod
     def _gps_answer(line: str, words: list[str]) -> ParsedEvent | None:
         """The answer to `gps -g <word>` or `gps -n <type>`. The board reads -g before -n
-        (CommandLine.cpp:446-504 of v1.21.1)."""
+        (CommandLine.cpp:446-501 of v1.21.1)."""
         if words[:1] != ["gps"]:
             return None
         if "-g" in words[1:-1]:
@@ -1206,7 +1206,7 @@ class MarauderProtocol(BaseProtocol):
             CommandInfo("gps -g lat", "GPS", "Show latitude"),
             CommandInfo("gps -g lon", "GPS", "Show longitude"),
             CommandInfo("gps -g alt", "GPS", "Show altitude"),
-            # CommandLine.cpp:486-510: -n sets which satellites the NMEA output names, -t
+            # CommandLine.cpp:487-508: -n sets which satellites the NMEA output names, -t
             # starts the tracker the screen shows.
             CommandInfo("gps -n <type>", "GPS",
                         "NMEA output: native/all/gps/glonass/galileo/navic/qzss/beidou", "type"),
@@ -1274,7 +1274,7 @@ class MarauderProtocol(BaseProtocol):
             # Signal monitoring changed names in 1.14.0. Keep both spellings for compatibility.
             # Checked against justcallmekoko/ESP32Marauder source only.
             CommandInfo("sigmon", "Signal", "Signal-strength fox-hunt (Marauder <=v1.13.x)"),
-            # Without an index the board prints the fox-hunt help (CommandLine.cpp:917).
+            # Without an index the board prints the fox-hunt help (CommandLine.cpp:922-923).
             CommandInfo("foxhunt -b", "Signal", "Show the fox-hunt help (add an index)"),
             CommandInfo("foxhunt -w", "Signal", "Show the fox-hunt help (add an index)"),
             # Each takes the index of its own list (CommandLine.cpp:848-918).

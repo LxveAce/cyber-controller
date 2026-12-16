@@ -23,42 +23,44 @@ NAMES = {info.name for info in MarauderProtocol().get_commands()}
 #: handle it.
 LISTEN_ONLY = {
     "scanall": ":1068-1072", "packetcount": ":926-928", "stopscan": ":379-404",
-    "stopscan -f": ":380-387", "recon wifi": ":417-419", "recon ble": ":421-423",
-    "recon status": ":406-407", "recon stop": ":409-412", "remoteid scan": ":1420-1421",
+    "stopscan -f": ":380-387", "recon wifi": ":418-420", "recon ble": ":422-424",
+    "recon status": ":406-408", "recon stop": ":409-413", "remoteid scan": ":1419-1421",
     "remoteid list": ":1422-1426", "remoteid track <idx>": ":1427-1435",
-    "remoteid clear": ":1436-1438", "csimotion start <idx>": ":1075-1083",
+    "remoteid clear": ":1436-1439", "csimotion start <idx>": ":1075-1083",
     "csimotion recalibrate": ":1084-1089", "csimotion status": ":1090-1092",
-    "pingscan": ":1643-1645", "arpscan": ":1649-1651", "portscan -s <service>": ":1719-1744",
-    "portscan -a -t <idx>": ":1706-1717", "join -a <idx> -p <pwd>": ":1872-1884",
-    "join -s": ":1885-1894",
+    "pingscan": ":1643-1645", "arpscan": ":1649-1651", "portscan -s <service>": ":1724-1745",
+    "portscan -a -t <idx>": ":1707-1723", "join -a <idx> -p <pwd>": ":1872-1885",
+    "join -s": ":1886-1896",
     "sniffraw": ":1099-1100", "sniffbeacon": ":1102-1104", "sniffprobe": ":1110-1112",
     "sniffpwn": ":1118-1120", "sniffpinescan": ":1122-1124", "sniffmultissid": ":1126-1128",
     "sniffdeauth": ":1114-1116", "sniffpmkid": ":1130-1151", "sniffpmkid -c <ch>": ":1141-1151",
-    "sniffsae": ":1106-1108", "sniffbt": ":1474-1476", "sniffbt -t airtag": ":1457-1459",
-    "sniffbt -t ibeacon": ":1460-1462", "sniffbt -t flipper": ":1463-1465",
-    "sniffbt -t flock": ":1466-1468", "sniffbt -t meta": ":1469-1471", "sniffskim": ":1572",
-    "list -a": ":1767-1778", "list -s": ":1810-1820", "list -c": ":1822-1841",
-    "list -t": ":1843-1847", "list -i": ":1798-1802", "list -p": ":1804-1808",
-    "list -b": ":1779-1783", "list -f": ":1784-1788", "list -x": ":1789-1792",
-    "list -m": ":1793-1796", "info -a <idx>": ":1852-1857",
-    "select -a <idx>": ":1909-1950", "select -s <idx>": ":1994-2040",
-    "select -c <idx>": ":1952-1992", "select -a all": ":1922-1934", "select -s all": ":1999-2010",
-    "select -c all": ":1956-1966", 'select -a -f "<equals|contains> <text>"': ":1915-1918",
+    "sniffsae": ":1106-1108", "sniffbt": ":1475-1477", "sniffbt -t airtag": ":1458-1460",
+    "sniffbt -t ibeacon": ":1461-1463", "sniffbt -t flipper": ":1464-1466",
+    "sniffbt -t flock": ":1467-1469", "sniffbt -t meta": ":1470-1472",
+    "sniffskim": ":1572-1578",
+    "list -a": ":1767-1778", "list -s": ":1811-1821", "list -c": ":1823-1844",
+    "list -t": ":1846-1850", "list -i": ":1799-1803", "list -p": ":1805-1809",
+    "list -b": ":1779-1784", "list -f": ":1785-1789", "list -x": ":1790-1793",
+    "list -m": ":1794-1797", "info -a <idx>": ":1855-1858",
+    "select -a <idx>": ":1945-1971", "select -s <idx>": ":2037-2060",
+    "select -c <idx>": ":1993-2013", "select -a all": ":1924-1943", "select -s all": ":2021-2036",
+    "select -c all": ":1978-1991", 'select -a -f "<equals|contains> <text>"': ":1916-1918",
     "clearlist -a": ":743-748", "clearlist -s": ":750-755", "clearlist -c": ":757-762",
     "save -a": ":2067-2072", "save -s": ":2073-2078", "load -a": ":2084-2089",
-    "load -s": ":2090-2095", "add -a -b <mac>": ":2099", "add -c -b <mac> -ap <idx>": ":2099",
-    "ssid -a -n <name>": ":2264", "ssid -a -g <count>": ":2264", "ssid -r <idx>": ":2264",
-    "mactrack": ":1163-1165", "foxhunt -w <idx>": ":857-864", "foxhunt -s <ap> <sta>": ":865-883",
-    "foxhunt -b <idx>": ":884-890", "foxhunt -t <idx>": ":891-899",
-    "foxhunt -f <idx>": ":900-908", "foxhunt -p <idx>": ":909-913",
-    "foxhunt -m <idx>": ":914-918",
-    "gpsdata": ":429-441", "gps -g <field>": ":448-481", "gps -n <type>": ":486-504",
-    "gps -t": ":505-511", "nmea": ":514-525", "gpspoi -s": ":1660-1666",
+    "load -s": ":2090-2095", "add -a -b <mac>": ":2099-2261",
+    "add -c -b <mac> -ap <idx>": ":2099-2261", "ssid -a -n <name>": ":2264-2300",
+    "ssid -a -g <count>": ":2264-2300", "ssid -r <idx>": ":2264-2300",
+    "mactrack": ":1163-1165", "foxhunt -w <idx>": ":856-863", "foxhunt -s <ap> <sta>": ":864-883",
+    "foxhunt -b <idx>": ":884-891", "foxhunt -t <idx>": ":892-901",
+    "foxhunt -f <idx>": ":902-911", "foxhunt -p <idx>": ":912-916",
+    "foxhunt -m <idx>": ":917-921",
+    "gpsdata": ":429-441", "gps -g <field>": ":449-485", "gps -n <type>": ":487-501",
+    "gps -t": ":502-508", "nmea": ":514-524", "gpspoi -s": ":1660-1666",
     "gpspoi -m": ":1667-1689", "gpspoi -e": ":1690-1695",
-    "gpstracker -c <start|stop>": "CommandLine.h:162", "wardrivepoi <label>": ":1605",
-    "geofence list": ":931-941", 'geofence set <slot> <lat> <lon> <miles> "<name>"': ":954-970",
-    "geofence clear <slot>": ":942-953", "wardrive": ":973-982",
-    "upload -d <wdg/wigle/both>": ":765-806",
+    "gpstracker -c <start|stop>": "CommandLine.h:162", "wardrivepoi <label>": ":1605-1623",
+    "geofence list": ":931-940", 'geofence set <slot> <lat> <lon> <miles> "<name>"': ":950-969",
+    "geofence clear <slot>": ":941-949", "wardrive": ":973-982",
+    "upload -d <wdg/wigle/both>": ":765-805",
 }
 
 #: The commands that transmit to disrupt, as the app had them before these were added: name,
@@ -161,7 +163,7 @@ def test_recon_says_whether_it_runs():
 
 
 def test_each_gps_answer_is_read_for_the_word_asked():
-    events = read("v1_21_1_commandline_446_504_gps.txt")
+    events = read("v1_21_1_commandline_449_501_gps.txt")
 
     assert events == [
         ("gps_reading", {"field": "fix", "value": "true"}),
@@ -175,7 +177,7 @@ def test_each_gps_answer_is_read_for_the_word_asked():
 
 
 def test_the_lists_of_airtags_remote_ids_and_geofences_are_read_row_by_row():
-    assert read("v1_21_1_commandline_1843_1847_list_airtags.txt") == [
+    assert read("v1_21_1_commandline_1846_1850_list_airtags.txt") == [
         ("airtag_listed", {"index": 0, "mac": "4C:11:22:33:44:55"}),
         ("airtag_listed", {"index": 1, "mac": "7A:AA:BB:CC:DD:EE"})]
     assert read("v1_21_1_commandline_1416_1442_remoteid.txt") == [
