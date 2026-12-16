@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import subprocess
 from pathlib import Path
 
@@ -103,6 +104,61 @@ def test_valid_commit_bound_manifest(tmp_path):
         }
     assert man["conditional_deadmans_switch"]["status"] == "not-materialized"
     assert man["untracked_extras"] == []
+
+
+@pytest.mark.parametrize("system,target", [
+    ("Linux", "linux"), ("Windows", "windows"), ("Darwin", "macos"),
+])
+def test_archive_requires_only_the_native_tool_pairs(tmp_path, monkeypatch, system, target):
+    from PyInstaller.archive.writers import CArchiveWriter
+
+    checker = _load("verify_frozen_app_resources")
+    files = {**SEED, "src/config/maps/shared.manifest.json": b"{}"}
+    native = set()
+    for name, os_name in (("alpha", "windows"), ("beta", "linux"), ("gamma", "macos")):
+        metadata = f"src/config/tools/{name}.manifest.json"
+        payload = f"src/config/tools/{name}.pack"
+        files[metadata] = json.dumps({"name": name, "platform": os_name}).encode()
+        files[payload] = b"fixture"
+        if os_name == target:
+            native.update((metadata, payload))
+    repo, commit = _repo(tmp_path, files)
+    monkeypatch.setattr(platform, "system", lambda: system)
+    rc, manifest = _run(repo, commit, tmp_path)
+    assert rc == 0
+    expected = {p for p in files if not p.startswith("src/config/tools/")} | native
+    for i, missing in enumerate([None, *sorted(native), "src/config/maps/shared.manifest.json"]):
+        archive = tmp_path / f"bundle-{i}.pkg"
+        entries = [(p, str(repo / p), False, "x") for p in sorted(expected) if p != missing]
+        CArchiveWriter(str(archive), entries, "libpython3.12.so.1.0")
+        result = checker.verify(archive, checker._load_manifest(tmp_path / "m.json"))
+        assert result["errors"] == ([f"missing required resource: {missing}"] if missing else [])
+    assert manifest["target_platform"] == target
+
+
+@pytest.mark.parametrize("platform_name", [None, "unknown"])
+def test_unknown_tool_platform_cannot_exempt_a_manifest(tmp_path, platform_name):
+    path = "src/config/tools/sample.manifest.json"
+    data = json.dumps({"name": "sample", "platform": platform_name}).encode()
+    repo, commit = _repo(tmp_path, {**SEED, path: data, "src/config/tools/sample.pack": b"test"})
+    assert _run(repo, commit, tmp_path) == (2, None)
+
+
+def test_native_manifest_needs_a_committed_payload(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    path = "src/config/tools/sample.manifest.json"
+    data = b'{"name": "sample", "platform": "linux"}'
+    repo, commit = _repo(tmp_path, {**SEED, path: data})
+    assert _run(repo, commit, tmp_path) == (2, None)
+
+
+def test_foreign_manifest_is_still_bound_to_the_commit(tmp_path, monkeypatch):
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    path = "src/config/tools/sample.manifest.json"
+    data = b'{"name": "sample", "platform": "windows"}'
+    repo, commit = _repo(tmp_path, {**SEED, path: data, "src/config/tools/sample.pack": b"test"})
+    (repo / path).write_bytes(data + b" ")
+    assert _run(repo, commit, tmp_path) == (2, None)
 
 
 def test_deleted_declared_resource_fails(tmp_path):
