@@ -147,6 +147,7 @@ class ReconService:
             "nmap": {"available": info is not None, "path": info.path if info else "",
                      "version": info.version if info else ""},
             "builtin": {"available": True},
+            "netscan": {"available": True},
             "radio": {"available": bool(self.boards()), "boards": [
                 {"port": board.port, "version": board.version}
                 for board in self.boards()], "services": dict(radio_net.SERVICES)},
