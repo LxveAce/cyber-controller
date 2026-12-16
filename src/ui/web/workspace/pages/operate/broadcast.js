@@ -70,7 +70,9 @@
       || { port, outcome: "Unknown", details: "No unique receipt for this device." }) };
   }
 
-  function mount(container, { registry, initial, plans, replay, requestStop, copy }) {
+  function mount(container, context) {
+    const { registry, plans, replay, requestStop, copy } = context;
+    const initial = context.documentId ? context : context.initial;
     const doc = container.ownerDocument;
     const { documentId } = initial;
     let snapshot;
@@ -459,7 +461,9 @@
       if (next.documentId !== documentId || (snapshot && next.revision <= snapshot.revision)) return;
       const accessChanged = snapshot && (snapshot.role !== next.role || snapshot.host !== next.host);
       const previous = snapshot?.devices || [];
-      snapshot = structuredClone(next);
+      const { role, host, capabilities, connected, devices: boards } = next;
+      snapshot = structuredClone({ documentId, revision: next.revision, role, host, capabilities,
+        connected, devices: boards });
       revision = Math.max(revision, next.revision);
       if (accessChanged || registry.reason("broadcast.look", current())) {
         checked = [];
@@ -530,5 +534,5 @@
     };
   }
 
-  return { mount, inspectPlan, delivery };
+  return { version: 1, mount, inspectPlan, delivery };
 });
