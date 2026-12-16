@@ -154,6 +154,27 @@ def test_newer_store_is_left_intact(tmp_path):
         assert db.execute("SELECT version, revision FROM workspace").fetchone() == (2, 1)
 
 
+def test_opening_a_page_reads_its_display_without_writing(tmp_path):
+    def allow(*denied):
+        return lambda page, refs: page not in denied
+
+    def opened(page="packets", user="one", authorize=allow()):
+        return persistence.display(user, page, authorize, tmp_path)
+
+    assert opened() == {"theme": "dark", "density": "default", "layouts": {}}
+    assert not any(tmp_path.iterdir())
+    assert save(desktop(tmp_path, 4101)).status_code == 200
+    assert opened() == {"theme": "light", "density": "touch",
+                        "layouts": {"packets": STATE["layouts"]["packets"]}}
+    assert opened("inventory")["layouts"] == {"inventory": {"ratios": {"details": 0.32}}}
+    assert opened(authorize=allow("packets"))["layouts"] == {}
+    assert opened(user="two")["theme"] == "dark"
+    for change in ("version=2", "body='{'"):
+        with closing(sqlite3.connect(tmp_path / "workspace.sqlite3")) as db, db:
+            db.execute("UPDATE workspace SET " + change)
+        assert opened() is None
+
+
 def test_missing_references_and_last_valid_filter(tmp_path):
     assert save(desktop(tmp_path, 4101)).status_code == 200
     client = desktop(tmp_path, 5202, denied={"F", "Q2", "A", "size"})

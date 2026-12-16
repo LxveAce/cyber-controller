@@ -139,6 +139,23 @@ def test_real_session_display_and_access_changes():
         assert submit().status_code == 403
 
 
+def test_opening_a_page_carries_the_saved_display(tmp_path):
+    with patch.object(dispatch.persistence, "config_dir", return_value=tmp_path), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        assert bootstrap(client)[1]["display"] == {
+            "theme": "dark", "density": "default", "layouts": {}}
+        url = dispatch.persistence.CONTRACT["path"]
+        saved = client.get(url).json
+        layout = {"ratios": {"details": 0.4}, "dockHeight": 200}
+        state = {**saved["state"], "theme": "light", "density": "touch",
+                 "layouts": {"inventory": layout, "hosts": {"dockHeight": 90}}}
+        assert client.put(url, headers=headers, json={
+            "version": 1, "revision": saved["revision"], "state": state}).status_code == 200
+        assert bootstrap(client)[1]["display"] == {
+            "theme": "light", "density": "touch", "layouts": {"inventory": layout}}
+
+
 def test_gate_and_desktop_host_are_server_owned():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True

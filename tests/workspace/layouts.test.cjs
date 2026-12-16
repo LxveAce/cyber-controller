@@ -37,14 +37,14 @@ test("only a single standard directional press moves focus", () => {
   assert.equal(direction(null), 0);
 });
 
-function shell(slug) {
+function shell(slug, display) {
   const read = file => readFileSync(path.join(web, file), "utf8");
   const styles = ["tokens", "frame", "routes", "dock", "tree-split", "layouts"]
     .map(name => read("kit/" + name + ".css")).join("\n");
   const body = read("shell.html").split("<body")[1].split("</body>")[0].replace(/^[^>]*>/, "");
   return '<!doctype html><style>' + styles + '</style><body id="workspace">' +
     '<script type="application/json" id="workspace-config">' +
-    JSON.stringify([{route: {slug}, hasTable: true}]) + '</script>' + body +
+    JSON.stringify([{route: {slug}, hasTable: true, display}]) + '</script>' + body +
     '<script>' + read("kit/tree-split.js") + '</script><script>' + read("kit/layouts.js") + '</script>';
 }
 
@@ -62,17 +62,19 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", route => { errors.push("network"); return route.abort(); });
-    await page.evaluate(data => {
+    await page.evaluate(() => {
       window.calls = [];
-      window.fetch = async (url, init) => {
-        calls.push([url, init.method || "GET"]);
-        return Response.json({version: 1, revision: 4, state: data});
+      window.fetch = async url => {
+        calls.push(url);
+        throw Error("offline");
       };
       window.presses = 0;
       window.pad = {mapping: "standard", buttons: Array.from({length: 16}, () => ({pressed: false}))};
       navigator.getGamepads = () => { presses++; return [null, pad]; };
-    }, state);
-    await page.setContent(shell(slug).replace(/\r/g, ""));
+    });
+    await page.setContent(shell(slug, state).replace(/\r/g, ""));
+    assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
+    assert.equal(await page.locator("body").getAttribute("data-density"), "touch");
     await page.evaluate(() => {
       const get = id => document.getElementById(id);
       get("drawer").onclick = () => {
@@ -140,8 +142,14 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
     await page.setViewportSize({width: 1440, height: 900});
     await bar.waitFor({state: "visible"});
     assert.deepEqual(await dimensions(), wide);
-    assert.deepEqual(await page.evaluate(() => calls), [["/api/work/state", "GET"]]);
+    assert.deepEqual(await page.evaluate(() => calls), []);
     assert.deepEqual(errors, []);
     await page.close();
   }
+  const page = await browser.newPage({offline: true, serviceWorkers: "block"});
+  await page.route("**/*", route => route.abort());
+  await page.setContent(shell("inventory", null).replace(/\r/g, ""));
+  await page.getByText("Saved layout unavailable. Reopen to retry.").waitFor();
+  assert.equal(await page.locator("body").getAttribute("data-theme"), null);
+  await page.close();
 });

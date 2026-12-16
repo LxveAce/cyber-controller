@@ -328,7 +328,6 @@
     const resize = new ResizeObserver(paint);
     resize.observe(box);
     win.addEventListener("resize", paint, {signal});
-    grid.ownerDocument.addEventListener("layoutchange", paint, {signal});
     signal.addEventListener("abort", () => {
       observer.disconnect();
       resize.disconnect();
@@ -336,7 +335,7 @@
     paint();
   }
 
-  function install(doc, {route, hasTable}) {
+  function install(doc, {route, hasTable, display}) {
     const host = doc.getElementById("document");
     const surface = doc.body;
     const life = new AbortController();
@@ -363,7 +362,16 @@
       return;
     }
 
-    let saved = {};
+    const saved = display ? arrangement(display, route.slug) : {};
+    if (display) {
+      if (["default", "compact", "touch"].includes(display.density)) surface.dataset.density = display.density;
+      if (["light", "dark"].includes(display.theme)) surface.dataset.theme = display.theme;
+      for (const key of ["details", "fields"]) {
+        if (saved[key] !== undefined) surface.style.setProperty("--layout-" + key, saved[key] * 100 + "%");
+      }
+    } else {
+      add(doc.querySelector("main > .caption"), "span", "Saved layout unavailable. Reopen to retry.", "ws-warning");
+    }
     let dock;
     function fitDock() {
       if (!dock || saved.dockHeight === undefined) return;
@@ -397,23 +405,6 @@
     signal.addEventListener("abort", () => observer.disconnect());
     win.addEventListener("resize", fitDock, {signal});
     connect();
-    win.fetch("/api/work/state", {method: "GET", credentials: "same-origin", cache: "no-store",
-      redirect: "error", signal}).then(async response => {
-      if (!response.ok) throw Error();
-      const {version, state} = await response.json();
-      if (signal.aborted || version !== 1) return;
-      saved = arrangement(state, route.slug);
-      if (["default", "compact", "touch"].includes(state.density)) surface.dataset.density = state.density;
-      if (["light", "dark"].includes(state.theme)) surface.dataset.theme = state.theme;
-      for (const key of ["details", "fields"]) {
-        if (saved[key] !== undefined) surface.style.setProperty("--layout-" + key, saved[key] * 100 + "%");
-      }
-      doc.dispatchEvent(new Event("layoutchange"));
-      fitDock();
-    }).catch(() => {
-      if (!signal.aborted) add(doc.querySelector("main > .caption"), "span",
-        "Saved layout unavailable. Reopen to retry.", "ws-warning");
-    });
   }
 
   if (typeof module === "object" && module.exports) module.exports = {arrangement, direction, fixtures};

@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 
 from flask import abort, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 from src.core.install import config_dir
 
@@ -132,6 +133,33 @@ def _default():
                 density="default", theme="dark", filterRefs=[], history=[])
 
 
+def _saved(version, body):
+    return _validate(json.loads(body)) if version == VERSION and body is not None else _default()
+
+
+def display(user, page, authorize, root=None):
+    """Return the user's theme, density and saved layout for one page as it opens.
+
+    Reads without creating the store. None means the settings could not be read.
+    """
+    path = (config_dir() if root is None else root) / "workspace.sqlite3"
+    try:
+        row = None
+        if path.exists():
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                row = db.execute(
+                    "SELECT version, body FROM workspace WHERE user=?", (user,)
+                ).fetchone()
+        version, body = row or (VERSION, None)
+        if version > VERSION:
+            return None
+        state = _available(_saved(version, body), authorize)
+    except (OSError, sqlite3.Error, ValueError, RecursionError, HTTPException):
+        return None
+    layouts = {page: state["layouts"][page]} if page in state["layouts"] else {}
+    return dict(theme=state["theme"], density=state["density"], layouts=layouts)
+
+
 def _read_update():
     if request.content_length is not None and request.content_length > 256 * 1024:
         abort(413)
@@ -189,10 +217,8 @@ def register(app, *, requires_auth, requires_csrf, current_user, authorize, reco
                         "body=excluded.body",
                         (user, version, revision, json.dumps(state)),
                     )
-                elif version == VERSION and body is not None:
-                    state = _validate(json.loads(body))
                 else:
-                    state = _default()
+                    state = _saved(version, body)
         except (OSError, sqlite3.Error, ValueError, RecursionError):
             abort(503)
         if not update:

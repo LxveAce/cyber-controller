@@ -190,7 +190,9 @@ def register(app, bp, book, services, requires_auth, authorize):
         session["workspace_last"] = key
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
         return dict(**describe(*current(key)), readOnly="file" in route["refs"],
-                    names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key)
+                    names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
+                    display=persistence.display(user(), route["slug"], authorize,
+                                                services.storage))
 
     def describe(key, document, scope, access):
         return dict(documentId=key, revision=document.revision, scope=scope,
