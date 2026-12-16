@@ -26,6 +26,8 @@ import json
 import os
 import re
 import secrets
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -324,8 +326,13 @@ def start(command: list[str], env: dict[str, str], cwd: str, *, visible: bool = 
     Each of the first four gives the exit code, or None while something still runs.
     ``windows()`` lists the titled windows showing on its desktop (Windows only).
     """
+    args = [str(part) for part in command]
+    # POSIX looks up relative paths after changing to the child's isolated home.
+    # Keep PATH lookup for bare commands and do not follow virtualenv symlinks.
+    if os.path.dirname(args[0]):
+        args[0] = os.path.abspath(args[0])
     kind = _WindowsProcess if sys.platform == "win32" else _PosixProcess
-    return kind([str(part) for part in command], env, str(cwd), visible)
+    return kind(args, env, str(cwd), visible)
 
 
 def own_home(home: str) -> dict[str, str]:
@@ -456,6 +463,23 @@ def smoke(command: list[str], expect_version: str, *, wait: float = 90.0,
     return report
 
 
+def _show_build(executable: str) -> None:
+    path = Path(os.path.realpath(shutil.which(executable) or executable))
+    print(f"  executable: {path}")
+    try:
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        print("  exists=False mode=unavailable")
+    except OSError as error:
+        print(f"  exists=unknown mode=unavailable ({error})")
+    else:
+        print(f"  exists=True mode={stat.S_IMODE(mode):04o} ({stat.filemode(mode)})")
+    try:
+        print("  dist/: " + json.dumps(sorted(os.listdir("dist"))))
+    except OSError as error:
+        print(f"  dist/ unavailable ({error})")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("executable", help="the built app")
@@ -479,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
         print("SMOKE FAIL: " + problem)
     for entry in report.get("log_errors", []):
         print("    " + entry.replace("\n", "\n    "))
+    if not report["ok"]:
+        _show_build(args.executable)
     print("smoke OK: the built app serves" if report["ok"] else "smoke FAILED")
     return 0 if report["ok"] else 1
 
