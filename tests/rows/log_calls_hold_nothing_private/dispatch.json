@@ -1,0 +1,14 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "src/ui/web/workspace/kit/dispatch.py",
+    "call": "logging.getLogger(__name__).warning(\"Workspace checks refused %s (%s)\", call.command[\"id\"], type(error).__name__)",
+    "why": "Identify a failed check by the installed registry ID and exception class. The request and error message stay out of the log."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "src/ui/web/workspace/kit/dispatch.py",
+    "call": "logging.getLogger(__name__).error(\"Workspace command %s interrupted (%s)\", call.command[\"id\"], type(error).__name__)",
+    "why": "Identify an interrupted handler by the installed registry ID and exception class. Neither the inputs nor the exception text is logged."
+  }
+]

@@ -2,12 +2,15 @@
 up, including format strings and keyword values, for names that could expose private data. The
 scan skips the unused Qt and Tk windows. It follows simple assignments within a function, but
 misses messages built elsewhere or passed through a more complex expression. Each exception in
-ALLOWED needs a reason and a matching call.
+ALLOWED needs a reason and a matching call. Add rows to tests/rows/log_calls_hold_nothing_private
+as JSON with table ALLOWED, file, call and why.
 """
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+
+from tests.rows_loader import Rows
 
 ROOT = Path(__file__).resolve().parents[1]
 LEFT_OUT = ("src/ui/qt/", "src/ui/tk/")
@@ -130,6 +133,10 @@ ALLOWED = [
      "The value is the verified account name, or cc-desktop after local bootstrap. "
      "It is not the password or session token."),
 ]
+_rows = Rows(__file__, ALLOWED="file call why")
+_extra = _rows.additions("ALLOWED", {(file, call) for file, call, _ in ALLOWED}, "file", "call")
+ALLOWED.extend((file, call, row["why"]) for (file, call), row in _extra.items())
+
 #: Functions that hand on less than they are given: what goes into them is not read.
 WRITES_LESS = {"first_word", "without_secrets"}
 
