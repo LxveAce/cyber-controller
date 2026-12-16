@@ -82,6 +82,16 @@ test("broken transport and unreadable answers leave every original board unknown
   assert.match(receipt(403, {}).note, /refused/i);
 });
 
+test("STOP ALL says which network scans it asked to stop, boards or none", () => {
+  const results = [{ port: "x", status: "sent" }];
+  assert.equal(receipt(200, { results, scans_stopped: ["a", "b"] }).scans,
+    "2 network scans asked to stop.");
+  assert.equal(receipt(503, { error: "No device layer.", scans_stopped: ["a"] }).scans,
+    "1 network scan asked to stop.");
+  assert.match(receipt(409, { skipped: [], scans_stopped: null }).scans, /not known/);
+  assert.equal(receipt(200, { results }).scans, undefined);
+});
+
 test("only explicit confirmation counts, never a reply string or a skip", () => {
   const results = [
     { port: "x", status: "sent", said: "Stopped", stop_confirmed: "true" },

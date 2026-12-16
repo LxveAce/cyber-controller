@@ -315,3 +315,28 @@ def test_without_the_scan_service_the_page_says_so_and_sends_nothing(hosts):
     follow = hosts.send("hosts.runFollow", runId="20260101-000000-0001", offset=0)()
     assert follow.status_code == 503
     assert hosts.wire.sent == []
+
+
+@pytest.mark.parametrize("through", ["route", "door"])
+def test_stop_all_stops_a_running_scan_with_the_engine_s_own_stop(hosts, through):
+    hosts.wire.held.add("127.0.0.2")
+    with listener() as port:
+        line = f"netscan 127.0.0.1,127.0.0.2 --ports {port} --no-discovery --profile polite"
+        run_id = hosts.run("127.0.0.1-2", line)[1]["runId"]
+        first, _ = hosts.follow(run_id, until=lambda r: r["hosts"] or r["state"] in ENDED)
+        assert first["state"] == "running", first
+        if through == "route":
+            reply = hosts.client.post("/api/broadcast/intent", headers=hosts.headers,
+                                      json={"verb": "stop_all"})
+        else:
+            reply = hosts.send("stop-all")()
+        # This window has no device layer: no board is reached, and the scan stops all the same.
+        assert reply.status_code == 503, reply.json
+        assert reply.json["scans_stopped"] == [run_id]
+        report, text = hosts.follow(run_id)
+    assert report["state"] == "stopped"
+    assert text.rstrip().endswith("cancelled")
+    assert [entry["scan"] for entry in hosts.trail.of("recon_cancel")] == [run_id]
+    again = hosts.client.post("/api/broadcast/intent", headers=hosts.headers,
+                              json={"verb": "stop_all"})
+    assert "scans_stopped" not in again.json

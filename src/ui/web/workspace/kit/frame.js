@@ -79,6 +79,17 @@
     };
   }
 
+  // STOP ALL also stops this app's network scans, whatever became of the boards.
+  function scans(body) {
+    if (!body || !Object.hasOwn(body, "scans_stopped")) return {};
+    const stopped = body.scans_stopped;
+    if (!Array.isArray(stopped)) {
+      return { scans: "Network scans: not known whether they were asked to stop. Check Hosts." };
+    }
+    return stopped.length ? { scans: stopped.length +
+      (stopped.length === 1 ? " network scan" : " network scans") + " asked to stop." } : {};
+  }
+
   function receipt(status, body, devices = []) {
     const skipped = status === 409 ? body?.skipped : body?.skipped_boards;
     const valid = row => text(row?.port);
@@ -88,10 +99,12 @@
         && (results.length || Array.isArray(skipped))) {
       const rows = results.map(result => boardRow(result))
         .concat(list(skipped).map(board => boardRow(board, "skipped")));
-      return { rows, note: text(body.error) || (rows.length ? "" : "No boards reported.") };
+      return { rows, note: text(body.error) || (rows.length ? "" : "No boards reported."),
+        ...scans(body) };
     }
     if ([400, 401, 403, 503].includes(status)) {
-      return { rows: [], note: "Request refused (" + status + "). " + text(body?.error) };
+      return { rows: [], note: "Request refused (" + status + "). " + text(body?.error),
+        ...scans(body) };
     }
     return {
       rows: devices.map(device => boardRow(device, "unknown")),
@@ -343,19 +356,21 @@
         const title = "Press " + entry.number + " · " + entry.time;
         const total = entry.rows.length;
         const summary = title + " · " + total + (total === 1 ? " board" : " boards");
+        const notes = [entry.note, entry.scans].filter(Boolean).join(" ");
         if (entry === log.presses[0]) {
           const sent = entry.rows.filter(row => row.outcome === "Sent").length;
           const confirmed = entry.rows.filter(row => row.confirmed).length;
           const progress = entry.note || (sent + " of " + total
             + " reported sent in full · " + confirmed + " confirmed stops");
-          get("stop-status").textContent = "Latest request · " + progress;
+          get("stop-status").textContent = ["Latest request", progress, entry.scans]
+            .filter(Boolean).join(" · ");
         }
         if (!entry.rows.length) {
-          presses.append(make("h3", title), make("p", entry.note));
+          presses.append(make("h3", title), make("p", notes));
           continue;
         }
         const table = make("table");
-        table.createCaption().textContent = summary + " " + entry.note;
+        table.createCaption().textContent = summary + " " + notes;
         table.setAttribute("aria-rowcount", total + 1);
         const head = table.createTHead().insertRow();
         for (const { label } of config.receipts.fields) {

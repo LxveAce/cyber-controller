@@ -8,7 +8,8 @@ The broadcast engine of the device layer translates an intent into each board's 
 writes them, each board's on the connection its plan was made on. It is the only way these
 routes reach a board.
 
-Each STOP ALL records the original boards and their outcomes, including skipped boards.
+Each STOP ALL records the original boards and their outcomes, including skipped boards. It also
+asks this app's network scans to stop, with the scan service's own stop, and says which.
 
 The device layer (the hub) is built by the web runtime after the app, and a window that did not
 build it has none. Every route asks for it when it is called and says so when there is none.
@@ -206,16 +207,28 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              limited: Callable[[], bool], known_ports: Callable[[list[str]], set[str]],
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
-             gate_body: Callable[[str], dict | None]) -> None:
+             gate_body: Callable[[str], dict | None],
+             stop_scans: Callable[[], list[str]] = list) -> None:
     """*hub* gives the device layer, or ``None``. *audit_command* records what went to a board,
     without a password in it. *limited* says whether a request is over the limit that typed
     commands share, and *known_ports* which of the ports named the app knows. *confirmed*
     reads the consent of a request and *confirm_body* says what is asked, as every web send
     does. *gate_body* is what a board at its Dead Man's Switch prompt has said, as every
-    refusal at a gate gives it."""
+    refusal at a gate gives it. *stop_scans* asks this app's network scans to stop and gives
+    the IDs of those it asked: STOP ALL calls it before anything else, boards or none."""
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
     hooked: set[int] = set()
+
+    def scans_stopped() -> dict:
+        """What STOP ALL says of the network scans: nothing when none was running, and
+        ``None`` when the app could not ask them."""
+        try:
+            stopped = list(stop_scans())
+        except Exception:  # noqa: BLE001 - the boards are still stopped whatever this did
+            log.exception("STOP ALL could not ask the network scans to stop")
+            return {"scans_stopped": None}
+        return {"scans_stopped": stopped} if stopped else {}
 
     def owed_rows(found) -> list[dict]:
         return [{key: value for key, value in row.items() if key != "lines"}
@@ -341,12 +354,13 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
         if not stop and limited():
             return jsonify({"error": "rate limited"}), 429
+        scans = scans_stopped() if stop else {}
         wrong = send_wrong(data, known_ports)
         if wrong:
-            return jsonify({"error": wrong}), 400
+            return jsonify({"error": wrong, **scans}), 400
         found = hub()
         if found is None:
-            return jsonify({"error": NO_HUB}), 503
+            return jsonify({"error": NO_HUB, **scans}), 503
         hook_owed(found)
         # Rebuild the plan for this request. It binds each send to a specific connection.
         plan = found.broadcast.plan(INTENTS[data["verb"]], data.get("ports"))
@@ -365,18 +379,18 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if not plan.concrete:
             if stop:
                 record_intent(found.bus, plan, [])
-            response = {"error": NONE_READY, "skipped": left_out(plan)}
+            response = {"error": NONE_READY, "skipped": left_out(plan), **scans}
             if stop and (owed := owed_rows(found)):
                 response["owed_stops"] = owed
             return jsonify(response), 409
         danger = plan.worst_danger
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
-            return jsonify(confirm_body(danger, plan.to_send, ASK)), 403
+            return jsonify({**confirm_body(danger, plan.to_send, ASK), **scans}), 403
         # Concurrent stops on the same port get an immediate reply.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
             results = _dispatched(found.broadcast, plan, boards)
         record_intent(found.bus, plan, results)
-        return jsonify(_sent(plan, results, owed_rows(found) if stop else []))
+        return jsonify({**_sent(plan, results, owed_rows(found) if stop else []), **scans})
 
     @app.route("/api/broadcast/owed/withdraw", methods=["POST"])
     @requires_auth

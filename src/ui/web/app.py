@@ -656,6 +656,13 @@ def create_app(
         app, dm=device_manager, requires_auth=requires_auth,
         requires_csrf=requires_csrf, body=lambda: _json_body(), audit=_audit)
 
+    def _stop_network_scans() -> list[str]:
+        """STOP ALL stops this app's network scans too, each with the scan service's own stop."""
+        asked = list(recon_service.cancel_network())
+        for scan_id in asked:
+            _audit("recon_cancel", user=session.get("user"), scan=scan_id)
+        return asked
+
     from src.ui.web import broadcast_api
     broadcast_api.register(
         app, hub=lambda: app.config.get("cc_hub"), requires_auth=requires_auth,
@@ -665,7 +672,7 @@ def create_app(
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
-        gate_body=lambda port: _gate_body(port))
+        gate_body=lambda port: _gate_body(port), stop_scans=_stop_network_scans)
 
     # The SAFE lamp and send confirmations share the board's reported arm state.
     from src.core import arm_gate

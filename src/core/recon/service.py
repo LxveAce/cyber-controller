@@ -51,6 +51,8 @@ PERIODIC_SAVE_PAUSE_S = 0.05
 MAX_UNSAVED_SCANS = 8
 
 _ENDED = ("done", "cancelled", "failed", "interrupted")
+#: The engines that send probes from this computer onto the network.
+NETWORK_ENGINES = frozenset({"nmap", "builtin", "netscan"})
 
 
 class ReconBusy(RuntimeError):
@@ -598,6 +600,16 @@ class ReconService:
                 live.cancel.set()
                 if live.cancel_hook is not None:
                     live.cancel_hook()
+
+    def cancel_network(self) -> list[str]:
+        """Ask every running scan that probes the network to stop, as STOP ALL does. A radio
+        job is left to its board's own stop. Gives the IDs of the scans asked."""
+        with self._lock:
+            asked = [scan_id for scan_id, live in self._live.items()
+                     if live.scan.engine in NETWORK_ENGINES]
+            for scan_id in asked:
+                self.cancel(scan_id)
+            return asked
 
     def save_again(self, scan_id: str) -> Scan | None:
         """One try to save a scan that ended and could not be saved. Gives its record, saved or

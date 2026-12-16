@@ -161,6 +161,20 @@ def test_cancel_all_stops_every_running_scan(tmp_path, engine):
     wait_for(service, second.id, "cancelled")
 
 
+def test_stop_all_asks_the_network_scans_to_stop_and_leaves_a_board_job_to_its_board(
+        tmp_path, engine):
+    service = make(tmp_path, engine)
+    network, board = start_builtin(service), start_builtin(service)
+    # Stands in for a radio job: its board gets STOP ALL itself.
+    service._live[board.id].scan.engine = "radio"
+
+    assert service.cancel_network() == [network.id]
+    wait_for(service, network.id, "cancelled")
+    assert service._live[board.id].cancel.is_set() is False
+    assert service.cancel_network() == []
+    engine.release.set()
+
+
 def test_a_scan_left_running_by_a_crash_reads_back_as_interrupted(tmp_path, engine):
     service = make(tmp_path, engine)
     started = start_builtin(service)
