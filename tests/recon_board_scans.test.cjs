@@ -50,6 +50,31 @@ const reply = (scan, hosts, over = {}, progress = null) =>
   ({ scan: { ...summary({ ...scan, ...over }), hosts }, progress, sightings: [],
     sightings_not_kept: 0, sightings_unreadable: false });
 
+test("the network warning cannot approve a different board job", async () => {
+  const r = await onBoard("ping");
+  const path = "/api/recon/scans";
+  r.server.routes["POST " + path] = call => call.body.confirm
+    ? [409, { error: "busy", message: "Board busy." }]
+    : [409, { error: "confirm_required", level: "intrusive",
+      reasons: ["This command sends network traffic."], notes: [] }];
+  const ask = async () => { button(r.root, "Scan").click(); await r.settle(); };
+  await ask();
+  assert.match(byId(r.root, "recon-dialog-text").textContent, /network traffic/);
+  button(r.root, "Cancel").click();
+  assert.equal(r.sent("POST", path).length, 1);
+  await ask();
+  await r.choose("recon-radio-mode", "arp");
+  button(r.root, "Run scan").click();
+  await r.settle();
+  assert.equal(r.sent("POST", path).length, 2, "changing the job voids the old approval");
+  await ask();
+  button(r.root, "Run scan").click();
+  await r.settle();
+  const sent = r.sent("POST", path);
+  assert.equal(sent.length, 4);
+  assert.deepEqual(sent[3].body, { ...sent[2].body, confirm: true });
+});
+
 // Server replies
 
 test("the services a board can sweep for are read with the engines, each with its port", () => {

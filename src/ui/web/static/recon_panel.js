@@ -879,7 +879,7 @@
         const got = read(reply, parseStarted);
         if (got.error) {
           const refusal = got.refusal;
-          if (refusal.error === "confirm_required") { askToRun(refusal); return; }
+          if (refusal.error === "confirm_required") { askToRun(refusal, body); return; }
           if (!refusal.error || !refusal.message) {
             startStatus.textContent = "Start unconfirmed. The job may already be running. " +
               "Reopen Recon and check Scans before trying again.";
@@ -935,11 +935,17 @@
       no.focus();
     }
 
-    function askToRun(refusal) {
+    function askToRun(refusal, reviewed) {
       const title = refusal.level === "disruptive" ? "This scan can take a service down"
         : "This scan is intrusive";
       dialog(title, [...refusal.reasons, ...refusal.notes,
-        "Run it only against systems you are authorized to test."], "Run scan", () => start(true));
+        "Run it only against systems you are authorized to test."], "Run scan", () => {
+        if (JSON.stringify(request()) !== JSON.stringify(reviewed)) {
+          fieldError("The scan changed. Review it and choose Scan again.", null);
+          return;
+        }
+        start(true);
+      });
     }
 
     // Finding Nmap doesn't prove its path was saved beyond this run.
