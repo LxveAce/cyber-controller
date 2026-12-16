@@ -206,20 +206,24 @@
     }
 
     function mount(host, options) {
-        const { registry, documentId, revision, file, dropped, emit } = options;
-        const current = { documentId, revision, role: options.role, host: options.host,
-            context: 'packets', capabilities: {} };
+        const { registry, documentId, emit } = options;
+        let current = { ...options, context: 'packets', capabilities: {} };
         const page = make(host, 'section', 'packets');
         page.setAttribute('aria-label', 'Analyze packets');
         const reason = id => registry.reason('packets.' + id, current);
         function resolve(id, request = {}) {
             return registry.resolve({ id: 'packets.' + id, registryRevision: registry.revision,
-                documentId, revision, request }, current);
+                documentId, revision: current.revision, request }, current);
         }
-        if (reason('view') || options.fixture !== true) {
-            page.textContent = reason('view') ? 'Access denied. Check permissions.' :
+        function unavailable() {
+            const denied = current.denied || reason('view');
+            if (!denied && current.fixture === true) return false;
+            page.textContent = denied ? 'Access denied. Check permissions.' :
                 'Packet index unavailable. Open a synthetic fixture.';
-            return { destroy: () => page.remove() };
+            return true;
+        }
+        if (unavailable()) {
+            return { update: () => false, destroy: () => page.remove() };
         }
         resolve('view');
         const filter = make(page, 'div', 'packet-filter');
@@ -269,9 +273,13 @@
         }
         const submit = button('apply');
         button('clear');
-        const evidence = make(filter, 'span', 'packet-evidence ws-status',
-            'Synthetic · Read only · ' + file + ' · ');
-        make(evidence, 'span', dropped === 0 ? '' : 'ws-warning', (dropped ?? 'Unknown') + ' dropped');
+        const evidence = make(filter, 'span', 'packet-evidence ws-status');
+        function showEvidence() {
+            const { file, dropped } = current;
+            evidence.textContent = 'Synthetic · Read only · ' + file + ' · ';
+            make(evidence, 'span', dropped === 0 ? '' : 'ws-warning', (dropped ?? 'Unknown') + ' dropped');
+        }
+        showEvidence();
         const diagnostic = make(page, 'div');
         diagnostic.id = 'packet-filter-error';
         input.setAttribute('aria-describedby', diagnostic.id);
@@ -321,8 +329,9 @@
         let submitted = input.value;
         let closed = false;
         function status() {
+            const { revision, file, dropped } = current;
             const state = grid.state();
-            const counted = state.total > 0 || state.status === 'noRows';
+            const counted = state.revision === revision && (state.total > 0 || state.status === 'noRows');
             emit({ type: 'document', documentId, revision, document: {
                 file, dropped, selected: state.keys.length, field,
                 shown: counted ? state.matched : null, total: counted ? state.total : null
@@ -339,13 +348,13 @@
         async function select(key) {
             if (selection?.key === key) return;
             reset('Loading fields…');
-            const request = { documentId, revision, key };
+            const request = { documentId, revision: current.revision, key };
             selection = request;
             frame.textContent = 'Frame ' + key;
             try {
                 const record = await options.detail(request);
                 if (closed || selection !== request) return;
-                if (record.documentId !== documentId || record.revision !== revision || record.key !== key) {
+                if (record.documentId !== documentId || record.revision !== current.revision || record.key !== key) {
                     reset('Stale details. Select the frame again.');
                     return;
                 }
@@ -379,7 +388,7 @@
                 input.focus();
                 return;
             }
-            emit(event);
+            if (event.revision === current.revision) emit(event);
             if (event.type !== 'status') return;
             if (event.status === 'loading') {
                 validity.textContent = 'Pending';
@@ -443,22 +452,35 @@
             event.preventDefault();
         }
         document.addEventListener('keydown', shortcut);
+        function close() {
+            if (closed) return;
+            closed = true;
+            document.removeEventListener('keydown', shortcut);
+            grid.destroy();
+        }
         reset('Select one frame.');
-        grid = root.CCGrid.mount(table, { ...schema, documentId, revision, table: options.table,
+        grid = root.CCGrid.mount(table, { ...schema, documentId, revision: current.revision, table: options.table,
             expression: options.expression, keys: options.keys, density: options.density,
             post: options.post, emit: receive });
         return {
             ready: grid.ready,
+            update(next) {
+                if (closed || next.documentId !== documentId || !Number.isSafeInteger(next.revision) ||
+                    next.revision <= current.revision) return;
+                current = { ...current, ...next };
+                if (unavailable()) return close();
+                reset('Loading fields…');
+                showEvidence();
+                return grid.load({ revision: current.revision });
+            },
             destroy() {
-                closed = true;
-                document.removeEventListener('keydown', shortcut);
-                grid.destroy();
+                close();
                 page.remove();
             }
         };
     }
 
-    const api = { mount, flatten, covering, schema, catalog };
+    const api = { version: 1, mount, flatten, covering, schema, catalog };
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.CCPackets = api;
 })(globalThis);
