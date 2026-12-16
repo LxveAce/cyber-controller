@@ -375,6 +375,24 @@ def test_stop_all_after_the_confirmation_keeps_the_scan_from_starting(hosts, mon
     assert hosts.trail.of("recon_start") == []
 
 
+def test_stop_all_as_the_door_admits_the_scan_keeps_it_from_starting(hosts, monkeypatch):
+    record, asked = hosts.trail.record, []
+
+    def stop_all_before_the_handler(action, details=None):
+        record(action, details)
+        if action == "workspace_started":
+            asked.append(hosts.service.cancel_network())
+
+    monkeypatch.setattr(hosts.trail, "record", stop_all_before_the_handler)
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    started = post(post().json["decision"])
+    assert asked == [[]]
+    assert started.status_code == 409, started.json
+    assert "STOP ALL was pressed" in started.json["error"] and started.json["refused"] is True
+    assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
+    assert hosts.trail.of("recon_start") == []
+
+
 def test_a_stop_of_checked_boards_leaves_the_network_scans_and_stop_all_ends_them(hosts):
     hosts.wire.held.add("127.0.0.2")
     with listener() as port:

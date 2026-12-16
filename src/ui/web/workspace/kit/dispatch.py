@@ -69,6 +69,8 @@ class Invocation:
     command: dict
     request: dict
     subjects: tuple[str, ...] = ()
+    # What the handler's ``admit`` gave when the door admitted this confirmed call, or None.
+    admitted: object = None
 
     def decision_key(self, revision):
         return json.dumps([
@@ -309,6 +311,9 @@ def register(app, bp, book, services, requires_auth, authorize):
             if not admitted:
                 return refused(call, "The application is closing.", 503)
             if review:
+                # Taken as the call is admitted, so a stop from now on reaches the handler's start.
+                admit = getattr(handler, "admit", None)
+                admission = admit() if callable(admit) else None
                 try:
                     fresh = resolve(event)
                 except ValueError:
@@ -317,7 +322,7 @@ def register(app, bp, book, services, requires_auth, authorize):
                 if (selected is None or selected.decision_key(event["registryRevision"]) != key
                         or not _classified(book, handler, fresh)):
                     return refused(call, "The selection changed.", 409, stale=True)
-                call = selected
+                call = replace(selected, admitted=admission)
                 audit("workspace_accepted", call)
                 audit("workspace_started", call)
         # The service guards its actual start. Never hold up shutdown during a run.

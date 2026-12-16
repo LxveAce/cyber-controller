@@ -226,8 +226,10 @@ def bind(services):
 
     def run(call):
         service = recon()
-        # The door admitted this confirmed run. A STOP ALL from now on keeps it from starting.
-        stops = service.admit()
+        # Taken when the door admitted this confirmed run: a STOP ALL since keeps it from starting.
+        stops = call.admitted
+        if type(stops) is not int:
+            _refuse("This scan was not admitted. Nothing was sent.", 409)
         planned = plan(call.request)
         if call.subjects != (planned.subject,):
             _refuse("The scan changed after the review. Nothing was sent.", 409)
@@ -280,6 +282,7 @@ def bind(services):
 
     run.classify = classify
     run.subjects = subjects
+    run.admit = lambda: recon().admit()
     follow.classify = lambda call: ({"READ"}, set())
     stop.classify = lambda call: ({"STOP"}, set())
     return {"hosts.run": run, "hosts.runFollow": follow, "hosts.runStop": stop}
