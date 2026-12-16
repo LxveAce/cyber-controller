@@ -80,14 +80,19 @@ class Invocation:
         ], sort_keys=True, allow_nan=False)
 
 
-def fixed_view(app, endpoint, path, *, body=b""):
-    """Keep the outer runtime lease and pass only the fixed view's own request."""
+def fixed_view(app, endpoint, path, *, body=b"", query=""):
+    """Keep the outer runtime lease and pass only the fixed view's own request. *query* is an
+    encoded query string the caller built from checked values."""
     identity = dict(session)
+    # The Host and any forwarding headers go along, so a view that is taken only at this
+    # computer judges the request that was actually made.
     env = {key: value for key, value in request.environ.items()
            if key.startswith("wsgi.") or key in {
-               "SCRIPT_NAME", "SERVER_NAME", "SERVER_PORT", "SERVER_PROTOCOL", "REMOTE_ADDR"
+               "SCRIPT_NAME", "SERVER_NAME", "SERVER_PORT", "SERVER_PROTOCOL", "REMOTE_ADDR",
+               "HTTP_HOST", "HTTP_X_FORWARDED_FOR", "HTTP_X_FORWARDED_HOST", "HTTP_X_REAL_IP",
+               "HTTP_FORWARDED",
            }}
-    env.update(PATH_INFO=path, QUERY_STRING="", REQUEST_METHOD="POST" if body else "GET",
+    env.update(PATH_INFO=path, QUERY_STRING=query, REQUEST_METHOD="POST" if body else "GET",
                CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/json" if body else "")
     env["wsgi.input"] = BytesIO(body)
     if body:
@@ -299,8 +304,12 @@ def register(app, bp, book, services, requires_auth, authorize):
             key = selected.decision_key(event["registryRevision"])
             if token is None:
                 audit("workspace_review", selected)
-                return jsonify(decision=decisions.issue(key),
-                               consequences=consequences(call.command)), 428
+                text = consequences(call.command)
+                # A binding may name what the review is of and the warnings that go with it.
+                notes = getattr(handler, "review", None)
+                if callable(notes):
+                    text += "\n\n" + notes(selected)
+                return jsonify(decision=decisions.issue(key), consequences=text), 428
             if (request.headers.get("X-Workspace-Confirm") != "true"
                     or not decisions.accepts(challenge, key)):
                 return refused(call, "Decision expired or changed.")

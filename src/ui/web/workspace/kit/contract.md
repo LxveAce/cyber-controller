@@ -83,6 +83,8 @@ a record ID and a file digest. The dispatcher also binds the selected board
 and checks the identities again at confirmation. Return an empty tuple to
 refuse unresolved targets. Use `call.subjects` and the service's own start
 and ownership checks when starting work. Keep the start guard short.
+A reviewed command may attach `review(call)` returning plain text that names
+its targets and warnings. The review shows it after the class consequences.
 
 Reviewed commands need a fresh snapshot. Live READ and STOP commands use
 current access, schema and scope even when a board has changed. A stale
