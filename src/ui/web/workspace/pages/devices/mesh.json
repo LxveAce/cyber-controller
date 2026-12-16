@@ -1,0 +1,115 @@
+{
+  "slug": "mesh",
+  "page": "mesh",
+  "version": 1,
+  "commands": [
+    {
+      "id": "mesh.refresh", "label": "Refresh", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.refresh",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "mesh-status", "redact": []}]
+    },
+    {
+      "id": "mesh.choose", "label": "Choose another node", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Choose another node"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.choose",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "mesh-ports", "redact": []}]
+    },
+    {
+      "id": "mesh.read", "label": "Read messages", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Read messages"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.read",
+      "requestSchema": {"port": "string"}, "confirmation": "none",
+      "outputs": [{"type": "mesh-messages", "redact": ["text"]}]
+    },
+    {
+      "id": "mesh.manage", "label": "Provisioned Nodes", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Provisioned Nodes"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.manage",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "mesh-devices", "redact": []}]
+    },
+    {
+      "id": "mesh.send", "label": "Send message", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Send message"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.send",
+      "requestSchema": {"port": "string", "channel": "integer", "to": "string", "text": "string"}, "confirmation": "required",
+      "outputs": [{"type": "mesh-outcome", "redact": ["text"]}]
+    },
+    {
+      "id": "mesh.remove", "label": "Remove", "page": "mesh",
+      "menuPath": ["Edit", "Devices", "Mesh", "Remove"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.remove",
+      "requestSchema": {"port": "string", "id": "string"}, "confirmation": "required",
+      "outputs": [{"type": "local-list", "redact": []}]
+    },
+    {
+      "id": "mesh.clear", "label": "Clear local list", "page": "mesh",
+      "menuPath": ["Edit", "Devices", "Mesh", "Clear local list"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.clear",
+      "requestSchema": {"port": "string", "confirm": "boolean"}, "confirmation": "required",
+      "outputs": [{"type": "local-list", "redact": []}]
+    },
+    {
+      "id": "mesh.attach", "label": "Attach locally", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Attach locally"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.attach",
+      "requestSchema": {"node_id": "integer", "gateway_port": "string"}, "confirmation": "required",
+      "outputs": [{"type": "node-status", "redact": []}]
+    },
+    {
+      "id": "mesh.detach", "label": "Detach", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Detach"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.detach",
+      "requestSchema": {"node_id": "integer"}, "confirmation": "required",
+      "outputs": [{"type": "node-status", "redact": []}]
+    },
+    {
+      "id": "mesh.rotate", "label": "Rotate", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Rotate"], "shortcut": null,
+      "dangerClass": ["WRITES", "ADMIN"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.rotate",
+      "requestSchema": {"node_id": "integer"}, "confirmation": "required",
+      "outputs": [{"type": "node-status", "redact": []}]
+    },
+    {
+      "id": "mesh.deprovision", "label": "Deprovision", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Deprovision"], "shortcut": null,
+      "dangerClass": ["ERASES", "ADMIN"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.deprovision",
+      "requestSchema": {"node_id": "integer"}, "confirmation": "required",
+      "outputs": [{"type": "node-status", "redact": []}]
+    },
+    {
+      "id": "mesh.provision", "label": "Provision…", "page": "mesh",
+      "menuPath": ["Tools", "Devices", "Mesh", "Provision…"], "shortcut": null,
+      "dangerClass": ["WRITES", "ADMIN"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "mesh.provision",
+      "requestSchema": {"node_id": "integer", "role": "string", "label": "string"}, "confirmation": "required",
+      "outputs": [{"type": "node-status", "redact": []}]
+    }
+  ]
+}
