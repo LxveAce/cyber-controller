@@ -45,6 +45,7 @@
     if (data.success === false && data.verified !== true &&
         (kind === 'erase' ? data.started === false : data.wrote === false)) {
       if (stopped) return { ...interrupted, status: 'Cancelled. Nothing was written.' };
+      if (kind === 'flash' && text(data.message)) return failed(data.message);
       return failed(data.choose_from?.length ? 'Choose a matching build. Nothing was written.' :
         'Nothing was written.');
     }

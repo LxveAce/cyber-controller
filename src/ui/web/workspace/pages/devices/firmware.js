@@ -44,6 +44,7 @@
     if (result?.error) return 'Request refused. ' + result.error;
     if (result?.busy) return 'Busy. The job did not start.';
     if (result?.stopped === 'cancelled') return 'Cancelled. Verify the board before retrying.';
+    if (result?.wrote === false && result.message) return result.message;
     if (result?.choose_from?.length) return 'Choose a build for ' + (result.chip || 'this board') + '.';
     if (result?.status === 'flashing') return 'Request accepted. Write unverified.';
     if (result?.wrote === true && result.verified === true) return 'Simulated write verified. Boot unknown.';

@@ -71,6 +71,8 @@ test('a process exit or a copy alone cannot verify a write', () => {
   assert.match(firmware.outcome({ error: 'Missing tool' }), /Missing tool/);
   assert.match(firmware.outcome({ status: 'flashing' }), /accepted/i);
   assert.match(firmware.outcome({ busy: true }), /Busy/);
+  const message = 'Nothing was written. The profile has no boot files for this chip.';
+  assert.equal(firmware.outcome({ wrote: false, message }), message);
   assert.match(firmware.outcome({ choose_from: [build], chip: port.chip }), /Choose a build for Recorder/);
   assert.match(firmware.outcome({ stopped: 'cancelled' }), /Cancelled/);
 });

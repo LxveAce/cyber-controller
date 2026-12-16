@@ -516,7 +516,8 @@ def _no_such_file(name: str) -> str:
 
 def _file_for_another_chip(name: str, built_for: str, port: str, chip: str) -> str:
     return (f"Nothing was written. {name} was built for an {flash_core.chip_label(built_for)}, "
-            f"and the board on {port} is an {flash_core.chip_label(chip)}.")
+            f"and the board on {port} is an {flash_core.chip_label(chip)}. "
+            "Choose a file built for this board and chip.")
 
 
 def _file_not_known(name: str, found: str, port: str, flash_mb: Optional[int]) -> str:
@@ -998,9 +999,9 @@ _NO_ERASE_FOR_AN_APP = ("Nothing was written. An app alone cannot be flashed wit
 
 
 def _no_full_flash(chip: str) -> str:
-    return (f"Nothing was written. This firmware cannot be flashed in full to an "
-            f"{flash_core.chip_label(chip)} from here. On a board that already runs it, the app "
-            "alone can be flashed.")
+    return (f"Nothing was written. The profile has no boot files for {flash_core.chip_label(chip)}. "
+            "App only requires a board already running this firmware. "
+            "For a first installation, check the board maker's documentation.")
 
 
 @dataclass

@@ -184,7 +184,8 @@ def test_a_whole_image_for_another_chip_is_not_written(bench):
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
         f"Nothing was written. mine.bin was built for an ESP32, and the board on {PORT} is an "
-        "ESP32-S3."))
+        "ESP32-S3. "
+        "Choose a file built for this board and chip."))
     assert b.ran == [] and b.said[-1] == (0, outcome.message)
     assert b.engine.status == FlashStatus.ERROR
 
@@ -409,7 +410,8 @@ def test_an_app_for_another_chip_is_not_written_and_the_board_is_asked_for_nothi
     outcome = b.flash()
 
     assert outcome.message == (f"Nothing was written. mine.bin was built for an ESP32, and the "
-                               f"board on {PORT} is an ESP32-C3.")
+                               f"board on {PORT} is an ESP32-C3. "
+                               "Choose a file built for this board and chip.")
     assert b.ran == [], "the table is not read for a file that is refused"
 
 
@@ -849,7 +851,8 @@ def test_an_image_of_the_esp32_family_is_not_written_to_an_esp8266(bench):
     b = bench(board=("esp8266", 4))
 
     assert b.flash().message == (f"Nothing was written. mine.bin was built for an ESP32, and the "
-                                 f"board on {PORT} is an ESP8266.")
+                                 f"board on {PORT} is an ESP8266. "
+                                 "Choose a file built for this board and chip.")
     assert b.ran == []
 
 
@@ -860,7 +863,8 @@ def test_an_esp8266_image_is_not_written_to_a_board_of_the_esp32_family(bench, h
 
     assert b.flash(**how) == FlashOutcome(False, wrote=False, chip="esp32", message=(
         f"Nothing was written. mine.bin was built for an ESP8266, and the board on {PORT} is an "
-        "ESP32."))
+        "ESP32. "
+        "Choose a file built for this board and chip."))
     assert b.ran == []
 
 

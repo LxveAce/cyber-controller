@@ -120,6 +120,8 @@ test('mismatched replies, lost requests and refused stops leave no false certain
 });
 
 test('a tool exit is not verification and only a known non-write offers a new mode', async () => {
+  const refusal = 'Nothing was written. The profile has no boot files for this chip.';
+  assert.equal(result('flash', { success: false, wrote: false, message: refusal }).status, refusal);
   assert.match(result('flash', { ...verified, verified: false }).status, /unverified/i);
   assert.match(result('flash', { success: false, verified: false }).status, /Uncertain write/);
   const jobs = createJobs(async () => event('USB A', 'a'));

@@ -444,7 +444,8 @@ def test_a_build_for_another_chip_is_not_flashed_in_full(bench):
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32", mode="full", message=(
         f"Nothing was written. {RELEASE}old_hardware.bin was built for an ESP32-C5, and the board "
-        f"on {PORT} is an ESP32."))
+        f"on {PORT} is an ESP32. "
+        "Choose a file built for this board and chip."))
     assert b.ran == [] and b.boot_files == [], "no boot chain is fetched for it"
     assert b.said[-1] == (0, outcome.message)
 
@@ -456,7 +457,8 @@ def test_a_build_for_another_chip_is_not_flashed_as_the_app_alone(bench):
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app", message=(
         f"Nothing was written. {RELEASE}v8.bin was built for an ESP32, and the board on {PORT} "
-        "is an ESP32-C5."))
+        "is an ESP32-C5. "
+        "Choose a file built for this board and chip."))
     assert b.ran == [], "the board's table is not read for it"
 
 
@@ -470,7 +472,8 @@ def test_a_whole_image_for_another_chip_is_not_flashed(bench):
 
     assert outcome == FlashOutcome(False, wrote=False, chip="esp32s3", message=(
         f"Nothing was written. {RELEASE}cardputer.bin was built for an ESP32, and the board on "
-        f"{PORT} is an ESP32-S3."))
+        f"{PORT} is an ESP32-S3. "
+        "Choose a file built for this board and chip."))
     assert b.ran == []
 
 
@@ -509,8 +512,9 @@ def test_a_full_flash_with_no_boot_chain_for_the_chip_ends_before_anything_is_fe
 
     assert outcome == FlashOutcome(False, wrote=False, chip=board[0], mode="full", try_mode="app",
                                    message=(
-        f"Nothing was written. This firmware cannot be flashed in full to an {label} from here. "
-        "On a board that already runs it, the app alone can be flashed."))
+        f"Nothing was written. The profile has no boot files for {label}. "
+        "App only requires a board already running this firmware. "
+        "For a first installation, check the board maker's documentation."))
     assert b.fetched == 0 and b.downloaded == [] and b.boot_files == [] and b.ran == []
     assert b.said[-1] == (0, outcome.message)
 
