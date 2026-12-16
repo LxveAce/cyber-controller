@@ -1,0 +1,12 @@
+[
+  {
+    "table": "READERS",
+    "file": "src/ui/web/workspace/handlers/wire_accessories.py",
+    "why": "Return sorted reported capabilities for display alongside the registered port and connection state."
+  },
+  {
+    "table": "READERS",
+    "file": "src/ui/web/workspace/pages/devices/accessories/wire-accessories.js",
+    "why": "Join reported capabilities as plain text in Accessories. Command availability comes from the registry."
+  }
+]
