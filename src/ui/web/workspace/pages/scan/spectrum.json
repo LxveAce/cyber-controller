@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "slug": "spectrum",
+  "page": "spectrum",
+  "commands": [
+    {
+      "id": "spectrum.open", "label": "Open saved sweep", "page": "spectrum",
+      "menuPath": ["File", "Scan", "Spectrum", "Open saved sweep"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.open",
+      "requestSchema": {"id": "string"},
+      "confirmation": "none", "outputs": [{"type": "spectrum", "redact": []}]
+    },
+    {
+      "id": "spectrum.check", "label": "Check spectrum", "page": "spectrum",
+      "menuPath": ["Tools", "Scan", "Spectrum", "Check spectrum"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.check",
+      "requestSchema": {
+        "receiver_id": "string", "start_hz": "integer", "stop_hz": "integer",
+        "bin_hz": "integer", "seconds": "integer"
+      },
+      "confirmation": "none", "outputs": [{"type": "spectrum", "redact": []}]
+    },
+    {
+      "id": "spectrum.start", "label": "Start waterfall", "page": "spectrum",
+      "menuPath": ["Run", "Scan", "Spectrum", "Start waterfall"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.start",
+      "requestSchema": {
+        "receiver_id": "string", "start_hz": "integer", "stop_hz": "integer",
+        "bin_hz": "integer", "seconds": "integer"
+      },
+      "confirmation": "none", "outputs": [{"type": "spectrum", "redact": []}]
+    },
+    {
+      "id": "spectrum.stop", "label": "Stop waterfall", "page": "spectrum",
+      "menuPath": ["Run", "Scan", "Spectrum", "Stop waterfall"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Load a synthetic fixture."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.stop",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "operation", "redact": []}]
+    }
+  ]
+}
