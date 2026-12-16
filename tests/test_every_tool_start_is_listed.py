@@ -227,7 +227,7 @@ STARTS = {
         "check": Start(READS, {"tool_process.capture": 1}, "A receiver diagnostic."),
     },
     "src/core/sdr/programs.py": {
-        "verify": Start(READS, {"tool_process.capture": 1}, "A receiver program's banner."),
+        "_probe": Start(READS, {"tool_process.capture": 1}, "A receiver program's banner."),
     },
     "src/core/sdr/runner.py": {
         "run_program": Start(READS, {"tool_process.OwnedTree": 1},
