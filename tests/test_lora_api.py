@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from functools import wraps
+from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,6 +17,8 @@ def web():
     app = Flask(__name__)
     app.config.update(TESTING=True, SECRET_KEY="test")
     radio, sender = Mock(), Mock()
+    radio.submission_lock = RLock()
+    radio.radio.return_value = object()
     radio.status.return_value = {"running": False, "session_id": None}
     settings = {"lora": {"country": "US", "tx_dbm": 10}}
 
@@ -99,6 +102,16 @@ def test_chat_uses_signed_in_person_and_explicit_confirmation(web):
     sender.submit.assert_called_with("meshcore", "hello", user="operator", confirmed=True)
     assert post("chat/stop").json["ok"]
     sender.cancel_all.assert_called_once_with()
+
+
+@pytest.mark.parametrize("readings", [(None,), (object(), object())], ids=["absent", "changed"])
+def test_chat_refuses_a_missing_or_replaced_radio_even_with_confirmation(web, readings):
+    _, post, listener, sender = web
+    listener.radio.side_effect = readings
+    answer = post("chat", {"text": "hello", "network": "meshcore", "confirm": True})
+    assert answer.status_code == 409
+    assert answer.json == {"error": "Radio unavailable. Check the listener before sending."}
+    sender.submit.assert_not_called()
 
 
 def test_identity_only_changes_public_preferences(web):
