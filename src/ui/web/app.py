@@ -3364,6 +3364,17 @@ def create_app(
             return ""
         return dev.firmware or resolve_protocol_name(dev.name) or ""
 
+    def _not_marauder(port: str) -> dict:
+        """The refusal of a version read on *port*, whose board the app does not know as a
+        Marauder board. ``error`` is ``not_marauder`` and ``firmware`` what the app knows it
+        as, or "" when it knows nothing of it."""
+        firmware = _firmware_of(port)
+        known = (f"The app knows the board on {port} as {firmware}, not Marauder" if firmware
+                 else f"The app does not know which firmware the board on {port} runs")
+        return {"error": "not_marauder", "firmware": firmware, "message": (
+            f"{known}, so its version was not read. An update writes only to a board that runs "
+            "Marauder.")}
+
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""
         dev = device_manager.get_device(port) if port else None
@@ -3492,6 +3503,13 @@ def create_app(
             return jsonify({"error": "command too long"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
+        reads_version = data.get("read_version") is True
+        if reads_version and command != "protocolinfo":
+            return jsonify({"error": "Choose a connected Marauder board."}), 400
+        if reads_version and _firmware_of(port) != "marauder":
+            # Before any other answer: the Firmware card offers an update only to a board the
+            # app knows runs Marauder, and this one tells it the board is not known so.
+            return jsonify(_not_marauder(port)), 400
         # A stray write to the UART during a flash can brick the board.
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
@@ -3502,9 +3520,7 @@ def create_app(
             return jsonify({"error": f"No active connection on {port}"}), 400
 
         query = None
-        if data.get("read_version") is True:
-            if command != "protocolinfo" or _firmware_of(port) != "marauder":
-                return jsonify({"error": "Choose a connected Marauder board."}), 400
+        if reads_version:
             from src.protocols.marauder import VersionReply
 
             query = VersionReply(secrets.token_hex(16))

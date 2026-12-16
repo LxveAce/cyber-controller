@@ -195,9 +195,19 @@ window.CCViews["device-fw"] = function (ctx) {
   }
 
   const VERSION = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
-  // What the card offers for the version a board runs against the listed release. An older
-  // or unknown version is offered the app alone first, with a full flash beside it.
-  function versionOffer(version, release, why) {
+  // What the card offers for the version a board runs against the listed release. The server
+  // reads a version only from a board the app knows runs Marauder, so an update is offered only
+  // after it answered the read. There an older or unknown version is offered the app alone
+  // first, with a full flash beside it. `refused` is why the read was refused, or "".
+  function versionOffer(version, release, why, refused) {
+    if (refused === "not_marauder") {
+      return { text: "Version not read. The app does not know this board as a Marauder board, " +
+        "so no update is offered. To put Marauder on it, flash it in full from its row." };
+    }
+    if (refused) {
+      return { text: "Version not read. " + why + " An update needs the version read first. " +
+        "A full flash sets up any board.", full: true };
+    }
     if (!VERSION.test(version || "")) {
       return { text: "Running version unknown. " + (why || "No matching reply.") +
         " An update writes the app alone to a board that runs Marauder. A full flash sets up any board.",
@@ -239,7 +249,7 @@ window.CCViews["device-fw"] = function (ctx) {
     const fullButton = document.getElementById("fw-full");
     const updateNote = document.getElementById("fw-update-note");
     let versionRequest = 0;
-    // The last version read on the selected port: { port, version, why }.
+    // The last version read on the selected port: { port, version, why, refused }.
     let reading = null;
 
     function versionPicker() {
@@ -255,7 +265,7 @@ window.CCViews["device-fw"] = function (ctx) {
       if (reading) {
         // The release comes with the build list, which the read asks for when it has none.
         if (!VERSION.test(release) && picker && !picker.dataset.loaded) buildPickers.get(picker)?.lookup();
-        offer = versionOffer(reading.version, release, reading.why);
+        offer = versionOffer(reading.version, release, reading.why, reading.refused);
         if (reading.version && picker?.dataset.loaded === "loading") {
           offer = { text: "Running " + reading.version + ". Looking up the listed release…" };
         }
@@ -291,10 +301,13 @@ window.CCViews["device-fw"] = function (ctx) {
         });
         if (request !== versionRequest) return;
         const why = answer.error ? String(answer.error).replace(/\.?$/, ".") : "";
-        reading = { port, version: answer.running || null, why };
-      } catch {
+        reading = { port, version: answer.running || null, why, refused: "" };
+      } catch (error) {
         if (request !== versionRequest) return;
-        reading = { port, version: null, why: "Check the connection." };
+        // A refused read is no reading of the board, and offers no update.
+        const said = typeof error === "string" && error ? error.replace(/\.?$/, ".") : "";
+        reading = { port, version: null, why: said || "Check the connection.",
+          refused: error === "not_marauder" ? error : "read" };
       } finally {
         if (request === versionRequest) readVersion.disabled = false;
       }

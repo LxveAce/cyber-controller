@@ -52,6 +52,7 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 - Marauder now warns about network traffic before joining a saved network or running a ping, ARP, service or full port scan.
 - A full flash of firmware made of separate files, such as Marauder, needs the board to report its flash size, and its partition table must fit that size. A board that reports no size is refused before anything is downloaded, and the app alone is offered instead.
 - A full Marauder flash to an ESP32-C5 or ESP32-C6 writes the pinned v1.21.1 boot files only with a v1.21.1 build. A build of a later release, or a kept copy whose release is not known, is refused with the reason, so a new app is never paired with an older partition layout.
+- On the Firmware card, a board the app does not know as a Marauder board is no longer offered "Update" after Read running version refuses it. The card says why, and an update is offered only after the version was read from a board the app knows runs Marauder.
 
 ## [2.1.0-beta.1] (2026-12-16)
 

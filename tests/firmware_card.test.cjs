@@ -77,7 +77,11 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     },
     window: { confirm: () => true },
     getJSON: url => { gets.push(url); return Promise.resolve(listed); },
-    postJSON: (url, body) => { posts.push({ url, body }); return Promise.resolve(answer); },
+    postJSON: (url, body) => {
+      posts.push({ url, body });
+      // A refusal comes as postJSON rejects one: with the server's error, or its status.
+      return 'rejects' in answer ? Promise.reject(answer.rejects) : Promise.resolve(answer);
+    },
     appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
     socket: { on: (name, handler) => { handlers[name] = handler; } },
@@ -225,6 +229,25 @@ test('the connected version is compared numerically and cleared on a port change
     p.byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'Other' } }) } });
     assert.equal(p.byId['fw-running'].textContent, '');
     assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, true]);
+  }
+});
+
+test('a refused version read offers no update, and a board of another firmware no flash either', async () => {
+  for (const [rejects, expected, full] of [
+    ['not_marauder', /^Version not read\. The app does not know this board as a Marauder board, so no update is offered\. To put Marauder on it, flash it in full from its row\.$/, false],
+    ['No active connection on COM9', /^Version not read\. No active connection on COM9\. An update needs the version read first\. A full flash sets up any board\.$/, true],
+    [500, /^Version not read\. Check the connection\. An update needs the version read first\./, true]]) {
+    const p = page({ rejects }, { variants: EVERY_BUILD, release: 'v1.21.1' });
+    p.picker.fire('focus');
+    await settle();
+    p.byId['fw-version'].fire('click');
+    await settle();
+
+    assert.match(p.byId['fw-running'].textContent, expected, String(rejects));
+    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [true, !full],
+      String(rejects));
+    assert.equal(p.byId['fw-update-note'].textContent, '');
+    assert.equal(p.byId['fw-version'].disabled, false);
   }
 });
 

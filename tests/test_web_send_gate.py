@@ -428,6 +428,26 @@ def test_version_read_does_not_send_to_another_firmware(version_rig):
     assert not conn.wire
 
 
+@pytest.mark.parametrize("closed", [False, True], ids=["connected", "connection closed"])
+def test_a_version_read_of_another_firmware_is_refused_as_such(version_rig, closed):
+    """The Firmware card offers an update only where the app knows the board runs Marauder, so
+    the refusal names the reason before a connection or busy answer could hide it."""
+    rig = version_rig
+    conn = rig.open(firmware="ghostesp")
+    rig.start()
+    if closed:
+        rig.dm.close_connection("COM7")
+
+    response = rig.post("/api/command", {"port": "COM7", "command": "protocolinfo",
+                                         "read_version": True})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": "not_marauder", "firmware": "ghostesp", "message": (
+        "The app knows the board on COM7 as ghostesp, not Marauder, so its version was not read. "
+        "An update writes only to a board that runs Marauder.")}
+    assert not conn.wire
+
+
 def test_marauder_network_traffic_asks_for_consent_before_any_write(rig):
     conn = rig.open()
     rig.start()
