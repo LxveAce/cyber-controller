@@ -1,0 +1,23 @@
+.work-command-risk {
+  font-size: 13px;
+  font-weight: 400;
+  color: inherit;
+}
+
+.work-command-risk[data-confirmation="required"] {
+  color: #FF9696;
+  font-weight: 650;
+}
+
+[data-theme="light"] .work-command-risk[data-confirmation="required"] {
+  color: #A31E28;
+}
+
+.work-command-reason {
+  font-size: 13px;
+  color: #ABB9C8;
+}
+
+[data-theme="light"] .work-command-reason {
+  color: #495D71;
+}

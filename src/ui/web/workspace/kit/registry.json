@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "id": "help.guide",
+      "label": "Open guide",
+      "page": "help",
+      "menuPath": ["Help", "Open guide"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"],
+      "handler": "help.open",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}
