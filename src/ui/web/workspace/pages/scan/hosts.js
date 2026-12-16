@@ -109,7 +109,7 @@
         page.dataset.density = workspace?.dataset.density || "default";
         if (reason("open") || !fixture?.synthetic) {
             add(page, "p", reason("open") || "Synthetic fixture unavailable.", "ws-warning").role = "alert";
-            return { destroy: () => page.remove() };
+            return { update: () => false, destroy: () => page.remove() };
         }
 
         const records = new Map(fixture.scans.map(scan => [scan.runId, structuredClone(scan)]));
@@ -400,8 +400,6 @@
             if (!selected || !hosts.some(row => row.id === selected)) selected = hosts[0]?.id;
             drawIndex(hosts, services);
             activate(tab);
-            emit("status", { run: current?.runId, shown: hosts.length, total: hosts.length,
-                selected: selected ? 1 : 0, field: "address", dropped: null });
         }
 
         function drawIndex(hosts, services) {
@@ -465,6 +463,11 @@
             const visible = !raw.hidden ? raw : !saved.hidden ? saved : panel;
             visible.role = "tabpanel";
             visible.setAttribute("aria-label", name);
+            if (!current || !Object.hasOwn(tables, name)) {
+                const total = current?.hosts.length ?? 0;
+                emit("status", { run: current?.runId, shown: total, total,
+                    selected: selected ? 1 : 0, field: "address", dropped: null });
+            }
             if (!saved.hidden) {
                 saved.replaceChildren();
                 if (current?.literal) add(saved, "code", current.badge + " · " + current.literal);
@@ -631,5 +634,5 @@
         };
     }
 
-    return { createRegistry, mount, parse, format, schema };
+    return { version: 1, createRegistry, mount, parse, format, schema };
 });
