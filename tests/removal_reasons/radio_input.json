@@ -1,0 +1,9 @@
+{
+  "src/core/toolkit/radio_input.py": {
+    "RadioInput.pump": {
+      "reason": "WORKING_STATE",
+      "counts": {"popleft": 1},
+      "why": "The bounded queue discards transient IQ blocks after slow consumers have their sample losses counted."
+    }
+  }
+}
