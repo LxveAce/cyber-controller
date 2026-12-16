@@ -27,6 +27,7 @@ from tests.test_web_target_actions import (  # noqa: F401
     Workspace,
     _creds,
     clock,
+    reported_flashing,
     safety_settings,
 )
 
@@ -537,7 +538,7 @@ def test_a_port_busy_with_a_flash_is_sent_nothing(ws, waits):
     board = ws.lxveos()
     ws.start()
 
-    with ws.engine._port_guard("COM7"):
+    with reported_flashing(ws.engine, "COM7"):
         answer = step(ws, "disarm")
 
     assert (answer.status_code, answer.get_json()) == (
@@ -908,7 +909,7 @@ def test_a_step_that_sent_nothing_has_no_record(ws, waits, monkeypatch):
     step(ws, "arm")
     step(ws, "disarm", port="COM99")
     step(ws, "disarm", port="COM8")
-    with ws.engine._port_guard("COM7"):
+    with reported_flashing(ws.engine, "COM7"):
         step(ws, "disarm")
     board.emit(PROMPT_LINE)
     step(ws, "disarm")

@@ -32,6 +32,7 @@ from tests.test_web_target_actions import (  # noqa: F401
     clock,
     fail_after_first_line,
     fail_every_line,
+    reported_flashing,
     safety_settings,
     swap_after_first_line,
 )
@@ -78,7 +79,7 @@ def test_the_web_runtime_leaves_a_board_that_is_flashing_out_of_an_intent(monkey
         dm, engine, EventBus(), TargetPool(), host="127.0.0.1", port=5000, audit=None,
         desktop_token=None)
     try:
-        with engine._port_guard("COM7"):
+        with reported_flashing(engine, "COM7"):
             plan = app.config["cc_hub"].broadcast.plan(BroadcastVerb.FIND_APS)
     finally:
         begin_close()
@@ -93,7 +94,7 @@ def test_a_hub_built_without_a_flash_engine_leaves_no_board_out_for_one(monkeypa
     a_board_on(monkeypatch, dm)
     hub = CrossCommHub(dm, EventBus())
     try:
-        with engine._port_guard("COM7"):
+        with reported_flashing(engine, "COM7"):
             plan = hub.broadcast.plan(BroadcastVerb.FIND_APS)
     finally:
         hub.close()
@@ -769,7 +770,7 @@ def test_a_board_busy_with_a_flash_is_left_out_by_name_and_the_others_are_sent(w
     com7, com8 = ws.board("COM7"), ws.board("COM8")
     ws.start()
 
-    with ws.engine._port_guard("COM8"):
+    with reported_flashing(ws.engine, "COM8"):
         answer = send(ws, "find_aps", signature=shown(ws, "find_aps"))
 
     assert answer.status_code == 200
@@ -1195,7 +1196,7 @@ def test_a_board_left_out_of_an_intent_is_not_recorded(ws):
     ws.board("COM8")
     ws.start()
 
-    with ws.engine._port_guard("COM8"):
+    with reported_flashing(ws.engine, "COM8"):
         send(ws, "stop_all")
 
     assert [record["port"] for record in records(ws)] == ["COM7"]

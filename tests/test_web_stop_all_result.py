@@ -27,6 +27,7 @@ from tests.test_web_target_actions import (  # noqa: F401
     _creds,
     fail_after_first_line,
     fail_every_line,
+    reported_flashing,
     safety_settings,
 )
 
@@ -131,7 +132,7 @@ def test_each_board_left_out_of_a_stop_says_the_kind_of_its_reason(ws):  # noqa:
     ws.start()
     gated.emit(PROMPT_LINE)
 
-    with ws.engine._port_guard("COM9"):
+    with reported_flashing(ws.engine, "COM9"):
         body = send(ws, "stop_all").get_json()
 
     assert [result["port"] for result in body["results"]] == ["COM7"]

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import copy
 import types
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import pytest
 
@@ -17,7 +19,7 @@ from src.config import settings as app_settings
 from src.core import action_resolver, safety
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.deadman_auth import GateWatch
-from src.core.flash_engine import FlashEngine
+from src.core.flash_engine import FlashEngine, _PortBusy, _Work
 from src.core.macro_recorder import MacroRecorder
 from src.models.action import ActionCategory, TargetAction
 from src.models.device import Device
@@ -67,6 +69,17 @@ def clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(web_auth, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
     return now
+
+
+@contextmanager
+def reported_flashing(engine, port):
+    """A live serial claim excludes a flash. Simulate the busy report for a stale board list."""
+    with pytest.raises(_PortBusy, match="Disconnect the serial connection first"):
+        with engine._port_guard(port):
+            pytest.fail("A flash claimed an open serial port")
+    with patch.dict(engine._busy_ports, {port: _Work(port, "flash", "test", 0)}):
+        assert engine.is_port_busy(port)
+        yield
 
 
 class Workspace(Rig):
@@ -446,7 +459,7 @@ def test_a_port_busy_with_a_flash_is_not_written_to(ws):
     ws.start()
     key = ws.found()
 
-    with ws.engine._port_guard("COM7"):
+    with reported_flashing(ws.engine, "COM7"):
         answer = ws.post("/api/targets/action", run_body(key, confirm=True))
 
     assert answer.status_code == 409
