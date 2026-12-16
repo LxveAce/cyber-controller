@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "slug": "terminal",
+  "kind": "kit",
+  "entry": "CCTerminal.mount",
+  "commands": [],
+  "uses": [
+    "inventory.terminal", "inventory.scan", "inventory.connect", "inventory.disconnect",
+    "terminal.send", "terminal.run", "terminal.reopen", "terminal.exclude"
+  ],
+  "inputs": ["route", "device", "devices", "preferred", "bindings", "palette", "access", "registry"],
+  "identity": ["documentId", "revision"],
+  "adapters": {
+    "openTerminal": "Pass the mounted entry's openTerminal to Inventory. It accepts an inventory.terminal event.",
+    "route": "Use the authorized router result. A terminal dock route selects only the resolved serial device.",
+    "bindings": "Supply authorized dock bindings and already redacted output. Use a fresh ID for each connection.",
+    "palette": "Authorized serial templates with label, line, optional description and danger. Use <name> for each parameter.",
+    "inspect": "Return the masked line, danger and warning for each frozen serial event. Never execute during inspection.",
+    "invoke": "Handle a registry event and its descriptor. Recheck live authorization, identity, gate, busy state and consent at the handler. Return a status. Connection changes require a fresh snapshot.",
+    "review": "Use the dock review contract for host and history actions. Check validity before accepting.",
+    "stop": "Use the frame STOP ALL button or supply stopRequested."
+  },
+  "aliases": ["/help", "/ports", "/connect PORT", "/disconnect", "/quit", "/exit"]
+}

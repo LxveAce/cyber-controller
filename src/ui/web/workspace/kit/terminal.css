@@ -1,0 +1,125 @@
+[data-terminal] select {
+  max-inline-size: 100%;
+  text-overflow: ellipsis;
+}
+
+[data-terminal] .dock-line > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+[data-terminal] .ws-command select {
+  flex: 0 1 var(--ws-pane-min);
+}
+
+[data-terminal] .dock-history {
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+  border-inline-start: var(--ws-selection-width) solid var(--ws-divider);
+}
+
+.terminal-ports {
+  flex: none;
+  background: var(--ws-chrome);
+  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
+}
+
+.terminal-ports summary {
+  cursor: pointer;
+  min-block-size: var(--ws-control-height);
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+  color: var(--ws-focus);
+  font-weight: var(--ws-heading-weight);
+}
+
+.terminal-ports .dock-line {
+  padding: var(--ws-gap-xs) var(--ws-control-inset);
+  background: var(--ws-header);
+}
+
+.terminal-ports label {
+  display: flex;
+  gap: var(--ws-gap-sm);
+  align-items: center;
+  min-block-size: var(--ws-control-height);
+  cursor: pointer;
+}
+
+.terminal-ports input {
+  flex: none;
+  margin: 0;
+}
+
+.terminal-ports .dock-line label {
+  flex-direction: row-reverse;
+}
+
+.terminal-list {
+  overflow: auto;
+  max-block-size: var(--ws-dock-open);
+  padding-inline: var(--ws-control-inset);
+}
+
+.terminal-list label {
+  border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
+}
+
+.terminal-list label:has(:checked) {
+  background: var(--ws-selection);
+}
+
+.terminal-list span {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.terminal-feedback {
+  flex: none;
+  color: var(--ws-warning);
+}
+
+.terminal-feedback:empty {
+  display: none;
+}
+
+.terminal-dialog {
+  color: var(--ws-text);
+  background: var(--ws-chrome);
+  border: var(--ws-divider-width) solid var(--ws-secondary);
+  padding: var(--ws-dialog-inset);
+  min-inline-size: min(var(--ws-list-min), 100%);
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.terminal-dialog .dock-line {
+  padding-block: var(--ws-gap-xs);
+}
+
+.terminal-dialog .dock-line:last-child {
+  justify-content: end;
+  border: none;
+}
+
+.terminal-body {
+  display: grid;
+  gap: var(--ws-gap-sm);
+  padding-block: var(--ws-pane-inset);
+}
+
+.terminal-body label {
+  display: grid;
+  gap: var(--ws-gap-xs);
+}
+
+.terminal-body code {
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  background: var(--ws-canvas);
+  padding: var(--ws-control-inset);
+}
+
+@media (max-width: 640px) {
+  [data-terminal] .ws-command input {
+    flex-basis: 100%;
+  }
+}
