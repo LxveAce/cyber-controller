@@ -36,10 +36,17 @@ _RE_CAPTURE = re.compile(
 )
 # Limit the name to prevent excessive backtracking on lines missing RSSI. A BLE GAP name fits in
 # 248 bytes. GhostESP Revival documents this single-line form but its current scanners print
-# multiline records. Check older hardware before dropping support.
+# multiline records. Check older hardware before dropping support. Only the whole line counts,
+# and its last RSSI is the record's: the name is the device's own text.
 _RE_BLE = re.compile(
     r"BLE\s+Device:\s*([\da-fA-F:]{17})\s+Name:(.{1,255}?)\s+RSSI:\s*(-?\d+)"
 )
+# Lines the board prints whole around a name another device chose: a probe request
+# (callbacks.c:4268), the access point of a station (station_scan.c:267-279) and a Flipper's
+# name (flipper_scan.c). Such a line that no open record takes is plain output, and its name
+# is not searched for the older one-line forms.
+_RE_NAME_ROW = re.compile(
+    r"Probe Req: [\da-fA-F:]{17} -> [\da-fA-F:]{17} for(?: .*)?|Associated AP: .*,|Name: .*")
 _RE_STATUS = re.compile(r"\[Ghost(?:ESP)?\]\s*(.*)", re.IGNORECASE)
 _RE_ERROR = re.compile(r"(?:ERR|Error):\s*(.*)", re.IGNORECASE)
 # Reject malformed coordinates here so float() cannot interrupt parsing.
@@ -289,6 +296,19 @@ class GhostESPProtocol(BaseProtocol):
                 raw=line,
             )
 
+        # Before the older forms below are searched for: they would find their text in the name.
+        m = _RE_BLE.fullmatch(line)
+        if m:
+            return ParsedEvent(
+                event_type="ble_found",
+                data={
+                    "mac": m.group(1),
+                    "name": m.group(2).strip(),
+                    "rssi": int(m.group(3)),
+                },
+                raw=line,
+            )
+
         m = _RE_AP_START.fullmatch(line)
         if m:
             self._record = _Record("ap_found", {"ssid": m.group(2), "index": int(m.group(1))},
@@ -343,6 +363,9 @@ class GhostESPProtocol(BaseProtocol):
                     return ParsedEvent(event_type="ble_found", data=active, raw=line)
                 return None
 
+        if _RE_NAME_ROW.fullmatch(line):
+            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+
         # Probe request
         m = _RE_PROBE.search(line)
         if m:
@@ -380,19 +403,6 @@ class GhostESPProtocol(BaseProtocol):
             return ParsedEvent(
                 event_type="capture",
                 data={"type": m.group(1), "value": m.group(2).strip()},
-                raw=line,
-            )
-
-        # BLE device
-        m = _RE_BLE.search(line)
-        if m:
-            return ParsedEvent(
-                event_type="ble_found",
-                data={
-                    "mac": m.group(1),
-                    "name": m.group(2).strip(),
-                    "rssi": int(m.group(3)),
-                },
                 raw=line,
             )
 

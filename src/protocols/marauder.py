@@ -218,6 +218,16 @@ class MarauderProtocol(BaseProtocol):
         # The number of an `info -a <n>` whose answer is being read, and its lines read so far.
         self._answer: int | None = None
         self._answer_lines: list[re.Match[str]] = []
+        # A row in one of the firmware's own formats that carries a name from the air was read,
+        # and a Bluetooth one among them. A name can hold a line end, and what follows it is
+        # then a whole line that nothing tells from the board's. So from the first such row on,
+        # the forms no build on record prints are text from the air (see _from_the_air): the
+        # address envelope behind any such row, as a build that prints these rows gives a
+        # Bluetooth device one label and no address, and the older network and client forms
+        # behind a Bluetooth row, as a Bluetooth scan prints no network. Neither is taken back:
+        # a name can also write whatever would seem to end its reach.
+        self._name_rows = False
+        self._bluetooth_rows = False
 
     def note_command(self, command: str) -> None:
         """The host is about to write *command* to the board.
@@ -333,7 +343,9 @@ class MarauderProtocol(BaseProtocol):
             return self._parse(line)
         event = self._parse(rest)
         if event is None or event.event_type == "info":
-            return ParsedEvent(event_type="status", data={"message": rest}, raw=line)
+            # What the line was found to be, a name's text among it, stays said of it.
+            said = event.data if event is not None else {}
+            return ParsedEvent(event_type="status", data={**said, "message": rest}, raw=line)
         event.raw = line
         return event
 
@@ -574,6 +586,7 @@ class MarauderProtocol(BaseProtocol):
         if read is None:
             self._answer = None
             return None
+        self._name_rows = True      # the answer's first line is the network's name
         self._answer_lines.append(read)
         if len(self._answer_lines) < len(_INFO_ANSWER):
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
@@ -591,6 +604,7 @@ class MarauderProtocol(BaseProtocol):
             return None
         heading = _RE_STATION_HEADING.fullmatch(line)
         if heading:
+            self._name_rows = True
             self._station_list = (int(heading.group(1)), heading.group(2))
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
         entry = _RE_STATION_ENTRY.fullmatch(line) if self._station_list else None
@@ -621,6 +635,7 @@ class MarauderProtocol(BaseProtocol):
             return ParsedEvent(event_type="client_found", data=data, raw=line)
         m = _RE_PROBE_ROW.fullmatch(line)
         if m:
+            self._name_rows = True
             return ParsedEvent(event_type="probe_request", raw=line, data={
                 "mac": m.group(3), "ssid": m.group(4)[:_MAX_NAME], "rssi": int(m.group(1)),
                 "channel": int(m.group(2))})
@@ -638,6 +653,7 @@ class MarauderProtocol(BaseProtocol):
         # cannot come to disagree about what one is.
         row = scan_row(line, capability_bytes=not self._beacon_rows)
         if row is not None:
+            self._name_rows = True
             bssid = str(row["bssid"])
             if row["kept"] and bssid in self._ap_indices:
                 # The board prints a network once a list (WiFiScan.cpp:7567, 7580).
@@ -655,8 +671,16 @@ class MarauderProtocol(BaseProtocol):
             return self._ap_event(line, bssid, ssid, index, rssi=row["rssi"],
                                   channel=row["channel"], name_incomplete=not row["kept"])
         if _RE_LABEL_ROW.match(line):
+            self._name_rows = True
             return ParsedEvent(event_type="info", data={"message": line}, raw=line)
         return None
+
+    @staticmethod
+    def _from_the_air(line: str) -> ParsedEvent:
+        """A line in a form only an older build would print, read where a name the board
+        printed may have written it. It is given as output and makes no network or device."""
+        return ParsedEvent(event_type="info", data={"message": line, "names_from_the_air": True},
+                           raw=line)
 
     def _parse(self, line: str) -> ParsedEvent | None:
         """One line with no prompt in front of it.
@@ -678,6 +702,8 @@ class MarauderProtocol(BaseProtocol):
         live = _RE_BLE_LIVE_LABEL.match(line)
         listed = None if live else _RE_BLE_LIST_LABEL.match(line)
         if live or listed:
+            self._name_rows = self._bluetooth_rows = True
+            self._ap_record = None      # a record of the older form does not span such a row
             match = live or listed
             label = line[match.end():].strip()
             return ParsedEvent(
@@ -696,6 +722,8 @@ class MarauderProtocol(BaseProtocol):
         # A clear explicit BLE envelope owns the whole line, including malformed records. Never
         # search its name for Client/Handshake/AP events, or promote BLE text inside a real AP name.
         if line.startswith("BLE:"):
+            if self._name_rows:
+                return self._from_the_air(line)
             if len(line) > _MAX_BLE_ENVELOPE_CHARS or "\r" in line or "\n" in line:
                 return None
             header = _RE_BLE_HEADER.match(line)
@@ -725,7 +753,10 @@ class MarauderProtocol(BaseProtocol):
         # nearby device can put either in a name. Keep the client exclusion, but allow BLE text
         # inside an AP name.
         m = _RE_AP.search(line)
-        if m and not _RE_CLIENT.search(line):
+        client = _RE_CLIENT.search(line)
+        if self._bluetooth_rows and (m or client or _RE_AP_ESSID.match(line)):
+            return self._from_the_air(line)
+        if m and not client:
             return self._old_form(line, m.group(2), m.group(1).strip(),
                                   channel=int(m.group(3)), rssi=int(m.group(4)))
 
@@ -758,10 +789,9 @@ class MarauderProtocol(BaseProtocol):
             )
 
         # Client discovered
-        m = _RE_CLIENT.search(line)
-        if m:
-            ap_mac = m.group(2)
-            data = {"client_mac": m.group(1), "ap_mac": ap_mac}
+        if client:
+            ap_mac = client.group(2)
+            data = {"client_mac": client.group(1), "ap_mac": ap_mac}
             # "Deauth Client's AP" runs `select -a {index}`. Marauder can only deauth by AP, so the
             # client is acted on through its own AP's scan ordinal. Attach it only when that AP was
             # seen this scan (so the index is real); an unknown AP leaves it unset and the resolver
