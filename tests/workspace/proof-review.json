@@ -1,0 +1,75 @@
+{
+  "pages": [
+    {
+      "stage": "devices", "slug": "inventory", "component": "CCInventory",
+      "fixtureOnly": "Device snapshots, query replies and passive capture acknowledgments."
+    },
+    {
+      "stage": "scan", "slug": "hosts", "component": "CCHosts",
+      "fixtureOnly": "The fixture reader replays partial records. Grid requests go to the recording.",
+      "routeGap": "Hosts does not export its component version.",
+      "statusGap": "After Services, Raw output keeps the grid count and loses the run in the shared footer."
+    },
+    {
+      "stage": "analyze", "slug": "packets", "component": "CCPackets",
+      "fixtureOnly": "A generated index supplies one window at a time. The page owns its filter and field tree.",
+      "routeGap": "Packets does not export its component version.",
+      "updateGap": "Packets returns ready and destroy without a snapshot update method."
+    },
+    {
+      "stage": "operate", "slug": "broadcast", "component": "CCBroadcast",
+      "fixtureOnly": "Plans, consent and stop receipts are simulated. No transmission is dispatched.",
+      "routeGap": "Broadcast does not export its component version."
+    }
+  ],
+  "devices": [
+    {
+      "id": "a", "port": "Sample A", "name": "Receiver", "connected": true,
+      "firmware": "Simulator", "owner": null, "passive": true,
+      "readiness": { "label": "Ready", "summary": "Receive only" }
+    },
+    {
+      "id": "b", "port": "Sample B", "name": "Recorder", "connected": true,
+      "firmware": "Simulator", "owner": "Recording 04", "passive": true
+    }
+  ],
+  "hosts": {
+    "synthetic": true, "targets": ["example.test"], "scans": [],
+    "partial": {
+      "snapshot": {
+        "hosts": [
+          { "id": "h1", "address": "192.0.2.8", "name": "library", "state": "up", "vendor": null, "route": null },
+          { "id": "h2", "address": "192.0.2.9", "name": "clock", "state": "up", "vendor": null, "route": null }
+        ],
+        "services": [
+          { "id": "s1", "address": "192.0.2.9", "port": 123, "protocol": "udp", "service": "ntp", "state": "open" }
+        ],
+        "sightings": []
+      },
+      "frames": [
+        { "channel": "stdout", "text": "Reading example.test\n192.0.2.8   library\n192.0.2.9   clock   ntp\n" },
+        { "channel": "stderr", "text": "Partial recording. Two hosts read." }
+      ]
+    }
+  },
+  "packets": {
+    "file": "example.pcapng", "total": 1000000, "dropped": 7,
+    "bytes": [192, 0, 2, 8, 192, 0, 2, 9],
+    "fields": [
+      { "id": "ip", "label": "Address pair", "start": 0, "end": 8, "children": [
+        { "id": "ip.src", "label": "Source", "value": "192.0.2.8", "start": 0, "end": 4 },
+        { "id": "ip.dst", "label": "Destination", "value": "192.0.2.9", "start": 4, "end": 8 }
+      ] }
+    ]
+  },
+  "routes": {
+    "POST /api/broadcast/intent": {
+      "body": {
+        "results": [
+          { "port": "Sample A", "status": "sent", "firmware": "Simulator" },
+          { "port": "Sample B", "status": "failed", "written": 1, "of": 2, "firmware": "Simulator" }
+        ]
+      }
+    }
+  }
+}
