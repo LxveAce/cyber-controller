@@ -80,9 +80,8 @@ def _stop_all(app):
                       body=b'{"verb":"stop_all"}')
 
 
-def _classified(handler, call):
-    name = call.command["id"]
-    if name not in {"terminal.send", "broadcast.line"} and "command" not in call.request:
+def _classified(book, handler, call):
+    if call.command["id"] not in book.free_text:
         return True
     classify = getattr(handler, "classify", None)
     if not callable(classify):
@@ -211,7 +210,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         stop = call.command["dangerClass"] == ["STOP"]
         if not stop and services.field.limited():
             return jsonify(error="Rate limited."), 429
-        if not _classified(handler, call):
+        if not _classified(book, handler, call):
             return refused(call, "Command classification missing or inconsistent.")
         review = call.command["confirmation"] == "required"
         if review:
@@ -242,7 +241,7 @@ def register(app, bp, book, services, requires_auth, authorize):
                     return refused(call, "Invalid or stale command.", 409)
                 selected = _subjects(services, handler, fresh)
                 if (selected is None or selected.decision_key(event["registryRevision"]) != key
-                        or not _classified(handler, fresh)):
+                        or not _classified(book, handler, fresh)):
                     return refused(call, "The selection changed.", 409)
                 call = selected
                 audit("workspace_accepted", call)

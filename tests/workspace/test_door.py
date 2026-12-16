@@ -67,17 +67,20 @@ def test_same_installed_file_under_alias():
 
 
 @contextmanager
-def temporary(root, *, name="review", classes=("WRITES",), schema=None):
+def temporary(root, *, name="review", classes=("WRITES",), schema=None, text=None):
     pair(root, "review", slug="firmware", page="firmware", classes=list(classes))
     path = root / "pages/devices/firmware/wire-review.json"
     descriptor = json.loads(path.read_text())
+    review = "none" if classes in (("READ",), ("STOP",)) else "required"
     descriptor["commands"][0].update(id=name, context=["document"],
-                                     requestSchema=schema or {"port": "string"},
-                                     confirmation="none" if classes == ("READ",) else "required")
+                                     requestSchema={"port": "string"} if schema is None else schema,
+                                     confirmation=review)
     path.write_text(json.dumps(descriptor))
     declaration = root / "handlers/wire_review.json"
     data = json.loads(declaration.read_text())
     data["bindings"][0]["id"] = name
+    if text is not None:
+        data["bindings"][0]["freeText"] = text
     declaration.write_text(json.dumps(data))
     declaration.with_suffix(".py").write_text(
         f'def bind(services):\n    return {{"{name}": services.field.example}}\n'
@@ -138,10 +141,12 @@ def test_unknown_subject_is_refused(installed):  # noqa: F811
         handler.assert_not_called()
 
 
-def test_text_needs_server_classification(installed):  # noqa: F811
-    with temporary(installed, name="remote.read", classes=("READ",),
-                   schema={"port": "string", "command": "string"}) as (send, _, handler):
-        post = send(port="USB-A", command="example")
+@pytest.mark.parametrize("field", ["command", "literal", "op", "other"])
+def test_text_needs_server_classification(installed, field):  # noqa: F811
+    schema = {"port": "string", field: "string"}
+    with temporary(installed, classes=("READ",),
+                   text=[field], schema=schema) as (send, _, handler):
+        post = send(port="USB-A", **{field: "example"})
         assert post().status_code == 403
         handler.classify = lambda call: ({"WRITES"}, set())
         assert post().status_code == 403
@@ -259,3 +264,11 @@ def test_launcher_explicit_host_and_restricted_fallback():
             assert app.extensions["cc_workspace_host"] == host
         create_desktop_server(None, None, None, None)
         assert app.extensions["cc_workspace_host"] == "browser"
+
+
+@pytest.mark.parametrize("field", ["op", "literal", "other"])
+def test_undeclared_read_text_fails_discovery(installed, field):  # noqa: F811
+    with pytest.raises(ValueError, match="freeText"), temporary(
+        installed, classes=("READ",), schema={field: "string"}
+    ):
+        pytest.fail("unclassified input admitted")

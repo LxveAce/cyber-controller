@@ -32,6 +32,7 @@ class Catalogue:
     names: dict
     declarations: dict
     owners: dict
+    free_text: dict
 
     def bind(self, services):
         bound = {}
@@ -78,6 +79,7 @@ def _pairs(root):
 def _declarations(root, commands, owners):
     seen = set(RESERVED)
     declarations = {}
+    free_text = {}
     for path in _pairs(root):
         data = read_manifest(path)
         if (not isinstance(data, dict) or data.keys() != {"version", "bindings"}
@@ -86,7 +88,8 @@ def _declarations(root, commands, owners):
             raise ValueError(f"{path.name}: invalid declaration")
         ids = set()
         for row in data["bindings"]:
-            if (not isinstance(row, dict) or row.keys() != {"scope", "id", "handler", "classes"}
+            if (not isinstance(row, dict)
+                    or row.keys() - {"freeText"} != {"scope", "id", "handler", "classes"}
                     or not isinstance(row["id"], str) or row["id"] not in commands
                     or row["id"] in seen or owners[row["id"]] != row["scope"]):
                 raise ValueError(f"{path.name}: unknown, reserved or duplicate binding")
@@ -97,6 +100,20 @@ def _declarations(root, commands, owners):
                     or not all(isinstance(name, str) for name in classes)
                     or sorted(classes) != sorted(item["dangerClass"])):
                 raise ValueError(f"{path.name}: handler or class mismatch")
+            strings = {name for name, kind in item["requestSchema"].items() if kind == "string"}
+            fields = row.get("freeText", [])
+            if (not isinstance(fields, list)
+                    or not all(isinstance(name, str) and name in strings for name in fields)
+                    or len(fields) != len(set(fields))):
+                raise ValueError(f"{path.name}: invalid freeText for {key}")
+            # READ and STOP cannot use unchecked strings to choose an operation.
+            targets = {"port"}
+            if item["confirmation"] == "required":
+                targets.update({"file", "name", "path", "record"})
+            if strings - targets - set(fields):
+                raise ValueError(f"{path.name}: undeclared freeText for {key}")
+            if fields:
+                free_text[key] = tuple(fields)
             ids.add(key)
             seen.add(key)
         declarations[path.stem] = ids
@@ -110,7 +127,7 @@ def _declarations(root, commands, owners):
             installed = False
         if not installed:
             raise ValueError(f"{stem}.py: missing installed module")
-    return declarations
+    return declarations, free_text
 
 
 def catalogue(root, *, preview=False, required=()):
@@ -164,9 +181,9 @@ def catalogue(root, *, preview=False, required=()):
     sample = [item for key, item in all_commands.items() if key not in replacements]
     sample_registry = Registry([{"version": 1, "commands": sample}], **names)
     registry = Registry([{"version": 1, "commands": list(production.values())}], **names)
-    declarations = _declarations(root, production, owners)
+    declarations, free_text = _declarations(root, production, owners)
     missing = (set(required) | replacements.keys()).difference(RESERVED, *declarations.values())
     if missing:
         raise ValueError(f"Missing required bindings: {sorted(missing)}")
     return Catalogue(modules, sample_registry if preview else registry,
-                     {k: sorted(v) for k, v in names.items()}, declarations, owners)
+                     {k: sorted(v) for k, v in names.items()}, declarations, owners, free_text)

@@ -135,7 +135,8 @@ test("all installed descriptors pass the browser registry together", () => {
     if (!file.endsWith(".json")) continue;
     const declaration = require(path.join(workspace, "handlers", file));
     for (const binding of declaration.bindings) {
-      assert.deepEqual(Object.keys(binding).sort(), [...frozen.extension.binding].sort());
+      const options = frozen.extension.optionalBinding.filter(key => Object.hasOwn(binding, key));
+      assert.deepEqual(Object.keys(binding).sort(), [...frozen.extension.binding, ...options].sort());
     }
   }
 });

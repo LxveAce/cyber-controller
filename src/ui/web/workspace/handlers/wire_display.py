@@ -11,4 +11,6 @@ def bind(services):
             "cursor": None, "revision": table.revision, "tableRef": call.document_id,
         }, table).get_json()
 
+    # The expression is parsed only by DisplayQuery over the authorized table.
+    display.classify = lambda call: ({"READ"}, set())
     return {"context.filter": display}

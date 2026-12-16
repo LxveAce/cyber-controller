@@ -4,6 +4,7 @@
     "manifest": ["version", "extends", "name", "title"],
     "optional": ["commands", "replaces"],
     "binding": ["scope", "id", "handler", "classes"],
+    "optionalBinding": ["freeText"],
     "invoke": ["id", "request"],
     "registerExtension": ["slug", "name", "mount"],
     "mount": ["root", "context"],

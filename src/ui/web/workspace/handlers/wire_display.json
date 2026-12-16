@@ -1,6 +1,6 @@
 {
   "version": 1,
   "bindings": [
-    {"scope": "context", "id": "context.filter", "handler": "context.filter", "classes": ["READ"]}
+    {"scope": "context", "id": "context.filter", "handler": "context.filter", "classes": ["READ"], "freeText": ["expression"]}
   ]
 }
