@@ -201,12 +201,14 @@ class Registry:
         keys = {"id", "registryRevision", "documentId", "revision", "request"}
         _require(isinstance(event, dict) and event.keys() == keys, "event")
         _require(_text(document_id) and event["documentId"] == document_id, "stale document")
-        _require(TYPES["integer"](event["revision"]) and event["revision"] == revision,
-                 "stale revision")
+        _require(TYPES["integer"](event["revision"]) and _text(event["registryRevision"]),
+                 "invalid revision")
         view = self._view(access)
-        _require(view["revision"] == event["registryRevision"], "stale registry")
         item = next((c for c in view["commands"] if c["id"] == event["id"]), None)
         _require(item and item["id"] not in view["disabled"], "unavailable command")
+        if item["confirmation"] == "required":
+            _require(event["revision"] == revision, "stale revision")
+            _require(view["revision"] == event["registryRevision"], "stale registry")
         _require("global" in item["context"] or context in item["context"], "context")
         data = event["request"]
         schema = item["requestSchema"]

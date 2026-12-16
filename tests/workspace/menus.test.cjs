@@ -59,6 +59,16 @@ const book = { version: 1, revision: "r1", commands, disabled: { import: "Librar
 const registry = createRegistry(book, catalog);
 const fixtures = { routes: { "GET /api/work/commands": { body: book } } };
 
+test("live reads and stops survive revision changes while writes require a new review", async () => {
+  const loaded = await menus.load(createHarness(fixtures).fetch, catalog);
+  const stale = {documentId: context.documentId, revision: 2, registryRevision: "old", request: {}};
+  for (const id of ["open", "stop"]) {
+    assert.equal(loaded.resolve({...stale, id}, context).id, id);
+    assert.throws(() => loaded.resolve({...stale, id, documentId: "other"}, context), /stale/);
+  }
+  assert.throws(() => loaded.resolve({...stale, id: "save"}, context), /stale/);
+});
+
 test("uses the authenticated registry contract and eight ordered menus with one leaf per path", async () => {
   assert.equal(menus.version, routes.version);
   assert.deepEqual(manifest.inputs, routes.signatures.menus.inputs);

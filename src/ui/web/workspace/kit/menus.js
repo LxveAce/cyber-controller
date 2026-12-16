@@ -10,7 +10,7 @@
   async function load(fetch, catalog) {
     const response = await fetch("/api/work/commands", { credentials: "same-origin", cache: "no-store" });
     if (response.status !== 200) throw new Error("Command list unavailable.");
-    return commands.createRegistry(await response.json(), catalog);
+    return commands.createRegistry(await response.json(), catalog, {serverChecks: true});
   }
 
   function access({ role, host, context, documentId, revision, prerequisites, selection }) {

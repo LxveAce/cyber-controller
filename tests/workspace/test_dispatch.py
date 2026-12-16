@@ -104,14 +104,14 @@ def test_real_session_display_and_access_changes():
         assert "Not available in this build" in submit(id="help.guide", request={}).json["error"]
         for changes in [dict(module="other"), dict(request={"path": "other"}),
                         dict(documentId="unknown"), dict(revision=True),
-                        dict(registryRevision="old")]:
+                        dict(registryRevision=None)]:
             assert submit(**changes).status_code == 409
         devices = app.extensions["cc_field"].device_manager
         devices.get_device("USB-A").connected = False
-        assert submit().status_code == 409
+        assert submit(registryRevision="old").json["result"]["page"] == []
         devices.get_device("USB-A").connected = True
         devices._firmware_generation["USB-A"] = 2
-        assert submit().status_code == 409
+        assert submit().status_code == 200
         with client.session_transaction() as session:
             session["user"] = "someone else"
         assert submit().status_code == 403

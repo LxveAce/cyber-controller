@@ -267,6 +267,17 @@ def test_launcher_explicit_host_and_restricted_fallback():
         assert app.extensions["cc_workspace_host"] == "browser"
 
 
+@pytest.mark.parametrize("kind", ["READ", "STOP"])
+def test_unreviewed_command_uses_current_access(installed, kind):  # noqa: F811
+    with temporary(installed, classes=(kind,)) as (send, field, handler):
+        post = send(port="USB-A")
+        field.device_manager.get_device("USB-B").connected = True
+        assert post().status_code == 200
+        handler.assert_called_once()
+        with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
+            assert post().status_code == 403
+
+
 @pytest.mark.parametrize("target", ["name", "file", "path", "record"])
 def test_port_and_file_require_both_identities(installed, target):  # noqa: F811
     schema = {"port": "string", target: "string"}

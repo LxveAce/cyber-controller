@@ -100,7 +100,7 @@
     return value;
   }
 
-  function createRegistry(snapshot, catalog) {
+  function createRegistry(snapshot, catalog, {serverChecks = false} = {}) {
     check(shape(snapshot, ['version', 'revision', 'commands', 'disabled'])
       && snapshot.version === 1 && text(snapshot.revision)
       && Array.isArray(snapshot.commands) && record(snapshot.disabled), 'registry');
@@ -147,12 +147,16 @@
 
     function resolve(event, current) {
       check(shape(event, ['id', 'registryRevision', 'documentId', 'revision', 'request']), 'event');
-      check(event.registryRevision === revision && text(current.documentId)
-        && event.documentId === current.documentId && Number.isSafeInteger(event.revision)
-        && event.revision === current.revision, 'stale command');
+      check(text(event.registryRevision) && text(current.documentId)
+        && event.documentId === current.documentId && Number.isSafeInteger(event.revision),
+        'stale command');
       const blocked = reason(event.id, current);
       if (blocked) throw new Error(blocked);
       const item = byId.get(event.id);
+      // Standalone previews have no server to recheck the target and current access.
+      if (!serverChecks || item.confirmation === 'required') {
+        check(event.registryRevision === revision && event.revision === current.revision, 'stale command');
+      }
       check(shape(event.request, Object.keys(item.requestSchema)), 'request');
       for (const [key, kind] of Object.entries(item.requestSchema)) {
         check(types[kind](event.request[key]), 'request');
