@@ -1,0 +1,154 @@
+{
+  "slug": "drive-inputs",
+  "page": "drive",
+  "version": 1,
+  "commands": [
+    {
+      "id": "drive-inputs.drive", "label": "Drive", "page": "drive",
+      "menuPath": ["Go", "Capture", "Drive", "Inputs", "Drive"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.drive",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "navigation", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.map", "label": "Map", "page": "drive",
+      "menuPath": ["Go", "Capture", "Drive", "Inputs", "Map"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.map",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "navigation", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.refresh", "label": "Refresh", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Inputs", "Refresh"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.refresh",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.preferences", "label": "Save preferences", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Inputs", "Save preferences"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.preferences",
+      "requestSchema": {"row_policy": "string", "part_rows": "integer", "ignore": "string", "source": "string", "baud": "integer", "gpsd_host": "string", "gpsd_port": "integer"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["ignore", "source", "gpsd_host"]}]
+    },
+    {
+      "id": "drive-inputs.adapters", "label": "Refresh adapters", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Inputs", "Refresh adapters"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.adapters",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.sweep", "label": "Sweep now", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Inputs", "Sweep now"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.sweep",
+      "requestSchema": {"adapter": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.bluetoothStart", "label": "Start Bluetooth", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Inputs", "Start Bluetooth"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.bluetoothStart",
+      "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.bluetoothStop", "label": "Stop Bluetooth", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Inputs", "Stop Bluetooth"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.bluetoothStop",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.deepStart", "label": "Start deep scan", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Inputs", "Start deep scan"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.deepStart",
+      "requestSchema": {"adapter": "string", "plan": "string"},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.deepStop", "label": "Stop deep scan", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Inputs", "Stop deep scan"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.deepStop",
+      "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
+    },
+    {
+      "id": "drive-inputs.savePath", "label": "Save path", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Inputs", "Save path"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.savePath",
+      "requestSchema": {"path": "string"},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path"]}]
+    },
+    {
+      "id": "drive-inputs.clearPath", "label": "Clear path", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Inputs", "Clear path"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "fixture", "equals": true, "reason": "Load a current Drive fixture."},
+        {"capability": "local", "equals": true, "reason": "Use this computer for board and radio controls."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-inputs.clearPath",
+      "requestSchema": {},
+      "confirmation": "required", "outputs": [{"type": "fixture", "redact": ["path"]}]
+    }
+  ]
+}
