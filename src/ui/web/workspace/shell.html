@@ -41,14 +41,23 @@
       <h2>Workspace</h2>
       <div class="stage">Devices <span id="device-count">Unknown</span></div>
       <div id="page-name">Inventory</div>
-      <div id="navigation"></div>
+      <nav id="navigation"></nav>
       <h2>Session</h2>
-      <div id="device-list"></div>
+      <div id="session-tabs" role="tablist" aria-label="Session lists">
+        <button role="tab" type="button" data-list="devices" aria-controls="device-list">Devices</button>
+        <button role="tab" type="button" data-list="targets" aria-controls="target-list">Targets</button>
+        <button role="tab" type="button" data-list="files" aria-controls="file-list">Files</button>
+      </div>
+      <input id="session-filter" type="search" placeholder="Filter list" aria-label="Filter the session list">
+      <div id="device-list" role="tabpanel" aria-label="Devices"></div>
+      <div id="target-list" role="tabpanel" aria-label="Targets" hidden></div>
+      <div id="file-list" role="tabpanel" aria-label="Files" hidden></div>
       <button id="settings">Settings</button>
     </aside>
     <main tabindex="-1">
       <div class="caption">
         <button id="drawer" aria-controls="rail" aria-expanded="false">Navigation</button>
+        <div id="tabs"></div>
         <h1 id="breadcrumb">Devices / Inventory</h1>
         <button id="history" hidden>Stop results</button>
       </div>

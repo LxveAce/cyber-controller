@@ -225,12 +225,70 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   [aria-disabled="true"] { color: GrayText; opacity: 1; }
 }
 
-#workspace #navigation h3 { padding: 4px 8px; margin-top: 8px; color: var(--secondary); }
-#workspace #navigation { display: grid; gap: 2px; }
-#workspace #navigation a { padding: 4px 8px; color: var(--text); text-decoration: none; }
-#workspace #navigation a:hover, #workspace #navigation [aria-current] { background: var(--selection); }
+#workspace #navigation { display: grid; align-content: start; padding-bottom: 6px; }
+#workspace .ws-stage-head {
+  justify-content: start; width: 100%; min-height: var(--row); padding: 0 12px; gap: 8px; font-size: 14px;
+  border: 0; border-radius: 0; background: transparent;
+}
+#workspace .ws-stage-head[aria-expanded="true"] { background: transparent; }
+#workspace .ws-stage-head:hover { background: var(--header); }
+#workspace .ws-stage-head svg { width: 18px; height: 18px; }
+#workspace .ws-stage-name { flex: 1; text-align: left; }
+#workspace .ws-count { color: var(--secondary); font-size: 12px; }
+#workspace .ws-stage-pages { list-style: none; margin: 0; padding: 0; }
+#workspace .ws-stage-pages a {
+  display: block; padding: 1px 12px 1px 40px; min-height: var(--row); line-height: 20px;
+  color: var(--secondary); text-decoration: none; font-size: 13px;
+}
+#workspace .ws-stage-pages a:hover { background: var(--header); color: var(--text); }
+#workspace .ws-stage-pages [aria-current] {
+  background: var(--selection); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 var(--focus);
+}
+#workspace #session-tabs { display: flex; gap: 4px; padding: 0 8px 6px; }
+#workspace #session-tabs button {
+  padding: 0 4px; font-size: 13px; color: var(--secondary); border: 0; background: transparent;
+}
+#workspace #session-tabs [aria-selected="true"] {
+  color: var(--focus); text-decoration: underline 2px; text-underline-offset: 5px;
+}
+#workspace #session-filter {
+  margin: 0 8px 6px; min-height: var(--control); padding: 0 8px; font: 13px Consolas, monospace;
+  color: var(--text); background: var(--canvas); border: 1px solid var(--divider);
+}
+#workspace :is(#target-list, #file-list) { overflow: auto; }
+#workspace #file-list a {
+  display: block; padding: 0 12px; min-height: var(--row); line-height: 22px;
+  font: 13px/22px Consolas, monospace; color: var(--text); text-decoration: none;
+}
+#workspace #file-list a:hover, #workspace #file-list [aria-current] { background: var(--selection); }
+#workspace .ws-empty { padding: 4px 12px; color: var(--secondary); font-size: 12px; }
+#workspace #settings { display: inline-flex; gap: 8px; font-size: 14px; border-width: 1px 0 0; border-radius: 0; }
+#workspace #settings[aria-current] { background: var(--selection); }
+#workspace .ws-tool { border: 1px solid var(--divider); padding: 0 8px; }
+#workspace .ws-tool-gap { flex: none; width: 1px; height: 20px; margin: 0 4px; background: var(--divider); }
+#workspace main { display: flex; flex-direction: column; overflow: hidden; }
+#workspace main > .caption { flex: none; min-height: 28px; border-bottom: 1px solid var(--divider); }
+#workspace #tabs { flex: 1; min-width: 0; align-self: stretch; display: flex; }
+#workspace #tabs:not(:empty) ~ #breadcrumb {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+#workspace #document { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+#workspace #dock { flex: none; }
+#workspace .ws-page { flex: none; }
+#workspace .ws-page:empty { display: none; }
+#workspace .ws-page > .ws-warning { padding: 8px 12px; }
+#workspace #document > section:not(.ws-page, .work-results) > h2 {
+  padding: 4px 12px; background: var(--header); font-size: 13px; border-block: 1px solid var(--divider);
+}
+#workspace #document > section:not(.ws-page, .work-results) > div { padding: 6px 12px; }
+#workspace .ws-filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#workspace .ws-filter-bar:empty, #workspace .ws-filter-bar:not(:has(> :not([hidden]))) { display: none; }
+#workspace .ws-filter-bar label { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 16em; }
+#workspace .ws-filter-bar input { flex: 1; min-height: var(--control); font: 13px Consolas, monospace; }
+#workspace .ws-raw-toggle { margin-left: auto; }
+#workspace .ws-result > h2 { padding: 4px 0; font-size: 13px; }
 #workspace #document { min-width: 0; }
-#workspace .work-results { padding: 8px; }
+#workspace .work-results { padding: 0 8px; }
 #workspace .work-results pre { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 #workspace .work-results table { border-collapse: collapse; width: 100%; }
 #workspace .work-results :is(td, th) { padding: 4px 8px; border-bottom: 1px solid var(--divider); text-align: left; }

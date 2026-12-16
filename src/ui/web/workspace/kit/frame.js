@@ -564,9 +564,10 @@
       get("tools").append(button);
     }
     doc.querySelector(".stage").prepend(icon("devices"));
-    get("settings").prepend(icon("settings"));
-    if (adapters.invoke) get("settings").hidden = true;
-    else disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
+    if (!adapters.invoke) {
+      get("settings").prepend(icon("settings"));
+      disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
+    }
     for (const button of doc.querySelectorAll(".emergency")) {
       button.prepend(icon("emergency"));
       listen(button, "click", requestStop);
@@ -670,7 +671,203 @@
     };
   }
 
-  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount };
+  // A toolbar verb runs the first command of the open page that it matches and that is enabled.
+  const verbs = [
+    { id: "open", label: "Open", pick: c => c.menuPath[0] === "File" && /^Open\b/.test(c.label) },
+    { id: "save", label: "Save", pick: c => c.menuPath[0] === "File" && /^Save\b/.test(c.label) },
+    { id: "start", label: "Start",
+      pick: c => c.shortcut === "F5" || (c.menuPath[0] === "Run" && /^(Start|Run)\b/.test(c.label)) },
+    { id: "stop", label: "Stop",
+      pick: c => c.shortcut === "Shift+F5" || (c.menuPath[0] === "Run" && /^(Stop|Cancel)\b/.test(c.label)) },
+    { id: "restart", label: "Restart", pick: c => /^Restart\b/.test(c.label) },
+    { id: "find", label: "Find", pick: c => c.shortcut === "Ctrl+F" || /^Find\b/.test(c.label) },
+    { id: "export", label: "Export", pick: c => /^Export\b/.test(c.label) },
+  ];
+
+  function bound(registry, snapshot, pages, verb) {
+    const matches = registry.commands.filter(c => pages.includes(c.page) && c.id !== "stop-all" &&
+      (verb.id === "stop" || !c.dangerClass.includes("STOP")) && verb.pick(c));
+    const ready = matches.find(c => !registry.reason(c.id, snapshot));
+    if (ready) return { command: ready, reason: "" };
+    const first = matches[0];
+    return { command: null,
+      reason: first ? registry.reason(first.id, snapshot) : "This page has no " + verb.label + " command." };
+  }
+
+  function stageOf(catalog, slug) {
+    return catalog.stages.find(stage => stage.pages.some(page => page.slug === slug));
+  }
+
+  // The served frame: the stage tree, the session list and the toolbar bound to the open page.
+  function compose(doc, { catalog, route, router, trigger, symbol, files = [] }) {
+    const get = id => doc.getElementById(id);
+    const life = new AbortController();
+    const current = stageOf(catalog, route.slug);
+    const pages = [route.slug, route.scope].filter(Boolean);
+    let snapshot;
+
+    function make(parent, tag, words, className) {
+      const node = doc.createElement(tag);
+      if (words != null) node.textContent = words;
+      if (className) node.className = className;
+      parent.append(node);
+      return node;
+    }
+
+    function off(button, reason) {
+      button.setAttribute("aria-disabled", String(!!reason));
+      button.title = reason;
+      if (reason) button.setAttribute("aria-description", reason);
+      else button.removeAttribute("aria-description");
+    }
+
+    const tools = get("tools");
+    const buttons = verbs.map(verb => {
+      const button = make(tools, "button", verb.label, "ws-tool");
+      button.type = "button";
+      button.dataset.verb = verb.id;
+      button.prepend(symbol(verb.id));
+      button.addEventListener("click", () => {
+        const { command } = bound(snapshot.registry, snapshot, pages, verb);
+        if (command && button.getAttribute("aria-disabled") !== "true") trigger(command);
+      }, { signal: life.signal });
+      if (verb.id === "restart") make(tools, "span", null, "ws-tool-gap");
+      return button;
+    });
+    tools.insertBefore(doc.createElement("span"), buttons[2]).className = "ws-tool-gap";
+
+    const nav = get("navigation");
+    nav.setAttribute("aria-label", "Stages and pages");
+    const counts = new Map();
+    const shown = catalog.stages.filter(stage => !stage.pinned || stage === current);
+    for (const stage of shown) {
+      const group = make(nav, "div", null, "ws-stage");
+      const head = make(group, "button", null, "ws-stage-head");
+      head.type = "button";
+      head.append(symbol(stage.pinned ? "settings" : stage.id));
+      make(head, "span", stage.label, "ws-stage-name");
+      counts.set(stage.id, make(head, "span", null, "ws-count"));
+      const list = make(group, "ul", null, "ws-stage-pages");
+      list.id = "stage-" + stage.id;
+      head.setAttribute("aria-controls", list.id);
+      const open = expanded => {
+        head.setAttribute("aria-expanded", String(expanded));
+        list.hidden = !expanded;
+      };
+      open(stage === current);
+      head.addEventListener("click", () => open(list.hidden), { signal: life.signal });
+      for (const page of stage.pages) {
+        const link = make(make(list, "li"), "a", page.label);
+        try {
+          const target = router.resolve("/work/" + stage.id + "/" + page.slug);
+          link.href = target.fallback || target.href;
+        } catch {
+          link.href = "/reform?workspace=legacy";
+        }
+        if (page.slug === route.slug) link.setAttribute("aria-current", "page");
+      }
+    }
+    nav.addEventListener("keydown", event => {
+      const items = Array.from(nav.querySelectorAll(".ws-stage-head, .ws-stage-pages:not([hidden]) a"));
+      const index = items.indexOf(event.target);
+      if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+      const head = event.target.closest(".ws-stage").querySelector(".ws-stage-head");
+      const isHead = event.target === head;
+      let next;
+      if (event.key === "ArrowDown") next = items[index + 1];
+      else if (event.key === "ArrowUp") next = items[index - 1];
+      else if (event.key === "Home") next = items[0];
+      else if (event.key === "End") next = items.at(-1);
+      else if (event.key === "ArrowRight" && isHead && head.getAttribute("aria-expanded") === "false") head.click();
+      else if (event.key === "ArrowLeft" && isHead && head.getAttribute("aria-expanded") === "true") head.click();
+      else if (event.key === "ArrowLeft" && !isHead) next = head;
+      else return;
+      event.preventDefault();
+      next?.focus();
+    }, { signal: life.signal });
+    const settings = get("settings");
+    const pinned = catalog.stages.find(stage => stage.pinned);
+    settings.hidden = !pinned;
+    if (pinned) {
+      settings.prepend(symbol("settings"));
+      settings.addEventListener("click", () => {
+        doc.defaultView.location.assign("/work/" + pinned.id + "/" + pinned.pages[0].slug);
+      }, { signal: life.signal });
+      if (pinned === current) settings.setAttribute("aria-current", "page");
+    }
+
+    const lists = { devices: get("device-list"), targets: get("target-list"), files: get("file-list") };
+    const tabs = Array.from(get("session-tabs").querySelectorAll("[role=tab]"));
+    const filter = get("session-filter");
+    function choose(name, focus) {
+      for (const tab of tabs) {
+        const chosen = tab.dataset.list === name;
+        tab.setAttribute("aria-selected", String(chosen));
+        tab.tabIndex = chosen ? 0 : -1;
+        lists[tab.dataset.list].hidden = !chosen;
+        if (chosen && focus) tab.focus();
+      }
+      narrow();
+    }
+    function narrow() {
+      const words = filter.value.trim().toLowerCase();
+      for (const list of Object.values(lists)) {
+        for (const item of list.querySelectorAll("button, a")) {
+          item.hidden = !!words && !item.textContent.toLowerCase().includes(words);
+        }
+      }
+    }
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => choose(tab.dataset.list), { signal: life.signal });
+      tab.addEventListener("keydown", event => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        choose(tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length].dataset.list, true);
+      }, { signal: life.signal });
+    }
+    filter.addEventListener("input", narrow, { signal: life.signal });
+    make(lists.targets, "p", "No targets in this session.", "ws-empty");
+    function drawFiles(items) {
+      lists.files.replaceChildren();
+      if (!items.length) make(lists.files, "p", "No files opened in this session.", "ws-empty");
+      for (const item of items) {
+        const link = make(lists.files, "a", item.name);
+        link.href = item.href;
+        if (route.href === item.href) link.setAttribute("aria-current", "page");
+      }
+      narrow();
+    }
+    drawFiles(files);
+    choose(route.refs?.file ? "files" : "devices");
+
+    function update(next) {
+      snapshot = next;
+      for (const [index, verb] of verbs.entries()) {
+        const { reason } = bound(next.registry, next, pages, verb);
+        off(buttons[index], reason);
+      }
+      const devices = Array.isArray(next.devices) ? next.devices.length : null;
+      const live = Array.isArray(next.jobs) ? next.jobs.filter(job => job?.active) : [];
+      for (const [id, node] of counts) {
+        const running = live.filter(job => stageOf(catalog, job.page)?.id === id).length;
+        node.textContent = id === "devices" && devices !== null ? String(devices)
+          : running ? running + " live" : "";
+      }
+      narrow();
+    }
+    return {
+      update, files: drawFiles,
+      destroy() {
+        life.abort();
+        for (const button of buttons) button.remove();
+        tools.querySelectorAll(".ws-tool-gap").forEach(node => node.remove());
+        nav.replaceChildren();
+      }
+    };
+  }
+
+  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount, verbs, bound, compose };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;
