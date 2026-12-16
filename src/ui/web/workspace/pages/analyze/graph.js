@@ -66,7 +66,7 @@
   function mount(host, options) {
     const doc = host.ownerDocument;
     const { documentId, onEvent, stopAll, simulate } = options;
-    let { registry, revision, role, fixture, host: platform } = options;
+    let { registry, revision, role, fixture = {}, host: platform } = options;
     let graph, selected, drag, pending, opener, destroyed = false;
     let page = 0, zoom = 1;
     const nodes = new Map(), edges = [], positions = new Map();
