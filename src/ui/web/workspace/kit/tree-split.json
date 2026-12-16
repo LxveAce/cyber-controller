@@ -1,0 +1,26 @@
+{
+  "slug": "tree-split",
+  "version": 1,
+  "script": "tree-split.js",
+  "style": "tree-split.css",
+  "entry": "CCTreeSplit.mount",
+  "inputs": ["recordId", "paths", "byteSpans", "limits", "ratios"],
+  "events": ["select", "expand", "collapse", "resize", "reset"],
+  "snapshot": {
+    "paths": "Fields with path, label, type and optional value, expanded, derived and truncated flags. Each path is an array of names or numeric indices. Include each parent once.",
+    "byteSpans": "At most one {path, start, end} per field. Offsets count from zero and exclude end. Supply only known captured ranges.",
+    "bytes": "Optional captured octets in offset order.",
+    "limits": "Optional fields and bytes minimum widths in pixels. A pane cannot shrink below the workspace minimum.",
+    "ratios": "Optional fields fraction of the space between pane edges, excluding the separator."
+  },
+  "selectBytes": ["documentId", "revision", "recordId", "start", "end"],
+  "emit": {
+    "common": ["type", "documentId", "revision", "recordId"],
+    "select": ["source", "path", "fieldType", "span", "byteSpan", "derived", "truncated"],
+    "expand": ["path"],
+    "collapse": ["path"],
+    "resize": ["ratios"],
+    "reset": ["ratios"]
+  },
+  "selection": "span is the covering field range. byteSpan is the actual highlight. Either can be null. Ties favor greater depth, then input order."
+}
