@@ -1510,6 +1510,27 @@ def test_a_private_lines_header_with_no_line_of_a_key_after_it_stays(text):
     check(text, Known(), text, {})
 
 
+def test_a_literal_key_data_marker_only_extends_an_open_guard():
+    marker = "<key-data>"
+    plain = ["x y"] * 40
+    before = [marker, *plain]
+    stream = redaction.SecretRun()
+    text = "\n".join(before)
+    assert stream.log_text(text) == text
+    assert redact(text, Known()).key_lines == 0
+
+    lines = [BEGIN, *plain, marker, *plain]
+    original = "\n".join(lines)
+    masked = stream.log_text(original)
+    guarded = ["<redacted>"] * 32 + plain[32:]
+    assert masked.splitlines() == [BEGIN, *guarded, marker, *guarded]
+    for source in (original, masked):
+        report = redact(source, Known())
+        assert report.key_lines == 66
+        assert report.text.splitlines() == (["<key>"] * 33 + plain[32:]) * 2
+        assert report.removed == {"private-key": 1}
+
+
 def test_a_line_ending_in_signs_in_a_begin_s_dress_stays_past_the_reach():
     # The PuTTY header format distinguishes private data followed by punctuation from a word at
     # the end of a sentence.
