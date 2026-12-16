@@ -376,7 +376,9 @@
       add(dialog, "h2", command.label);
       add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" · "));
       add(dialog, "pre", consequences);
-      add(dialog, "pre", JSON.stringify(data, null, 2));
+      const withheld = new Set(command.outputs.flatMap(output => output.redact));
+      add(dialog, "pre", JSON.stringify(data, (key, value) =>
+        withheld.has(key) ? "[withheld]" : value, 2));
       const cancel = add(dialog, "button", "Cancel");
       const accept = add(dialog, "button", "Confirm");
       const stop = add(dialog, "button", "STOP ALL");
@@ -403,6 +405,10 @@
           requests[name.command.id] = name.command.request;
         }
         return deliver(name.command);
+      }
+      if (name === "cancelConfirmation") {
+        ++serial;
+        pending?.close();
       }
       if (name === "invoke") return deliver(event);
       if (name === "openDock") dock?.open(event.pane, doc.activeElement);
@@ -432,6 +438,10 @@
 
     async function deliver(event) {
       if (signal.aborted) return;
+      if (event.id === "stop-all") {
+        for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
+        return frame.requestStop();
+      }
       let command;
       try {
         command = snapshot.registry.resolve(event, snapshot);
@@ -441,14 +451,12 @@
         return;
       }
       if (command.id === "palette") return palette.open();
-      const stop = command.id === "stop-all";
-      if (stop) for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
       if (!win.navigator.onLine) {
         status.textContent = "Offline. Command was not sent.";
         return;
       }
       const ticket = ++serial;
-      const valid = () => !signal.aborted && (stop || ticket === serial) &&
+      const valid = () => !signal.aborted && ticket === serial &&
         snapshot.revision === event.revision;
       const body = JSON.stringify(event);
       const send = extra => win.fetch("/api/work/invoke", {
@@ -457,22 +465,26 @@
       });
       try {
         let response = await send();
-        let reply = await response.json();
+        let reply = response.status === 409 ? null : await response.json();
         if (!valid()) return;
         if (response.status === 428 && command.confirmation === "required" && reply.decision) {
           if (!await review(command, event.request, reply.consequences) || !valid()) return;
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
-          reply = await response.json();
+          reply = response.status === 409 ? null : await response.json();
           if (!valid()) return;
         }
-        if (!response.ok && !stop) {
+        if (response.status === 409) {
+          status.textContent = "This page changed. Refreshing without repeating the command.";
+          win.location.reload();
+          return;
+        }
+        if (!response.ok) {
           status.textContent = reply.error || "Command unavailable.";
           return;
         }
-        if (!stop && (reply.documentId !== event.documentId ||
-            reply.revision !== event.revision || reply.id !== event.id)) return;
-        const result = stop ? reply : reply.result;
-        if (stop) frame.updateOwed(reply.owed_stops);
+        if (reply.documentId !== event.documentId ||
+            reply.revision !== event.revision || reply.id !== event.id) return;
+        const result = reply.result;
         render(result);
         return result;
       } catch {
@@ -542,7 +554,8 @@
       }
     }
 
-    frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit});
+    frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
+      fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame, win.CCMenus.mount(get("menus"), snapshot));
     palette = win.CCWorkspacePalette.mount(get("tools"), snapshot);
     views.push(palette);

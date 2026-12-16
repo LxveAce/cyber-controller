@@ -18,7 +18,7 @@ def render_shell(*, csp_nonce: str, asset_root: str = "kit", standalone: bool = 
     scripts = []
     styles = []
     if boot:
-        frame = {"menus": frame["menus"]}
+        frame = {"menus": frame["menus"], "receipts": frame["receipts"]}
         for item in catalog["modules"]:
             if item["page"] and item["slug"] not in {boot["route"]["slug"], boot["scope"]}:
                 continue

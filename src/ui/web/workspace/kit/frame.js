@@ -232,7 +232,7 @@
 
     function emit(name, detail = {}) {
       const { documentId, revision } = snapshot;
-      if (name === "reconnect") adapters.emit?.(name, detail);
+      if (name === "reconnect" || name === "cancelConfirmation") adapters.emit?.(name, detail);
       doc.dispatchEvent(new CustomEvent(name, { detail: { documentId, revision, ...detail } }));
     }
 
@@ -296,8 +296,10 @@
         const line = make("div", stop.port + " · Waiting for the port", "owed-line");
         const button = make("button", "Withdraw · WRITES");
         button.dataset.owed = stop.owed_id;
-        button.disabled = log.pending.has(stop.owed_id);
-        if (button.disabled) button.textContent = "Withdrawal pending";
+        const reason = adapters.invoke && snapshot.registry?.reason("withdraw", snapshot);
+        button.disabled = !!reason || log.pending.has(stop.owed_id);
+        if (reason) button.title = reason;
+        else if (button.disabled) button.textContent = "Withdrawal pending";
         button.addEventListener("click", () => openDialog(stop));
         line.append(button);
         owed.append(line);
@@ -356,7 +358,6 @@
       if (dialog.open) closeDialog();
       closeMenu();
       emit("cancelConfirmation");
-      if (adapters.invoke) return adapters.invoke("stop-all", {});
       get("receipts").hidden = false;
       get("history").hidden = true;
       doc.querySelector("main").scrollTop = 0;
