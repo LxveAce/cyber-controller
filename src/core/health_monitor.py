@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -16,6 +17,98 @@ log = logging.getLogger(__name__)
 HealthCallback = Callable[[dict[str, Any]], None]
 
 _DEFAULT_INTERVAL = 5.0
+
+
+def _milliamps(value):
+    return value if type(value) in (int, float) and 0 <= value <= 2**53 - 1 else None
+
+
+def _upstream_estimate(report, self_powered):
+    estimate = _milliamps(report.get("estimated_ma"))
+    hub = _milliamps(report.get("hub_ma"))
+    if estimate is not None or hub is None or self_powered is None:
+        return estimate
+    if self_powered:
+        return hub
+    devices = report.get("downstream_ma")
+    if not isinstance(devices, list) or any(_milliamps(m) is None for m in devices):
+        return None
+    return _milliamps(hub + sum(devices))
+
+
+@dataclass(frozen=True)
+class UsbLoad:
+    """One upstream report. Times use the host's monotonic clock."""
+
+    hub: str
+    observed: float
+    budget_ma: float | None
+    measured_ma: float | None
+    estimated_ma: float | None
+    self_powered: bool | None
+    optional: dict[str, float | None]
+
+    @classmethod
+    def read(cls, report, now):
+        hub = report.get("hub")
+        observed = report.get("observed")
+        readers = report.get("optional", {})
+        if (not isinstance(hub, str) or not hub.strip() or not hub.isprintable()
+                or type(observed) not in (int, float) or not 0 <= observed <= now
+                or not isinstance(readers, dict)):
+            return None
+        supply = report.get("self_powered")
+        if type(supply) is not bool:
+            supply = None
+        return cls(
+            hub, observed, _milliamps(report.get("budget_ma")) or None,
+            _milliamps(report.get("measured_ma")), _upstream_estimate(report, supply), supply,
+            {name: _milliamps(cost) for name, cost in readers.items() if isinstance(name, str)},
+        )
+
+    def overload_reason(self):
+        return f"{self.hub} measured {self.measured_ma} mA against a {self.budget_ma} mA budget."
+
+    def headroom(self, now):
+        if (self.measured_ma is None or self.budget_ma is None
+                or not 0 <= now - self.observed < AccessoryHealth.expires_s):
+            return None
+        return self.budget_ma - self.measured_ma
+
+    def fits(self, name, now):
+        cost = self.optional.get(name)
+        room = self.headroom(now)
+        return bool(cost and room is not None and room >= cost)
+
+    def confirms(self, previous, name, now):
+        return (previous is not None and self.fits(name, now) and previous.fits(name, now)
+                and self.budget_ma == previous.budget_ma
+                and self.self_powered == previous.self_powered
+                and self.optional[name] == previous.optional[name])
+
+    def status(self, now):
+        return dict(hub=self.hub, age_s=now - self.observed,
+                    stale=not 0 <= now - self.observed < AccessoryHealth.expires_s,
+                    budget_ma=self.budget_ma, measured_ma=self.measured_ma,
+                    self_powered=self.self_powered,
+                    estimated_ma=self.estimated_ma, headroom_ma=self.headroom(now))
+
+
+def connection_owners(manager):
+    """Take a single snapshot without opening or claiming any connection."""
+    with manager._lock:
+        owners = {port: sorted(tags) for port, tags in manager._conn_owners.items()}
+        connected = {d.port: d.connected for d in manager._devices.values()}
+    labels = {"web": "Web", "terminal": "Terminal", "pterm": "Desktop terminal",
+              "wardrive": "Drive", "wardrive-multi": "Multi-board drive",
+              "devices_tab": "Devices", "nodes": "Nodes"}
+    uses = {}
+    for port in sorted(connected.keys() | owners.keys()):
+        names = [labels.get(tag, tag) for tag in owners.get(port, [])]
+        if connected.get(port) and not names:
+            names.append("Connected · owner unknown")
+        uses[port] = names
+    return connected, uses
 
 
 class AccessoryHealth:
@@ -76,19 +169,12 @@ class AccessoryHealth:
 
     def inventory(self, manager, flash) -> dict:
         """Read the manager's owner tags under the lock that protects their lifetime."""
-        with manager._lock:
-            owners = {port: sorted(tags) for port, tags in manager._conn_owners.items()}
-            connected = {d.port: d.connected for d in manager._devices.values()}
-        labels = {"web": "Web", "terminal": "Terminal", "pterm": "Desktop terminal",
-                  "wardrive": "Drive", "wardrive-multi": "Multi-board drive",
-                  "devices_tab": "Devices", "nodes": "Nodes"}
+        connected, owners = connection_owners(manager)
         active = set(flash.active_ports())
         held = set(flash.held_ports())
         ports = []
         for port in sorted(connected.keys() | owners.keys() | active | held):
-            uses = [labels.get(tag, tag) for tag in owners.get(port, [])]
-            if connected.get(port) and not uses:
-                uses.append("Connected · owner unknown")
+            uses = owners.get(port, [])
             if port in active:
                 uses.append("Board job")
             if port in held:

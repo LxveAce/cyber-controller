@@ -2,14 +2,14 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from threading import Event, Lock, RLock, Thread
+from threading import Condition, Event, Lock, RLock, Thread
 from time import monotonic
 
 from .. import tool_process
+from ..health_monitor import UsbLoad, connection_owners
 from ..sdr.owner import Busy, Claim, ReceiverOwner
 from . import wifi_inventory, wifi_sweep
 from .helper import LocalHelper, negotiate
-
 
 # Deep scan selects from a snapshot. Keep that selection atomic with Wi-Fi claims.
 radio_control = RLock()
@@ -52,12 +52,12 @@ def _identity(adapter):
 
 
 def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
-    if status.get("running") is False:
-        return set()
     names = {
         listener.get("original") or listener.get("interface")
         for listener in status.get("listeners", ())
-        if not listener.get("error") and listener.get("running", True)
+        if listener.get("error") == "Adapter restoration uncertain"
+        or (status.get("running", True) and not listener.get("error")
+            and listener.get("running", True))
     }
     return {_radio(adapter) for adapter in adapters if adapter["interface"] in names}
 
@@ -74,10 +74,30 @@ class _Worker:
     stale: int = 0
     count: int = 0
     freshness: str = ""
+    power_state: str = "running"
+    power_reason: str = ""
+    hub: str = ""
+    sweeping: bool = False
+    since: float = 0
 
     @property
     def stop(self):
         return self.claim.cancel
+
+    def pause_for_power(self, load, now):
+        self.hub = load.hub
+        self.power_state = "pausing" if self.sweeping else "paused"
+        self.power_reason = load.overload_reason()
+        self.since = now
+
+    def finish_sweep(self, error):
+        self.sweeping = False
+        if self.power_state == "pausing":
+            self.power_state = "paused"
+            self.since = monotonic()
+        elif self.power_state == "resuming":
+            self.power_state = "paused" if error else "verifying"
+            self.since = monotonic()
 
     def status(self):
         return dict(
@@ -85,6 +105,7 @@ class _Worker:
             bands=list(self.adapter.get("bands", [])), method=self.method,
             sweeps=self.sweeps, sweep_seconds=self.sweep_seconds, error=self.error,
             fallback=self.fallback, stale=self.stale, count=self.count, freshness=self.freshness,
+            power_state=self.power_state, power_reason=self.power_reason, hub=self.hub,
         )
 
 
@@ -93,6 +114,7 @@ class HostRadioService:
         self._ctx = ctx
         self._backend = negotiate(helper)
         self._lock = RLock()
+        self._ready = Condition(self._lock)
         self._lookup = Lock()
         self._adapters: list[dict] | None = None
         self._closed = False
@@ -104,25 +126,163 @@ class HostRadioService:
         self._reserved = set()
         self._reason = ""
         self._fallback = ""
+        self._loads: dict[str, UsbLoad] = {}
+        self._deep_records = {}
+        self._drive_listeners = {}
+        self._listener_stops = {}
+        self._unsubscribe = None
+        if hasattr(getattr(ctx, "hub", None), "subscribe"):
+            self._unsubscribe = ctx.hub.subscribe("status", self._power_report)
+
+    def _primary(self):
+        return next(iter(self._workers), None) or next(iter(self._drive_listeners), None)
+
+    def _shed_listeners(self, load, primary):
+        for name, listener in self._drive_listeners.items():
+            if (name == primary or name not in load.optional or listener.stop.is_set()
+                    or listener.adapter.get("external") is not True):
+                continue
+            self._listener_stops[name] = load.overload_reason()
+            listener.stop.set()
+
+    def _power_report(self, report):
+        if report.get("service") != "usb_power":
+            return
+        with self._ready:
+            now = monotonic()
+            load = UsbLoad.read(report, now)
+            if self._closed or not load:
+                return
+            previous = self._loads.get(load.hub)
+            if previous and previous.observed >= load.observed:
+                return
+            self._loads[load.hub] = load
+            if self._options is None or not self._options["power_guard"]:
+                return
+            room = load.headroom(now)
+            primary = self._primary()
+            if room is not None and room < 0:
+                self._shed_listeners(load, primary)
+            checking = any(w.hub == load.hub and w.power_state in ("resuming", "verifying")
+                           for w in self._workers.values())
+            for name, worker in self._workers.items():
+                if (worker.hub == load.hub and worker.power_state == "resuming"
+                        and not worker.sweeping and not load.confirms(previous, name, now)):
+                    worker.power_state = "paused"
+                if (worker.adapter.get("external") is not True or worker.stop.is_set()
+                        or load.observed < worker.since or name not in load.optional
+                        or room is None):
+                    continue
+                if room < 0:
+                    if name != primary:
+                        worker.pause_for_power(load, now)
+                    continue
+                if worker.hub != load.hub:
+                    continue
+                if worker.power_state == "verifying":
+                    worker.power_state = "restored"
+                    self._ready.notify_all()
+                elif worker.power_state == "paused" and not checking and load.fits(name, now):
+                    # One trial at a time. Its draw must be in the next measured total.
+                    checking = True
+                    if load.confirms(previous, name, now) and previous.observed >= worker.since:
+                        worker.power_state = "resuming"
+                        self._ready.notify_all()
+
+    def _power_status(self):
+        now = monotonic()
+        hubs = []
+        for load in self._loads.values():
+            row = load.status(now)
+            row["resume_ma"] = {name: load.optional.get(name) for name, w in self._workers.items()
+                                if w.hub == load.hub}
+            hubs.append(row)
+        listeners = {}
+        for name, reason in self._listener_stops.items():
+            thread = self._drive_listeners[name].thread
+            stopped = thread is not None and not thread.is_alive()
+            listeners[name] = dict(state="stopped" if stopped else "stopping", reason=reason)
+        return dict(enabled=(self._options or {}).get("power_guard", True),
+                    primary=self._primary(), hubs=hubs, listeners=listeners)
 
     def adapters(self, *, refresh: bool = False) -> list[dict]:
         if refresh is not True:
             with self._lock:
-                return deepcopy(self._adapters or [])
+                adapters = deepcopy(self._adapters or [])
+                for adapter in adapters:
+                    if self._pending_restoration(adapter) and not adapter.get("reason"):
+                        adapter["reason"] = "Adapter restoration unconfirmed"
+                return adapters
         with radio_control:
             with self._lookup:
                 adapters = wifi_inventory.wifi_adapters()
             with self._lock:
                 self._adapters = deepcopy(adapters)
+                self._check_restoration(adapters)
                 self._sync()
         return adapters
+
+    def _check_restoration(self, adapters):
+        inventory = {a["interface"]: a for a in adapters}
+        for name, record in self._deep_records.items():
+            adapter = inventory.get(name, {})
+            record["restored"] = bool(
+                (adapter.get("guid") or adapter.get("mac"))
+                and record["identity"] == _identity(adapter)
+                and adapter.get("type") == "managed" and not adapter.get("reason")
+                and not record["uncertain"])
+
+    def _pending_restoration(self, adapter):
+        record = self._deep_records.get(adapter["interface"])
+        return (record is not None and not record["restored"]
+                and record["identity"] == _identity(adapter))
+
+    def _stop_deep(self, service, inventory):
+        try:
+            before = service.status()
+        finally:
+            after = service.stop() or {}
+        with self._lock:
+            listeners = before.get("listeners", [])
+            for index, row in enumerate(listeners):
+                name = row.get("original") or row["interface"]
+                limited = (index == len(listeners) - 1
+                           and before.get("cap", len(listeners)) < len(listeners))
+                listener = self._drive_listeners.get(name)
+                error = listener.error if listener else row.get("error")
+                self._deep_records[name] = dict(
+                    identity=inventory.get(name), interface=name,
+                    frames=listener.frames if listener else row.get("frames"),
+                    dropped=listener.dropped if listener else row.get("dropped"),
+                    reason=self._listener_stops.get(name) or error or before.get("error") or (
+                        "CPU load limit" if limited else "Drive stopped"),
+                    uncertain=bool(after.get("running") is not False
+                                   or after.get("error") == "Adapter restoration uncertain"
+                                   or error == "Adapter restoration uncertain"),
+                    restored=False)
+            self._drive_listeners = {}
+            self._listener_stops = {}
 
     def _listeners(self, adapters):
         lookup = getattr(self._ctx, "service", None)
         deep = lookup("deepscan") if lookup else None
-        return _listener_radios(adapters, deep.status()) if deep else set()
+        reserved = _listener_radios(adapters, deep.status()) if deep else set()
+        reserved.update(_radio(a) for a in adapters if self._pending_restoration(a))
+        return reserved
 
     def status(self) -> dict:
+        manager = getattr(self._ctx, "device_manager", None)
+        ports = None
+        if manager is not None and hasattr(manager, "_conn_owners"):
+            from ...config.settings import saved_serial_port
+
+            connected, uses = connection_owners(manager)
+            saved = saved_serial_port()
+            if saved and (not saved.isprintable() or len(saved) > 64):
+                saved = None
+            ports = dict(next_start=saved, connections=[
+                dict(port=name, owners=names, connected=connected.get(name, False))
+                for name, names in uses.items()])
         with self._lock:
             owners = {}
             for adapter in self._adapters or ():
@@ -135,6 +295,9 @@ class HostRadioService:
                 adapters_checked=self._adapters is not None,
                 active=True, session_id=self._session_id, selected=list(self._workers),
                 fallback=self._fallback, workers=[w.status() for w in self._workers.values()],
+                power=self._power_status(), ports=ports,
+                deep_records=[{k: v for k, v in row.items() if k != "identity"}
+                              for row in self._deep_records.values()],
             )
 
     def start(self, session_id: str | None, request: dict) -> dict:
@@ -149,6 +312,7 @@ class HostRadioService:
             if any(type(options[k]) is not bool for k in flags if k in options):
                 return {"ok": False, "reason": "Choose which host radios to use."}
             options = dict(options)
+            options.setdefault("power_guard", True)
             wifi = options.get("wifi", True) is True
             deep = options.get("deep_scan") is True
             if deep and options.get("deep_scan_plan", "balanced") not in ("balanced", "flock"):
@@ -175,7 +339,8 @@ class HostRadioService:
                 return {"ok": False, "reason": "No host radio source selected."}
             adapters = self.adapters(refresh=True) if wifi or deep else []
             preference = options.get("wifi_adapters", "all")
-            busy = {_radio(a) for a in adapters if _owners.owner_of(_radio(a))}
+            busy = {_radio(a) for a in adapters
+                    if _owners.owner_of(_radio(a)) or self._pending_restoration(a)}
             if wifi:
                 selected, reason = _select(adapters, preference, busy | self._listeners(adapters))
                 if not selected:
@@ -209,8 +374,19 @@ class HostRadioService:
                 if result is False or isinstance(result, dict) and not result.get("ok", True):
                     self.stop()
                     return result or {"ok": False, "reason": f"Could not start {key}."}
-                self._owned.append(service)
+                identities = None
                 if key == "deepscan":
+                    identities = {a["interface"]: _identity(a) for a in inventory}
+                self._owned.append((service, identities))
+                if key == "deepscan":
+                    with self._lock:
+                        self._deep_records = {name: row for name, row in self._deep_records.items()
+                                              if not row["restored"]}
+                        # Keep the exact cancellation handles from this drive, never a later
+                        # listener that reused an interface name.
+                        self._drive_listeners = {
+                            w.adapter["interface"]: w for w in getattr(service, "_listeners", ())
+                        }
                     if not isinstance(result, dict) or "listeners" not in result:
                         result = service.status()
                     reserved = _listener_radios(adapters, result)
@@ -219,9 +395,14 @@ class HostRadioService:
                 self._session_id = session_id
                 self._reserved = reserved
                 self._sync()
-                if not self._reason:
-                    return self.status()
+                if options["power_guard"] and self._drive_listeners:
+                    now = monotonic()
+                    for load in self._loads.values():
+                        if (load.headroom(now) or 0) < 0:
+                            self._shed_listeners(load, self._primary())
                 reason = self._reason
+            if not reason:
+                return self.status()
             self.stop()
             return {"ok": False, "reason": reason}
 
@@ -237,6 +418,7 @@ class HostRadioService:
         for name, worker in list(self._workers.items()):
             if name not in current or _identity(current[name]) != _identity(worker.adapter):
                 worker.stop.set()
+                self._ready.notify_all()
                 self._workers.pop(name)
             else:
                 worker.adapter = current[name]
@@ -247,8 +429,14 @@ class HostRadioService:
                 claim = _owners.claim(_radio(adapter), "drive")
             except Busy:
                 continue
-            worker = self._workers[name] = _Worker(adapter, claim)
-            delay = 0.25 * index if adapter.get("external") and options.get("power_guard", True) else 0
+            worker = self._workers[name] = _Worker(adapter, claim, since=monotonic())
+            guarded = adapter.get("external") is True and options["power_guard"]
+            if guarded and name != next(iter(self._workers)):
+                load = max((item for item in self._loads.values() if name in item.optional),
+                           key=lambda item: item.observed, default=None)
+                if load and (load.headroom(worker.since) or 0) < 0:
+                    worker.pause_for_power(load, worker.since)
+            delay = 0.25 * index if guarded else 0
             try:
                 Thread(target=self._run, args=(worker, options, delay), daemon=True).start()
             except RuntimeError:
@@ -286,6 +474,17 @@ class HostRadioService:
         pause = options.get("wifi_pause", 0)
         backoff = 0
         while not worker.stop.wait(delay):
+            with self._ready:
+                self._ready.wait_for(lambda: worker.stop.is_set()
+                                    or worker.power_state not in ("paused", "verifying"))
+                if worker.stop.is_set():
+                    break
+                if (worker.power_state == "resuming" and not self._loads[worker.hub].fits(
+                        worker.adapter["interface"], monotonic())):
+                    worker.power_state = "paused"
+                    delay = 0
+                    continue
+                worker.sweeping = True
             started = monotonic()
             try:
                 rows = scanner.sweep()
@@ -301,6 +500,7 @@ class HostRadioService:
                 backoff = min(10, backoff + 0.5)
             elapsed = monotonic() - started
             with self._lock:
+                worker.finish_sweep(error)
                 worker.sweeps += 1
                 worker.sweep_seconds = round(elapsed, 3)
                 worker.error = error
@@ -331,6 +531,7 @@ class HostRadioService:
                     return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
                 if self._options is None:
                     self._adapters = deepcopy(adapters)
+                    self._check_restoration(adapters)
                 selected, reason = _select(adapters, [name], self._reserved | self._listeners(adapters))
                 if not selected:
                     return {"ok": False, "reason": reason}
@@ -365,14 +566,18 @@ class HostRadioService:
                 self._options = None
                 for worker in self._workers.values():
                     worker.stop.set()
+                self._ready.notify_all()
                 for stop in self._manual.values():
                     stop.set()
                 self._workers = {}
                 self._reserved = set()
                 self._session_id = None
                 self._reason = self._fallback = ""
-            for service in reversed(self._owned):
-                service.stop()
+            for service, inventory in reversed(self._owned):
+                if inventory is not None:
+                    self._stop_deep(service, inventory)
+                else:
+                    service.stop()
             self._owned = []
             return self.status()
 
@@ -386,6 +591,9 @@ class HostRadioService:
     def close(self) -> None:
         with radio_control:
             self._closed = True
+            if self._unsubscribe:
+                self._unsubscribe()
+                self._unsubscribe = None
             self.stop()
 
 
