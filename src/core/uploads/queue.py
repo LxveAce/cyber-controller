@@ -173,6 +173,8 @@ class UploadQueue:
         # Each STOP ALL counts up. Work asked for before a stop registers no job and wakes
         # nothing after it.
         self._stops = 0
+        self._stop_lock = threading.Lock()
+        self._applied_stops = 0
         self._closed = False
         self._failures = 0
 
@@ -223,7 +225,7 @@ class UploadQueue:
         *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
         for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now."""
         if asked_at is None:
-            asked_at = self._stop_count()
+            asked_at = self.admit()
         section = (self._settings() or {}).get("uploads")
         automatic = isinstance(section, dict) and section.get("auto_upload") is True
         if imported or not automatic:
@@ -242,7 +244,7 @@ class UploadQueue:
             asked_at = self.admit()
         with self._lock:
             jobs = []
-            if self._stops == asked_at:
+            if self._apply_stops() == asked_at:
                 jobs = [(job, file) for job, file in self._jobs.items()
                         if file_key is None or file_key in (job[0], file.key)]
         reopened = 0
@@ -281,7 +283,7 @@ class UploadQueue:
             if provider is None:
                 results[name] = {"ok": False, "state": REJECTED, "detail": "Unknown upload service"}
                 continue
-            if self._stop_count() != asked_at:
+            if self._stops != asked_at:
                 results[name] = {"ok": False, "stopped": True, "state": "stopped",
                                  "detail": "STOP ALL interrupted the key check. Check the key again."}
                 continue
@@ -355,10 +357,14 @@ class UploadQueue:
         the queue lets go of it as of a file queued before the app started: it leaves this
         computer only when a person queues it again and confirms. A key check, a retry and
         files queued later do not send it."""
-        with self._lock:
-            self._stopping = True
+        finish = self.request_stop()
+        finish()
+
+    def request_stop(self) -> Callable[[], int]:
+        """Publish STOP ALL immediately, without waiting for a ledger write or a worker."""
+        with self._stop_lock:
             self._stops += 1
-            self._jobs.clear()
+        return self._apply_stops
 
     def close(self) -> None:
         with self._lock:
@@ -370,9 +376,15 @@ class UploadQueue:
         """Snapshot the count without waiting behind a stop. Registration checks it under lock."""
         return self._stops
 
-    def _stop_count(self) -> int:
+    def _apply_stops(self) -> int:
+        """Detach old jobs once, even if a new request beats the cleanup thread to the lock."""
         with self._lock:
-            return self._stops
+            stops = self._stops
+            if self._applied_stops != stops:
+                self._stopping = True
+                self._jobs.clear()
+                self._applied_stops = stops
+            return stops
 
     def _chosen(self, services) -> list[str]:
         names = [services] if isinstance(services, str) else list(services or self._providers)
@@ -401,7 +413,7 @@ class UploadQueue:
         if not digest:
             return "The file could not be read"
         with self._lock:
-            if self._stops != asked_at:
+            if self._apply_stops() != asked_at:
                 return STOPPED_WHILE_QUEUED
             key, state = self._ledger.match(file.key, name, digest)
             if state == "conflict":
@@ -429,7 +441,7 @@ class UploadQueue:
         given). When STOP ALL came meanwhile, the jobs it let go of and the ones not yet
         registered stay unqueued: ``queued`` is 0 and ``stopped`` is said."""
         if asked_at is None:
-            asked_at = self._stop_count()
+            asked_at = self.admit()
         queued, skipped = 0, []
         for file in files:
             digest = None
@@ -443,7 +455,7 @@ class UploadQueue:
                         queued += 1
                         continue
                 skipped.append({"file": file.name, "service": name, "reason": reason})
-        if self._stop_count() != asked_at:
+        if self._stops != asked_at:
             return {"queued": 0, "skipped": skipped, "stopped": True}
         return {"queued": queued, "skipped": skipped}
 
@@ -476,6 +488,7 @@ class UploadQueue:
         """Every file the ledger still holds unsent at some service. ``ready`` is false for one
         queued before the app last started: its place on disk is not known until it is queued again."""
         with self._lock:
+            self._apply_stops()
             jobs = dict(self._jobs)
         rows = []
         for file_key, per_service in entries.items():
@@ -491,7 +504,7 @@ class UploadQueue:
         """Start sending, for work asked for at stop count *asked_at*. A wake asked for before
         the last STOP ALL leaves the queue as STOP ALL left it."""
         with self._lock:
-            if self._closed or self._stops != asked_at:
+            if self._closed or self._apply_stops() != asked_at:
                 return
             self._stopping = False
             if self._thread is None:
@@ -516,8 +529,15 @@ class UploadQueue:
         # this pass so the other services can go on.
         held: set[str] = set()
         gone: set[tuple[str, str]] = set()
+        selected_at = self.admit()
         while True:
             with self._lock:
+                stops = self._apply_stops()
+                if selected_at != stops:
+                    # A fresh confirmation can reuse the same ledger key after STOP ALL.
+                    held.clear()
+                    gone.clear()
+                    selected_at = stops
                 job = None if self._stopping else self._next(held, gone)
                 if job is None:
                     self._current = None
@@ -525,7 +545,7 @@ class UploadQueue:
                     return
                 file, service = job
                 self._current = {"file": file.name, "service": service, "done": 0, "total": 0}
-            result = self._send(file, service)
+            result = self._send(file, service, selected_at)
             if result is None:
                 gone.add((file.key, service))
                 continue
@@ -539,16 +559,20 @@ class UploadQueue:
                 with self._lock:
                     self._blocked[service] = stamp() if stamp is not None else ""
 
-    def _send(self, file: UploadFile, service: str) -> dict | None:
+    def _send(self, file: UploadFile, service: str, selected_at: int) -> dict | None:
         """Send only if the queued bytes are still available at this path."""
         if not file.path.is_file():
             return None
         entry = self._ledger.get(file.key).get(service, {})
         if _digest(file.path) != entry.get("sha256"):
             return None
-        confirmed = entry.get("sent", 0)
+        ready = replace(file, sent=entry.get("sent", 0))
+        provider = self._providers[service]
+        with self._lock:
+            if self._stopping or self._stops != selected_at:
+                return None
         try:
-            answer = self._providers[service].send(replace(file, sent=confirmed), progress=self._progress)
+            answer = provider.send(ready, progress=self._progress)
         except FileNotFoundError:
             return None
         except Exception:

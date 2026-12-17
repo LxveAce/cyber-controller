@@ -813,6 +813,85 @@ def test_stop_all_between_upload_key_checks_skips_remaining_services(ws, sharing
     assert results["wdgwars"]["stopped"] and not results["wdgwars"]["ok"]
 
 
+@pytest.mark.parametrize("point", ["selected", "hashing", "hashed", "prepared", "reselected"])
+def test_stop_all_before_the_worker_sends_an_upload(
+        ws, sharing, tmp_path, point):  # noqa: F811
+    import hashlib
+    from dataclasses import replace
+
+    from src.core.uploads.queue import _digest
+
+    ctx, queue, provider, selection = sharing
+    paused, resume = threading.Event(), threading.Event()
+    target, event = {
+        "selected": (queue._send, "call"),
+        "hashing": (hashlib.file_digest, "call"),
+        "hashed": (_digest, "return"),
+        "prepared": (replace, "return"),
+        "reselected": (_digest, "return"),
+    }[point]
+
+    def pause_worker(frame, what, arg):
+        if what != event or frame.f_code is not target.__code__ or paused.is_set():
+            return
+        if target is replace and frame.f_back.f_code is not queue._send.__code__:
+            return
+        if threading.current_thread().name == "upload-queue":
+            paused.set()
+            resume.wait(WAIT)
+
+    url = "/api/uploads/queue"
+    previous = threading.getprofile()
+    threading.setprofile(pause_worker)
+    try:
+        assert ws.post(url, selection).json["queued"] == 1
+        assert paused.wait(WAIT)
+        stop_uploads(ws, ctx)
+        if point == "reselected":
+            path = survey(tmp_path, "fresh.wigle.csv")
+            selection["files"] = [{"path": str(path), "key": "drive1.wigle.csv"}]
+            assert ws.post(url, selection).json["queued"] == 1
+    finally:
+        threading.setprofile(previous)
+        resume.set()
+    assert queue.wait_idle(WAIT)
+    if point == "reselected":
+        assert provider.sent == ["fresh.wigle.csv"]
+    else:
+        assert provider.sent == []
+        assert queue.state()["waiting_files"][0]["ready"] is False
+        assert ws.post(url, selection).json["queued"] == 1
+        assert queue.wait_idle(WAIT) and provider.sent == ["drive1.wigle.csv"]
+
+
+def test_stop_all_takes_effect_before_upload_cleanup_runs(ws, sharing):  # noqa: F811
+    ctx, queue, provider, selection = sharing
+    cleanup, release = threading.Event(), threading.Event()
+
+    def delay_cleanup(frame, what, arg):
+        if (what == "call" and frame.f_code is ctx._cancel_one.__code__
+                and threading.current_thread().name == "stop-uploads"):
+            cleanup.set()
+            release.wait(WAIT)
+
+    def stop_before_send():
+        assert stop_all(ws).status_code == 200
+        assert cleanup.wait(WAIT)
+
+    previous = threading.getprofile()
+    threading.setprofile(delay_cleanup)
+    try:
+        with during_call(queue.enqueue, stop_before_send):
+            ws.post("/api/uploads/queue", selection)
+        assert queue.wait_idle(WAIT) and provider.sent == []
+        assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+        assert queue.wait_idle(WAIT) and provider.sent == ["drive1.wigle.csv"]
+    finally:
+        threading.setprofile(previous)
+        release.set()
+        settle(ctx)
+
+
 @pytest.mark.parametrize("point", ["csrf", "parsed", "selected", "eligible"])
 def test_manual_upload_stopped_during_request_stays_local(ws, sharing, point):  # noqa: F811
     ctx, queue, provider, selection = sharing

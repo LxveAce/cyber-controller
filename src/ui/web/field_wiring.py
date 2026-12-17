@@ -139,7 +139,16 @@ class FieldContext:
             with self._stop_lock:
                 earlier = [thread for thread in self._stopping.get(name, ()) if thread.is_alive()]
                 self._stopping[name] = earlier
-                if earlier and not busy:
+                # Uploads can still be preparing a file or checking a key with no worker.
+                # Publish their stop now. Only cleanup waits for the queue lock.
+                request_stop = getattr(service, "request_stop", None) if name == "uploads" else None
+                if request_stop is not None:
+                    try:
+                        cancel = request_stop()
+                    except Exception:
+                        log.exception("The upload queue could not record the stop immediately")
+                        told = False
+                elif earlier and not busy:
                     continue
                 thread = threading.Thread(target=self._cancel_one, args=(name, cancel),
                                           name=f"stop-{name}", daemon=True)
