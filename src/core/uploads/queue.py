@@ -252,8 +252,15 @@ class UploadQueue:
                 continue
             if entry.get("sha256") != _digest(file.path):
                 continue
-            if self._mark(key, service, PENDING, "Waiting to send again"):
-                reopened += entry["state"] == REJECTED
+            with self._lock:
+                if self._stops != asked_at or self._jobs.get((key, service)) is not file:
+                    continue
+                # The same bytes may already have another answer, even another refusal.
+                current = self._ledger.get(key).get(service)
+                if current != entry:
+                    continue
+                if self._mark(key, service, PENDING, "Waiting to send again"):
+                    reopened += current["state"] == REJECTED
         self._note("uploads_retry", files=reopened)
         self._wake(asked_at)
         return {"reopened": reopened, "waiting": len(self._waiting_files(self._ledger.entries()))}
@@ -518,8 +525,9 @@ class UploadQueue:
             if result is None:
                 gone.add((file.key, service))
                 continue
-            saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
-                               result.get("sent"))
+            with self._lock:
+                saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
+                                   result.get("sent"))
             if not saved or result["state"] == RETRY:
                 held.add(service)
             elif result["state"] == AUTH:

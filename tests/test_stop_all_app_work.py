@@ -873,6 +873,51 @@ def test_stop_all_before_the_first_upload_queue_exists(ws, mine, tmp_path):  # n
         queue.close()
 
 
+@pytest.mark.parametrize("point", ["before", "hashing", "after", "reselect", "settled", "refused_again"])
+def test_upload_retry_leaves_a_new_selection_or_result_untouched(
+        ws, sharing, point):  # noqa: F811
+    import hashlib
+
+    from src.core.uploads.queue import _digest
+
+    ctx, queue, provider, selection = sharing
+    provider.answer = "rejected"
+    assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+    key = provider.sent[0]
+    retry = "/api/uploads/retry"
+    if point != "refused_again":
+        provider.answer = "done"
+    another_retry = point in ("settled", "refused_again")
+
+    def change_job():
+        if another_retry:
+            assert ws.post(retry, {"file_key": key}).json["reopened"] == 1
+            assert queue.wait_idle(WAIT) and len(provider.sent) == 2
+            return
+        if point != "reselect":
+            stop_uploads(ws, ctx)
+        selected = ws.post("/api/uploads/queue", selection).json
+        assert selected["queued"] == 0 and "retry" in selected["skipped"][0]["reason"]
+
+    target = {"before": queue._ledger.get, "hashing": hashlib.file_digest}.get(point, _digest)
+    event = "call" if point == "hashing" else "return"
+    with during_call(target, change_job, event):
+        response = ws.post(retry, {"file_key": key})
+    assert queue.wait_idle(WAIT)
+    assert ws.post("/api/uploads/test", {"service": "wigle"}).json["wigle"]["ok"]
+    assert queue.wait_idle(WAIT)
+    sends = 2 if another_retry else 1
+    assert len(provider.sent) == sends
+    assert response.json["reopened"] == 0
+    entry = ws.client.get("/api/uploads/ledger").json["entries"][key]["wigle"]
+    assert entry["state"] == ("done" if point == "settled" else "rejected")
+    if point != "settled":
+        provider.answer = "done"
+        assert ws.post(retry, {"file_key": key}).json["reopened"] == 1
+        assert queue.wait_idle(WAIT) and len(provider.sent) == sends + 1
+
+
 @pytest.mark.parametrize("point", ["body", "admission", "finish", "offer"])
 def test_drive_stop_request_keeps_its_export_after_stop_all(
         ws, mine, field, tmp_path, point):  # noqa: F811
