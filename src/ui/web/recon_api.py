@@ -477,20 +477,25 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             if nmap is None:
                 return jsonify({"error": "nmap_missing",
                                 "message": "Nmap was not found on this computer."}), 503
+        # Taken before a network scan can wait to be let in: STOP ALL while it waits, or once it
+        # is let in, keeps it from starting. A radio job is left to its board's own stop.
+        admitted = service.admit() if plan.engine in ("nmap", "builtin") else None
         try:
             with starting() as open_for_work:
                 if not open_for_work:
                     return jsonify({"error": "closing", "message":
                                     "Cyber Controller is closing, so this was not started."}), 503
                 if plan.engine == "nmap":
-                    scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap)
+                    scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap,
+                                              admitted=admitted)
                 elif plan.net is not None:
                     scan = service.start_radio_net(plan.board, plan.net, plan.seconds,
                                                    confirmed=confirmed)
                 elif plan.engine == "radio":
                     scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds)
                 else:
-                    scan = service.start_builtin(plan.target_set, plan.options, plan.label)
+                    scan = service.start_builtin(plan.target_set, plan.options, plan.label,
+                                                 admitted=admitted)
         except ReconBusy as busy:
             return jsonify({"error": "busy", "message": str(busy)}), 409
         except radio.RadioRefused as refused:

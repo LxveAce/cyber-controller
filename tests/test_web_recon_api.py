@@ -379,6 +379,23 @@ def test_a_built_in_scan_starts_and_is_recorded(rig):
     assert options.discovery is True and len(options.ports) > 10
 
 
+@pytest.mark.parametrize("body", [
+    BUILTIN, {"engine": "nmap", "targets": "10.0.0.5", "command": "-sV"}], ids=["builtin", "nmap"])
+def test_stop_all_once_a_network_scan_is_let_in_keeps_it_from_starting(rig, monkeypatch, body):
+    begin, asked = rig.service._begin, []
+
+    def stop_all_just_before_registration(*args, **kwargs):
+        asked.append(rig.service.cancel_network())
+        return begin(*args, **kwargs)
+
+    monkeypatch.setattr(rig.service, "_begin", stop_all_just_before_registration)
+    answer = rig.start(body, expect=409)
+    assert asked == [[]]
+    assert answer["error"] == "busy" and "STOP ALL was pressed" in answer["message"]
+    assert rig.service._live == {} and rig.engine.calls == []
+    assert "recon_start" not in rig.audit.actions()
+
+
 def test_a_scan_says_it_was_saved(rig):
     scan_id = rig.start(BUILTIN)["scan"]["id"]
     rig.first_call()

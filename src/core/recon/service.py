@@ -183,8 +183,9 @@ class ReconService:
             self._boards = boards
 
     def start_nmap(self, command: NmapCommand, targets: list[str], label: str,
-                   nmap: NmapInfo) -> Scan:
-        """Run the user's Nmap with *command* and *targets*. Returns the scan at once."""
+                   nmap: NmapInfo, *, admitted: int | None = None) -> Scan:
+        """Run the user's Nmap with *command* and *targets*. Returns the scan at once. A scan
+        *admitted* earlier (see :meth:`admit`) is refused as :meth:`start_netscan` says."""
         full = replace(command, args=(*command.args, *targets))
         # What the user asked for. The path of the binary and the XML file this app adds to
         # the command are left out: neither is theirs. So is the value of --script-args, which
@@ -193,12 +194,15 @@ class ReconService:
         asked = recorded(full.args)
         live, folder = self._begin("nmap", label or "Nmap scan", asked,
                                    kept_words(full.args)[len(command.args):],
-                                   f"Nmap {nmap.version}")
+                                   f"Nmap {nmap.version}", admitted)
         return self._launch(live, lambda **hooks: self._run_nmap(full, nmap, folder, **hooks))
 
-    def start_builtin(self, targets: TargetSet, options: BuiltinOptions, label: str) -> Scan:
-        """Run the built-in scanner. Returns the scan at once."""
-        live, _folder = self._begin("builtin", label or "Built-in scan", "", targets.specs, "")
+    def start_builtin(self, targets: TargetSet, options: BuiltinOptions, label: str, *,
+                      admitted: int | None = None) -> Scan:
+        """Run the built-in scanner. Returns the scan at once. A scan *admitted* earlier (see
+        :meth:`admit`) is refused as :meth:`start_netscan` says."""
+        live, _folder = self._begin("builtin", label or "Built-in scan", "", targets.specs, "",
+                                    admitted)
         return self._launch(live, lambda **hooks: self._run_builtin(
             targets, options, scan_id=live.scan.id, **hooks))
 
