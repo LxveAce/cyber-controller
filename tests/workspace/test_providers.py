@@ -99,8 +99,20 @@ def test_seek_uses_the_current_filtered_order_and_checks_access(desk):
     assert [row["frame.number"] for row in response.json["page"]] == [1]
     assert query(client, headers, document, **seek, revision=0).status_code == 409
     assert query(client, headers | VIEWER, document, **seek).status_code == 403
-    for cursor in ("seek:2", "seek:-1", "seek:0", "seek:10000"):
+    for cursor in ("seek:-1", "seek:0", "seek:10000"):
         assert query(client, headers, document, **(seek | {"cursor": cursor})).status_code == 409
+
+
+def test_seek_past_matching_rows_gives_the_grid_a_count_to_clamp_to(desk):
+    client, headers, ref = desk
+    _, document, _ = bootstrap(client, f"{PAGE}?file={ref}")
+    for offset in (2, 128):
+        response = query(client, headers, document, cursor=f"seek:{offset}",
+                         expression="exists(udp.dst_port)")
+        assert response.status_code == 200
+        assert response.headers["X-Workspace-Offset"] == str(offset)
+        assert response.json["matched"] == 2 and response.json["total"] == 3
+        assert response.json["page"] == [] and response.json["nextCursor"] is None
 
 
 def test_capture_view_needs_the_operator_its_document_and_the_same_devices(desk):
