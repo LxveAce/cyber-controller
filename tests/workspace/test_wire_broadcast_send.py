@@ -5,6 +5,8 @@ lands in its ``wire`` list, and nothing reaches a port or a radio.
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 
 import pytest
@@ -365,6 +367,81 @@ def test_an_intent_stops_when_a_changed_board_comes_to_its_gate_before_the_route
     assert sent.status_code == 409 and "COM9" in sent.json["error"], sent.json
     assert [body["ports"] for body in routed] == [["COM7"]]
     assert (com7.wire, com9.wire, later[0].wire) == ([], [], [])
+
+
+@pytest.mark.parametrize("intent,point", [
+    (False, "known"), (False, "busy"), (False, "writing"),
+    (True, "dispatch"), (True, "writing"),
+])
+def test_checked_board_reaches_gate_during_preparation(ws, monkeypatch, intent, point):
+    old, recipient = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    ports = ["COM7", "COM9"]
+    later, raised = [], []
+    ws.between_confirmation_and_send(lambda: later.append(ws.relink("COM7")))
+
+    def gate():
+        if later and not raised:
+            later[0].emit(PROMPT_LINE)
+            raised.append(True)
+
+    if point == "writing":
+        ws.dm.on_command_writing(lambda port, line: gate())
+    elif point == "dispatch":
+        publish = ws.bus.publish
+
+        def publishing(topic, *args, **kwargs):
+            if topic == "broadcast.started":
+                gate()
+            return publish(topic, *args, **kwargs)
+
+        monkeypatch.setattr(ws.bus, "publish", publishing)
+    else:
+        obj, name = (ws.dm, "list_devices") if point == "known" else (ws.engine, "is_port_busy")
+        real = getattr(obj, name)
+
+        def checking(*args, **kwargs):
+            result = real(*args, **kwargs)
+            gate()
+            return result
+
+        monkeypatch.setattr(obj, name, checking)
+
+    if intent:
+        signature = ws.intent("find_aps", ports)["signature"]
+        _, sent = ws.reviewed("broadcast.transmit", verb="find_aps", signature=signature,
+                              ports=json.dumps(ports), consent=False)
+    else:
+        _, sent = ws.reviewed("broadcast.line", command="help", ports=json.dumps(ports),
+                              consent=False)
+    assert raised and ws.dm.gate("COM7") is not None
+    assert (old.wire, later[0].wire, recipient.wire) == ([], [], [])
+    assert sent.status_code == 409 and "COM7" in sent.json["error"], sent.json
+
+
+def test_gate_while_the_first_recipient_waits_stops_every_recipient(ws):
+    checked, one, two = ws.board("COM7"), ws.board("COM8"), ws.board("COM9")
+    ws.start()
+    waiting, resume = Event(), Event()
+
+    def before_write(port, command):
+        waiting.set()
+        resume.wait()
+
+    ws.dm.on_command_writing(before_write)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(ws.client.post, "/api/broadcast", headers=ws.headers, json={
+            "command": "help", "ports": ["COM8", "COM9"], "checked": ["COM7"]})
+        pending.add_done_callback(lambda _: waiting.set())
+        waiting.wait()
+        try:
+            assert not pending.done()
+            checked.emit(PROMPT_LINE)
+        finally:
+            resume.set()
+        reply = pending.result()
+    assert reply.status_code == 409 and reply.json["ports"] == ["COM7"]
+    assert checked.wire == one.wire == two.wire == []
 
 
 def test_a_typed_line_gives_the_route_the_connections_the_review_saw(ws):

@@ -112,6 +112,7 @@ class BroadcastPlan:
     # Keep the original identity evidence even if a board disconnects before dispatch.
     confidence: dict[str, dict[str, bool]] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
+    before_write: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
     @property
     def worst_danger(self) -> str:
@@ -665,7 +666,8 @@ class BroadcastEngine:
                                                           if selected_lines else ""))
                         else:
                             outcome, written, detail = send_held(
-                                self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait)
+                                self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
+                                before_write=plan.before_write)
                         if listen and outcome == "sent" and not detail:
                             heard.wait(self._answer_seconds)
                     finally:

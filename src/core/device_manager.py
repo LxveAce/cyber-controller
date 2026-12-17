@@ -1841,7 +1841,8 @@ class DeviceManager:
 
     def send_text(self, port: str, command: str, *, origin: Origin,
                   bound: ConnectionBinding | None = None, stop: Stop | None = None,
-                  unless: Callable[[], bool] | None = None) -> bool:
+                  unless: Callable[[], bool] | None = None,
+                  before_write: Callable[[], None] | None = None) -> bool:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -1880,7 +1881,10 @@ class DeviceManager:
                     log.exception("on_command_writing callback error")
             written = False
             try:
-                written = bool(driver_for(dev).deliver_text(conn, dev, command))
+                driver = driver_for(dev)
+                if before_write is not None:
+                    before_write()
+                written = bool(driver.deliver_text(conn, dev, command))
             finally:
                 if not written:
                     for undo in take_back:
@@ -1910,7 +1914,8 @@ class DeviceManager:
         return heard
 
     def send_interrupt(self, port: str, presses: int, *, origin: Origin,
-                       bound: ConnectionBinding | None = None, stop: Stop | None = None) -> bool:
+                       bound: ConnectionBinding | None = None, stop: Stop | None = None,
+                       before_write: Callable[[], None] | None = None) -> bool:
         """Press Ctrl+C *presses* times on the board on *port*: that many bytes 0x03 in one
         write, and nothing after them. A line end after a press is read as the next key, and a
         command that read it goes on.
@@ -1929,9 +1934,14 @@ class DeviceManager:
         if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
             raise ValueError(
                 f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
-        heard = self._deliver(
-            port, origin, bound,
-            lambda conn, dev: driver_for(dev).deliver_interrupt(conn, dev, presses), stop)
+
+        def interrupt(conn, dev):
+            driver = driver_for(dev)
+            if before_write is not None:
+                before_write()
+            return driver.deliver_interrupt(conn, dev, presses)
+
+        heard = self._deliver(port, origin, bound, interrupt, stop)
         if stop is not None:
             with self._lock:
                 device = self._devices.get(port)

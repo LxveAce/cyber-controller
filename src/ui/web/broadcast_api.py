@@ -38,7 +38,7 @@ from src.core.broadcast import (
     BroadcastVerb,
     ConcreteCommand,
 )
-from src.core.device_manager import Origin, as_shown, gates_refusal
+from src.core.device_manager import Origin, SendRefused, as_shown, gates_refusal
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +114,31 @@ def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
     if also_checked(data, []) is None:
         return CHECKED
     return ""
+
+
+class FirstWrite:
+    """All recipients share one decision after waiting for their respective ports."""
+
+    def __init__(self, ports, gate_body, rest):
+        self.ports = tuple(dict.fromkeys(ports))
+        self.gate_body = gate_body
+        self.rest = rest
+        self.lock = threading.Lock()
+        self.decided = False
+        self.refusal = None
+
+    def __call__(self):
+        with self.lock:
+            if not self.decided:
+                gated = [(p, gate) for p in self.ports if (gate := self.gate_body(p)) is not None]
+                if gated:
+                    self.refusal = {
+                        "error": gates_refusal(gated, self.rest), "gated": True,
+                        "ports": [p for p, _ in gated], "gates": [gate for _, gate in gated],
+                    }
+                self.decided = True
+            if self.refusal:
+                raise SendRefused(self.refusal["error"])
 
 
 def reached(board: ConcreteCommand, result: BroadcastResult) -> tuple[str, ...]:
@@ -447,9 +472,16 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         danger = plan.worst_danger
         if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
             return jsonify({**confirm_body(danger, plan.to_send, ASK), **app_work}), 403
+        if not stop:
+            ports = [board.port for board in plan.concrete]
+            ports.extend(port for port, _, _ in plan.skipped)
+            first = FirstWrite(ports + also_checked(data, ports), gate_body, "any board")
+            plan.before_write = first
         # Concurrent stops on the same port get an immediate reply.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
             results = _dispatched(found.broadcast, plan, boards)
+        if not stop and first.refusal:
+            return jsonify(first.refusal), 409
         record_intent(found.bus, plan, results)
         return jsonify({**_sent(plan, results, owed_rows(found) if stop else []), **app_work})
 

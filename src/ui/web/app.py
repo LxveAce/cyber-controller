@@ -3566,7 +3566,8 @@ def create_app(
         return status, {**body, "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
 
     def _send(port: str, command: str, confirmed: bool, *, origin: Origin = Origin.PERSON,
-              bound: ConnectionBinding | None = None) -> tuple[int, dict]:
+              bound: ConnectionBinding | None = None,
+              before_write: Callable[[], None] | None = None) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         Every body says under ``disposition`` how much of the line went to the port, as a
         ``WriteDisposition``: none of it, maybe some, or all of it. A sent command's body has a
@@ -3582,7 +3583,8 @@ def create_app(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))
         try:
             # Every path through here starts at a person's own request.
-            heard = device_manager.send_text(port, command, origin=origin, bound=bound)
+            check = {"before_write": before_write} if before_write is not None else {}
+            heard = device_manager.send_text(port, command, origin=origin, bound=bound, **check)
         except Exception as failure:
             end = failed_write(failure)
             # Report a gate refusal only if no bytes went out. Otherwise the write may
@@ -3852,6 +3854,7 @@ def create_app(
 
         results = []
         sent = unknown = 0
+        first = broadcast_api.FirstWrite((*ports, *also), _gate_body, "any device")
         known = _known_ports(ports)
         for port in ports:
             if port not in known:
@@ -3875,7 +3878,10 @@ def create_app(
                                     "error": broadcast_api.CHANGED_BOARD})
                     continue
             # The batch was gated above on its worst danger, so each board's send is confirmed.
-            status, body = _send(port, command, True, origin=Origin.BROADCAST, bound=bound)
+            status, body = _send(port, command, True, origin=Origin.BROADCAST, bound=bound,
+                                 before_write=first)
+            if first.refusal:
+                return jsonify(first.refusal), 409
             if status == 200:
                 _audit_command("serial_broadcast", command, user=session.get("user"),
                                port=port, offensive=offensive)
