@@ -50,6 +50,9 @@ async function open(t, start) {
 
   const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
   page.setDefaultTimeout(8000);
+  // The first navigation also waits for Python to start Flask. Page assets then
+  // pass through the same pipe one at a time, even on a busy machine.
+  page.setDefaultNavigationTimeout(60000);
   const errors = [], posts = [];
   page.on("pageerror", error => errors.push(error.message));
 

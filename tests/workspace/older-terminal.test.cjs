@@ -7,6 +7,33 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {open} = require("./serial-peer.cjs");
 
+test("A cold page can take longer to arrive than a locator waits", async t => {
+  const rig = await open(t, "/terminal/COM7");
+  if (!rig) return;
+  const {page} = rig;
+  const url = rig.origin + "/terminal/COM7";
+  const output = page.locator("#terminal-output");
+  // Hold the first document for one ordinary locator wait, then serve it through Flask.
+  const held = Promise.withResolvers();
+  await page.route(url, async route => {
+    await held.promise;
+    await route.fallback();
+  });
+  const requested = page.waitForRequest(url);
+  await Promise.all([
+    page.goto(url),
+    requested.then(async () => {
+      try {
+        await assert.rejects(output.waitFor(), {name: "TimeoutError", message: /8000ms/});
+      } finally {
+        held.resolve();
+      }
+    }),
+  ]);
+  await output.getByText("[Subscribed to COM7]", {exact: true}).waitFor();
+  assert.deepEqual(rig.errors, []);
+});
+
 async function opened(t) {
   const rig = await open(t, "/terminal/COM7");
   if (!rig) return null;
