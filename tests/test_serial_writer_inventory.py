@@ -81,6 +81,10 @@ ALLOWED = {
         "asyncio stream to the network, never a serial port",
     ("core/log_files.py", "KeptLogHandler._put"):
         "a line of the app's own log, to its log file on disk",
+    ("core/geo/place_geometry.py", "write_geojson"):
+        "a GeoJSON export of map places, built in an in-memory buffer",
+    ("core/geo/place_geometry.py", "write_gpx"):
+        "a GPX export of map places, built in in-memory buffers",
     # Match the file, enclosing function, receiver and writer together.
     ("core/action_resolver.py", "_write_lines", "dm", "send_interrupt"):
         "DeviceManager.send_interrupt, the manager's own press of Ctrl+C in a run, which admits "
