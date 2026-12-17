@@ -22,7 +22,7 @@ from src.core.device_manager import usb_identity
 from src.protocols import resolve_protocol_name
 
 from ..kit.dispatch import fixed_view
-from ..kit.providers import board_id
+from ..kit.providers import firmware_target
 
 LOOK = "firmware-jobs.look"
 BUILDS = "firmware-jobs.builds"
@@ -175,14 +175,17 @@ def bind(services):
         port, _ = read_board_id(call)
         return port, devices().get_device(port)
 
-    def reviewed(call):
-        """The board name binds the USB details and generation without exposing the serial."""
+    def selected(call):
         port, device = board(call)
         choice = devices().stop_selection(port)
         if choice is None or device is None:
             _refuse(CHANGED, 409)
-        identity = board_id(port, choice.generation, usb_identity(device))
-        if identity not in call.subjects:
+        return firmware_target(port, choice.generation, usb_identity(device))
+
+    def reviewed(call):
+        port, row = read_board_id(call)
+        identity = selected(call)
+        if row not in call.subjects or identity not in call.subjects:
             _refuse(CHANGED, 409)
         return port, identity
 
@@ -488,10 +491,11 @@ def bind(services):
         "bootloader to be read."))
     erase.review = notes(lambda call: "Erase everything on the board. It cannot be taken back.")
     flash.classify, flash.review = flash_class, notes(flash_words)
-    flash.subjects = lambda call: (build(call),)
+    backup.subjects = erase.subjects = lambda call: (selected(call),)
+    flash.subjects = lambda call: (selected(call), build(call))
     update.classify, update.review = update_class, notes(update_words)
-    update.subjects = lambda call: (update_target(call),)
-    flash_file.review, flash_file.subjects = notes(file_words), lambda call: (file_target(call),)
-    restore.review, restore.subjects = notes(restore_words), lambda call: (backup_target(call),)
+    update.subjects = lambda call: (selected(call), update_target(call))
+    flash_file.review, flash_file.subjects = notes(file_words), lambda call: (selected(call), file_target(call))
+    restore.review, restore.subjects = notes(restore_words), lambda call: (selected(call), backup_target(call))
     return {LOOK: look, BUILDS: builds, CHIP: chip, VERSION: version, BACKUP: backup,
             ERASE: erase, FLASH: flash, UPDATE: update, FILE: flash_file, RESTORE: restore}

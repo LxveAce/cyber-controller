@@ -3560,18 +3560,23 @@ def create_app(
             return True
 
     def _board_name(device) -> str:
-        from src.ui.web.workspace.kit.providers import board_id
+        from src.ui.web.workspace.kit.providers import board_id, firmware_target
 
-        return board_id(device.port, device_manager.generation(device.port), usb_identity(device))
+        generation = device_manager.generation(device.port)
+        if device_manager.get_device(device.port) is device:
+            return board_id(device.port, generation)
+        return firmware_target(device.port, generation, usb_identity(device))
 
     def _hand_over(port: str, board: int | str | None = None, *, reading=None):
-        from src.ui.web.workspace.kit.providers import board_id
+        from src.ui.web.workspace.kit.providers import board_id, firmware_target
 
         target = device_manager.board_target(
             port, bound=reading[1] if reading else None, firmware="marauder" if reading else None)
         if target is None or (reading and target.generation != reading[2]):
             return None
-        if board not in (None, target.generation, board_id(port, target.generation, target.usb)):
+        row = board_id(port, target.generation) if device_manager.get_device(port) else None
+        if board not in (None, target.generation, row,
+                         firmware_target(port, target.generation, target.usb)):
             return None
         return target if device_manager.hand_over(target) else None
 

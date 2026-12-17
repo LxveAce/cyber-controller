@@ -1122,3 +1122,16 @@ def test_reload_tells_the_page_whether_its_reading_still_holds_without_giving_it
         assert listed()["readingId"] != live["readingId"]
         ask(desk, run.CHIP, port="USB-A")()
         assert not listed().get("readingId")
+
+
+def test_shared_board_id_depends_on_port_and_generation_but_firmware_checks_usb_too():
+    with desktop() as desk:
+        port = "USB-A"
+        board = ask(desk, run.LOOK)().json["result"]["boards"][0]
+        generation = desk.manager.generation(port)
+        assert board["id"] == hashlib.sha256(json.dumps([port, generation]).encode()).hexdigest()
+        post = ask(desk, run.ERASE, port=port)
+        decision = post().json["decision"]
+        desk.manager.get_device(port).serial_number = "replacement"
+        assert post(decision).status_code in (403, 409)
+        assert finished(desk) == []
