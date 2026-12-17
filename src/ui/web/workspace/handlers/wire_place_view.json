@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "map", "id": "places.view", "handler": "places.view", "classes": ["READ"],
+    "freeText": ["action", "selection", "member", "kind"]
+  }]
+}

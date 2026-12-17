@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "extends": "map",
+  "name": "wire-place-view",
+  "title": "Offline map",
+  "commands": [{
+    "id": "places.view", "label": "Show selected records", "page": "map",
+    "menuPath": ["View", "Analyze", "Map", "Show selected records"], "shortcut": null,
+    "dangerClass": ["READ"], "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Open on this computer."}],
+    "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["map"], "handler": "places.view", "confirmation": "none",
+    "requestSchema": {
+      "action": "string", "selection": "string", "member": "string", "offset": "integer",
+      "reveal": "boolean", "kind": "string", "start": "integer", "end": "integer",
+      "south": "number", "west": "number", "north": "number", "east": "number", "zoom": "integer"
+    },
+    "outputs": [{"type": "geo", "redact": ["path", "file", "device", "subject", "event"]}]
+  }]
+}
