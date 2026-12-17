@@ -3899,10 +3899,15 @@ def create_app(
             else:
                 results.append({"port": port, "error": body["error"]})
 
-        return jsonify({
+        receipt = {
             "command": command, "offensive": offensive, "sent": sent, "unknown": unknown,
             "failed": len(ports) - sent - unknown, "results": results,
-        })
+        }
+        if first.refusal:
+            # An earlier write is uncertain, so the blanket refusal would overstate what we know.
+            for key in ("gated", "ports", "gates"):
+                receipt[key] = first.refusal[key]
+        return jsonify(receipt)
 
     def _json_body() -> dict:
         # Treat non-object JSON as missing fields so callers can use the usual validation.

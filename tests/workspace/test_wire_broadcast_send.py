@@ -461,27 +461,47 @@ def test_no_write_keeps_the_whole_selection_at_the_gate(ws, monkeypatch, workspa
     assert reply.status_code == 409 and "COM7" in reply.json["error"]
 
 
+@pytest.mark.parametrize("point", ["before busy check", "after busy check", "writing"])
 @pytest.mark.parametrize("uncertain", [False, True])
-def test_a_later_gate_never_erases_an_earlier_write_receipt(ws, monkeypatch, uncertain):
+def test_a_later_gate_never_erases_an_earlier_write_receipt(ws, monkeypatch, uncertain, point):
     one, checked, two = ws.board("COM5"), ws.board("COM7"), ws.board("COM9")
     ws.start()
     if uncertain:
         monkeypatch.setattr(one, "write", _interrupted(one))
+    busy = ws.engine.is_port_busy
+
+    def checking(port):
+        if port == "COM9" and one.wire and point == "before busy check":
+            checked.emit(PROMPT_LINE)
+        result = busy(port)
+        if port == "COM9" and one.wire and point == "after busy check":
+            checked.emit(PROMPT_LINE)
+        return result
 
     def writing(port, line):
-        if port == "COM9":
+        if port == "COM9" and point == "writing":
             checked.emit(PROMPT_LINE)
 
+    monkeypatch.setattr(ws.engine, "is_port_busy", checking)
     ws.dm.on_command_writing(writing)
     reply = ws.client.post("/api/broadcast", headers=ws.headers, json={
         "command": "help", "ports": ["COM5", "COM9"], "checked": ["COM7"]})
     assert one.wire == ["help\n"] and not checked.wire
     assert reply.status_code == 200
+    assert ws.dm.gate("COM7") is not None
+    body = reply.json
     if uncertain:
-        assert reply.json["unknown"] == 1 and not two.wire
-        assert "Nothing was sent to any device" not in str(reply.json)
+        assert not two.wire and body["unknown"] == body["failed"] == 1 and body["sent"] == 0
+        first, second = body["results"]
+        assert first["port"] == "COM5" and first["status"] == "unknown"
+        assert second["port"] == "COM9" and "COM7" in second["error"]
+        assert "error" not in body and "Nothing was sent to any device" not in str(body)
+        assert body["gated"] is True and body["ports"] == ["COM7"]
+        gate, = body["gates"]
+        assert gate["port"] == "COM7" and gate["prompt"] == ws.dm.gate("COM7").prompt
     else:
-        assert reply.json["sent"] == 2 and two.wire == one.wire
+        assert body["sent"] == 2 and two.wire == one.wire
+        assert not {"gated", "ports", "gates"}.intersection(body)
 
 
 def test_gate_while_the_first_recipient_waits_stops_every_recipient(ws):
