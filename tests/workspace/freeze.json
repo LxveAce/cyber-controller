@@ -99,7 +99,8 @@
         "readSafety": "function(1)",
         "receipt": "function(2)",
         "stopLog": "function(1)",
-        "mount": "function(1)"
+        "mount": "function(1)",
+        "APP_WORK": "object"
       }
     },
     "registry": {
