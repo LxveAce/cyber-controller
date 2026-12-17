@@ -111,7 +111,7 @@ def bind(services):
         for row in rows(call):
             if row[key] == value:
                 return row
-        abort(403)
+        abort(403, description="Select a board in Inventory before starting passive capture.")
 
     def classify(call):
         # The only operation on a resolved input is to observe its existing parser.

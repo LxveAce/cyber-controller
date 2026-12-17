@@ -81,7 +81,7 @@ def bind(services):
         if request.get_json()["revision"] != call.document.revision:
             abort(409, description=_CHANGED)
         if call.request["device"] not in call.document.objects:
-            abort(403)
+            abort(403, description="Select a board in Inventory to read its identification history.")
         return {"READ"}, set()
 
     def read(call):

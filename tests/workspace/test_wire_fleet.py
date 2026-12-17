@@ -114,6 +114,14 @@ def test_owner_change_and_reorder_never_switch_the_selected_input():
         desk.starts.assert_not_called()
 
 
+def test_passive_capture_needs_a_selected_board():
+    with desktop() as desk:
+        missing = post(desk, event_for(desk), id=CAPTURE, request={"device": ""})
+        assert missing.status_code == 403
+        assert "Select a board in Inventory" in missing.json["error"]
+        desk.starts.assert_not_called()
+
+
 def test_only_current_authorized_input_can_reach_the_observer():
     with desktop() as desk:
         event = event_for(desk)

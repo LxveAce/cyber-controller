@@ -136,6 +136,15 @@ def test_log_loss_is_reported_without_attributing_it_to_a_port():
             assert result["history"] == expected(desk, "USB-A")["history"]
 
 
+def test_history_needs_a_selected_board():
+    with desktop() as desk:
+        call = event(desk, "USB-A") | dict(request={"device": ""})
+        missing = desk.client.post(INVOKE, json=call, headers=desk.headers)
+        assert missing.status_code == 403
+        assert "Select a board in Inventory" in missing.json["error"]
+        desk.reads.assert_not_called()
+
+
 def test_refused_before_history_read():
     with desktop() as desk:
         call = event(desk, "USB-A")
