@@ -8,6 +8,8 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from src.core.broadcast import BroadcastEngine
 from src.core.cross_comm import EventBus
 from src.ui.web.workspace.kit.dispatch import Document
@@ -32,6 +34,18 @@ def test_explicit_window_restriction_is_preserved():
     with patch.object(FieldDocuments, "document", return_value=restricted), offline() as (client, _):
         bootstrap(client)
         assert "detach" in client.get(COMMANDS).json["disabled"]
+
+
+@pytest.mark.parametrize("host", ["webview", "qtwebengine"])
+def test_desktop_shells_cannot_host_a_detached_document(host):
+    with offline() as (client, _):
+        client.application.extensions["cc_workspace_host"] = host
+        _, boot, _ = bootstrap(client)
+        assert boot["host"] == host
+        assert boot["capabilities"].get("detach") is False
+        refresh = client.get(COMMANDS, headers={"X-Workspace-Refresh": "1"}).json
+        assert refresh["document"]["capabilities"]["detach"] is False
+        assert refresh["registry"]["disabled"]["detach"] == "Detach requires a second window."
 
 
 def respond(client, field, data):

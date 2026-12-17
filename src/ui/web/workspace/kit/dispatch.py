@@ -183,6 +183,10 @@ def register(app, bp, book, services, requires_auth, authorize):
                         "localOnly": services.field.local_only,
                         "local": local and services.field.local_only}
         capabilities.pop("fixture", None)
+        host = services.host()
+        # Both desktop shells intercept popups without providing a visible child view.
+        if host in {"webview", "qtwebengine"}:
+            capabilities["detach"] = False
         disabled = {}
         for name, slot in book.owners.items():
             if name in LOCAL:
@@ -198,7 +202,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         audience = hashlib.sha256(json.dumps([
             owner, key, scope, document.context, document.objects, document.revision,
         ]).encode()).hexdigest()
-        access = Access(services.role(), services.host(), capabilities, disabled, audience)
+        access = Access(services.role(), host, capabilities, disabled, audience)
         return key, document, scope, access
 
     def open_document(route):
