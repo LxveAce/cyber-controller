@@ -10,13 +10,14 @@ import sqlite3
 import stat
 import struct
 import zlib
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from threading import RLock
 
 from .. import local_paths, map_tiles
+from ..field import files
 from . import place_vector
 from .pmtiles import reader, tile
 
@@ -90,7 +91,7 @@ def local_path(path):
     return path
 
 
-def check_path(path, *, folder=False):
+def check_path(path, *, folder=False, paired_stage=None):
     path = local_path(path)
     for part in (*reversed(path.parents), path):
         info = part.lstat()
@@ -98,7 +99,9 @@ def check_path(path, *, folder=False):
         if part != path or folder:
             _require(stat.S_ISDIR(info.st_mode))
         else:
-            _require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+            _require(stat.S_ISREG(info.st_mode))
+            if info.st_nlink != 1:
+                _require(info.st_nlink == 2 and paired_stage is not None and paired_stage(path, info))
     return info
 
 
@@ -107,17 +110,35 @@ def _stamp(info):
 
 
 @contextmanager
-def held(path):
-    original = _stamp(check_path(path))
+def held(path, *, paired_stage=None):
+    original = _stamp(check_path(path, paired_stage=paired_stage))
     with path.open("rb", buffering=0) as stream:
         opened = _stamp(os.fstat(stream.fileno()))
         _require(original[:4] == opened[:4], "Map file changed")
 
         def verify():
-            _require(opened == _stamp(os.fstat(stream.fileno())) and original == _stamp(check_path(path)),
+            _require(opened == _stamp(os.fstat(stream.fileno()))
+                     and original == _stamp(check_path(path, paired_stage=paired_stage)),
                      "Map file changed")
         verify()
         yield stream, verify
+
+
+@contextmanager
+def staged(part, data):
+    """Keep the exclusive staging file only until publication or failure."""
+    parent = check_path(part.parent, folder=True)
+    fd = files._open_private_append(part, exclusive=True)
+    created = os.fstat(fd)
+    try:
+        files._write_private(fd, data)
+        _require(os.path.samestat(created, check_path(part)), "Map staging file changed")
+        yield
+    finally:
+        with suppress(FileNotFoundError):
+            if (os.path.samestat(parent, check_path(part.parent, folder=True))
+                    and os.path.samestat(created, part.lstat())):
+                part.unlink()
 
 
 def _inflate(data, cap, gzip=True):

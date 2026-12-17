@@ -25,6 +25,7 @@ LICENCE = "https://opendatacommons.org/licenses/odbl/1-0/"
 DISCLOSURE = ("The map source sees your IP address and can infer this area and zoom range "
               "from the parts requested.")
 MAX_CELLS = 8192
+RANGE_TIMEOUT = 5
 MIB = 1 << 20
 
 
@@ -58,11 +59,14 @@ class Build:
 
     def validate(self):
         target = urlsplit(self.url)
+        day = self.snapshot.isoformat()
+        folder, _, filename = target.path.rpartition("/")
         _require(self.url == f"https://{target.hostname}{target.path}"
                  and re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}", self.host or "")
                  and not self.host.endswith((".local", ".localhost"))
-                 and re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/)*" + self.snapshot.isoformat()
-                                  + r"\.pmtiles", target.path), "Expected a pinned dated HTTPS object")
+                 and re.fullmatch(r"(?:/[a-zA-Z0-9_-]+)*", folder)
+                 and filename in (day + ".pmtiles", day.replace("-", "") + ".pmtiles"),
+                 "Expected a pinned dated HTTPS object")
         _require(type(self.minimum) is type(self.maximum) is int
                  and 0 <= self.minimum <= self.maximum <= 15, "Invalid source zoom range")
         _require(type(self.notices) is tuple and self.rights.permits(copying=True) and self.cost == "free"
@@ -166,7 +170,9 @@ class Permission:
 
 @dataclass(frozen=True, repr=False)
 class Response:
-    """The injected transport must disable redirects and decoding and enforce the timeout."""
+    """The transport must disable redirects and decoding. It must honor the timeout
+    across connection and body reads, aborting both immediately when cancelled().
+    """
 
     url: str
     status: int
@@ -275,7 +281,10 @@ class _Job:
             headers["If-Match"] = self.etag
         url = self.plan.source.url
         self.requests += 1
-        reply = self.request(url, headers, self.deadline - time.monotonic())
+        timeout = min(RANGE_TIMEOUT, self.deadline - time.monotonic())
+        if timeout <= 0:
+            raise TimeoutError("Map review expired")
+        reply = self.request(url, headers, timeout, self.cancelled)
         with closing(reply.body) as body:
             h = {k.lower(): v for k, v in reply.headers.items()}
             _require(len(h) == len(reply.headers) and reply.url == url and reply.status == 206
@@ -333,15 +342,15 @@ class _Job:
         data, metadata, hashes, runs = _assemble(p, index, ids, spans, payloads, acquired)
         self.check()
         part = p.destination.with_name(secrets.token_hex(16) + ".part")
-        files._write_private(files._open_private_append(part, exclusive=True), data)
-        self.staged = len(data)
         digest = sha256(data).hexdigest()
-        self.check()
-        with packs.open_pack(part, source.rights, digest=digest) as pack:
-            _verify(pack, ids, metadata, hashes, runs, self.check)
+        with packs.staged(part, data):
+            self.staged = len(data)
             self.check()
-            pack.verify()
-        files.promote(part, p.destination)
+            with packs.open_pack(part, source.rights, digest=digest) as pack:
+                _verify(pack, ids, metadata, hashes, runs, self.check)
+                self.check()
+                pack.verify()
+            files.promote(part, p.destination)
         return Receipt(p.destination, digest, len(data), source.rights, acquired, self.etag,
                        self.requests, self.transferred, len(spans), len(ids) - len(spans),
                        len(set(hashes.values())), runs)

@@ -3,13 +3,17 @@
 import errno
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
+import stat
 from dataclasses import dataclass
+from functools import cache, partial
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urlsplit
 
 from .. import map_tiles
 from ..field import files
@@ -19,6 +23,13 @@ MAX_VISIBLE = 64
 MAX_BYTES = MAX_VISIBLE * packs.LIMIT
 _LOCK = Lock()
 _ERRORS = (ValueError, OSError, sqlite3.Error)
+_UPSTREAM = re.compile(
+    r"(?<![a-z0-9_-])(?:" + "|".join(sorted({
+        re.escape(urlsplit(provider.url_template).hostname.removeprefix("{s}."))
+        for provider in map_tiles.PROVIDERS.values()
+    })) + r")(?![a-z0-9_-])"
+)
+_STAGE = re.compile(r"[a-f0-9]{32}\.part")
 
 
 @dataclass(frozen=True, repr=False)
@@ -73,16 +84,44 @@ def _allowed(pack):
     if type(pack) is not packs.Pack or not pack.rights.permits(copying=True):
         return False
     for value in (pack.rights.source, pack.rights.origin, pack.metadata.get("provider", "")):
-        if not isinstance(value, str) or value.strip().casefold() in {
+        if not isinstance(value, str):
+            return False
+        name = value.strip().casefold()
+        if _UPSTREAM.search(name) or name in {
             *map_tiles.PROVIDERS, "interactive", "http-cache", "online"
         }:
             return False
     return True
 
 
+def _entries(folder):
+    with os.scandir(folder) as entries:
+        for i, entry in enumerate(entries):
+            if i >= 100000:
+                raise ValueError("Too many local copies")
+            yield entry
+
+
+def _stage_links(folder):
+    # A POSIX crash after link() can leave the final tile and its staging name.
+    links = set()
+    for entry in _entries(folder):
+        if _STAGE.fullmatch(entry.name):
+            info = Path(entry.path).lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_nlink == 2
+                    and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                links.add((info.st_dev, info.st_ino))
+    return links
+
+
+def _paired_stage(path, info, links=_stage_links):
+    return (re.fullmatch(r"[a-f0-9]{64}\.tile", path.name)
+            and (info.st_dev, info.st_ino) in links(path.parent))
+
+
 def _status(path, digest):
     try:
-        with packs.held(path) as (stream, verify):
+        with packs.held(path, paired_stage=_paired_stage) as (stream, verify):
             data = stream.read(packs.LIMIT + 1)
             verify()
     except FileNotFoundError:
@@ -132,13 +171,9 @@ def _used(folder):
         packs.check_path(folder, folder=True)
     except FileNotFoundError:
         return 0
-    total = 0
-    with os.scandir(folder) as entries:
-        for i, entry in enumerate(entries):
-            if i >= 100000:
-                raise ValueError("Too many local copies")
-            total += packs.check_path(entry.path).st_size
-    return total
+    paired = partial(_paired_stage, links=cache(_stage_links))
+    return sum(packs.check_path(entry.path, paired_stage=paired).st_size
+               for entry in _entries(folder) if not _STAGE.fullmatch(entry.name))
 
 
 def copy(pack, plan, *, authorized, cancelled):
@@ -196,14 +231,14 @@ def copy(pack, plan, *, authorized, cancelled):
                         folder.mkdir(mode=0o700, exist_ok=True)
                         packs.check_path(folder, folder=True)
                         part = folder / (secrets.token_hex(16) + ".part")
-                        files._write_private(files._open_private_append(part, exclusive=True), tile.data)
+                        with packs.staged(part, tile.data):
+                            result.stopped = stop()
+                            if result.stopped:
+                                raise InterruptedError("Local tile copy stopped")
+                            if _status(part, item.digest) != "present":
+                                raise ValueError("Local copy failed verification")
+                            files.promote(part, path)
                         used += item.size
-                        result.stopped = stop()
-                        if result.stopped:
-                            break
-                        if _status(part, item.digest) != "present":
-                            raise ValueError("Local copy failed verification")
-                        files.promote(part, path)
                         result.saved += 1
                         result.saved_bytes += item.size
                 except _ERRORS as exc:
@@ -228,7 +263,7 @@ def read(plan, key, *, authorized):
     if not item or not item.digest:
         return None
     try:
-        with packs.held(_path(plan, key)) as (stream, verify):
+        with packs.held(_path(plan, key), paired_stage=_paired_stage) as (stream, verify):
             data = stream.read(packs.LIMIT + 1)
             verify()
     except FileNotFoundError:

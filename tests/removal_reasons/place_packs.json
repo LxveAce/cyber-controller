@@ -1,0 +1,9 @@
+{
+  "src/core/geo/place_packs.py": {
+    "staged": {
+      "reason": "NEVER_FINISHED",
+      "counts": {"unlink": 1},
+      "why": "Only the private staging name still matching this operation's exclusive file is removed when publication fails or stops."
+    }
+  }
+}
