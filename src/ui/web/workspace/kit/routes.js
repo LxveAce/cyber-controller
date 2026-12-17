@@ -671,6 +671,9 @@
     if (route.slug === "packets" && win.location.hash === "#choose-capture") {
       identity.notice = "This link is unavailable. Choose the local capture again.";
       win.history.replaceState(win.history.state, "", route.href);
+    } else if (["drive", "library"].includes(route.slug) && win.location.hash === "#choose-recording") {
+      identity.notice = "That recording is not here. Choose one from the list.";
+      win.history.replaceState(win.history.state, "", route.href);
     }
     const host = get("document");
     const stage = catalog.stages.find(item => item.id === route.stage);

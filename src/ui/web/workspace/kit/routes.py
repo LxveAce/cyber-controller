@@ -365,6 +365,14 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
             if (stage == "analyze" and slug == "packets" and set(request.args) == {"file"}
                     and request.headers.get("Sec-Fetch-Mode") == "navigate"):
                 return private(redirect("/work/analyze/packets#choose-capture"))
+            if (request.headers.get("Sec-Fetch-Mode") == "navigate"
+                    and request.headers.get("Sec-Fetch-Dest") == "document"
+                    and len(request.args.getlist("run")) == 1):
+                if stage == "capture" and slug in {"drive", "library"} and set(request.args) == {"run"}:
+                    return private(redirect(f"/work/capture/{slug}#choose-recording"))
+                if (stage == "analyze" and slug == "map" and set(request.args) <= {"run", "pane"}
+                        and request.args.getlist("pane") in ([], ["files"], ["trails"])):
+                    return private(redirect("/work/capture/drive#choose-recording"))
             raise
 
     @requires_auth

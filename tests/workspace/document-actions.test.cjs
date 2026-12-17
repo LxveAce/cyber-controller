@@ -173,6 +173,27 @@ test("export includes the selected decoded frame", async t => {
   assert.match(csv, /\r\n1,[^,]+,14,eth$/);
 });
 
+test("missing recordings recover only on a document navigation", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/capture/drive");
+  for (const [path, list] of [
+    ["capture/drive?run=missing", "drive"], ["capture/library?run=missing", "library"],
+    ["analyze/map?run=missing", "drive"], ["analyze/map?pane=files&run=missing", "drive"],
+    ["analyze/map?pane=trails&run=missing", "drive"]
+  ]) {
+    const url = "/work/" + path;
+    assert.equal((await page.request.get(url)).status(), 404);
+    assert.equal(await page.evaluate(async u => (await fetch(u)).status, url), 404);
+    const reply = await page.goto(url);
+    assert.equal(reply.status(), 200);
+    await page.getByText("That recording is not here. Choose one from the list.", {exact: true}).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/work/capture/" + list);
+    assert.equal(new URL(page.url()).search + new URL(page.url()).hash, "");
+    await page.locator("#document .cc-grid").waitFor();
+  }
+});
+
 test("an expired capture in Files offers a new local selection", async t => {
   const page = await workspace(t);
   if (!page) return;
