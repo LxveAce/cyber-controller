@@ -324,6 +324,49 @@ def test_a_typed_line_with_a_board_at_its_gate_is_refused_before_the_route(ws):
     assert (com7.wire, com9.wire, later[0].wire) == ([], [], [])
 
 
+def gate_the_relinked_board_as_the_route_is_called(ws, port):
+    """*port* drops and comes back after the confirmation, and its new link comes to its gate
+    just as the handler calls the inner route: after the handler's own look at the gates."""
+    later, routed = [], []
+    ws.between_confirmation_and_send(lambda: later.append(ws.relink(port)))
+    real = send.fixed_view
+
+    def route(app, endpoint, path, body=None):
+        routed.append(json.loads(body))
+        later[0].emit(PROMPT_LINE)
+        return real(app, endpoint, path, body=body)
+    return later, routed, route
+
+
+def test_a_typed_line_stops_when_a_changed_board_comes_to_its_gate_before_the_route(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    later, routed, route = gate_the_relinked_board_as_the_route_is_called(ws, "COM7")
+    with patch.object(send, "fixed_view", route):
+        _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
+                              consent=False)
+    assert ws.dm.gate("COM7") is not None
+    assert sent.status_code == 409 and "COM7" in sent.json["error"], sent.json
+    assert "Nothing was sent to any device." in sent.json["error"]
+    assert [body["ports"] for body in routed] == [["COM9"]]
+    assert (com7.wire, com9.wire, later[0].wire) == ([], [], [])
+
+
+def test_an_intent_stops_when_a_changed_board_comes_to_its_gate_before_the_route(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7", "COM9"])
+    later, routed, route = gate_the_relinked_board_as_the_route_is_called(ws, "COM9")
+    with patch.object(send, "fixed_view", route):
+        _, sent = ws.reviewed("broadcast.transmit", verb="find_aps",
+                              signature=listed["signature"], ports='["COM7", "COM9"]',
+                              consent=False)
+    assert ws.dm.gate("COM9") is not None
+    assert sent.status_code == 409 and "COM9" in sent.json["error"], sent.json
+    assert [body["ports"] for body in routed] == [["COM7"]]
+    assert (com7.wire, com9.wire, later[0].wire) == ([], [], [])
+
+
 def test_a_typed_line_gives_the_route_the_connections_the_review_saw(ws):
     com7, com9 = ws.board("COM7"), ws.board("COM9")
     ws.start()
@@ -359,6 +402,34 @@ def test_the_broadcast_route_writes_a_line_only_on_the_connection_it_is_given(ws
     assert com7.wire == []
     assert post({"COM7": seen}).json["results"] == [{"port": "COM7", "status": "sent"}]
     assert com7.wire == ["scanall\n"]
+
+
+def test_both_broadcast_routes_stop_at_the_gate_of_a_checked_board_they_send_nothing_to(ws):
+    com7, com9 = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    signature = ws.intent("find_aps", ["COM9"])["signature"]
+
+    def line(checked):
+        return ws.client.post("/api/broadcast", headers=ws.headers, json={
+            "command": "scanall", "ports": ["COM9"], "checked": checked})
+
+    def intent(checked):
+        return ws.client.post("/api/broadcast/intent", headers=ws.headers, json={
+            "verb": "find_aps", "signature": signature, "ports": ["COM9"], "checked": checked})
+
+    for send_ in (line, intent):
+        for wrong in ("COM7", [""], [7], ["COM7"] * 65):
+            reply = send_(wrong)
+            assert reply.status_code == 400 and "checked must be" in reply.json["error"]
+    com7.emit(PROMPT_LINE)
+    for send_ in (line, intent):
+        reply = send_(["COM7", "COM9"])
+        assert reply.status_code == 409 and reply.json["ports"] == ["COM7"], reply.json
+        assert reply.json["gated"] is True and "COM7" in reply.json["error"]
+    assert (com7.wire, com9.wire) == ([], [])
+    assert line(["COM9"]).json["sent"] == 1
+    assert intent([]).json["sent"] == 1
+    assert (com7.wire, com9.wire) == ([], ["scanall\n", "scanall\n"])
 
 
 @pytest.mark.parametrize("request_, words", [

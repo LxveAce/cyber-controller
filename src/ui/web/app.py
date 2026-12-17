@@ -3809,7 +3809,9 @@ def create_app(
 
         ``connections`` may give, for every port, the number of the connection a review saw
         (``BroadcastEngine.connection``). A board on another connection is then skipped, and
-        each line is written on its board's reviewed connection or not at all."""
+        each line is written on its board's reviewed connection or not at all. ``checked`` may
+        name boards the person checked that a review left out of *ports*: they get nothing, and
+        one of them at its gate stops the whole batch as a board of *ports* would."""
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3830,8 +3832,11 @@ def create_app(
                 isinstance(connections, dict) and all(
                     type(connections.get(p)) is int for p in ports)):
             return jsonify({"error": "connections must number the connection of every port"}), 400
+        also = broadcast_api.also_checked(data, ports)
+        if also is None:
+            return jsonify({"error": broadcast_api.CHECKED}), 400
 
-        gated = [p for p in ports if device_manager.gate(p) is not None]
+        gated = [p for p in (*ports, *also) if device_manager.gate(p) is not None]
         if gated:
             gates = [_gate_body(port) for port in gated]
             return jsonify({

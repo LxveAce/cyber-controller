@@ -80,6 +80,23 @@ def ports_wrong(ports: Any, known_ports: Callable[[list[str]], set[str]], *,
     return ""
 
 
+def also_checked(data: dict, ports: list[str]) -> list[str] | None:
+    """The boards a send's ``checked`` names besides *ports*: boards the person checked that a
+    review left out of the send because they changed since. They get nothing, and one of them
+    at its gate stops the whole send all the same. ``[]`` when there is no ``checked``, and
+    ``None`` when it is not a list of at most ``MAX_PORTS`` port names."""
+    checked = data.get("checked")
+    if checked is None:
+        return []
+    if not isinstance(checked, list) or len(checked) > MAX_PORTS or not all(
+            isinstance(port, str) and port for port in checked):
+        return None
+    return [port for port in dict.fromkeys(checked) if port not in ports]
+
+
+CHECKED = f"checked must be a list of at most {MAX_PORTS} port names"
+
+
 def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
     """What is wrong with the fields of a request to send an intent, or ``""``. Every intent
     but STOP ALL is sent only with the signature of the plan the person was shown. STOP ALL is
@@ -94,6 +111,8 @@ def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
             return wrong
     if not stop and not isinstance(data.get("signature"), str):
         return SIGNATURE
+    if also_checked(data, []) is None:
+        return CHECKED
     return ""
 
 
@@ -408,6 +427,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                           "remote": request.remote_addr or "127.0.0.1",
                           "forwarded": request.headers.get("X-Forwarded-For", "")}
         gated = [port for port, _firmware, why in plan.skipped if why == AT_GATE]
+        if not stop:
+            # A checked board left out of the send since its review stops it at its gate too.
+            gated += [port for port in also_checked(data, gated) if gate_body(port) is not None]
         if gated and not stop:
             gates = list(map(gate_body, gated))
             return jsonify({

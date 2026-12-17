@@ -196,9 +196,10 @@ def bind(services):
             again = hub().broadcast.plan(verb, rest)
             if any(intent_boards(again).get(port) != reviewed.get(port) for port in rest):
                 _refuse(broadcast_api.CHANGED, 409)
+            # Every checked board still decides the gate, the changed ones too.
             result = _post("api_broadcast_intent", "/api/broadcast/intent", {
                 "verb": verb.value, "signature": again.signature, "ports": rest,
-                "consent": consent})
+                "checked": ports, "consent": consent})
         result["skipped"] = result.get("skipped", 0) + len(changed)
         firmware = {port: json.loads(now[port][6:])["firmware"] for port in changed}
         return with_changed(result, ports, changed, lambda port: {
@@ -212,8 +213,10 @@ def bind(services):
         now = line_boards(command, ports)
         changed = [port for port in ports if now[port] != reviewed.get(port)]
         rest = [port for port in ports if port not in changed]
-        # The route writes each line on the connection the review saw, or on none.
-        body = {"command": command, "ports": rest, "consent": call.request["consent"],
+        # The route writes each line on the connection the review saw, or on none. Every
+        # checked board still decides the gate, the changed ones too.
+        body = {"command": command, "ports": rest, "checked": ports,
+                "consent": call.request["consent"],
                 "connections": {port: json.loads(reviewed[port][6:])["connection"]
                                 for port in rest}}
         if rest:
