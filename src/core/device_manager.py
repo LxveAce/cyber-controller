@@ -506,6 +506,29 @@ class ConnectionBinding:
     epoch: int
 
 
+def usb_identity(device: Device) -> tuple[str, str, str]:
+    return device.vid.upper(), device.pid.upper(), device.serial_number
+
+
+@dataclass(frozen=True)
+class BoardTarget:
+    """The identity kept across a monitor close, staging and each new tool."""
+
+    manager: DeviceManager
+    port: str
+    generation: int
+    usb: tuple[str, str, str]
+    bound: ConnectionBinding | None = None
+
+    def __call__(self) -> bool:
+        try:
+            current = next((d for d in self.manager.scan_ports() if d.port == self.port), None)
+        except OSError:
+            return False
+        return (current is not None and usb_identity(current) == self.usb
+                and self.manager.selection_is_current(self.port, self.generation))
+
+
 @dataclass(frozen=True)
 class FirmwareSelection:
     firmware: str

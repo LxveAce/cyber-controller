@@ -34,6 +34,7 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     devices = DeviceManager()
     devices.add_device(Device(port="COM9", name="test board"))
+    devices.scan_ports = devices.list_devices
     engine = Engine()
     bus = EventBus()
     app, _socket = webapp.create_app(devices, engine, bus, TargetPool(bus), host_shell_loopback=True)

@@ -19,7 +19,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.core import backup, firmware_files, flash_core
+from src.core import backup, firmware_files, flash_core, tool_process
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.cyd_detect import CydResult
 from src.core.device_manager import DeviceManager
@@ -202,6 +202,7 @@ def desktop(capture=True):
         manager = DeviceManager(arbiter=arbiter)
         manager.add_device(Device("USB-A", serial_number="private-number", firmware="marauder"))
         manager.add_device(Device("USB-B", firmware="ghostesp"))
+        manager.scan_ports = manager.list_devices
         engine = Engine(arbiter=arbiter)
         hub = CrossCommHub(manager, busy=engine.is_port_busy, defer=True)
         audit = MagicMock()
@@ -829,7 +830,7 @@ def test_an_older_pages_start_is_for_the_board_it_showed(path, body, event):
 
 def test_the_flash_page_names_the_board_it_lists_on_each_port():
     """The standalone Flash page lists the ports a scan finds. A start from it names the board
-    the page listed, as the device list names it; a port with no board registered names none."""
+    the page listed, even before it is registered."""
     with desktop() as desk:
         names = shown(desk)
         scanned = [Device("USB-A"), Device("USB-C")]
@@ -838,7 +839,7 @@ def test_the_flash_page_names_the_board_it_lists_on_each_port():
                 patch.dict(desk.app.config, WORKSPACE_ENABLED=False):
             page = desk.client.get("/flash", headers=desk.headers).get_data(as_text=True)
         assert f'<option value="USB-A" data-board="{names["USB-A"]}">' in page
-        assert '<option value="USB-C">' in page
+        assert '<option value="USB-C" data-board="' in page
         assert "...(board ? {board} : {})" in page
 
 
@@ -912,3 +913,122 @@ def browser():
 
 if __name__ == "__main__":
     browser()
+
+
+@contextmanager
+def completion(desk):
+    done = threading.Event()
+    emit = desk.io.emit
+
+    def watch(name, payload=None, **how):
+        emit(name, payload, **how)
+        if isinstance(payload, dict) and payload.get("done"):
+            done.set()
+
+    with patch.object(desk.io, "emit", watch):
+        yield
+        assert done.wait(10)
+
+
+@pytest.mark.parametrize("when", ["before reservation", "after chip", "tool echo", "unchanged"])
+def test_erase_checks_usb_at_each_tool(when):
+    with desktop() as desk:
+        manager = desk.manager
+        original = manager.get_device("USB-A")
+        visible = [original]
+        manager.scan_ports = lambda: visible
+        calls = []
+
+        def change():
+            visible[:] = [replace(original, serial_number="different")]
+
+        def chip(port, on_line):
+            if when == "after chip":
+                manager.remove_device(port, gone=True)
+                change()
+                manager.add_device(visible[0])
+            return flash_core.Board("esp32", 4)
+
+        def echo(line):
+            if when == "tool echo" and isinstance(line, tool_process.CommandEcho):
+                change()
+
+        def erase(port, chip, capture):
+            return tool_process.run(["fake"], echo, echo="fake", name="fake", silence=1)
+
+        def tool(*args):
+            calls.append(visible[0].serial_number)
+            raise OSError("test tool")
+
+        post = ask(desk, run.ERASE, port="USB-A")
+        decision = post().json["decision"]
+        if when == "before reservation":
+            change()
+        with patch.object(Engine, "erase_outcome", FlashEngine.erase_outcome), \
+                patch.object(flash_core, "read_board", chip), \
+                patch.object(flash_core, "erase", erase), \
+                patch.object(tool_process, "_Tree", tool), completion(desk):
+            assert post(decision).status_code == 200
+        assert calls == (["private-number"] if when == "unchanged" else [])
+        assert not desk.engine.is_port_busy("USB-A")
+        if when != "unchanged":
+            last = [p for n, p in desk.events if n == "erase_progress" and p.get("done")][-1]
+            assert "serial" in last["message"] and not last["success"]
+
+
+@pytest.mark.parametrize("field", ["vid", "pid", "serial_number", "gone"])
+def test_file_staging_never_hands_a_changed_port_to_chip_detection(field):
+    with desktop() as desk, staged_for_real(desk) as reads:
+        kept_file()
+        original = desk.manager.get_device("USB-A")
+        copy = flash_core.copy_into
+
+        def stage(*args):
+            path = copy(*args)
+            visible = [] if field == "gone" else [replace(original, **{field: "1234"})]
+            desk.manager.scan_ports = lambda: visible
+            return path
+
+        with patch.object(flash_core, "copy_into", stage), completion(desk):
+            assert reviewed(desk, run.FILE, **requests()[run.FILE])[2].status_code == 200
+        assert reads == []
+
+
+def test_a_port_listed_before_registration_is_bound_to_its_usb_identity():
+    with desktop() as desk:
+        scan = [Device("USB-C", serial_number="first")]
+        desk.manager.scan_ports = lambda: scan
+        rows = desk.client.get("/api/devices", headers=desk.headers).json
+        name = next(row for row in rows if row["port"] == "USB-C")["board"]
+        body = dict(port="USB-C", confirm=True, board=name)
+        scan[0] = Device("USB-C", serial_number="next")
+        assert desk.client.post("/api/erase", headers=desk.headers, json=body).status_code == 409
+        scan[0] = Device("USB-C", serial_number="first")
+        with completion(desk):
+            assert desk.client.post("/api/erase", headers=desk.headers, json=body).status_code == 200
+        assert len(desk.engine.asked) == 1
+
+
+def test_a_cable_change_during_pre_backup_stops_the_next_chip_read():
+    with desktop() as desk:
+        reads = []
+
+        def chip(port, on_line):
+            reads.append(port)
+            return flash_core.Board("esp32", 1) if len(reads) == 1 else flash_core.Board(None, None)
+
+        def save(argv, capture, **options):
+            assert "read_flash" in argv
+            Path(argv[-1]).write_bytes(bytes(1024 * 1024))
+            desk.manager.scan_ports = lambda: [Device("USB-A", serial_number="other")]
+            return 0
+
+        body = requests()[run.FLASH] | {"preBackup": True}
+        with patch.object(Engine, "flash_outcome", FlashEngine.flash_outcome), \
+                patch.object(flash_core, "read_board", chip), \
+                patch.object(flash_core, "esptool_argv", lambda *args: args), \
+                patch.object(flash_core, "_run_stream", save), completion(desk):
+            assert reviewed(desk, run.FLASH, **body)[2].status_code == 200
+        assert reads == ["USB-A"] and len(backup.known()) == 1
+        assert any("serial" in p.get("message", "") for n, p in desk.events
+                   if n == "flash_progress" and p.get("done"))

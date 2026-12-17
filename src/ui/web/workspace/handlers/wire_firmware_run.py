@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 from flask import abort, current_app, make_response
 
 from src.core import firmware_files, flash_backends, flash_badges
+from src.core.device_manager import usb_identity
 from src.protocols import resolve_protocol_name
 
 from ..kit.dispatch import fixed_view
@@ -166,13 +167,15 @@ def bind(services):
         return port, devices().get_device(port)
 
     def reviewed(call):
-        """The port and the generation of the board the review was of. The route is handed that
-        generation, and the work it starts holds the port for that board alone."""
-        port, _ = board(call)
+        """The board name binds the USB details and generation without exposing the serial."""
+        port, device = board(call)
         choice = devices().stop_selection(port)
-        if choice is None or board_id(port, choice.generation) not in call.subjects:
+        if choice is None or device is None:
             _refuse(CHANGED, 409)
-        return port, choice.generation
+        identity = board_id(port, choice.generation, usb_identity(device))
+        if identity not in call.subjects:
+            _refuse(CHANGED, 409)
+        return port, identity
 
     def rows():
         status, data = _read("api_firmware_list", "/api/firmware-list")
@@ -351,21 +354,21 @@ def bind(services):
     # Starts.
 
     def backup(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         return _started("backup", port, _post("api_backup", "/api/backup",
-                                              {"port": port, "board": generation}))
+                                              {"port": port, "board": identity}))
 
     def erase(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         # The confirmed review is the word the route asks for before erasing.
         return _started("erase", port, _post("api_erase", "/api/erase",
-                                             {"port": port, "board": generation,
+                                             {"port": port, "board": identity,
                                               "confirm": True}))
 
     def flash(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         unchanged(call, build(call))
-        body = {"port": port, "board": generation, "profile_id": call.request["profile"],
+        body = {"port": port, "board": identity, "profile_id": call.request["profile"],
                 "variant": call.request["variant"], "pre_backup": call.request["preBackup"],
                 "unproven": call.request["unproven"]}
         if call.request["mode"]:
@@ -373,29 +376,29 @@ def bind(services):
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def update(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         target = update_target(call)
         unchanged(call, target)
-        body = {"port": port, "board": generation,
+        body = {"port": port, "board": identity,
                 "profile_id": json.loads(target[7:])["profile"],
                 "variant": call.request["variant"], "mode": "app",
                 "reading": call.request["reading"]}
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def flash_file(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         unchanged(call, file_target(call))
         # The work compares the copy it stages with the SHA-256 reviewed before the board is read.
         return _started("flash-file", port, _post("api_flash_file", "/api/flash-file", {
-            "port": port, "board": generation, "name": call.request["name"],
+            "port": port, "board": identity, "name": call.request["name"],
             "sha256": _target(call, "file")["sha256"]}))
 
     def restore(call):
-        port, generation = reviewed(call)
+        port, identity = reviewed(call)
         unchanged(call, backup_target(call))
         # The route checks the backup's hash, the board's chip and its capacity before writing,
         # and the work compares the copy it stages with the SHA-256 reviewed.
-        body = {"port": port, "board": generation, "name": call.request["name"], "confirm": True}
+        body = {"port": port, "board": identity, "name": call.request["name"], "confirm": True}
         if _target(call, "backup")["sha256"]:
             body["sha256"] = _target(call, "backup")["sha256"]
         return _started("restore", port, _post("api_restore", "/api/restore", body))

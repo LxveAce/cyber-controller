@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from flask import abort, session
 
+from src.core.device_manager import usb_identity
 from src.core.redaction import Known, redact
 from src.ui.web import gate_api
 
@@ -29,10 +30,10 @@ def port_status(manager, device):
     return dict(connected=connected, web_owned=owned, reserved=manager.port_arbiter.is_reserved(port))
 
 
-def board_id(port, generation):
+def board_id(port, generation, usb):
     """The workspace's name for the board of *generation* on *port*. A board put on the port in
     its place, or a firmware chosen for it, has another generation and so another name."""
-    return _digest([port, generation])
+    return _digest([port, generation, usb])
 
 
 def _table(columns, rows):
@@ -107,7 +108,8 @@ class FieldDocuments:
             choice = manager.stop_selection(device.port)
             if choice is None or manager.get_device(device.port) is not device:
                 continue
-            yield dict(id=board_id(device.port, choice.generation), port=device.port,
+            identity = board_id(device.port, choice.generation, usb_identity(device))
+            yield dict(id=identity, port=device.port,
                        firmware=choice.firmware, connected=device.connected)
 
     def boards(self):

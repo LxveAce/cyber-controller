@@ -63,15 +63,14 @@ class _PortBusy(Exception):
     Its words, where it has any, say what holds the port instead of work that runs."""
 
 
-class _AnotherBoard(Exception):
-    """Raised internally when work holds its port and the board there is no longer the one the
-    work was asked for. The port was let go of again, and nothing was done to the board."""
+_AnotherBoard = tool_process.PortChanged
 
 
 def another_board(port: str) -> str:
-    """The words of work refused because the board on *port* changed after it was asked for."""
-    return (f"The board on {port} changed after this work was asked for, so nothing was read "
-            "from it or written to it. Choose the board again and review the work.")
+    return (f"The board on {port} changed or could not be confirmed. The next tool did not "
+            "start. Check the board and try again. The app compares USB vendor and product IDs "
+            "and the serial number. Identical adapters or a missing serial number can hide a "
+            "swap. It cannot detect a cable move while a tool holds the port.")
 
 
 class _StoppedBeforeTheDrive(Exception):
@@ -1361,10 +1360,8 @@ class FlashEngine:
         flashes use the tool name from ``flash_backends.held_as``. If the app ended a
         tool without seeing it exit, keep the reservation after work ends.
 
-        *same_board*, where given, says whether the board on the port is still the one the work
-        was asked for. It is asked once the port is reserved, so no connection of the app's can
-        open on the port after it answers. When it says no, the reservation is let go of and
-        :class:`_AnotherBoard` is raised.
+        Check *same_board* under reservation and before each tool opens the port. A lease
+        excludes other app work but cannot prevent a device from being unplugged.
         """
         if not port:
             yield
@@ -1386,17 +1383,11 @@ class FlashEngine:
             self._busy_ports[port] = work
             if self._closing:
                 work.stop.set()
-        # Asked with the port held and the engine's lock free: the answer reads the device
-        # registry, whose locks are never held while this engine's lock is waited for.
-        if same_board is not None and not same_board():
-            with self._lock:
-                work.ownership.close()
-                del self._busy_ports[port]
-            raise _AnotherBoard(port)
         before = getattr(self._here, "work", None)
         self._here.work = work
         try:
-            with tool_process.for_work(work.stop, work.held):
+            with tool_process.for_work(work.stop, work.held, check=same_board):
+                tool_process.check_port()
                 yield
         finally:
             self._here.work = before
@@ -1470,6 +1461,7 @@ class FlashEngine:
         work = getattr(self._here, "work", None)
         if work is None:
             return True
+        tool_process.check_port()
         with self._lock:
             if work.stop.is_set():
                 return False
@@ -1543,12 +1535,12 @@ class FlashEngine:
     ) -> FlashOutcome:
         backend = self._backend_for(profile)
         same_board = vars(self._here).pop("same_board", None)
+        backup_name = ""
         try:
             # A flash with no port is held under its tool, which finds its board itself.
             with self._port_guard(port or flash_backends.held_as(backend), "flash",
                                   vars(self._here).pop("work_id", ""),
                                   same_board if port else None):
-                backup_name = ""
                 if pre_backup:
                     if not port or backend != "esptool":
                         return FlashOutcome(False, "A pre-flash backup needs an esptool serial port. Nothing was written.", wrote=False)
@@ -1560,6 +1552,8 @@ class FlashEngine:
                         backup = self._backup_into_the_store(
                             port, lambda _pct, msg: progress(0, msg) if progress else None,
                             "before flash", 921600)
+                    except _AnotherBoard:
+                        raise
                     except Exception:
                         log.exception("pre-flash backup failed")
                         backup = BackupOutcome(False, message="The backup could not finish.")
@@ -1595,6 +1589,8 @@ class FlashEngine:
                                 stopped=STOPPED_CANCELLED))
                         finally:
                             _OF_ITS_RELEASE.reset(token)
+                except _AnotherBoard:
+                    raise
                 except Exception as exc:  # never let a backend exception leak unlabelled
                     log.exception("flash failed")
                     if progress:
@@ -1604,7 +1600,9 @@ class FlashEngine:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return replace(outcome, backup_name=backup_name)
         except _AnotherBoard:
-            return self._refused(progress, another_board(port))
+            with self._lock:
+                self._status = FlashStatus.ERROR
+            return replace(self._refused(progress, another_board(port)), backup_name=backup_name)
         except _PortBusy as taken:
             if not port:
                 return replace(self._refused(progress, flash_backends.another_flash(backend)),
@@ -1649,6 +1647,7 @@ class FlashEngine:
         # chip and flash size before downloading. Without a reply, don't download or write
         # anything.
         on_line("[chip] detecting...")
+        tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return self._refused(progress, _board_not_read(port, board), **_unread(board))
@@ -2859,6 +2858,8 @@ class FlashEngine:
                     self._status = status
                 try:
                     outcome = work()
+                except _AnotherBoard:
+                    raise
                 except Exception:  # noqa: BLE001 - log the full error, return a bounded answer
                     log.exception("work on %s failed", port)
                     outcome = failed("The app cannot tell how far the work got. Check the "
@@ -2869,6 +2870,8 @@ class FlashEngine:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return outcome
         except _AnotherBoard:
+            with self._lock:
+                self._status = FlashStatus.ERROR
             refused = replace(busy, busy=False, message=another_board(port))
             if progress:
                 progress(0, refused.message)
@@ -2924,6 +2927,7 @@ class FlashEngine:
                 progress(0, message)
             return BackupOutcome(False, message=message, **what)
 
+        tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return ended(_board_not_read(port, board, "backup"), **_unread(board))
@@ -2947,6 +2951,7 @@ class FlashEngine:
             on_line(line)
 
         try:
+            tool_process.check_port()
             result = flash_core.stream_result(flash_core._run_stream(flash_core.esptool_argv(
                 "--chip", board.chip, "--port", port, "--baud", str(baud),
                 "read_flash", "0x0", size, path), capture, result=True), said)
@@ -3042,6 +3047,7 @@ class FlashEngine:
             return refused(_backup_changed(name))
         if sha256 and staged != sha256:
             return refused(_not_the_one_reviewed(name))
+        tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return refused(_board_not_read(port, board, "restore"), **_unread(board))
@@ -3114,6 +3120,7 @@ class FlashEngine:
                          chip: str) -> EraseOutcome:
         on_line = _percent_adapter(progress)
         if not chip or chip == "auto":
+            tool_process.check_port()
             board = flash_core.read_board(port, on_line)
             if not board.chip:
                 message = _board_not_read(port, board, "erase")
@@ -3243,6 +3250,7 @@ class FlashEngine:
             at = place_named(place)
         except NotAPlace as none:
             return refused(str(none))
+        tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return refused(_board_not_read(port, board), **_unread(board))
@@ -3334,6 +3342,7 @@ class FlashEngine:
         if held := self._left_on_the_port():
             # The other mode gets no further: the port is held whatever is written.
             return replace(refused(held), try_mode="")
+        tool_process.check_port()
         table = flash_core.read_partition_table(port, chip, of_the_table, scratch)
         cut = _cut_short(said, "table")
         if cut:
@@ -3487,6 +3496,7 @@ class FlashEngine:
         A board that cannot be read is not taken for an ESP32. The reason is said, the engine
         ends in its error state, and None comes back, so that nothing is started.
         """
+        tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if board.chip:
             return board

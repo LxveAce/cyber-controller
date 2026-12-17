@@ -714,6 +714,8 @@ def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int 
             name="esptool" if esptool else argv[0],
             silence=tool_process.ESPTOOL_SILENCE if esptool else tool_process.TOOL_SILENCE,
             env=_tool_environment())
+    except tool_process.PortChanged:
+        raise
     except Exception as e:
         on_line(f"[error] {e}")
         return answer(-1)

@@ -59,6 +59,7 @@ class Rig:
         self.monkeypatch = monkeypatch
         arbiter = PortArbiter()
         self.dm = DeviceManager(arbiter=arbiter)
+        self.dm.scan_ports = self.dm.list_devices
         self.engine = Engine(arbiter=arbiter)
         self.audit = Audit()
         self.closed = False

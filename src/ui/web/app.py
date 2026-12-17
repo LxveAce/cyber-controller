@@ -58,8 +58,10 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import (
     BeforeWrite,
+    BoardTarget,
     ConnectionBinding,
     DeviceManager,
+    usb_identity,
     UnlockMayHaveCounted,
     UnlockNotKnown,
 )
@@ -2836,7 +2838,7 @@ def create_app(
         # This page can't confirm unproven firmware, so omit every row with a refusal reason.
         offered = [row.name for row in flash_badges.rows(paths=profiles) if not row.reason]
         # A flash names the board the page listed on its port, as the device list names it.
-        boards = {p.port: name for p in ports if (name := _board_name(p.port))}
+        boards = {p.port: _board_name(device_manager.get_device(p.port) or p) for p in ports}
         return render_template("flash.html", ports=ports, profiles=offered, boards=boards)
 
     @app.route("/targets")
@@ -3017,14 +3019,10 @@ def create_app(
         board = data.get("board")
         if not board_api.board_named(board):
             return jsonify({"error": "board must name the board that was reviewed."}), 400
-        if isinstance(board, str) and port:
-            board = _generation_named(port, board)
-            if board is None:
-                return jsonify(board_api.board_changed(port)), 409
         if read is not None:
-            if not port or board not in (None, read[2]) or not _use_reading(port, read):
+            if not port or not _use_reading(port, read):
                 return jsonify(_stale_read(port)), 409
-            same = _hand_over(port, read[2], bound=read[1], firmware="marauder")
+            same = _hand_over(port, board, reading=read)
             if same is None:
                 return jsonify(_stale_read(port)), 409
         elif port:
@@ -3554,40 +3552,31 @@ def create_app(
             del _version_reads[port]
             return True
 
-    def _board_name(port: str) -> str | None:
-        """The name the device list gives the board registered on *port*, which changes with the
-        board there, as the workspace names it; None for a port with no board registered."""
+    def _board_name(device) -> str:
         from src.ui.web.workspace.kit.providers import board_id
 
-        if device_manager.get_device(port) is None:
-            return None
-        return board_id(port, device_manager.generation(port))
+        return board_id(device.port, device_manager.generation(device.port), usb_identity(device))
 
-    def _generation_named(port: str, name: str) -> int | None:
-        """The generation of the board on *port* that the device list's *name* is of, or None
-        when the board there now has another name. The hand-over compares the generation again,
-        so a board put there after this answer is refused there."""
+    def _hand_over(port: str, board: int | str | None = None, *, reading=None):
         from src.ui.web.workspace.kit.providers import board_id
 
         generation = device_manager.generation(port)
-        if device_manager.get_device(port) is None or board_id(port, generation) != name:
+        registered = device_manager.get_device(port)
+        device = registered
+        if device is None:
+            device = next((d for d in device_manager.scan_ports() if d.port == port), None)
+        if device is None:
             return None
-        return generation
-
-    def _hand_over(port: str, board: int | str | None = None, **reading):
-        """Let go of the app's connection to the board on *port* for work that is to hold the
-        port, and give the check the work makes once it holds it: that the board there is still
-        the one handed over. None, with nothing let go of, when the board is not the one of the
-        generation *board*, or of the device list's name *board*, or of the *reading* (see
-        ``DeviceManager.hand_over``)."""
-        if isinstance(board, str):
-            board = _generation_named(port, board)
-            if board is None:
-                return None
-        generation = device_manager.hand_over(port, generation=board, **reading)
-        if generation is None:
+        target = BoardTarget(device_manager, port, generation, usb_identity(device),
+                             reading[1] if reading else None)
+        if board not in (None, generation, board_id(port, generation, target.usb)):
             return None
-        return lambda: device_manager.selection_is_current(port, generation)
+        if reading and generation != reading[2]:
+            return None
+        held = device_manager.hand_over(
+            port, generation=generation if registered else None, bound=target.bound,
+            firmware="marauder" if reading else None)
+        return target if held == generation else None
 
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""
@@ -4197,11 +4186,10 @@ def create_app(
             state = device_manager.port_state(d.port)
             # unknown, gated or identified for an open port. None when it is not connected.
             # A page names the board it showed with ``board`` when it starts work on it; a port
-            # with no board registered has no name.
-            name = _board_name(d.port) if device_manager.get_device(d.port) is d else None
+            # can also be named from a scan before registration.
             rows.append({
                 **d.to_dict(),
-                **({"board": name} if name else {}),
+                "board": _board_name(d),
                 "port_state": state.value if state else None,
                 "arrival_note": device_manager.arrival_note(d.port),
                 "readiness": _device_readiness(d),

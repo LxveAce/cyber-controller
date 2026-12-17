@@ -88,18 +88,31 @@ _work = threading.local()
 
 
 @contextmanager
-def for_work(stop: Optional[threading.Event], held: Optional[list] = None):
+def for_work(stop: Optional[threading.Event], held: Optional[list] = None, *,
+             check: Optional[Callable[[], bool]] = None):
     """Run the tools of this thread, while the block lasts, for work that *stop* is set for
     once it is asked to stop, or for no work with None: nothing stops those. A tree the app
     ends for that work and does not see gone may still hold the port, and is put in *held*:
     its ``gone()`` asks again, and ``close()`` lets go of it once it is gone. The work that was
     the thread's before is its work again after."""
     before = getattr(_work, "stop", None), getattr(_work, "held", None)
-    _work.stop, _work.held = stop, held
+    previous_check = getattr(_work, "check", None)
+    _work.stop, _work.held, _work.check = stop, held, check
     try:
         yield
     finally:
         _work.stop, _work.held = before
+        _work.check = previous_check
+
+
+class PortChanged(Exception):
+    """The next tool would open a different device."""
+
+
+def check_port() -> None:
+    check = getattr(_work, "check", None)
+    if check is not None and _on_the_port() and not check():
+        raise PortChanged
 
 
 @contextmanager
@@ -529,6 +542,9 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     if stop_asked():
         return not_started_cancelled(say, name)
     say(CommandEcho(echo))
+    check_port()
+    if stop_asked():
+        return not_started_cancelled(say, name)
     try:
         tree = _Tree(argv, env)
     except OSError as exc:
