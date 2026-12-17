@@ -233,9 +233,10 @@ class _DriveUploads:
         self.files[path.name] = item
         return item
 
-    def admit(self):
-        """The queue's admission for an offer asked for now, or ``None`` with no queue."""
-        return self.queue.admit() if self.queue is not None else None
+    def admit(self, admission):
+        """Only the queue present at request entry can accept this offer."""
+        queue, asked_at = admission
+        return asked_at if queue is self.queue else -1
 
     def offer(self, store, session, asked_at):
         if self.queue is None or session.origin == "import":
@@ -544,16 +545,18 @@ class DriveService:
             rollback.pop_all()
         return recorder.session
 
-    def stop(self, id: str, *, keep: bool, confirm_discard=False) -> DriveSession:
+    def stop(self, id: str, *, keep: bool, confirm_discard=False, upload_admission=None) -> DriveSession:
+        if upload_admission is None:
+            uploads = self._uploads
+            queue = uploads.queue if uploads is not None else None
+            upload_admission = (queue, queue.admit() if queue is not None else 0)
         with self._lock:
             drive = self._active
             if not drive or drive.recorder.session.id != id:
                 raise ValueError("No matching drive is running.")
             if not boolean(keep) and confirm_discard is not True:
                 raise ValueError("Confirm discard before stopping without saving.")
-            # The upload this Stop may offer is asked for now: a STOP ALL that comes while the
-            # drive finishes keeps its files on this computer.
-            asked_at = self._uploads.admit()
+            asked_at = self._uploads.admit(upload_admission)
             try:
                 session = drive.finish(keep)
             finally:

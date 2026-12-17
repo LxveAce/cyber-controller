@@ -350,9 +350,8 @@ class UploadQueue:
         self.wait_idle(5.0)
 
     def admit(self) -> int:
-        """Admit work that may offer files later, as it is asked for: give this to :meth:`offer`
-        so a STOP ALL that comes while the work finishes keeps its files here."""
-        return self._stop_count()
+        """Snapshot the count without waiting behind a stop. Registration checks it under lock."""
+        return self._stops
 
     def _stop_count(self) -> int:
         with self._lock:

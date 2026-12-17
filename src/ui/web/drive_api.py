@@ -18,6 +18,7 @@ from src.core.field.codec import Page, boolean, choice, identifier, integer, tex
 from src.core.lora.files import write_mesh_files
 
 from . import gate_api
+from .field_wiring import admit_upload
 
 _HARDWARE = (*SOURCE_NAMES, "position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
 _LIMITS = {"part_rows", "rssi_step", "relog_meters", "relog_seconds"}
@@ -277,17 +278,19 @@ def register(app, ctx):
             return service("drive").resume(id).to_json()
 
     @app.route("/api/drive/sessions/<id>/stop", methods=["POST"])
+    @admit_upload(app, ctx)
     @ctx.requires_auth
     @ctx.requires_csrf
     @_respond
-    def drive_stop(id):
+    def drive_stop(id, *, upload_admission):
         data = _body({"keep", "confirm_discard"})
         keep = boolean(data.get("keep"))
         confirm = boolean(data.get("confirm_discard", False))
         if not keep and not confirm:
             return {"error": "Confirm discard before stopping without saving."}, 400
         with session_lifecycle_lock:
-            saved = service("drive").stop(id, keep=keep, confirm_discard=confirm)
+            saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
+                                          upload_admission=upload_admission)
             data = saved.to_json()
             if keep and session_ports(saved):
                 data["boards"] = saved_boards(service("drive_store"), saved)

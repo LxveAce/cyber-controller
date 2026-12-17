@@ -3,8 +3,10 @@ wait for it. The boards are stand-in ports; the field services are the fakes the
 tests use, or fakes of the test's own. Nothing reaches a radio or the network."""
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -735,6 +737,76 @@ def test_a_drive_stopped_as_stop_all_comes_does_not_upload_its_files(field, tmp_
 def store_exports(field, session_id):  # noqa: F811
     folder = field.service("drive_store").session_dir(session_id) / "exports"
     return [{"path": path, "key": f"{session_id}/{path.name}"} for path in sorted(folder.iterdir())]
+
+
+@contextmanager
+def during_call(function, action, event="call"):
+    """Interrupt the request thread once, leaving the real call and its result intact."""
+    previous = sys.getprofile()
+    fired = False
+
+    def interrupt(frame, what, arg):
+        nonlocal fired
+        if not fired and what == event and frame.f_code is function.__code__:
+            fired = True
+            action()
+
+    sys.setprofile(interrupt)
+    try:
+        yield
+    finally:
+        sys.setprofile(previous)
+    assert fired
+
+
+def stop_uploads(ws, ctx):
+    responses = []
+    stop = threading.Thread(target=lambda: responses.append(stop_all(ws)))
+    stop.start()
+    stop.join(WAIT)
+    assert responses and responses[0].status_code == 200
+    for thread in ctx._stopping["uploads"]:
+        thread.join(WAIT)
+        assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("point", ["body", "admission", "finish", "offer"])
+def test_drive_stop_request_keeps_its_export_after_stop_all(
+        ws, mine, field, tmp_path, point):  # noqa: F811
+    from src.core.field.geo import Fix
+    from src.ui.web import drive_api
+
+    ws.board()
+    ws.start(host_shell_loopback=True)
+    provider = Provider()
+    queue = fake_queue(tmp_path, provider, automatic=True)
+    field.services.update(uploads=queue, position=SimpleNamespace(
+        nearest=lambda when: Fix(when, 1, 2, None, None, None, None, None, "3d", 4, "manual", True),
+        status=lambda: {"usable": True},
+    ))
+    drive = field.drive
+    ctx = mine(uploads=queue, drive=drive, drive_store=field.service("drive_store"))
+    ctx._attempted.update(("uploads", "drive", "drive_store"))
+
+    try:
+        session = ws.post("/api/drive/sessions", {"sources": ["boards"]}).json
+        observe, = field.observers
+        observe(SimpleNamespace(event_type="ap_found", data={"bssid": "02:00:00:00:00:AB",
+                                                            "rssi": -50}), "board")
+        target = {"body": drive_api._body, "admission": drive._uploads.admit,
+                  "finish": drive._active.finish, "offer": queue.offer}[point]
+        # The queue stop can finish while the drive stop waits for the person saving it.
+        with drive._lock, during_call(target, lambda: stop_uploads(ws, ctx)):
+            saved = ws.post(f"/api/drive/sessions/{session['id']}/stop", {"keep": True})
+        settle(ctx)
+        assert saved.status_code == 200 and saved.json["state"] == "stopped"
+        assert queue.wait_idle(WAIT)
+        assert store_exports(field, session["id"])
+        assert provider.sent == []
+        uploads = drive.state()["uploads"]
+        assert uploads["stopped"] and uploads["queued"] == 0
+    finally:
+        queue.close()
 
 
 def test_an_upload_whose_bytes_are_hashed_as_stop_all_comes_does_not_leave(tmp_path, monkeypatch):

@@ -177,6 +177,22 @@ class FieldContext:
             raise ExceptionGroup("Field services could not shut down", failures)
 
 
+def admit_upload(app, ctx):
+    """Capture the queue at URL matching, before request hooks or CSRF can read the body."""
+    def decorate(view):
+        @app.url_value_preprocessor
+        def admit(endpoint, values):
+            if endpoint != view.__name__:
+                return
+            # Don't build a service or wait for a builder before authentication.
+            queue = (ctx._services.get("uploads") if isinstance(ctx, FieldContext)
+                     else ctx.service("uploads"))
+            values["upload_admission"] = (queue, queue.admit() if queue is not None else 0)
+
+        return view
+    return decorate
+
+
 def register_field_routes(app, ctx: FieldContext) -> None:
     from src.ui.web import (
         aircraft_api,
