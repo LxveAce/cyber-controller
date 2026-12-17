@@ -12,6 +12,26 @@ from src.ui.web.field_wiring import FieldContext
 from tests.workspace.test_wire_frames import classic
 
 
+@pytest.mark.parametrize("expression", [
+    "host 192.168.1.5", "net 10.0.0.0/8", "tcp and port 443", "not arp",
+    "(src host 2001:db8::1 or dst net 2001:db8:1::/64) and udp portrange 53-123",
+    "tcp dst portrange 1000-1100 or not (icmp or icmp6)",
+])
+def test_numeric_capture_filters(expression):
+    assert live.capture_filter(expression) == expression
+
+
+@pytest.mark.parametrize("expression", [
+    "host example.org", "udp port domain", "host 1.2.3", "host bad::zone%eth0",
+    "net 192.0.2.3/24", "host 127.0.0.1 or host localhost", "host 0x1234",
+    "net 10/8", "host 999.1.1.1", "port 080", "port 65536", "portrange 8-7",
+    "port 80 and", "tcp (arp)", "ip or (udp", "()", "not " * 500 + "arp",
+])
+def test_no_names_invalid_numbers_or_partial_filters(expression):
+    with pytest.raises(live.Unavailable):
+        live.capture_filter(expression)
+
+
 class Source:
     def __init__(self, data=None):
         self.frames = list(ClassicFile(BytesIO(data or classic(42, count=5))))
@@ -53,6 +73,7 @@ def test_field_stop_rotates_only_this_run_and_can_restart(tmp_path):
         run = service.start("operator", source.adapter, "udp")
         source.ready.wait()
         report = service.status("operator")
+        assert service.running()
         assert report["state"] == "running"
         assert (report["packets"], report["bytes"]) == (5, 15)
         assert (report["kernelDrops"], report["appDrops"]) == (7, 0)
@@ -63,6 +84,7 @@ def test_field_stop_rotates_only_this_run_and_can_restart(tmp_path):
         ctx.stop_all()
         run.thread.join()
         assert source.closed.is_set()
+        assert not service.running()
         status = service.status("operator")
         assert status["state"] == "stopped"
         assert len(status["files"]) == 2

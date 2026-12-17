@@ -22,6 +22,7 @@ START = "capture-packets.record"
 STOP = "capture-packets.halt"
 READ = "capture-packets.follow"
 LIST = "capture-packets.interfaces"
+REMOVE = "capture-packets.remove"
 
 
 @contextmanager
@@ -51,9 +52,10 @@ def page():
             return client.post(INVOKE, json=event | extra,
                                headers=headers | confirm | (VIEWER if remote else {}))
 
-        adapter, = post(LIST, {}).json["result"]["interfaces"]
+        listing = post(LIST, {}).json["result"]
+        adapter, = listing["interfaces"]
         plan = dict(interface=adapter["id"], label=adapter["label"], filter="udp",
-                    acknowledged=True)
+                    acknowledged=True, notice=listing["notice"], destination=listing["destination"])
         yield client, headers, service, field, plan, post, boot
 
 
@@ -98,6 +100,8 @@ def test_interface_filter_and_consent_bound_to_review(page):
     assert post(LIST, {}, remote=True).status_code == 403
     assert post(START, plan, remote=True).status_code == 403
     assert post(START, plan | {"acknowledged": False}).status_code == 403
+    assert post(START, plan | {"notice": "No data recorded."}).status_code == 403
+    assert post(START, plan | {"destination": "elsewhere"}).status_code == 403
     assert post(START, plan | {"interface": "other"}).status_code == 409
     assert post(START, plan | {"label": "other"}).status_code == 409
     assert post(START, plan | {"filter": "host example.org"}).status_code == 400
@@ -112,6 +116,43 @@ def test_interface_filter_and_consent_bound_to_review(page):
     assert post(LIST, {}).json["result"]["reason"] == live.MISSING
     assert post(START, plan).status_code == 503
     assert not service.source.opened
+
+
+def test_saved_runs_survive_restart_and_removal_requires_fresh_confirmation(page):
+    client, _, service, field, plan, post, boot = page
+    run_id = start(page)
+    request = {"runId": run_id}
+    assert post(REMOVE, request).status_code == 409
+    field.stop_all()
+    service.latest.thread.join()
+    file, = service.latest.files
+    service.source = Source()
+    start(page)
+    field.stop_all()
+    service.latest.thread.join()
+    service.close()
+    reopened = live.Captures(service.root, Source())
+    field._services["live_capture"] = reopened
+    assert not reopened.history("another operator")
+    history = post(READ, {"expression": ""}).json["result"]["saved"]
+    assert {row["runId"] for row in history} == {run_id, service.latest.id}
+    boot.update(bootstrap(client, ANALYZE)[1])
+    result = post("packets.liveOpen", dict(runId=run_id, file=file)).json["result"]
+    assert result["total"] == 5
+    boot.update(bootstrap(client, PAGE)[1])
+    assert post(REMOVE, request, remote=True).status_code == 403
+    decision = post(REMOVE, request)
+    assert decision.status_code == 428 and "Erase" in decision.json["consequences"]
+    assert post(REMOVE, {"runId": service.latest.id}, decision.json["decision"]).status_code == 403
+    token = post(REMOVE, request).json["decision"]
+    assert post(REMOVE, request, token).status_code == 200
+    assert not (service.root / run_id).exists()
+    assert (service.latest.folder / file).is_file()
+    request = {"runId": service.latest.id}
+    token = post(REMOVE, request).json["decision"]
+    (service.latest.folder / file).write_bytes(b"unrelated")
+    assert post(REMOVE, request, token).status_code == 409
+    assert (service.latest.folder / file).read_bytes() == b"unrelated"
 
 
 def test_decoded_addresses_and_large_file_handoff(page):
@@ -139,9 +180,9 @@ def test_stop_all(page, route):
     if route:
         response = client.post("/api/broadcast/intent", headers=headers, json={"verb": "stop_all"})
         assert response.status_code == 503  # No board hub in this test.
-        if not service.latest.stop.is_set():
-            field.stop_all()
-            pytest.xfail("This base only cancels network scans until STOP ALL calls field.stop_all")
+        assert "live_capture" in response.json.get("field_stopped", [])
+        for thread in field._stopping["live_capture"]:
+            thread.join()
     else:
         field.stop_all()
     assert service.latest.stop.is_set()
