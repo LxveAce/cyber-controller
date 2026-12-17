@@ -470,7 +470,15 @@ def _replace_with_ghostesp(rig):
     rig.conns["COM7"] = rig.dm.open_connection("COM7", owner="web")
 
 
-@pytest.mark.parametrize("change", ["another board", "another product"])
+def _relink_as_marauder(rig):
+    """A new connection on COM7 to a board the app still knows as Marauder: only the
+    connection changed."""
+    rig.dm.close_connection("COM7")
+    rig.conns["COM7"] = rig.dm.open_connection("COM7", owner="web")
+    assert rig.dm.get_device("COM7").firmware == "marauder"
+
+
+@pytest.mark.parametrize("change", ["another board", "another product", "another connection"])
 def test_a_version_read_across_a_board_change_is_refused_as_stale(rig, monkeypatch, change):
     """A read whose connection or board changed while the app waited for the reply gives no
     version and no reading an update could be offered from."""
@@ -480,6 +488,8 @@ def test_a_version_read_across_a_board_change_is_refused_as_stale(rig, monkeypat
     def changed():
         if change == "another board":
             _replace_with_ghostesp(rig)
+        elif change == "another connection":
+            _relink_as_marauder(rig)
         else:
             rig.dm.get_device("COM7").firmware = "ghostesp"
     _while_the_version_is_awaited(monkeypatch, changed)
