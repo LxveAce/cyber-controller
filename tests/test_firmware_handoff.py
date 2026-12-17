@@ -179,3 +179,19 @@ def test_a_version_read_goes_only_to_the_connection_and_board_it_was_asked_of(ri
     if change != "set_to_ghostesp":
         assert rig.other.wire == []
     assert "serial_command" not in rig.audit.actions()
+
+
+def test_a_read_with_no_matching_reply_gives_no_reading_to_offer_an_update_from(rig):
+    """A silent board, or a line that is not this read's reply, gives no version and nothing an
+    update could be offered from. A full flash stays the person's own reviewed choice."""
+    rig.conn._reply[:] = ["> #" + COMMAND, REPLY.replace("v1.21.1", "not-a-version")]
+    silent = rig.read()
+    assert silent.status_code == 200
+    assert silent.get_json()["running"] is None and "reading" not in silent.get_json()
+    rig.conn._reply.clear()
+    silent = rig.read()
+    assert silent.status_code == 200
+    assert silent.get_json()["running"] is None and "reading" not in silent.get_json()
+    refused = rig.post("/api/flash", {**UPDATE, "reading": TOKEN})
+    assert (refused.status_code, refused.get_json()["error"]) == (409, "stale_read")
+    assert rig.finished() == []

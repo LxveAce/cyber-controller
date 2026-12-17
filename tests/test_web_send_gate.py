@@ -521,9 +521,12 @@ def test_a_version_read_across_a_board_change_is_refused_as_stale(rig, monkeypat
 
 
 def test_an_update_goes_only_to_the_connection_and_board_its_version_was_read_on(rig, monkeypatch):
+    from src.protocols.marauder import VersionReply
+
     rig.open()
     rig.start()
-    _while_the_version_is_awaited(monkeypatch, lambda: None)
+    # The board answers this read with its version: only that names a reading.
+    monkeypatch.setattr(VersionReply, "wait", lambda _self, _timeout: "v1.20.0")
     reading = _read_version(rig).get_json()["reading"]
     update = {"port": "COM7", "profile_id": "No Such Profile", "mode": "app"}
 

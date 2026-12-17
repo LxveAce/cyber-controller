@@ -215,9 +215,11 @@ test('the builds for the chip take the place of what the picker held, and the ke
 });
 
 test('the connected version is compared numerically and cleared on a port change', async () => {
-  for (const [running, expected, offered] of [['v1.9.0', /older than the listed release v1\.21\.1/, true],
+  // A read with no matching reply offers the full flash alone: an update needs the board's answer.
+  for (const [running, expected, offered, full = offered] of [
+    ['v1.9.0', /older than the listed release v1\.21\.1/, true],
     ['v1.21.1', /^Running v1\.21\.1\. Up to date/, false], ['v1.22.0', /newer/, false],
-    [null, /^Running version unknown\. No matching reply\./, true]]) {
+    [null, /^Running version unknown\. No matching reply\. An update needs a version the board answered\./, false, true]]) {
     const p = page({ running, reading: 'r1' }, { variants: EVERY_BUILD, release: 'v1.21.1' });
     p.picker.fire('focus');
     await settle();
@@ -226,7 +228,7 @@ test('the connected version is compared numerically and cleared on a port change
     assert.deepEqual(plain(p.posts), [{ url: '/api/command', body: {
       port: 'COM9', command: 'protocolinfo', read_version: true } }]);
     assert.match(p.byId['fw-running'].textContent, expected);
-    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [!offered, !offered]);
+    assert.deepEqual([p.byId['fw-update'].hidden, p.byId['fw-full'].hidden], [!offered, !full]);
     if (offered) assert.equal(p.byId['fw-update'].textContent, 'Update to v1.21.1');
     p.byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'Other' } }) } });
     assert.equal(p.byId['fw-running'].textContent, '');

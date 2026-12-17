@@ -212,10 +212,12 @@ window.CCViews["device-fw"] = function (ctx) {
       return { text: "Version not read. " + why + " An update needs the version read first. " +
         "A full flash sets up any board.", full: true };
     }
+    // Only the board's own reply to the read offers an update. A full flash stays, with its own
+    // review.
     if (!VERSION.test(version || "")) {
       return { text: "Running version unknown. " + (why || "No matching reply.") +
-        " An update writes the app alone to a board that runs Marauder. A full flash sets up any board.",
-        update: true, full: true };
+        " An update needs a version the board answered. A full flash sets up any board.",
+        full: true };
     }
     if (!VERSION.test(release || "")) {
       return { text: "Running " + version + ". The listed release is unknown. Retry the build lookup to compare." };

@@ -3777,6 +3777,9 @@ def create_app(
                          or not device_manager.selection_is_current(port, read_gen))
                 if not stale:
                     body["running"] = version
+                # Only the board's own reply to this read names a reading an update can be
+                # offered from. A silent board, or a line that is not that reply, names none.
+                if not stale and version is not None:
                     body["reading"] = secrets.token_hex(16)
                     _version_reads[port] = (body["reading"], read_on, read_gen)
         finally:
