@@ -43,7 +43,7 @@ globalThis.CCWifi = (() => {
     const warnings = add(panel, "p", "", "wifi-message");
     const counts = add(panel, "div", "", "wifi-channels");
     const table = add(panel, "div", "", "wifi-table");
-    add(panel, "p", "Live security comes from Hunt across all boards in this session. " +
+    add(panel, "p", "Hunt shows live security only when a board reports encryption for an access point this session. " +
       "Earlier surveys show only what the app saved.", "wifi-note");
 
     let context, grid, timer, pending, selected, reading, stopping;
@@ -95,7 +95,7 @@ globalThis.CCWifi = (() => {
     function showRows(report) {
       const missingSecurity = active(current()) ? null : "not recorded";
       rows = report.rows.map(row => ({...row, kind: row.kind === "ap" ? "Access point" : "Station",
-        security: row.security ?? missingSecurity}));
+        security: row.security ?? (row.kind === "ap" ? missingSecurity : null)}));
       grid.load();
       const aps = rows.filter(row => row.kind === "Access point").length;
       counts.replaceChildren();

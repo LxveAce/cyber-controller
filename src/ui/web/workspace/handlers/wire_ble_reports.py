@@ -7,8 +7,9 @@ from flask import abort, current_app
 from src.core.recon.radio import MODES
 from src.core.redaction import Known, redact
 
+from ..kit.dispatch import fixed_view
 from .wire_reports import _report
-from .wire_wifi_survey import start_survey
+from .wire_wifi_survey import start_survey, survey_message, survey_port
 
 _ADDRESS = re.compile(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
 
@@ -28,15 +29,22 @@ def _surveys(service):
     for scan in scans:
         if not _bluetooth(scan):
             continue
-        board = redact(scan.scanner, Known()).text
-        port = board.partition(" on ")[2]
+        port = survey_port(scan)
         if scan.state == "running":
+            board = survey_message(scan.scanner, port)
             running.append(dict(runId=scan.id, board=board, port=port))
         elif port not in latest:
             notes = [scan.message, scan.problem, *scan.warnings]
-            latest[port] = dict(runId=scan.id, state=scan.state,
-                                message=redact(" ".join(filter(None, notes)), Known()).text)
+            latest[port] = dict(runId=scan.id, state=scan.state, port=port,
+                                message=survey_message(" ".join(filter(None, notes)), port))
     return [board.port for board in service.boards()], running, list(latest.values())
+
+
+def _start_reason():
+    response = fixed_view(current_app, "api_ble_history_storage", "/api/ble-history/storage")
+    if response.status_code == 200 and response.get_json()["status"].get("durable") is True:
+        return ""
+    return "Enable disk storage for BLE history and restart the app before starting a survey."
 
 
 def bind(services):
@@ -59,12 +67,14 @@ def bind(services):
         reports = observations(call)
         for report in reports["observations"]:
             report["label"] = redact(report["label"], Known()).text
-            report["device_source"] = redact(report["device_source"], Known()).text
         boards, running, latest = _surveys(current_app.extensions.get("cc_recon"))
         return {"now": now, "devices": devices, "reports": reports,
-                "boards": boards, "running": running, "latest": latest}
+                "boards": boards, "running": running, "latest": latest, "startReason": _start_reason()}
 
     def start(call):
+        reason = _start_reason()
+        if reason:
+            abort(409, description=reason)
         run_id = start_survey(services, call, "bluetooth")
         return dict(kind="bleStart", runId=run_id, port=call.request["port"])
 

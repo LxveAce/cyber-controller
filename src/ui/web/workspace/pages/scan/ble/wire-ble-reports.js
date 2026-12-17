@@ -4,7 +4,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   const read = "ble.liveReports", start = "ble.startSurvey", stop = "ble.stopSurvey";
   const life = new AbortController();
   const options = {signal: life.signal};
-  let context, timer, running, waiting, pending, followed;
+  let context, timer, running, waiting, pending, followed, startReason;
   root.className = "ble-page";
 
   function add(parent, tag, text, style = "") {
@@ -26,7 +26,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   board.setAttribute("aria-label", "Board");
   const begin = add(line, "button", "Start survey · TX · WRITES");
   add(line, "span", "The board sends scan requests to ask nearby devices for their names.");
-  add(root, "p", "Recon saves the survey to disk. BLE history uses your separate storage choice.");
+  const storage = add(root, "p", "");
   const actions = add(root, "div", "", "ble-line");
   const select = add(add(actions, "label", "Running survey "), "select", "");
   const halt = add(actions, "button", "Stop survey");
@@ -61,7 +61,8 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     return {show(next) { rows = next; grid.load(); }, destroy: () => grid.destroy()};
   }
 
-  add(root, "p", "Reports combine all boards. Hunt shows traces for up to six devices. Each trace shows the latest " +
+  add(root, "p", "Hunt lists a device only when a board reports a device address. Reports combine all boards. " +
+    "Hunt shows traces for up to six devices. Each trace shows the latest " +
     "12 samples from the last minute, oldest first.");
   const devices = table("ble.devices", "BLE devices", "addr", [
     ["addr", "Address", "string", 182], ["name", "Name"], ["rssi", "Signal (dBm)", "number"],
@@ -81,7 +82,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     const busy = pending ? "Waiting for a reply." : "";
     disable(refresh, unavailable || busy || (waiting ? "Refreshing reports." : ""));
     disable(board, busy || (board.length < 2 ? "Connect a Marauder board in Inventory." : ""));
-    disable(begin, context.registry.reason(start, context) || unavailable || busy || board.title ||
+    disable(begin, context.registry.reason(start, context) || unavailable || busy || startReason || board.title ||
       (!running ? "Survey status unavailable." : !board.value ? "Choose a board." :
         running.some(run => run.port === board.value) ? "This board is already scanning." : ""));
     const why = !running ? "Survey status unavailable." :
@@ -111,13 +112,15 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   }
 
   function show(data) {
+    startReason = data.startReason;
+    storage.textContent = startReason || "Recon saves this survey to disk separately from BLE history.";
     choices(board, data.boards.map(port => [port, port]), data.boards.length ? "Choose a board" : "None");
     running = data.running;
     choices(select, (running || []).map(run => [run.runId, run.board]),
       running?.length ? "Choose a survey" : "None");
     const ended = data.latest.find(run => run.runId === followed);
     if (ended) {
-      result.textContent = "Survey " + ended.state + ". " + ended.message;
+      result.textContent = "Survey " + ended.state + " on " + ended.port + ". " + ended.message;
       followed = null;
     }
     devices.show(data.devices.map(row => ({
@@ -198,6 +201,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     board.replaceChildren();
     select.replaceChildren();
     running = undefined;
+    storage.textContent = startReason = "";
     devices.show([]);
     reports.show([]);
     notice.textContent = status.textContent = "";

@@ -17,9 +17,21 @@ def _wifi(scan):
     return scan.engine == "radio" and scan.command == MODES["wifi"].command
 
 
+def survey_port(scan):
+    _, separator, port = scan.scanner.rpartition(" on ")
+    return port if separator else ""
+
+
+def survey_message(value, port):
+    masked = redact(value or "", Known())
+    if port and port in masked.ports:
+        mark = f"<port-{masked.ports.index(port) + 1}>"
+        return masked.text.replace(mark, port)
+    return masked.text
+
+
 def _run(scan):
-    display_port = scan.scanner.partition(" on ")[2]
-    return dict(runId=scan.id, port=_text(display_port) or None, state=scan.state, saved=scan.saved,
+    return dict(runId=scan.id, port=survey_port(scan) or None, state=scan.state, saved=scan.saved,
                 startedAt=scan.started_at, finishedAt=scan.finished_at)
 
 
@@ -62,10 +74,11 @@ def _report(service, run_id):
     if not scan:
         return report
 
-    report["message"] = _text(scan.message)
-    report["warnings"] = [_text(note) for note in scan.warnings]
+    port = scans[run_id]["port"]
+    report["message"] = survey_message(scan.message, port)
+    report["warnings"] = [survey_message(note, port) for note in scan.warnings]
     if scan.problem:
-        report["warnings"].append(_text(scan.problem))
+        report["warnings"].append(survey_message(scan.problem, port))
     if scan.state == "interrupted":
         report["warnings"].append("The survey was interrupted. The board state is unknown.")
     try:
@@ -78,7 +91,7 @@ def _report(service, run_id):
     if scan.state == "running":
         current = current_app.extensions["cc_analyzers"].snapshot()["wifi"]
         encryption = {row["bssid"].lower(): row["encryption"] for row in current["rows"]}
-    report["rows"] = list(_rows(sightings, scans[run_id]["port"], encryption))
+    report["rows"] = list(_rows(sightings, port, encryption))
     counts = Counter(row["channel"] for row in report["rows"]
                      if row["kind"] == "ap" and row["channel"])
     report["channels"] = [dict(channel=ch, count=n) for ch, n in sorted(counts.items())]
