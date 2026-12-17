@@ -930,7 +930,9 @@ def completion(desk):
         assert done.wait(10)
 
 
-@pytest.mark.parametrize("when", ["before reservation", "after chip", "before echo", "tool echo", "unchanged"])
+@pytest.mark.parametrize("when", [
+    "before reservation", "after chip", "before echo", "tool echo", "unchanged",
+])
 def test_erase_checks_usb_at_each_tool(when):
     with desktop() as desk:
         manager = desk.manager
@@ -1177,5 +1179,23 @@ def test_a_same_port_swap_needs_one_new_choice_then_allows_work(field, initial):
         assert desk.client.post("/api/erase", json=body, headers=desk.headers).status_code == 409
         with completion(desk):
             body["board"] = current
-            assert desk.client.post("/api/erase", json=body, headers=desk.headers).status_code == 200
+            response = desk.client.post("/api/erase", json=body, headers=desk.headers)
+            assert response.status_code == 200
         assert finished(desk) == [("erase", port)]
+
+
+@pytest.mark.parametrize("action", ["restore_outcome", "flash_file_outcome"])
+@pytest.mark.parametrize("how", [{}, {"sha256": ""}, {"sha256": "bad"}, {"sha256": None}])
+def test_engine_refuses_unbound_images_before_reserving_a_port(action, how):
+    with desktop() as desk, staged_for_real(desk) as reads:
+        kept_backup()
+        kept_file()
+        name = "kept.bin" if action == "restore_outcome" else "mine.bin"
+        progress = []
+        take = desk.engine._arbiter.reserve
+        with patch.object(desk.engine._arbiter, "reserve", wraps=take) as reserve:
+            outcome = getattr(desk.engine, action)(
+                "USB-A", name, lambda _, line: progress.append(line), **how)
+        assert not reserve.called and not reads
+        assert outcome.wrote is False and not outcome.ok
+        assert progress == [outcome.message] and "SHA-256" in outcome.message

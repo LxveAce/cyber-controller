@@ -495,7 +495,9 @@ def bind(services):
     flash.subjects = lambda call: (selected(call), build(call))
     update.classify, update.review = update_class, notes(update_words)
     update.subjects = lambda call: (selected(call), update_target(call))
-    flash_file.review, flash_file.subjects = notes(file_words), lambda call: (selected(call), file_target(call))
-    restore.review, restore.subjects = notes(restore_words), lambda call: (selected(call), backup_target(call))
+    flash_file.review = notes(file_words)
+    flash_file.subjects = lambda call: (selected(call), file_target(call))
+    restore.review = notes(restore_words)
+    restore.subjects = lambda call: (selected(call), backup_target(call))
     return {LOOK: look, BUILDS: builds, CHIP: chip, VERSION: version, BACKUP: backup,
             ERASE: erase, FLASH: flash, UPDATE: update, FILE: flash_file, RESTORE: restore}

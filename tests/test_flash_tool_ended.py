@@ -108,6 +108,14 @@ def kept_file(content: bytes) -> str:
     return firmware_files.take("mine.bin", len(content), io.BytesIO(content).read)
 
 
+def backup_sha() -> str:
+    return backup._read_meta(backup.path_of("kept.bin"))["sha256"]
+
+
+def file_sha() -> str:
+    return flash_core._sha256_file(firmware_files.path_of("mine.bin"))
+
+
 def whole_image() -> bytes:
     return merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
 
@@ -118,10 +126,12 @@ WORKS = {
         PORT, FirmwareProfile(local_path=firmware_files.path_of(kept_file(whole_image()))),
         e.progress),
         "Nothing was written."),
-    "file": (lambda e: e.engine.flash_file_outcome(PORT, kept_file(whole_image()), e.progress),
+    "file": (lambda e: e.engine.flash_file_outcome(PORT, kept_file(whole_image()), e.progress,
+                                                   sha256=file_sha()),
              "Nothing was written."),
     "backup": (lambda e: e.engine.backup_outcome(PORT, e.progress), "No backup was made."),
-    "restore": (lambda e: e.engine.restore_outcome(PORT, "kept.bin", e.progress),
+    "restore": (lambda e: e.engine.restore_outcome(PORT, "kept.bin", e.progress,
+                                                   sha256=backup_sha()),
                 "Nothing was written."),
     "erase": (lambda e: e.engine.erase_outcome(PORT, e.progress), "Nothing was erased."),
 }
@@ -219,7 +229,8 @@ def test_a_restore_the_app_ended_has_written_once_esptool_said_it_began(monkeypa
     kept_backup()
     esptool = Esptool(monkeypatch, (READ, 0), (lines, CUT))
 
-    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress)
+    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress,
+                                             sha256=backup_sha())
 
     message = f"{SILENT} {WRITE_BEGUN if wrote else 'Nothing was written.'} {RESET}"
     assert outcome == RestoreOutcome(False, message=message, wrote=wrote, chip="esp32",
@@ -248,7 +259,8 @@ def test_an_erase_the_app_ended_after_its_line_may_run_to_its_end(monkeypatch, l
 def test_a_flash_the_app_ended_has_written_once_esptool_said_it_began(monkeypatch, lines, wrote):
     esptool = Esptool(monkeypatch, (READ, 0), (lines, CUT))
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress,
+                                                sha256=file_sha())
 
     message = f"{SILENT} {WRITE_BEGUN if wrote else 'Nothing was written.'} {RESET}"
     assert outcome == FlashOutcome(False, message=message, wrote=wrote, chip="esp32",
@@ -260,7 +272,8 @@ def test_an_app_whose_table_read_was_cut_was_not_written(monkeypatch):
     app = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
     esptool = Esptool(monkeypatch, (READ, 0), ([], CUT))
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress,
+                                                sha256=file_sha())
 
     message = f"{SILENT} Nothing was written. {RESET}"
     assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32",
@@ -272,7 +285,8 @@ def test_a_table_that_esptool_could_not_read_is_not_taken_for_a_cut(monkeypatch)
     app = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
     esptool = Esptool(monkeypatch, (READ, 0), ([], 2))
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress,
+                                                sha256=file_sha())
 
     assert outcome.stopped == "" and outcome.message.startswith(
         f"Nothing was written. The partition table of the board on {PORT} could not be read")
@@ -316,7 +330,8 @@ NOT_STARTED = (["[error] [WinError 193] %1 is not a valid Win32 application"],
 def test_a_flash_whose_esptool_could_not_be_started_wrote_nothing(monkeypatch):
     esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress,
+                                                sha256=file_sha())
 
     message = "Nothing was written. The program esptool could not be started."
     assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32")
@@ -337,7 +352,8 @@ def test_a_restore_whose_esptool_could_not_be_started_wrote_nothing(monkeypatch)
     kept_backup()
     esptool = Esptool(monkeypatch, (READ, 0), NOT_STARTED)
 
-    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress)
+    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress,
+                                             sha256=backup_sha())
 
     message = "Nothing was written. The program esptool could not be started."
     assert outcome == RestoreOutcome(False, message=message, wrote=False, chip="esp32")

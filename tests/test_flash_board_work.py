@@ -113,6 +113,10 @@ def kept(content: bytes = b"\x5a" * MB, name: str = "kept.bin", **record) -> str
     return path
 
 
+def backup_sha() -> str:
+    return backup._read_meta(backup.path_of("kept.bin"))["sha256"]
+
+
 def assert_the_checked_private_copy_was_written(b: Bench, original: str) -> None:
     assert len(b.handed) == 1
     copy, data = b.handed[0]
@@ -375,7 +379,8 @@ def test_a_backup_is_written_back_as_it_is(bench, says, verified):
     path = kept()
     b = bench(board=("esp32", 4), says=says)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, baud=460800)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, baud=460800,
+                                       sha256=backup_sha())
 
     assert outcome == RestoreOutcome(True, wrote=True, verified=verified, chip="esp32")
     assert [argv[:-1] for argv in b.ran] == [[
@@ -394,7 +399,7 @@ def test_a_backup_the_store_does_not_have_is_not_restored(bench, name):
     kept()
     b = bench(board=None)
 
-    outcome = b.engine.restore_outcome(PORT, name, b.progress)
+    outcome = b.engine.restore_outcome(PORT, name, b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, wrote=False, message=(
         f"Nothing was written. There is no backup called {name}."))
@@ -406,7 +411,7 @@ def test_a_backup_that_was_changed_since_it_was_taken_is_not_restored(bench):
     Path(path).write_bytes(b"\x5a" * (MB - 1) + b"\x00")
     b = bench(board=None)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, message=(
         "Nothing was written. kept.bin no longer matches the SHA-256 that was recorded when it "
@@ -425,7 +430,7 @@ def test_a_backup_with_no_record_of_what_it_is_is_not_restored(bench, record):
         os.remove(path + ".meta")
     b = bench(board=None)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=sha)
 
     assert outcome == RestoreOutcome(False, message=(
         "Nothing was written. kept.bin has no record of the chip it was taken from and of its "
@@ -437,7 +442,7 @@ def test_a_backup_with_nothing_in_it_is_not_restored(bench):
     kept(content=b"")
     b = bench(board=None)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin")
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", sha256=backup_sha())
 
     assert outcome.message == ("Nothing was written. kept.bin is empty or cannot be read, so "
                                "there is nothing in it to write.")
@@ -449,7 +454,7 @@ def test_a_backup_is_not_written_to_a_board_that_cannot_be_read(bench, why):
     kept()
     b = bench(board=(None, None, why, "its own word"))
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, message=b.said[-1][1], not_read=why)
     assert outcome.message.startswith("Nothing was written. ") and b.ran == []
@@ -461,7 +466,7 @@ def test_a_backup_of_another_chip_is_not_written_to_this_board(bench):
     kept(chip="esp32s3")
     b = bench(board=("esp32", 4))
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, chip="esp32", message=(
         f"Nothing was written. kept.bin was taken from an ESP32-S3, and the board on {PORT} is "
@@ -476,14 +481,14 @@ def test_a_backup_that_fits_the_board_is_written(bench, flash_mb, written):
     kept()
     b = bench(board=("esp32", flash_mb), says=WROTE_5)
 
-    assert b.engine.restore_outcome(PORT, "kept.bin").wrote is written
+    assert b.engine.restore_outcome(PORT, "kept.bin", sha256=backup_sha()).wrote is written
 
 
 def test_a_backup_larger_than_the_boards_flash_is_not_written(bench):
     kept(content=b"\x5a" * (MB + 1))
     b = bench(board=("esp32", 1))
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, chip="esp32", message=(
         f"Nothing was written. kept.bin holds {MB + 1} bytes, and the board has 1MB of flash, "
@@ -495,7 +500,7 @@ def test_a_restore_that_esptool_could_not_do_says_what_esptool_said(bench):
     kept()
     b = bench(says=NO_ANSWER, code=2)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, wrote=True, chip="esp32", message=(
         "Restore failed. esptool said: Failed to connect to ESP32: No serial data received."))
@@ -505,7 +510,8 @@ def test_a_restore_that_esptool_could_not_do_says_what_esptool_said(bench):
 def test_a_restore_that_failed_is_not_verified_whatever_was_printed(bench):
     kept()
 
-    outcome = bench(says=WROTE_5, code=2).engine.restore_outcome(PORT, "kept.bin")
+    outcome = bench(says=WROTE_5, code=2).engine.restore_outcome(PORT, "kept.bin",
+                                                                 sha256=backup_sha())
 
     assert (outcome.ok, outcome.wrote, outcome.verified) == (False, True, False)
 
@@ -514,7 +520,7 @@ def test_a_backup_taken_with_a_guessed_size_says_so_before_it_is_written(bench):
     kept(size_detected=False)
     b = bench(says=WROTE_5)
 
-    assert b.engine.restore_outcome(PORT, "kept.bin", b.progress).ok is True
+    assert b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha()).ok is True
 
     assert (0, "[restore] this backup was taken with a guessed flash size of 4 MB. If the board "
                "has more, only its first 4 MB are written back.") in b.said
@@ -525,7 +531,7 @@ def test_a_restore_on_a_busy_port_does_not_start(bench):
     b = bench(board=None)
 
     with b.engine._port_guard(PORT):
-        outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+        outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, busy=True, message=(
         f"Port {PORT} is busy with another flash/backup/erase. Nothing was written."))
@@ -537,7 +543,7 @@ def test_a_restore_that_raises_does_not_say_that_nothing_was_written(bench, monk
     b = bench()
     monkeypatch.setattr(flash_core, "WrittenRegions", lambda: 1 / 0)
 
-    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress)
+    outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
     assert outcome == RestoreOutcome(False, wrote=None, message=f"Restore failed. {ESCAPED_WORD}")
 
@@ -640,7 +646,7 @@ def test_a_restore_keeps_all_three_settings_whatever_the_computer_has_for_them(b
     path = kept()
     b = bench(board=("esp32", 4), says=WROTE_5)
 
-    assert b.engine.restore_outcome(PORT, "kept.bin", b.progress).ok is True
+    assert b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha()).ok is True
     assert [argv[:-1] for argv in b.ran] == [[
         "--chip", "esp32", "--port", PORT, "--baud", "921600", "write_flash", "-z",
         "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep", "0x0"]]

@@ -127,7 +127,11 @@ class Bench:
         self.said.append((percent, message))
 
     def flash(self, name="mine.bin", **how) -> FlashOutcome:
-        return self.engine.flash_file_outcome(PORT, name, self.progress, **how)
+        digest = how.pop("sha256", None)
+        if digest is None:
+            path = firmware_files.path_of(name)
+            digest = flash_core._sha256_file(path) if path else "0" * 64
+        return self.engine.flash_file_outcome(PORT, name, self.progress, sha256=digest, **how)
 
     @property
     def lines(self) -> list:
@@ -370,7 +374,8 @@ def test_an_app_is_flashed_for_a_caller_that_listens_to_nothing(bench):
     kept(app(9))
     b = bench(board=("esp32s3", 8), table=TWO_SLOTS)
 
-    outcome = b.engine.flash_file_outcome(PORT, "mine.bin")
+    digest = flash_core._sha256_file(firmware_files.path_of("mine.bin"))
+    outcome = b.engine.flash_file_outcome(PORT, "mine.bin", sha256=digest)
 
     assert outcome == FlashOutcome(True, wrote=True, verified=True, chip="esp32s3")
     assert b.said == []
@@ -702,13 +707,15 @@ def test_a_file_that_is_gone_when_it_is_copied_is_said_not_to_be_there(bench, mo
     path = kept(app(9))
     b = bench(board=None)
 
+    digest = flash_core._sha256_file(path)
+
     def found_and_then_gone(_name):
         os.remove(path)
         return path
 
     monkeypatch.setattr(firmware_files, "path_of", found_and_then_gone)
 
-    outcome = b.flash()
+    outcome = b.flash(sha256=digest)
 
     assert outcome == FlashOutcome(False, wrote=False, message=(
         "Nothing was written. There is no firmware file called mine.bin."))

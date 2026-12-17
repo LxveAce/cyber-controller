@@ -39,7 +39,14 @@ from tests.test_every_tool_start_is_listed import (
 from tests.test_flash_app_alone import C5, DEFAULT_8MB, ESP32, V8_BYTES, Bench, build
 from tests.test_flash_cancel import OTHERS, PORT, WORK, Esptool
 from tests.test_flash_cancel import empty_stores as empty_stores
-from tests.test_flash_tool_ended import READ, kept_backup, kept_file, whole_image
+from tests.test_flash_tool_ended import (
+    READ,
+    backup_sha,
+    file_sha,
+    kept_backup,
+    kept_file,
+    whole_image,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -125,7 +132,7 @@ def a_firmware_of_a_file_here(monkeypatch, tmp_path):
 
 def a_whole_image_of_the_persons_own(monkeypatch, tmp_path):
     engine, name = _reads_an_esp32(monkeypatch), kept_file(whole_image())
-    return engine, lambda: engine.flash_file_outcome(PORT, name)
+    return engine, lambda: engine.flash_file_outcome(PORT, name, sha256=file_sha())
 
 
 def a_tool_write(backend: str, port: str = PORT, **raw):
@@ -147,7 +154,8 @@ def a_restore(work_id: str = ""):
     def way(monkeypatch, tmp_path):
         kept_backup()
         engine = _reads_an_esp32(monkeypatch)
-        return engine, lambda: engine.restore_outcome(PORT, "kept.bin", work_id=work_id)
+        return engine, lambda: engine.restore_outcome(PORT, "kept.bin", work_id=work_id,
+                                                      sha256=backup_sha())
 
     return way
 
@@ -156,7 +164,7 @@ def a_file_at_a_place(work_id: str = ""):
     def way(monkeypatch, tmp_path):
         engine, name = _reads_an_esp32(monkeypatch), kept_file(whole_image())
         return engine, lambda: engine.flash_file_outcome(PORT, name, place="0x0",
-                                                         work_id=work_id)
+                                                         work_id=work_id, sha256=file_sha())
 
     return way
 

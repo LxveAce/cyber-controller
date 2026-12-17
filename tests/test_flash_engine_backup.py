@@ -43,8 +43,8 @@ def test_unseen_plain_backup_tree_does_not_publish_its_stage(monkeypatch, tmp_pa
 def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
     path = tmp_path / "backup.bin"
     path.write_bytes(b"original")
-    backup.write_meta(str(path), chip="esp32", port="PORT-OF-A-TEST",
-                      flash_size="0x8", size_detected=True)
+    digest = backup.write_meta(str(path), chip="esp32", port="PORT-OF-A-TEST",
+                               flash_size="0x8", size_detected=True)
     monkeypatch.setattr(backup, "path_of", lambda _name: str(path))
     handed = []
     copies = []
@@ -60,7 +60,7 @@ def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
 
     monkeypatch.setattr(flash_core, "read_board", board)
     monkeypatch.setattr(flash_core, "_run_stream", tool)
-    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin")
+    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin", sha256=digest)
     assert (outcome.ok, handed) == (True, [b"original"])
     assert all(not copy.exists() for copy in copies)
 
@@ -68,7 +68,7 @@ def test_restore_writes_the_bytes_whose_sha_was_checked(tmp_path, monkeypatch):
 def test_restore_refuses_with_its_own_outcome_when_copy_folder_cannot_be_made(monkeypatch):
     monkeypatch.setattr(flash_engine.tempfile, "mkdtemp", lambda **_kwargs: (_ for _ in ()).throw(
         OSError(28, "no space")))
-    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin")
+    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin", sha256="0" * 64)
     assert isinstance(outcome, RestoreOutcome)
     assert outcome.wrote is False
 
@@ -76,8 +76,8 @@ def test_restore_refuses_with_its_own_outcome_when_copy_folder_cannot_be_made(mo
 def test_restore_checks_the_private_copy_after_the_backup_changes(tmp_path, monkeypatch):
     path = tmp_path / "backup.bin"
     path.write_bytes(b"original")
-    backup.write_meta(str(path), chip="esp32", port="PORT-OF-A-TEST",
-                      flash_size="0x8", size_detected=True)
+    digest = backup.write_meta(str(path), chip="esp32", port="PORT-OF-A-TEST",
+                               flash_size="0x8", size_detected=True)
     monkeypatch.setattr(backup, "path_of", lambda _name: str(path))
 
     def copying(source, folder):
@@ -92,7 +92,7 @@ def test_restore_checks_the_private_copy_after_the_backup_changes(tmp_path, monk
     handed = []
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, _on_line, **_kwargs: (
         handed.append(Path(argv[-1]).read_bytes()) or 0))
-    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin")
+    outcome = FlashEngine().restore_outcome("PORT-OF-A-TEST", "backup.bin", sha256=digest)
     assert (outcome.ok, handed) == (True, [b"original"])
 
 

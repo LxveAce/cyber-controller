@@ -53,6 +53,8 @@ from tests.test_flash_tool_ended import (
     WORKS,
     WRITING_4,
     WRITING_5,
+    backup_sha,
+    file_sha,
     kept_backup,
     kept_file,
     whole_image,
@@ -85,10 +87,11 @@ STARTS = {
         work_id=WORK),
     "board": lambda engine: engine.board(PORT, work_id=WORK),
     "backup": lambda engine: engine.backup_outcome(PORT, work_id=WORK),
-    "restore": lambda engine: engine.restore_outcome(PORT, "kept.bin", work_id=WORK),
+    "restore": lambda engine: engine.restore_outcome(PORT, "kept.bin", work_id=WORK,
+                                                     sha256=backup_sha()),
     "erase": lambda engine: engine.erase_outcome(PORT, work_id=WORK),
     "flash-file": lambda engine: engine.flash_file_outcome(PORT, kept_file(whole_image()),
-                                                           work_id=WORK),
+                                                           work_id=WORK, sha256=file_sha()),
 }
 
 
@@ -874,7 +877,8 @@ def test_a_restore_that_was_cancelled_has_written_once_esptool_said_it_began(mon
     kept_backup()
     esptool = Esptool(monkeypatch, (READ, 0), (lines, WHILE_IT_RUNS))
 
-    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress)
+    outcome = esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress,
+                                             sha256=backup_sha())
 
     message = f"{WRITE_CANCELLED if wrote else CANCELLED} {RESET}"
     assert outcome == RestoreOutcome(False, message=message, wrote=wrote, chip="esp32",
@@ -890,7 +894,8 @@ def test_a_flash_that_was_cancelled_has_written_once_esptool_said_it_began(monke
                                                                            wrote):
     esptool = Esptool(monkeypatch, (READ, 0), (lines, WHILE_IT_RUNS))
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(whole_image()), esptool.progress,
+                                                sha256=file_sha())
 
     message = f"{WRITE_CANCELLED if wrote else CANCELLED} {RESET}"
     assert outcome == FlashOutcome(False, message=message, wrote=wrote, chip="esp32",
@@ -919,7 +924,8 @@ def test_an_app_whose_table_read_was_cancelled_was_not_written(monkeypatch, gone
     app = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
     esptool = Esptool(monkeypatch, (READ, 0), ([], WHILE_IT_RUNS), gone=gone)
 
-    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress)
+    outcome = esptool.engine.flash_file_outcome(PORT, kept_file(app), esptool.progress,
+                                                sha256=file_sha())
 
     message = f"{CANCELLED}{'' if gone else ' ' + tool_process.NOT_SEEN_GONE} {RESET}"
     assert outcome == FlashOutcome(False, message=message, wrote=False, chip="esp32",
@@ -997,9 +1003,10 @@ def test_only_the_last_line_of_a_run_says_that_its_work_was_cancelled():
 #: that says whether it began, what is said when it did not, and when that is not known.
 NOT_KNOWN = {
     "flash": (lambda esptool: esptool.engine.flash_file_outcome(
-        PORT, kept_file(whole_image()), esptool.progress),
+        PORT, kept_file(whole_image()), esptool.progress, sha256=file_sha()),
         "wrote", "Nothing was written.", "Whether anything was written is not known."),
-    "restore": (lambda esptool: esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress),
+    "restore": (lambda esptool: esptool.engine.restore_outcome(PORT, "kept.bin", esptool.progress,
+                                                               sha256=backup_sha()),
                 "wrote", "Nothing was written.", "Whether anything was written is not known."),
     "erase": (lambda esptool: esptool.engine.erase_outcome(PORT, esptool.progress),
               "started", "Nothing was erased.", "Whether the erase began is not known."),
@@ -1115,7 +1122,7 @@ def test_a_write_cancelled_as_its_first_block_was_sent_is_said_to_have_begun(mon
     writing_tool(*BEFORE_THE_WRITE, WRITING_5)
     answered = cancelled_before_the_app_read(monkeypatch, engine, "Writing at")
 
-    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin"))
+    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin", sha256=backup_sha()))
 
     assert answered == ["asked"]
     assert outcome == RestoreOutcome(False, message=f"{WRITE_CANCELLED} {RESET}", wrote=True,
@@ -1135,7 +1142,8 @@ def test_a_write_whose_tool_was_not_seen_to_end_is_not_said_to_have_written_noth
         if message == BEFORE_THE_WRITE[-1]:
             assert engine.cancel(PORT, meant=True) == "asked"
 
-    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin", progress))
+    outcome = within(lambda: engine.restore_outcome(PORT, "kept.bin", progress,
+                                                    sha256=backup_sha()))
 
     assert outcome == RestoreOutcome(
         False, message=(f"Cancelled. Whether anything was written is not known. "
@@ -1239,13 +1247,16 @@ NEXT_TOOLS = {
             said),
         FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
     "flash-file": (
-        lambda engine, said: engine.flash_file_outcome(PORT, kept_file(whole_image()), said),
+        lambda engine, said: engine.flash_file_outcome(PORT, kept_file(whole_image()), said,
+                                                       sha256=file_sha()),
         FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
     "an app of your own, whose place is read first": (
         lambda engine, said: engine.flash_file_outcome(
-            PORT, kept_file(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)), said),
+            PORT, kept_file(esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)), said,
+            sha256=file_sha()),
         FlashOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
-    "restore": (lambda engine, said: engine.restore_outcome(PORT, "kept.bin", said),
+    "restore": (lambda engine, said: engine.restore_outcome(PORT, "kept.bin", said,
+                                                            sha256=backup_sha()),
                 RestoreOutcome(False, message=NOT_GONE, wrote=False, chip="esp32")),
     "erase": (lambda engine, said: engine.erase_outcome(PORT, said),
               EraseOutcome(False, message=NOT_GONE, started=False, chip="esp32")),

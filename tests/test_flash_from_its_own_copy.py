@@ -442,7 +442,8 @@ def test_every_way_a_flash_of_a_file_of_ones_own_ends_removes_its_folder(monkeyp
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: (
         started.append(argv), esptool(argv, on_line))[1])
 
-    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", name)
+    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", name,
+                                               sha256=hashlib.sha256(content).hexdigest())
 
     assert (outcome.ok, outcome.wrote, bool(started)) == (False, wrote, esptool is not None)
     assert os.listdir(temp) == []
@@ -753,7 +754,8 @@ def test_a_file_of_ones_own_that_cannot_be_copied_is_refused_with_the_systems_re
     monkeypatch.setattr(flash_core, "_run_stream",
                         lambda argv, on_line, **_kwargs: started.append(argv))
 
-    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
+    outcome = FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin",
+                                               sha256=hashlib.sha256(APP_FOR_AN_ESP32).hexdigest())
 
     assert outcome == FlashOutcome(False, message=not_copied("mine.bin", reason), wrote=False)
     assert started == []
@@ -766,7 +768,8 @@ def a_file_of_ones_own(monkeypatch) -> tuple:
     firmware_files.take("mine.bin", len(APP_FOR_AN_ESP32), io.BytesIO(APP_FOR_AN_ESP32).read)
     said = []
     return said, lambda: FlashEngine().flash_file_outcome(
-        "PORT-OF-A-TEST", "mine.bin", lambda _percent, message: said.append(message))
+        "PORT-OF-A-TEST", "mine.bin", lambda _percent, message: said.append(message),
+        sha256=hashlib.sha256(APP_FOR_AN_ESP32).hexdigest())
 
 
 def a_flash_from_the_list(flash):
@@ -1324,7 +1327,8 @@ def a_flash_of_a_file_of_ones_own(monkeypatch) -> FlashOutcome:
     whole = merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0]
     firmware_files.take("mine.bin", len(whole), io.BytesIO(whole).read)
     monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, **_kwargs: 0)
-    return FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin")
+    return FlashEngine().flash_file_outcome("PORT-OF-A-TEST", "mine.bin",
+                                            sha256=hashlib.sha256(whole).hexdigest())
 
 
 BEGINS = {"a flash of a build": a_flash_of_a_build,

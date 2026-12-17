@@ -8,9 +8,9 @@ import pytest
 
 pytest.importorskip("flask")
 
+from src.core import flash_core, flash_engine
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
-from src.core import flash_core, flash_engine
 from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web.app import create_app

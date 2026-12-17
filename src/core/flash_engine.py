@@ -491,6 +491,9 @@ def _backup_changed(name: str) -> str:
             "it was taken, so it is not the backup it was. Take a new one.")
 
 
+_NO_DIGEST = "Nothing was written. A valid SHA-256 is required for this image."
+
+
 def _not_the_one_reviewed(name: str) -> str:
     return (f"Nothing was written. {name} is not the one reviewed: its SHA-256 changed after the "
             "review. Review it again.")
@@ -3017,12 +3020,16 @@ class FlashEngine:
 
         Nothing is written when the store has no such backup, when the file no longer matches
         the SHA-256 its record holds or has no record, when the copy made for this restore is not
-        the *sha256* a person reviewed, where one is given, when the board cannot be read, when the
-        backup was taken from another chip than the board is, and when it is larger than the
+        the required *sha256*, when the board cannot be read, when the backup was taken
+        from another chip than the board is, and when it is larger than the
         board's flash. The file is written as it is (``flash_core.AS_IT_IS``), so that the
         board gets back the bytes that were read from it, and esptool checks the hash of what
         it wrote in the same call.
         """
+        if not flash_core.valid_sha256(sha256):
+            if progress_callback:
+                progress_callback(0, _NO_DIGEST)
+            return RestoreOutcome(False, message=_NO_DIGEST, wrote=False)
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING,
             lambda: _in_a_scratch_folder(
@@ -3036,7 +3043,7 @@ class FlashEngine:
             kind="restore", work_id=work_id, same_board=same_board)
 
     def _restore_from_the_store(self, port: str, name: str, progress: ProgressCallback | None,
-                                baud: int, scratch: str, sha256: str = "") -> RestoreOutcome:
+                                baud: int, scratch: str, sha256: str) -> RestoreOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> RestoreOutcome:
@@ -3062,7 +3069,7 @@ class FlashEngine:
             return refused(_nothing_to_write(name))
         if staged != record["sha256"]:
             return refused(_backup_changed(name))
-        if sha256 and staged != sha256:
+        if staged != sha256:
             return refused(_not_the_one_reviewed(name))
         self._here.work.image = copy, staged
         tool_process.check_port()
@@ -3218,9 +3225,12 @@ class FlashEngine:
         made on that copy and esptool is handed that copy, so what was checked is what is
         written, whatever happens to the kept file while the board is read. The folder is
         removed when the work ends. One that the system does not let go of is left, and that
-        is logged: it changes nothing of what was written. Where a person reviewed the file by
-        its *sha256*, a copy with another is not written, and the board is not read for it.
+        is logged: it changes nothing of what was written. The copy must match the required
+        *sha256* before any board read or write.
         """
+        if not flash_core.valid_sha256(sha256):
+            return self._refused(progress_callback, _NO_DIGEST)
+
         def work() -> FlashOutcome:
             return _in_a_scratch_folder(_A_FILE, progress_callback, lambda scratch: (
                 self._flash_a_file(port, name, scratch, progress_callback, baud, place, sha256)))
@@ -3234,7 +3244,7 @@ class FlashEngine:
 
     def _flash_a_file(self, port: str, name: str, scratch: str,
                       progress: ProgressCallback | None, baud: int, place,
-                      sha256: str = "") -> FlashOutcome:
+                      sha256: str) -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> FlashOutcome:
@@ -3251,9 +3261,8 @@ class FlashEngine:
             return refused(flash_core.downloads.not_copied(name, exc.strerror))
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
-        if sha256:
-            self._here.work.image = path, sha256
-            self._here.work.check_image()
+        self._here.work.image = path, sha256
+        self._here.work.check_image()
         with open(path, "rb") as file:
             head = file.read(firmware_file.HEAD)
         what = firmware_file.read(head)

@@ -42,9 +42,10 @@ def _break_work(monkeypatch, route, error, *, after_start=False):
 def _outcome(engine, route, progress):
     return {
         "backup": lambda: engine.backup_outcome(PORT, progress),
-        "restore": lambda: engine.restore_outcome(PORT, "backup.bin", progress),
+        "restore": lambda: engine.restore_outcome(PORT, "backup.bin", progress, sha256="0" * 64),
         "erase": lambda: engine.erase_outcome(PORT, progress),
-        "flash-file": lambda: engine.flash_file_outcome(PORT, "image.bin", progress),
+        "flash-file": lambda: engine.flash_file_outcome(PORT, "image.bin", progress,
+                                                        sha256="0" * 64),
     }[route]()
 
 
