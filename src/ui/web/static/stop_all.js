@@ -160,6 +160,33 @@
     return stopped.length + (stopped.length === 1 ? " network scan" : " network scans") + " asked to stop.";
   }
 
+  // It also asks this app's own work to stop, by the names the activity log gives it
+  // (activity_log.js). The reply says what was asked, not what has stopped.
+  const APP_WORK = new Map([
+    ["macro", "the macro being played"], ["drive", "the Drive session"],
+    ["boards", "the boards' feed to Drive"], ["sdr", "the SDR jobs"], ["listen", "Listen"],
+    ["aircraft", "the aircraft receiver"], ["capture_library", "the aircraft recording"],
+    ["lora", "LoRa listening"], ["lora_sender", "the LoRa message being sent"],
+    ["hostradio", "this computer's radios"], ["host_ble", "this computer's Bluetooth LE scan"],
+    ["deepscan", "the deep scan"], ["scanners", "the scanner nodes"],
+    ["alert_watch", "the Drive alert watch"], ["recon", "the field survey"],
+    ["finder", "the signal finder"], ["uploads", "the upload queue"]]);
+
+  const listed = items => items.length < 2 ? items.join("") :
+    items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+
+  function work(said) {
+    const asked = [], unknown = [];
+    if (said.macro_stopped === true) asked.push(APP_WORK.get("macro"));
+    else if (said.macro_stopped === null) unknown.push("a macro being played");
+    if (Array.isArray(said.field_stopped)) {
+      for (const name of said.field_stopped) asked.push(APP_WORK.get(name) || "other work in the app");
+    } else if (said.field_stopped === null) unknown.push("the app's field work");
+    return joined(asked.length ? "Also asked to stop in the app: " + listed([...new Set(asked)]) + "." : "",
+      unknown.length ? "Not known whether " + listed(unknown) + (unknown.length === 1 ? " was" : " were") +
+        " asked to stop." : "");
+  }
+
   const joined = (...words) => words.filter(Boolean).join(" ");
 
   // A refusal confirms that nothing went out. Any other unreadable
@@ -168,17 +195,19 @@
     const said = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     if (status === 200 && Array.isArray(said.results)) {
       const shown = rows(said);
-      return { headline: headline(shown), counts: counts(shown), note: scans(said), rows: shown,
-        owed: list(said.owed_stops) };
+      return { headline: headline(shown), counts: counts(shown), note: joined(scans(said), work(said)),
+        rows: shown, owed: list(said.owed_stops) };
     }
     if (status === 409) {
       const shown = rows(said);
-      return { headline: NOTHING, counts: counts(shown), note: joined(text(said.error), scans(said)), rows: shown,
+      return { headline: NOTHING, counts: counts(shown),
+        note: joined(text(said.error), scans(said), work(said)), rows: shown,
         owed: list(said.owed_stops) };
     }
     if ([400, 401, 403, 503].includes(status)) {
       return { headline: NOTHING, counts: "", rows: [], note: joined(text(said.error) ||
-        "The app refused the request (" + status + "). Reload the page and sign in again.", scans(said)) };
+        "The app refused the request (" + status + "). Reload the page and sign in again.", scans(said),
+        work(said)) };
     }
     return { headline: NO_ANSWER, counts: "", note: "", rows: [] };
   }
@@ -328,5 +357,5 @@
     return { press };
   }
 
-  return { OUTCOMES, SKIPS, outcome, rows, counts, headline, account, mount };
+  return { OUTCOMES, SKIPS, APP_WORK, outcome, rows, counts, headline, account, mount };
 });

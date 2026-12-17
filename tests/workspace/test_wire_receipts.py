@@ -48,6 +48,28 @@ def drop_link(dm):
     dm._firmware_generation["USB-A"] = 1
 
 
+class DriveSession:
+    """A Drive session with work running until it is told to stop. It reaches no radio."""
+
+    def __init__(self):
+        self.on = True
+
+    def running(self):
+        return self.on
+
+    def cancel_all(self):
+        self.on = False
+
+    close = cancel_all
+
+
+def start_drive(app):
+    ctx = app.extensions["cc_field"]
+    assert "drive" not in ctx._services
+    ctx._attempted.add("drive")
+    ctx._services["drive"] = DriveSession()
+
+
 def test_look_uses_current_boards_and_withholds_send_material():
     with workspace() as (client, headers, dm, plans):
         _, boot, _ = bootstrap(client, PAGE)
@@ -136,6 +158,10 @@ if __name__ == "__main__":
             data = json.loads(line)
             if data.get("drop"):
                 drop_link(dm)
+                print("null", flush=True)
+                continue
+            if data.get("drive"):
+                start_drive(client.application)
                 print("null", flush=True)
                 continue
             plans.reset_mock()

@@ -90,6 +90,38 @@
       (stopped.length === 1 ? " network scan" : " network scans") + " asked to stop." } : {};
   }
 
+  // STOP ALL for every board also asks this app's own work to stop, by the names the activity
+  // log gives it (static/activity_log.js). It says what was asked, not what has stopped.
+  const APP_WORK = new Map([
+    ["macro", "the macro being played"], ["drive", "the Drive session"],
+    ["boards", "the boards' feed to Drive"], ["sdr", "the SDR jobs"], ["listen", "Listen"],
+    ["aircraft", "the aircraft receiver"], ["capture_library", "the aircraft recording"],
+    ["lora", "LoRa listening"], ["lora_sender", "the LoRa message being sent"],
+    ["hostradio", "this computer's radios"], ["host_ble", "this computer's Bluetooth LE scan"],
+    ["deepscan", "the deep scan"], ["scanners", "the scanner nodes"],
+    ["alert_watch", "the Drive alert watch"], ["recon", "the field survey"],
+    ["finder", "the signal finder"], ["uploads", "the upload queue"]]);
+
+  const listed = items => items.length < 2 ? items.join("") :
+    items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+
+  function work(body) {
+    if (!body) return {};
+    const asked = [], unknown = [];
+    if (body.macro_stopped === true) asked.push(APP_WORK.get("macro"));
+    else if (body.macro_stopped === null) unknown.push("a macro being played");
+    if (Array.isArray(body.field_stopped)) {
+      for (const name of body.field_stopped) asked.push(APP_WORK.get(name) || "other work in the app");
+    } else if (body.field_stopped === null) unknown.push("the app's field work");
+    const words = [];
+    if (asked.length) words.push("Also asked to stop in the app: " + listed([...new Set(asked)]) + ".");
+    if (unknown.length) {
+      words.push("Not known whether " + listed(unknown) + (unknown.length === 1 ? " was" : " were") +
+        " asked to stop.");
+    }
+    return words.length ? { work: words.join(" ") } : {};
+  }
+
   function receipt(status, body, devices = []) {
     const skipped = status === 409 ? body?.skipped : body?.skipped_boards;
     const valid = row => text(row?.port);
@@ -100,11 +132,11 @@
       const rows = results.map(result => boardRow(result))
         .concat(list(skipped).map(board => boardRow(board, "skipped")));
       return { rows, note: text(body.error) || (rows.length ? "" : "No boards reported."),
-        ...scans(body) };
+        ...scans(body), ...work(body) };
     }
     if ([400, 401, 403, 503].includes(status)) {
       return { rows: [], note: "Request refused (" + status + "). " + text(body?.error),
-        ...scans(body) };
+        ...scans(body), ...work(body) };
     }
     return {
       rows: devices.map(device => boardRow(device, "unknown")),
@@ -357,13 +389,13 @@
         const title = "Press " + entry.number + " · " + entry.time;
         const total = entry.rows.length;
         const summary = title + " · " + total + (total === 1 ? " board" : " boards");
-        const notes = [entry.note, entry.scans].filter(Boolean).join(" ");
+        const notes = [entry.note, entry.scans, entry.work].filter(Boolean).join(" ");
         if (entry === log.presses[0]) {
           const sent = entry.rows.filter(row => row.outcome === "Sent").length;
           const confirmed = entry.rows.filter(row => row.confirmed).length;
           const progress = entry.note || (sent + " of " + total
             + " reported sent in full · " + confirmed + " confirmed stops");
-          get("stop-status").textContent = ["Latest request", progress, entry.scans]
+          get("stop-status").textContent = ["Latest request", progress, entry.scans, entry.work]
             .filter(Boolean).join(" · ");
         }
         if (!entry.rows.length) {
@@ -928,7 +960,7 @@
     };
   }
 
-  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount };
+  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount, APP_WORK };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;

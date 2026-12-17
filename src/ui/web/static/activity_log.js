@@ -946,5 +946,6 @@
     return { refresh: load };
   }
 
-  return { UNREADABLE, NOT_KEPT, PLAIN, OLDER, ELSEWHERE, CLEAR_WARNING, WORDS, sentence, when, size, summary, verdict, mount, mountFiles };
+  return { UNREADABLE, NOT_KEPT, PLAIN, OLDER, ELSEWHERE, CLEAR_WARNING, WORDS, APP_WORK, sentence, when, size,
+    summary, verdict, mount, mountFiles };
 });

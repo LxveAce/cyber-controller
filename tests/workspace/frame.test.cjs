@@ -92,6 +92,17 @@ test("STOP ALL says which network scans it asked to stop, boards or none", () =>
   assert.equal(receipt(200, { results }).scans, undefined);
 });
 
+test("STOP ALL says what else in the app it asked to stop, boards or none", () => {
+  const results = [{ port: "x", status: "sent" }];
+  assert.equal(receipt(200, { results, field_stopped: ["drive"], macro_stopped: true }).work,
+    "Also asked to stop in the app: the macro being played and the Drive session.");
+  assert.equal(receipt(503, { error: "No device layer.", field_stopped: ["listen", "lora"] }).work,
+    "Also asked to stop in the app: Listen and LoRa listening.");
+  assert.equal(receipt(409, { skipped: [], field_stopped: null }).work,
+    "Not known whether the app's field work was asked to stop.");
+  assert.equal(receipt(200, { results }).work, undefined);
+});
+
 test("only explicit confirmation counts, never a reply string or a skip", () => {
   const results = [
     { port: "x", status: "sent", said: "Stopped", stop_confirmed: "true" },

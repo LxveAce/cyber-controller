@@ -275,3 +275,22 @@ test('an owed Flipper write stays unconfirmed and a later stop has its own row',
   assert.equal(stop.rows({ results: [result('A', 'sent', { firmware: 'flipper' })] })[0].label,
     'Written, stop unconfirmed');
 });
+
+test('STOP ALL says what of the app it asked to stop, and what it could not tell', () => {
+  const sent = { results: [result('COM7', 'sent')], skipped_boards: [] };
+  assert.equal(stop.account(200, { ...sent, field_stopped: ['drive', 'listen'], macro_stopped: true }).note,
+    'Also asked to stop in the app: the macro being played, the Drive session and Listen.');
+  assert.equal(stop.account(503, { error: 'No device layer.', field_stopped: ['uploads'] }).note,
+    'No device layer. Also asked to stop in the app: the upload queue.');
+  assert.equal(stop.account(409, { error: 'x', skipped: [], field_stopped: null, macro_stopped: null }).note,
+    'x Not known whether a macro being played and the app\'s field work were asked to stop.');
+  assert.equal(stop.account(200, sent).note, '');
+});
+
+test('the receipts and the activity log name the app\'s work alike', () => {
+  const frame = require('../src/ui/web/workspace/kit/frame.js');
+  const activity = require('../src/ui/web/static/activity_log.js');
+  const names = map => JSON.stringify([...map]);
+  assert.equal(names(stop.APP_WORK), names(activity.APP_WORK));
+  assert.equal(names(frame.APP_WORK), names(activity.APP_WORK));
+});

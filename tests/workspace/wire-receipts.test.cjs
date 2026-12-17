@@ -129,14 +129,20 @@ test("mounted Broadcast uses the signed-in factory over pipes", async t => {
   assert.deepEqual(JSON.parse(await raw.textContent()), calls[1].payload.result);
   assert.equal(await page.locator("#toolbar #stop-all").count(), 1);
   const receipts = page.locator("#receipts #presses table");
+  const alsoAsked = "Also asked to stop in the app: the Drive session.";
+  await flask({ drive: true });
   for (const count of [1, 2]) {
     await page.keyboard.press("Control+Shift+F12");
     await receipts.filter({ hasText: "Press " + count }).getByText("Skipped").first().waitFor();
+    // Only the first press found the Drive session running.
+    assert.equal((await receipts.first().locator("caption").textContent()).includes(alsoAsked), count === 1);
+    assert.equal((await page.locator("#stop-status").textContent()).includes(alsoAsked), count === 1);
     assert.equal(await receipts.count(), count);
     assert.equal(calls.length, count + 2);
     const stop = calls.at(-1);
     assert.deepEqual(stop.event, { verb: "stop_all" });
     assert.equal(stop.status, 409);
+    assert.deepEqual(stop.payload.field_stopped, count === 1 ? ["drive"] : undefined);
     assert.equal(stop.plans, 1);
     assert.deepEqual(JSON.parse(await raw.textContent()), calls[1].payload.result);
     const rows = receipts.first().locator("tbody tr");
