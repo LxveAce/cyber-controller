@@ -8,6 +8,8 @@
      "classes": ["STOP"], "freeText": ["runId"]},
     {"scope": "capture-packets", "id": "capture-packets.follow", "handler": "capture-packets.follow",
      "classes": ["READ"], "freeText": ["expression"]},
+    {"scope": "capture-packets", "id": "capture-packets.remove", "handler": "capture-packets.remove",
+     "classes": ["ERASES"], "freeText": ["runId"]},
     {"scope": "packets", "id": "packets.liveOpen", "handler": "packets.liveOpen",
      "classes": ["READ"], "freeText": ["runId", "file"]}
   ]

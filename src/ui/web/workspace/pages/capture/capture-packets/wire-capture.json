@@ -44,6 +44,18 @@
       "confirmation": "none", "outputs": [{"type": "run", "redact": []}]
     },
     {
+      "id": "capture-packets.remove", "label": "Remove recording", "page": "capture-packets",
+      "menuPath": ["File", "Remove recording"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.remove",
+      "requestSchema": {"runId": "string"},
+      "confirmation": "required", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
       "id": "capture-packets.follow", "label": "Refresh frames", "page": "capture-packets",
       "menuPath": ["Run", "Local capture", "Refresh frames"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

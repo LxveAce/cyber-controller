@@ -14,7 +14,7 @@ from ..kit.query import compile_query
 from . import wire_frames
 
 NOTICE = "Receive-only capture records network traffic, which may include other people's data."
-DESTINATION = "PCAP files stay in the app's captures/live folder until removed."
+DESTINATION = "Files rotate in the app's captures/live folder. Saved runs stay until removed."
 
 COLUMNS = (
     ("frame.number", "Frame", "number"), ("frame.time", "Time (s)", "string"),
@@ -105,6 +105,10 @@ def bind(services):
                 return item, expression
         abort(409, description="Refresh interfaces and choose a listed interface.")
 
+    def snapshot(call, status, expression=""):
+        return dict(report(status, expression), saved=service().history(call.user),
+                    runLimit=live_capture.RUN_LIMIT)
+
     def start(call):
         adapter, expression = plan(call)
         if call.subjects != (adapter.id,):
@@ -117,22 +121,38 @@ def bind(services):
                 run = capture.start(call.user, adapter, expression)
             except live_capture.Busy as error:
                 abort(409, description=str(error))
-        return report(run.status())
+        return snapshot(call, run.status())
 
     def stop(call):
         try:
-            return report(service().stop(call.user, call.request["runId"]))
+            return snapshot(call, service().stop(call.user, call.request["runId"]))
         except live_capture.Unavailable as error:
             abort(409, description=str(error))
 
     def follow(call):
-        return report(service().status(call.user), call.request["expression"])
+        return snapshot(call, service().status(call.user), call.request["expression"])
+
+    def removal_subjects(call):
+        try:
+            return (service().subject(call.user, call.request["runId"]),)
+        except (live_capture.Unavailable, ValueError, OSError, RecursionError):
+            abort(409, description="Choose an unchanged saved recording.")
+
+    def remove(call):
+        capture = service()
+        try:
+            capture.remove(call.user, call.request["runId"], call.subjects[0])
+        except live_capture.Unavailable as error:
+            abort(409, description=str(error))
+        except (OSError, ValueError, RecursionError):
+            return {"error": "Removal incomplete. Check the recording in captures/live."}
+        return snapshot(call, capture.status(call.user))
 
     def view(call):
         try:
             data = service().file(call.user, call.request["runId"], call.request["file"])
-        except (live_capture.Unavailable, OSError):
-            abort(409, description="Choose an unchanged file from your latest stopped capture.")
+        except (live_capture.Unavailable, OSError, ValueError, RecursionError):
+            abort(409, description="Choose an unchanged file from a saved recording.")
         # Reuse the viewer's bounded, document-owned transfer, including its expiry and quotas.
         ref = ""
         for offset in range(0, len(data), wire_frames.CHUNK):
@@ -149,8 +169,10 @@ def bind(services):
 
     start.subjects = lambda call: (plan(call)[0].id,)
     start.classify = lambda call: ({"WRITES"}, set())
+    remove.subjects = removal_subjects
+    remove.classify = lambda call: ({"ERASES"}, set())
     stop.classify = lambda call: ({"STOP"}, set())
     follow.classify = view.classify = lambda call: ({"READ"}, set())
     return {"capture-packets.interfaces": interfaces, "capture-packets.record": start,
             "capture-packets.halt": stop, "capture-packets.follow": follow,
-            "packets.liveOpen": view}
+            "capture-packets.remove": remove, "packets.liveOpen": view}

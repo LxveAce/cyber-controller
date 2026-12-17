@@ -2,6 +2,7 @@
 
 import ctypes as c
 import hashlib
+import json
 import os
 import re
 import socket
@@ -14,12 +15,14 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 from secrets import token_hex
 from threading import Event, Lock, Thread
+from time import time
 
 from . import install
 from .toolkit.classic_file import ClassicFile, ClassicHeader, ClassicRecord
 
 FILE_SIZE = 2 * 1024 * 1024
 FILE_COUNT = 4
+RUN_LIMIT = 32
 SNAPLEN = 65535
 MISSING = "Install Npcap on Windows or libpcap on this computer to list capture interfaces."
 
@@ -260,6 +263,8 @@ class _Ring:
         self.current = None
 
     def rotate(self):
+        if not self.files:
+            self.folder.mkdir(mode=0o700)
         if len(self.files) == self.count:
             name = next(iter(self.files))
             stream, frames, _ = self.files.pop(name)
@@ -300,9 +305,71 @@ class _Ring:
             start = end
 
 
+def _owner(user):
+    return hashlib.sha256(user.encode()).hexdigest()
+
+
+def _regular(path):
+    return not path.is_symlink() and not path.is_junction() and path.is_file()
+
+
+@dataclass(frozen=True)
+class Recording:
+    folder: Path
+    owner: str
+    created: int
+    files: dict[str, str]
+
+    def encode(self):
+        return json.dumps(dict(runId=self.folder.name, owner=self.owner, created=self.created,
+                               files=self.files)).encode()
+
+    @classmethod
+    def load(cls, folder):
+        index = folder / "recording.json"
+        if (not re.fullmatch(r"[0-9a-f]{32}", folder.name) or folder.is_symlink()
+                or folder.is_junction() or not folder.is_dir() or not _regular(index)):
+            return None
+        if index.stat().st_nlink != 1:
+            return None
+        with index.open("rb") as stream:
+            raw = stream.read(4097)
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("runId") != folder.name:
+            return None
+        owner, created, files = data.get("owner"), data.get("created"), data.get("files")
+        if (not isinstance(owner, str) or not re.fullmatch(r"[0-9a-f]{64}", owner)
+                or type(created) is not int or not 0 <= created < 253402300800
+                or not isinstance(files, dict) or not 1 <= len(files) <= FILE_COUNT):
+            return None
+        for name, digest in files.items():
+            if (not re.fullmatch(r"frames-[1-4]\.pcap", name) or not isinstance(digest, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+                return None
+        entry = cls(folder, owner, created, files)
+        return entry if raw == entry.encode() else None
+
+    def read(self, name, size):
+        if name not in self.files:
+            raise Unavailable("Choose a saved capture file.")
+        path = self.folder / name
+        if not _regular(path) or path.stat().st_nlink != 1:
+            raise Unavailable("The saved file is missing or linked.")
+        with path.open("rb") as stream:
+            data = stream.read(size + 1)
+        if len(data) > size or hashlib.sha256(data).hexdigest() != self.files[name]:
+            raise Unavailable("The saved capture changed. Open a local copy instead.")
+        return data
+
+    @property
+    def subject(self):
+        return f"capture:{self.folder.name}:{hashlib.sha256(self.encode()).hexdigest()}"
+
+
 class Run:
     def __init__(self, owner, adapter, expression, service):
         self.id = token_hex(16)
+        self.created = int(time())
         self.owner, self.adapter, self.expression = owner, adapter, expression
         self.service = service
         self.folder = service.root / self.id
@@ -333,7 +400,9 @@ class Run:
         ring = None
         try:
             with ExitStack() as stack:
-                self.folder.mkdir(mode=0o700, parents=True)
+                service.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if service.root.is_symlink() or service.root.is_junction():
+                    raise Unavailable("Use an unlinked live capture folder.")
                 ring = _Ring(self.folder, service.size, service.count, stack)
                 if self.stop.is_set():
                     return
@@ -364,14 +433,23 @@ class Run:
         except Exception:
             reason = "Capture interrupted. The last file may be incomplete."
         finally:
+            saved = {}
+            if ring and ring.files:
+                saved = {name: digest.hexdigest() for name, (_, frames, digest)
+                         in ring.files.items() if frames}
+                if saved:
+                    try:
+                        service.remember(Recording(self.folder, _owner(self.owner),
+                                                   self.created, saved))
+                    except OSError:
+                        reason = "Cannot index this recording. Check captures/live/" + self.id
             with self.lock:
                 self.dropped += pending
                 self.message = reason
                 self.state = "failed" if reason else "stopped"
                 if ring:
                     self.expired = ring.expired
-                    self.files = {name: digest.digest() for name, (_, frames, digest)
-                                  in ring.files.items() if frames}
+                    self.files = saved
 
 
 class Captures:
@@ -381,11 +459,24 @@ class Captures:
         self.lock = Lock()
         self.latest = None
         self.closed = False
+        self.saved = {}
+        self.removal = Lock()
+        if root.is_dir() and not root.is_symlink() and not root.is_junction():
+            for folder in root.iterdir():
+                try:
+                    recording = Recording.load(folder)
+                except (ValueError, OSError, RecursionError):
+                    continue
+                if recording:
+                    self.saved[folder.name] = recording
 
     def start(self, owner, adapter, expression):
+        identity = _owner(owner)
         with self.lock:
             if self.closed or self.latest and self.latest.thread.is_alive():
                 raise Busy("Capture is busy or closing. Stop the current capture first.")
+            if sum(item.owner == identity for item in self.saved.values()) >= RUN_LIMIT:
+                raise Busy(f"Recording limit reached. Remove a saved run first ({RUN_LIMIT} max).")
             run = Run(owner, adapter, capture_filter(expression), self)
             run.thread.start()
             self.latest = run
@@ -396,16 +487,51 @@ class Captures:
             run = self.latest
         return run.status() if run and run.owner == owner else None
 
-    def file(self, owner, run_id, name):
+    def remember(self, recording):
+        with (recording.folder / "recording.json").open("xb") as stream:
+            stream.write(recording.encode())
         with self.lock:
-            run = self.latest
-            if (not run or run.owner != owner or run.id != run_id or name not in run.files):
-                raise Unavailable("Choose a saved file from your latest stopped capture.")
-        with (run.folder / name).open("rb") as stream:
-            data = stream.read(self.size + 1)
-        if hashlib.sha256(data).digest() != run.files[name]:
-            raise Unavailable("The saved capture changed. Open a local copy instead.")
-        return data
+            self.saved[recording.folder.name] = recording
+
+    def history(self, owner):
+        identity = _owner(owner)
+        with self.lock:
+            items = [item for item in self.saved.values() if item.owner == identity]
+        return [dict(runId=item.folder.name, created=item.created, files=list(item.files))
+                for item in sorted(items, key=lambda item: item.created, reverse=True)]
+
+    def _recording(self, owner, run_id):
+        with self.lock:
+            item = self.saved.get(run_id)
+            if not item or item.owner != _owner(owner):
+                raise Unavailable("Choose one of your saved recordings.")
+        if (self.root.is_symlink() or self.root.is_junction()
+                or Recording.load(item.folder) != item):
+            raise Unavailable("The recording index changed.")
+        return item
+
+    def file(self, owner, run_id, name):
+        return self._recording(owner, run_id).read(name, self.size)
+
+    def subject(self, owner, run_id):
+        return self._recording(owner, run_id).subject
+
+    def remove(self, owner, run_id, subject):
+        with self.removal:
+            item = self._recording(owner, run_id)
+            names = {path.name for path in item.folder.iterdir()}
+            if item.subject != subject or names != {*item.files, "recording.json"}:
+                raise Unavailable("The recording changed. Nothing was removed.")
+            for name in item.files:
+                item.read(name, self.size)
+            for name in item.files:
+                (item.folder / name).unlink()
+            (item.folder / "recording.json").unlink()
+            item.folder.rmdir()
+            with self.lock:
+                del self.saved[run_id]
+                if self.latest and self.latest.id == run_id:
+                    self.latest = None
 
     def stop(self, owner, run_id):
         with self.lock:

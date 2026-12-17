@@ -3,6 +3,7 @@
 WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, context) => {
   const list = "capture-packets.interfaces", start = "capture-packets.record";
   const follow = "capture-packets.follow", stop = "capture-packets.halt";
+  const remove = "capture-packets.remove";
   const doc = root.ownerDocument;
   const panel = add(root, "section");
   panel.setAttribute("aria-label", "Live capture");
@@ -59,6 +60,11 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
   const status = add(panel, "strong");
   status.setAttribute("role", "status");
   const counts = add(panel, "div");
+  const recordings = line();
+  const saved = add(add(recordings, "label", "Saved recording "), "select");
+  saved.style.maxWidth = "320px";
+  const erase = button(recordings, "Remove recording", () => act(remove));
+  const capacity = add(recordings, "span");
   const files = line();
   const tools = line();
   const display = input(tools, "Display filter", "frame.len > 100");
@@ -95,17 +101,47 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     const active = running();
     adapter.disabled = filter.disabled = ack.disabled = busy || active || !!blocked;
     refresh.disabled = busy;
-    const issue = blocked || (!adapter.value ? "Choose an interface." :
+    const full = run && run.saved.length >= run.runLimit;
+    const issue = blocked || (full ? "Remove a saved recording to make room." :
+      !adapter.value ? "Choose an interface." :
       !ack.checked ? "Acknowledge the recording notice to start." : "");
     record.disabled = busy || active || !!issue;
     halt.disabled = !active || run.state === "stopping";
     reason.textContent = active ? "" : issue;
+    saved.disabled = busy || active || !saved.value;
+    erase.disabled = saved.disabled;
     context.requests[list] = {};
     context.requests[follow] = {expression: display.value};
     context.requests[stop] = {runId: active ? run.runId : ""};
+    context.requests[remove] = {runId: saved.value};
     context.requests[start] = {interface: adapter.value, notice, destination,
       label: adapter.selectedOptions[0]?.dataset.label || "", filter: filter.value,
       acknowledged: ack.checked && !active && !blocked};
+  }
+
+  function showFiles() {
+    files.replaceChildren();
+    const entry = run.saved.find(item => item.runId === saved.value);
+    if (entry) {
+      add(files, "span", "Saved in captures/live/" + entry.runId);
+      for (const file of entry.files) {
+        button(files, "Analyze " + file, () => analyze(entry.runId, file));
+      }
+    }
+    sync();
+  }
+  saved.onchange = showFiles;
+
+  function history() {
+    const previous = saved.value;
+    saved.replaceChildren();
+    for (const item of run.saved) {
+      const label = new Date(item.created * 1000).toLocaleString() + " · " + item.runId.slice(0, 8);
+      add(saved, "option", label).value = item.runId;
+    }
+    if (run.saved.some(item => item.runId === previous)) saved.value = previous;
+    capacity.textContent = run.saved.length + " of " + run.runLimit + " recordings";
+    showFiles();
   }
 
   function analyze(runId, file) {
@@ -163,12 +199,13 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     counts.textContent = idle ? "" : [run.packets + " packets", run.bytes + " bytes",
       "Kernel drops " + (run.kernelDrops ?? "unknown"), "App drops " + run.appDrops,
       run.expired + " rotated out", run.hidden + " outside the live grid"].join(" · ");
-    files.replaceChildren();
-    if (run.files?.length) {
-      add(files, "span", "Saved in captures/live/" + run.runId);
-      for (const file of run.files) {
-        button(files, "Analyze " + file, () => analyze(result.runId, file));
-      }
+    if (running()) {
+      saved.replaceChildren();
+      files.replaceChildren();
+      recordings.hidden = true;
+    } else {
+      recordings.hidden = false;
+      history();
     }
     diagnostic.textContent = run.diagnostic || "";
     rows = run.rows;
@@ -207,7 +244,9 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     busy = false;
     ack.checked = false;
     sync();
-    if (outcome.state !== "done") {
+    if (outcome.result?.error) {
+      status.textContent = outcome.result.error;
+    } else if (outcome.state !== "done") {
       status.textContent = outcome.state === "unknown" ?
         "Capture state unknown. Checking recording status." : "Request refused or cancelled.";
       await read();
@@ -248,7 +287,7 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
       clearTimeout(timer);
       life.abort();
       grid?.destroy();
-      for (const id of [list, start, stop, follow]) delete context.requests[id];
+      for (const id of [list, start, stop, follow, remove]) delete context.requests[id];
       panel.remove();
     }
   };

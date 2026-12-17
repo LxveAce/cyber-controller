@@ -140,6 +140,31 @@ def test_unwritable_folder_never_opens_driver(tmp_path):
     assert path.read_bytes() == b"unrelated"
 
 
+def test_history_limit_refuses_new_run_and_preserves_older_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "RUN_LIMIT", 1)
+    source = Source()
+    service = live.Captures(tmp_path, source)
+    run = service.start("operator", source.adapter, "")
+    source.ready.wait()
+    service.close()
+    restored = live.Captures(tmp_path, Source())
+    with pytest.raises(live.Busy, match="limit"):
+        restored.start("operator", source.adapter, "")
+    file, = run.files
+    assert restored.file("operator", run.id, file) == (run.folder / file).read_bytes()
+    index = run.folder / "recording.json"
+    original = index.read_bytes()
+    index.write_bytes(original[:-1] + b', "other": 1}')
+    with pytest.raises(live.Unavailable):
+        restored.subject("operator", run.id)
+    index.write_bytes(original)
+    (run.folder / "unrelated.txt").write_bytes(b"other")
+    with pytest.raises(live.Unavailable):
+        restored.remove("operator", run.id, restored.subject("operator", run.id))
+    assert (run.folder / file).exists()
+    assert (run.folder / "unrelated.txt").read_bytes() == b"other"
+
+
 def test_optional_library_and_receive_only_driver(monkeypatch):
     load = Mock(side_effect=OSError)
     monkeypatch.setattr(c, "CDLL", load)

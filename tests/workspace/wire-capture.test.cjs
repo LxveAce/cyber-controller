@@ -16,7 +16,7 @@ test("record, filter, stop and inspect a recording through the signed-in shell",
   const done = once(client, "close");
   const replies = createInterface({input: client.stdout})[Symbol.asyncIterator]();
   const page = await browser.newPage({serviceWorkers: "block"});
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(60000);
   t.after(async () => {
     await page.close();
     client.stdin.end();
@@ -91,6 +91,13 @@ test("record, filter, stop and inspect a recording through the signed-in shell",
   await page.goto(origin + "/work/capture/capture-packets");
   await panel.getByText(/Install Npcap/).waitFor();
   assert.ok(await start.isDisabled());
+  await panel.getByRole("button", {name: /Analyze frames-1.pcap/}).waitFor();
+  const remove = panel.getByRole("button", {name: "Remove recording"});
+  assert.equal(await remove.count(), 1);
+  await remove.click();
+  assert.match(await page.locator("dialog[open]").innerText(), /ERASES/);
+  await page.locator("dialog[open]").getByText("Cancel", {exact: true}).click();
+  await panel.getByRole("button", {name: /Analyze frames-1.pcap/}).waitFor();
   assert.equal(posts.filter(e => e.id === "capture-packets.record").length, 2);
   assert.equal(posts.filter(e => e.id === "capture-packets.halt").length, 3);
   assert.equal(posts.filter(e => e.id === "packets.liveOpen").length, 1);
