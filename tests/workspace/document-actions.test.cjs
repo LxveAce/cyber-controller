@@ -135,3 +135,14 @@ test("Quiet explains when alerts are unavailable", async t => {
   assert.equal(await quiet.isDisabled(), true);
   assert.match(await quiet.getAttribute("title"), /Alerts unavailable/);
 });
+
+test("Raw explains an empty result and identifies the pane it opens", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/analyze/map");
+  const toggle = page.locator(".ws-raw-toggle");
+  await toggle.click();
+  const raw = page.locator("#" + await toggle.getAttribute("aria-controls"));
+  assert.match(await raw.textContent({timeout: 1500}), /No reply yet/);
+  assert.ok(await raw.isVisible());
+});

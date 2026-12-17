@@ -1099,6 +1099,7 @@
     let rawOpen = false;
     rawToggle.onclick = () => {
       rawOpen = !rawOpen;
+      if (rawOpen && !raw.textContent) raw.textContent = "No reply yet.";
       raw.hidden = !rawOpen;
       rawToggle.setAttribute("aria-expanded", String(rawOpen));
     };
@@ -1484,6 +1485,7 @@
     composed.followStart(host.querySelector("button[data-start-command]"));
     win.CCLayouts?.install(doc, {route, display: initial.display, grid: grid && output.querySelector(":scope > .cc-grid"),
       raw, signal});
+    rawToggle.setAttribute("aria-controls", raw.id);
 
     // A command of the page runs through the page's own control when it has one, so the
     // request the page holds goes with it. Otherwise it is sent with the saved request.
