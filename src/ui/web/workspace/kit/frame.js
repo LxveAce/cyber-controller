@@ -787,7 +787,8 @@
   // A toolbar verb runs the first command of the open page that it matches and that is enabled.
   const verbs = [
     { id: "open", label: "Open", pick: c => c.menuPath[0] === "File" && /^Open\b/.test(c.label) },
-    { id: "save", label: "Save", pick: c => c.menuPath[0] === "File" && /^Save\b/.test(c.label) },
+    { id: "save", label: "Save", pick: c => c.page === "appearance" ? c.id === "appearance.save" :
+      c.menuPath[0] === "File" && /^Save\b/.test(c.label) },
     { id: "start", label: "Start",
       pick: c => c.shortcut === "F5" || (c.menuPath[0] === "Run" && /^(Start|Run)\b/.test(c.label)) },
     { id: "stop", label: "Stop",

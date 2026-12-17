@@ -40,6 +40,24 @@ async function workspace(t) {
   return page;
 }
 
+test("toolbar Save on Appearance submits the theme and density", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/settings/appearance");
+  await page.getByText(/Workspace revision 0/).first().waitFor();
+  await page.getByLabel("Theme", {exact: true}).selectOption("light");
+  await page.getByLabel("Density", {exact: true}).selectOption("compact");
+  await page.locator('#tools [data-verb="save"]').click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.innerText(), /Save appearance/i);
+  await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+  await page.getByText(/Workspace revision 1/).first().waitFor();
+  const result = JSON.parse(await page.locator(".work-results pre").textContent());
+  assert.equal(result.theme, "light");
+  assert.equal(result.density, "compact");
+  assert.deepEqual(result.layouts, {});
+});
+
 test("Broadcast points to the individual receipts after a send result", async t => {
   const page = await workspace(t);
   if (!page) return;
