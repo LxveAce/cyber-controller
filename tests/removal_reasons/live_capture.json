@@ -1,0 +1,19 @@
+{
+  "src/core/live_capture.py": {
+    "Captures.remove": {
+      "reason": "A_PERSONS_ACT",
+      "counts": {"rmdir": 1, "unlink": 2},
+      "why": "The operator confirms removal of one saved recording, and the app verifies its contents before removing the files and folder."
+    },
+    "Run.__init__": {
+      "reason": "WORKING_STATE",
+      "counts": {"maxlen": 1},
+      "why": "The in-memory preview keeps the newest frames and reports how many are outside the grid."
+    },
+    "_Ring.rotate": {
+      "reason": "WORKING_STATE",
+      "counts": {"truncate": 1},
+      "why": "The active capture reuses only its own oldest file when the ring fills and counts the frames that expire."
+    }
+  }
+}
