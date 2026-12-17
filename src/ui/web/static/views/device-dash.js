@@ -75,7 +75,7 @@ window.CCViews["device-dash"] = function (ctx) {
     if (!devTable) return;
     if (devices.length && devices.length === lastDevices.length && devices.every(function (d, i) {
       var prev = lastDevices[i];
-      return d.port === prev.port && d.connected === prev.connected &&
+      return d.port === prev.port && d.board === prev.board && d.connected === prev.connected &&
         d.name === prev.name && d.firmware === prev.firmware;
     })) return;
 

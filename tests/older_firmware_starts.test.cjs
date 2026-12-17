@@ -184,3 +184,16 @@ test("each queued flash names the board the port list showed when it was added",
   await parts["#fw-queue-run"].fire("click");
   assert.deepEqual(posts.map(({ url, body }) => [url, body.port, body.board]), [["/api/flash", "COM7", SHOWN]]);
 });
+
+for (const [before, after] of [[undefined, SHOWN], [SHOWN, ANOTHER], [ANOTHER, undefined]]) {
+  test("the picker follows a board ID change from " + before?.[0] + " to " + after?.[0], async () => {
+    const dash = dashboard();
+    const row = { port: "USB-A", name: "same", connected: false, firmware: "marauder" };
+    await dash.refresh([{ ...row, board: before }]);
+    assert.equal(dash.button(row.port).dataset.board, before);
+    await dash.refresh([{ ...row, board: after }]);
+    assert.equal(dash.button(row.port).dataset.board, after);
+    await dash.refresh([{ ...row, board: after }]);
+    assert.equal(dash.button(row.port).dataset.board, after);
+  });
+}
