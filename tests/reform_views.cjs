@@ -47,7 +47,7 @@ if (require.main === module) {
   const views = [...files.keys()].filter(name => name.startsWith("views/"));
 
   function boot(username) {
-    const events = [], nodes = new Map(), listeners = {};
+    const events = [], nodes = new Map(), listeners = {}, acks = [], timers = [];
     let shared;
     const element = id => ({
       id, getAttribute: () => null, matches: () => false,
@@ -77,12 +77,13 @@ if (require.main === module) {
       addEventListener() {}, matchMedia: () => ({addEventListener() {}}),
       MutationObserver: class { observe() {} disconnect() {} },
       fetch(url) { events.push(url); return new Promise(() => {}); },
-      setTimeout(fn, delay) { events.push(delay); return 1; }, clearTimeout() { events.push("cancel"); },
+      setTimeout(fn, delay) { events.push(delay); timers.push(fn); return 1; },
+      clearTimeout() { events.push("cancel"); },
       io() {
         events.push("socket");
         return {
           on(type, fn) { events.push("on " + type); listeners[type] = fn; },
-          emit(type, data) { events.push(type + " " + data.port); },
+          emit(type, data, ack) { events.push(type + " " + data.port); if (ack) acks.push(ack); },
         };
       },
       CCUpdatesTransport: {create() {}}, CCUpdatesCard: {create: () => ({ start() {} })},
@@ -104,11 +105,11 @@ if (require.main === module) {
       };
     }
     vm.runInContext(files.get("reform.js"), context, { filename: "reform.js" });
-    return { events, listeners, document, shared };
+    return { events, listeners, document, shared, acks, timers };
   }
 
   assert.deepEqual(boot("user").events, ["https://example.test/reform?x#device"]);
-  const { events, listeners, document, shared } = boot("");
+  const { events, listeners, document, shared, acks, timers } = boot("");
   for (const name of views) assert.equal(events.filter(x => x === path.basename(name, ".js")).length, 1, name);
   for (const event of ["socket", "on connect", "on serial_output", "on safety_changed", 5000, "targets"]) {
     assert.equal(events.filter(x => x === event).length, 1, event);
@@ -128,6 +129,26 @@ if (require.main === module) {
   shared.unbindTerminalEl(pane);
   listeners.connect();
   assert.equal(events.filter(x => x === "subscribe_serial test").length, 2);
+  // The app sends a board's lines only to a socket whose subscription it took. One turned away
+  // for the request limit is asked again while a terminal still shows the port, and only then.
+  const asked = port => events.filter(x => x === "subscribe_serial " + port).length;
+  shared.bindTerminal("limited", pane);
+  acks.at(-1)({ port: "limited", following: false, reason: "limited" });
+  assert.equal(events.at(-1), 2000);
+  timers.at(-1)();
+  assert.equal(asked("limited"), 2);
+  acks.at(-1)({ port: "limited", following: true });
+  assert.equal(events.at(-1), "subscribe_serial limited");
+  shared.unbindTerminalEl(pane);
+  shared.bindTerminal("gone", pane);
+  acks.at(-1)({ port: "gone", following: false, reason: "limited" });
+  shared.unbindTerminalEl(pane);
+  timers.at(-1)();
+  assert.equal(asked("gone"), 1);
+  shared.bindTerminal("absent", pane);
+  acks.at(-1)({ port: "absent", following: false, reason: "not-connected" });
+  assert.equal(events.at(-1), "subscribe_serial absent");
+  shared.unbindTerminalEl(pane);
   document.hidden = true;
   listeners.visibilitychange();
   assert.equal(events.at(-1), "cancel");

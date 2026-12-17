@@ -410,7 +410,15 @@
     ensureSocket();
     if (!subscribedPorts[port] && socket) {
       subscribedPorts[port] = true;
-      socket.emit("subscribe_serial", { port: port, csrf: window.CSRF_TOKEN || "" });
+      socket.emit("subscribe_serial", { port: port, csrf: window.CSRF_TOKEN || "" }, function (ack) {
+        // The app sends a board's lines only to a socket whose subscription it took. One it
+        // turned away for the request limit is asked again while a terminal shows the port.
+        if (!ack || ack.following !== false || ack.reason !== "limited") return;
+        delete subscribedPorts[port];
+        setTimeout(function () {
+          if (serialSinks[port] && serialSinks[port].length) subscribePort(port);
+        }, 2000);
+      });
     }
   }
   function bindTerminal(port, el, resetLine) {
