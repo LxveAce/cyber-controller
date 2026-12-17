@@ -702,3 +702,60 @@ def test_an_upload_whose_bytes_are_hashed_as_stop_all_comes_does_not_leave(tmp_p
         assert answer["queued"] == 0 and provider.sent == []
     finally:
         queue.close()
+
+
+def refused_then_stopped(tmp_path, automatic=False):
+    """A queue whose service refused a file, then STOP ALL: the file is no longer held."""
+    provider = Provider(answer="rejected")
+    queue = fake_queue(tmp_path, provider, automatic=automatic)
+    file = survey(tmp_path, "a.wigle.csv", CSV)
+    queue.enqueue([file], ["fake"], user="ace", confirmed=True)
+    assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"]
+    ctx = context(uploads=queue)
+    ctx.ask_to_stop()
+    settle(ctx)
+    return provider, queue, file
+
+
+def test_a_refused_upload_chosen_again_after_stop_all_can_be_retried(tmp_path):
+    provider, queue, file = refused_then_stopped(tmp_path)
+    try:
+        # A retry of everything and a key check leave the file STOP ALL let go of alone.
+        assert queue.retry()["reopened"] == 0
+        queue.test("fake")
+        assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"]
+
+        # Chosen again and confirmed, the same bytes are held for a retry; nothing goes yet.
+        provider.answer = "done"
+        answer = queue.enqueue([file], ["fake"], user="ace", confirmed=True)
+        assert answer == {"queued": 0, "skipped": [
+            {"file": "a.wigle.csv", "service": "fake",
+             "reason": "Refused before. Use retry to send it again"}]}
+        assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"]
+
+        assert queue.retry()["reopened"] == 1
+        assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"] * 2
+    finally:
+        queue.close()
+
+
+def test_a_refused_upload_chosen_again_is_retried_only_with_the_same_bytes(tmp_path):
+    provider, queue, file = refused_then_stopped(tmp_path)
+    try:
+        queue.enqueue([file], ["fake"], user="ace", confirmed=True)
+        file.write_bytes(OTHER_CSV)  # changed after it was chosen again
+
+        assert queue.retry()["reopened"] == 0
+        assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"]
+    finally:
+        queue.close()
+
+
+def test_an_automatic_offer_does_not_take_back_a_refused_upload(tmp_path):
+    provider, queue, file = refused_then_stopped(tmp_path, automatic=True)
+    try:
+        assert queue.offer([file])["queued"] == 0
+        assert queue.retry()["reopened"] == 0
+        assert queue.wait_idle(WAIT) and provider.sent == ["a.wigle.csv"]
+    finally:
+        queue.close()

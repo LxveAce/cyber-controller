@@ -382,6 +382,10 @@ class UploadQueue:
             if state == "conflict":
                 return "This ledger key belongs to another file"
             if state == REJECTED:
+                # Chosen again and confirmed by a person, these same bytes are held again so a
+                # retry can send them, as after STOP ALL let go of them. Nothing is sent yet.
+                if not automatic:
+                    self._jobs[(key, name)] = file
                 return "Refused before. Use retry to send it again"
             if state in (DONE, DUPLICATE, NOTHING):
                 return "Already settled"
