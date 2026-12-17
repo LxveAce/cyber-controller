@@ -461,6 +461,10 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @requires_csrf
     @refusals
     def recon_start():
+        # Taken as the request arrives, before its targets are read or Nmap is asked its version
+        # (up to seconds): STOP ALL from now on, also while it waits to be let in, keeps a
+        # network scan from starting. A radio job is left to its board's own stop.
+        stops = service.admit()
         data = body()
         plan = _plan(data, starting=True, made_here=gate_api.made_here(behind_proxy))
         confirmed = isinstance(data, dict) and data.get("confirm") is True
@@ -477,9 +481,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
             if nmap is None:
                 return jsonify({"error": "nmap_missing",
                                 "message": "Nmap was not found on this computer."}), 503
-        # Taken before a network scan can wait to be let in: STOP ALL while it waits, or once it
-        # is let in, keeps it from starting. A radio job is left to its board's own stop.
-        admitted = service.admit() if plan.engine in ("nmap", "builtin") else None
+        admitted = stops if plan.engine in ("nmap", "builtin") else None
         try:
             with starting() as open_for_work:
                 if not open_for_work:

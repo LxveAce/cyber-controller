@@ -396,6 +396,36 @@ def test_stop_all_once_a_network_scan_is_let_in_keeps_it_from_starting(rig, monk
     assert "recon_start" not in rig.audit.actions()
 
 
+@pytest.mark.parametrize("body", [
+    BUILTIN, {"engine": "nmap", "targets": "10.0.0.5", "command": "-sV"}], ids=["builtin", "nmap"])
+def test_stop_all_while_the_request_is_read_keeps_a_network_scan_from_starting(
+        rig, monkeypatch, body):
+    # Reading the targets, and for Nmap asking it its version (up to seconds), come first.
+    asked = []
+    if body["engine"] == "nmap":
+        find = rig.service._find_nmap
+
+        def stop_all_while_nmap_answers(configured):
+            asked.append(rig.service.cancel_network())
+            return find(configured)
+
+        monkeypatch.setattr(rig.service, "_find_nmap", stop_all_while_nmap_answers)
+    else:
+        from src.core.recon import targets
+        parse = targets.parse_targets
+
+        def stop_all_while_the_targets_are_read(text):
+            asked.append(rig.service.cancel_network())
+            return parse(text)
+
+        monkeypatch.setattr(targets, "parse_targets", stop_all_while_the_targets_are_read)
+    answer = rig.start(body, expect=409)
+    assert asked[:1] == [[]]
+    assert answer["error"] == "busy" and "STOP ALL was pressed" in answer["message"]
+    assert rig.service._live == {} and rig.engine.calls == []
+    assert "recon_start" not in rig.audit.actions()
+
+
 def test_a_scan_says_it_was_saved(rig):
     scan_id = rig.start(BUILTIN)["scan"]["id"]
     rig.first_call()
