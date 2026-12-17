@@ -1,0 +1,10 @@
+[
+  {
+    "table": "calls",
+    "file": "src/core/live_capture.py",
+    "place": "Captures.start",
+    "call": "Run",
+    "scope": "AS_A_RUN",
+    "why": "This module's Run records one interface capture and handles no command lines or password masking."
+  }
+]
