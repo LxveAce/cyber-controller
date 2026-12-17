@@ -25,6 +25,8 @@ from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
+from src.core import local_paths
+
 SCHEMA = "FirmwareArtifact@1"
 MANIFEST_FILENAME = "manifest.json"
 PRODUCT_ID = "lxveos"
@@ -497,23 +499,39 @@ def _read_regular_file(
 
 
 def _read_manifest(root: Path) -> bytes:
-    path = root / MANIFEST_FILENAME
     try:
-        info = path.lstat()
+        return _read_snapshot(root, MANIFEST_FILENAME, _MAX_MANIFEST_BYTES)
     except FileNotFoundError as exc:
         raise ArtifactIntegrityError(f"missing {MANIFEST_FILENAME}") from exc
-    _assert_no_symlink_ancestors(root, MANIFEST_FILENAME)
+
+
+def read_build_file(root: Path, name: str, limit: int) -> bytes:
+    """Read a known local filename without following links. The caller checks the pin."""
+    if (not local_paths.is_local_path(str(root), folder=True)
+            or not local_paths.is_local_filename(name)):
+        raise ArtifactIntegrityError("Expected a local build folder and a single filename.")
+    _assert_path_components_no_reparse(root, allow_missing=False, where="build folder")
+    return _read_snapshot(root, name, min(limit, _MAX_FIRMWARE_BYTES))
+
+
+def decode_build_manifest(raw: bytes, name: str) -> dict[str, Any]:
+    """Use the same strict JSON rules for loose builds as for packaged artifacts."""
+    return _require_object(_decode_json(raw, name), name)
+
+
+def _read_snapshot(root: Path, name: str, limit: int) -> bytes:
+    path = root / name
+    info = path.lstat()
+    _assert_no_symlink_ancestors(root, name)
     if not stat.S_ISREG(info.st_mode) or _is_reparse(info):
-        raise ArtifactIntegrityError(f"{MANIFEST_FILENAME} is not a regular file")
-    if info.st_size <= 0 or info.st_size > _MAX_MANIFEST_BYTES:
-        raise ArtifactIntegrityError(
-            f"{MANIFEST_FILENAME} size must be 1..{_MAX_MANIFEST_BYTES} bytes"
-        )
+        raise ArtifactIntegrityError(f"{name} is not a regular file")
+    if info.st_size <= 0 or info.st_size > limit:
+        raise ArtifactIntegrityError(f"{name} size must be 1..{limit} bytes")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
-        raise ArtifactIntegrityError(f"cannot safely open {MANIFEST_FILENAME}: {exc}") from exc
+        raise ArtifactIntegrityError(f"cannot safely open {name}: {exc}") from exc
     try:
         opened = os.fstat(fd)
         if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns) != (
@@ -522,19 +540,17 @@ def _read_manifest(root: Path) -> bytes:
             opened.st_size,
             opened.st_mtime_ns,
         ):
-            raise ArtifactIntegrityError(f"{MANIFEST_FILENAME} changed while opening")
+            raise ArtifactIntegrityError(f"{name} changed while opening")
         chunks: list[bytes] = []
         total = 0
         while True:
-            chunk = os.read(fd, min(1024 * 1024, _MAX_MANIFEST_BYTES + 1 - total))
+            chunk = os.read(fd, min(1024 * 1024, limit + 1 - total))
             if not chunk:
                 break
             chunks.append(chunk)
             total += len(chunk)
-            if total > _MAX_MANIFEST_BYTES:
-                raise ArtifactIntegrityError(
-                    f"{MANIFEST_FILENAME} exceeds {_MAX_MANIFEST_BYTES} bytes"
-                )
+            if total > limit:
+                raise ArtifactIntegrityError(f"{name} exceeds {limit} bytes")
         after = os.fstat(fd)
     finally:
         os.close(fd)
@@ -544,8 +560,8 @@ def _read_manifest(root: Path) -> bytes:
         after.st_size,
         after.st_mtime_ns,
     ) or total != info.st_size:
-        raise ArtifactIntegrityError(f"{MANIFEST_FILENAME} changed while reading")
-    _assert_no_symlink_ancestors(root, MANIFEST_FILENAME)
+        raise ArtifactIntegrityError(f"{name} changed while reading")
+    _assert_no_symlink_ancestors(root, name)
     return b"".join(chunks)
 
 
@@ -1349,8 +1365,10 @@ __all__ = [
     "SOURCE_REPOSITORY",
     "Segment",
     "TOOLCHAIN",
+    "decode_build_manifest",
     "load_artifact",
     "load_artifact_set",
+    "read_build_file",
     "select_board",
     "verify_artifact",
     "verify_artifact_set",
