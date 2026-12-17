@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "extends": "sharing",
+  "name": "wire-receipts-log",
+  "title": "Queue and receipts",
+  "replaces": {"sharing.receipts": "sharing.state"},
+  "commands": [{
+    "id": "sharing.receipts",
+    "label": "Read receipts",
+    "page": "sharing",
+    "menuPath": ["Tools", "Reports", "Sharing", "Read receipts"],
+    "shortcut": null,
+    "dangerClass": ["READ"],
+    "qualifiers": [],
+    "prerequisites": [],
+    "roles": ["operator", "viewer"],
+    "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"],
+    "handler": "sharing.receipts",
+    "requestSchema": {"destination": "string", "nameHash": "string", "sha256": "string"},
+    "confirmation": "none",
+    "outputs": [{"type": "upload-state", "redact": [
+      "key", "password", "username", "token", "path", "files", "detail", "ref"
+    ]}]
+  }]
+}

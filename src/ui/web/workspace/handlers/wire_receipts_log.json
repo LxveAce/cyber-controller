@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "sharing",
+    "id": "sharing.receipts",
+    "handler": "sharing.receipts",
+    "classes": ["READ"],
+    "freeText": ["destination", "nameHash", "sha256"]
+  }]
+}
