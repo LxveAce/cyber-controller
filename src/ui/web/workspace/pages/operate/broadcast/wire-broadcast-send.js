@@ -207,7 +207,8 @@
       const rows = receipts(result);
       table(receiptTable, [["port", "Board"], ["status", "Receipt"], ["count", "Lines written"],
         ["detail", "Detail"]], rows);
-      status.textContent = what + " · " + rows.length + " board receipts.";
+      status.textContent = what + " · " + rows.length + " board receipts." +
+        (rows.length ? " Check each board in Receipts before sending again." : " Check the log before sending again.");
     }
 
     async function ask(id, data) {

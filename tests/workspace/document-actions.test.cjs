@@ -40,6 +40,22 @@ async function workspace(t) {
   return page;
 }
 
+test("Broadcast points to the individual receipts after a send result", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/operate/broadcast");
+  await page.locator("#document").getByText("Receipts", {exact: true}).first().waitFor();
+  await page.locator("#document").evaluate(root => {
+    root.dispatchEvent(new CustomEvent("result", {detail: {
+      results: [{port: "COM7", status: "sent", written: 1, of: 1}],
+      skipped_boards: [{port: "COM8", reason: "Unavailable"}]
+    }}));
+  });
+  const summary = page.locator("#document [role=status]").filter({hasText: "Last send"});
+  assert.match(await summary.innerText(), /2 board receipts.*Check each board/);
+  await page.locator("#document tr").filter({hasText: "COM8"}).filter({hasText: "skipped"}).waitFor();
+});
+
 test("Hosts gives a next step while a run is active", async t => {
   const page = await workspace(t);
   if (!page) return;
