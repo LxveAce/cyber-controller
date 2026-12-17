@@ -118,7 +118,14 @@ test("the notice holds every part of the workspace until it is accepted, and STO
     await page.getByRole("button", {name: "Accept", exact: true}).click();
     await notice.waitFor({state: "detached"});
     assert.deepEqual(seen.accepts, [200]);
-    await page.locator("#stop-all").click();
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), "MAIN");
+    assert.equal(await page.locator("dialog:modal").count(), 0);
+    for (let step = 0; step < 60; step++) {
+      await page.keyboard.press("Tab");
+      if (await page.locator("#stop-all:focus").count()) break;
+    }
+    assert.equal(await page.locator("#stop-all:focus").count(), 1);
+    await page.keyboard.press("Enter");
     await until(() => seen.stops.length === 3);
     await page.reload();
     await page.locator("#stop-all").waitFor();
