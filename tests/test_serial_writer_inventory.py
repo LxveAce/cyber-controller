@@ -2,14 +2,17 @@
 outside DeviceManager.send_text and require a reason for each exception. This name-based check
 can miss a connection named like a file in NOT_A_BOARD. Serial-specific writer names are
 always checked. List additional sites in tests/rows/serial_writer_inventory/*.json with
-table ALLOWED (one call) or TWO_WRITES (two), file relative to src, function, receiver,
-writer and why.
+table ALLOWED (one call), TWO_WRITES (two) or COUNTED (exactly count calls, 3 or more), file
+relative to src, function, receiver, writer, count for COUNTED, and why.
 """
 from __future__ import annotations
 
 import ast
+import json
 from collections import Counter
 from pathlib import Path
+
+import pytest
 
 from tests.rows_loader import Rows
 
@@ -78,10 +81,6 @@ ALLOWED = {
         "asyncio stream to the network, never a serial port",
     ("core/log_files.py", "KeptLogHandler._put"):
         "a line of the app's own log, to its log file on disk",
-    ("core/geo/place_geometry.py", "write_geojson"):
-        "a GeoJSON export of map places, built in an in-memory buffer",
-    ("core/geo/place_geometry.py", "write_gpx"):
-        "a GPX export of map places, built in in-memory buffers",
     # Match the file, enclosing function, receiver and writer together.
     ("core/action_resolver.py", "_write_lines", "dm", "send_interrupt"):
         "DeviceManager.send_interrupt, the manager's own press of Ctrl+C in a run, which admits "
@@ -97,12 +96,33 @@ TWO_WRITES = {
 }
 
 
+_KEY = ("file", "function", "receiver", "writer")
 _FIELDS = "file function receiver writer why"
-_rows = Rows(__file__, ALLOWED=_FIELDS, TWO_WRITES=_FIELDS)
-for _name, _table in (("ALLOWED", ALLOWED), ("TWO_WRITES", TWO_WRITES)):
-    _extra = _rows.additions(_name, ALLOWED.keys() | TWO_WRITES.keys(),
-                             "file", "function", "receiver", "writer")
-    _table.update({site: row["why"] for site, row in _extra.items()})
+
+
+def _rows_of(test_file):
+    return Rows(test_file, ALLOWED=_FIELDS, TWO_WRITES=_FIELDS,
+                COUNTED="file function receiver writer count why")
+
+
+def _add_rows(rows, allowed, two_writes):
+    """Add the rows files' sites to allowed and two_writes; return COUNTED, site -> (count, why)."""
+    counted: dict = {}
+    for name, table in (("ALLOWED", allowed), ("TWO_WRITES", two_writes), ("COUNTED", counted)):
+        extra = rows.additions(name, allowed.keys() | two_writes.keys() | counted.keys(), *_KEY)
+        for site, row in extra.items():
+            if name != "COUNTED":
+                table[site] = row["why"]
+                continue
+            # One and two calls have their own tables.
+            assert row["count"] >= 3, (
+                f"{site}: count {row['count']} is not 3 or more. List one call in ALLOWED "
+                "and two in TWO_WRITES")
+            table[site] = row["count"], row["why"]
+    return counted
+
+
+COUNTED = _add_rows(_rows_of(__file__), ALLOWED, TWO_WRITES)
 
 
 def _sites():
@@ -147,7 +167,8 @@ def _unexplained(sites):
         if rel not in LAYER and writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
             continue
         site = rel, function, receiver, writer
-        limit = 2 if site in TWO_WRITES else 1 if site in ALLOWED else 0
+        limit = (COUNTED[site][0] if site in COUNTED else 2 if site in TWO_WRITES
+                 else 1 if site in ALLOWED else 0)
         if seen[site] < limit:
             seen[site] += 1
             continue
@@ -189,11 +210,56 @@ def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
         "core/device_manager.py  [DeviceManager.send_bytes]  conn.write_bytes"]
 
 
+def test_a_place_export_lists_only_its_buffer_writes():
+    tree_sites = _sites()
+    for added in (("core/geo/place_geometry.py", "write_gpx", "conn", "send_interrupt"),
+                  ("core/geo/place_geometry.py", "write_gpx", "waypoints", "write_receipt"),
+                  ("core/geo/place_geometry.py", "write_gpx", "conn", "write"),
+                  ("core/geo/place_geometry.py", "write_geojson", "conn", "send_interrupt"),
+                  ("core/geo/place_geometry.py", "write_geojson", "output", "write_bytes"),
+                  ("core/geo/place_geometry.py", "write_geojson.emit", "output", "write")):
+        flagged = _unexplained(tree_sites + [added])
+        assert flagged == [f"{added[0]}  [{added[1]}]  {added[2]}.{added[3]}"], added
+
+
+def test_the_inventory_fails_on_one_call_more_than_a_counted_site_lists():
+    assert COUNTED
+    tree_sites = _sites()
+    for site in COUNTED:
+        rel, function, receiver, writer = site
+        assert _unexplained(tree_sites + [site]) == [
+            f"{rel}  [{function}]  {receiver}.{writer}"], site
+
+
+@pytest.mark.parametrize("count", [2, 1, 0, -3, "4", 4.0, True, None])
+def test_a_count_must_be_a_whole_number_of_three_or_more(tmp_path, count):
+    folder = tmp_path / "rows/serial_writer_inventory"
+    folder.mkdir(parents=True)
+    row = {"table": "COUNTED", "file": "core/sample.py", "function": "emit",
+           "receiver": "buffer", "writer": "write", "count": count, "why": "a buffer"}
+    (folder / "sample.json").write_text(json.dumps([row]), encoding="utf-8")
+    with pytest.raises(AssertionError, match="count"):
+        _add_rows(_rows_of(tmp_path / "test_serial_writer_inventory.py"), {}, {})
+
+
+def test_a_count_of_three_loads(tmp_path):
+    folder = tmp_path / "rows/serial_writer_inventory"
+    folder.mkdir(parents=True)
+    row = {"table": "COUNTED", "file": "core/sample.py", "function": "emit",
+           "receiver": "buffer", "writer": "write", "count": 3, "why": "a buffer"}
+    (folder / "sample.json").write_text(json.dumps([row]), encoding="utf-8")
+    counted = _add_rows(_rows_of(tmp_path / "test_serial_writer_inventory.py"), {}, {})
+    assert counted == {("core/sample.py", "emit", "buffer", "write"): (3, "a buffer")}
+
+
 def test_every_allowance_still_names_a_real_site():
     calls = Counter(_sites())
     for site in TWO_WRITES:
         assert calls[site] == 2, site
         assert len(_unexplained([site] * 3)) == 1
+    for site, (count, _why) in COUNTED.items():
+        assert calls[site] == count, site
+        assert len(_unexplained([site] * (count + 1))) == 1
     sites = {(rel, function) for rel, function, _receiver, _writer in calls}
     files = {rel for rel, _function in sites}
     stale = [key for key in ALLOWED if key not in calls and not any(

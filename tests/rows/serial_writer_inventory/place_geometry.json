@@ -1,0 +1,19 @@
+[
+  {
+    "table": "COUNTED",
+    "file": "core/geo/place_geometry.py",
+    "function": "write_geojson",
+    "receiver": "output",
+    "writer": "write",
+    "count": 4,
+    "why": "The four calls assemble the GeoJSON collection in a BytesIO buffer."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/geo/place_geometry.py",
+    "function": "write_gpx",
+    "receiver": "waypoints",
+    "writer": "write",
+    "why": "The GPX exporter collects waypoint XML in a BytesIO buffer."
+  }
+]

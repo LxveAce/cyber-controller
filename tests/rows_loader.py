@@ -35,6 +35,9 @@ class Rows:
                     value = row[name]
                     if name == "body":
                         assert value is None or isinstance(value, dict), f"{where}: invalid body"
+                    elif name == "count":
+                        # bool is an int subclass; true must not pass for 1.
+                        assert type(value) is int, f"{where}: expected a whole number for count"
                     else:
                         assert isinstance(value, str) and (value.strip() or name in (
                             "place", "function")), f"{where}: expected text for {name}"

@@ -1,21 +1,5 @@
 [
   {
-    "table": "ALLOWED",
-    "file": "core/geo/place_geometry.py",
-    "function": "write_geojson",
-    "receiver": "output",
-    "writer": "write",
-    "why": "All four calls assemble the GeoJSON collection in a BytesIO buffer."
-  },
-  {
-    "table": "ALLOWED",
-    "file": "core/geo/place_geometry.py",
-    "function": "write_gpx",
-    "receiver": "waypoints",
-    "writer": "write",
-    "why": "The GPX exporter collects waypoint XML in a BytesIO buffer."
-  },
-  {
     "table": "TWO_WRITES",
     "file": "core/geo/pmtiles/tile.py",
     "function": "write_varint",
@@ -48,11 +32,12 @@
     "why": "The header buffer receives a one-byte map field."
   },
   {
-    "table": "ALLOWED",
+    "table": "COUNTED",
     "file": "core/geo/pmtiles/tile.py",
     "function": "serialize_header",
     "receiver": "b_io",
     "writer": "write",
+    "count": 3,
     "why": "The three direct calls put the magic bytes, version and clustering flag in the in-memory header."
   },
   {
@@ -64,11 +49,12 @@
     "why": "The archive writer stages unique tile payloads in its temporary file."
   },
   {
-    "table": "ALLOWED",
+    "table": "COUNTED",
     "file": "core/geo/pmtiles/writer.py",
     "function": "Writer.finalize",
     "receiver": "self.f",
     "writer": "write",
+    "count": 4,
     "why": "The four calls append the header, root directory, metadata and leaf directories to the archive output."
   }
 ]
