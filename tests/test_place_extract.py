@@ -33,8 +33,8 @@ class Mirror:
         start, end = map(int, re.fullmatch(r"bytes=(\d+)-(\d+)", headers["Range"]).groups())
         assert 0 <= start <= end < len(self.data)
         self.calls.append((start, end))
-        return area.Response(url, 206, {"Content-Range": f"bytes {start}-{end}/{len(self.data)}",
-                                        "ETag": '"v1"'}, io.BytesIO(self.data[start:end + 1]))
+        return area.RangeResponse(url, 206, {"Content-Range": f"bytes {start}-{end}/{len(self.data)}",
+                                             "ETag": '"v1"'}, io.BytesIO(self.data[start:end + 1]))
 
 
 def preview(root, box=WORLD, lo=0, hi=1, source=SOURCE, **kwargs):

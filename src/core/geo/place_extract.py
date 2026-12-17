@@ -169,7 +169,7 @@ class Permission:
 
 
 @dataclass(frozen=True, repr=False)
-class Response:
+class RangeResponse:
     """The transport must disable redirects and decoding. It must honor the timeout
     across connection and body reads, aborting both immediately when cancelled().
     """
