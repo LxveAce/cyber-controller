@@ -82,6 +82,34 @@ test("finder opens named pages independently of commands and distinguishes dupli
   }
 });
 
+test("live rows and Raw share a resizable view and switch to tabs on small screens", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.setViewportSize({width: 1440, height: 960});
+  await page.goto("/work/devices/inventory");
+  await page.locator(".ws-filter-bar input").fill("connected == true");
+  await page.locator(".ws-filter-bar").getByText("Apply", {exact: true}).click();
+  await page.locator(".ws-raw-toggle").click();
+  const raw = page.locator("#layout-pane-1");
+  await raw.waitFor();
+  await page.waitForFunction(() => document.querySelector("#layout-pane-1").textContent.includes("connected"));
+  const split = page.getByRole("separator", {name: "Raw output width"});
+  await split.waitFor({timeout: 2000});
+  const width = await split.getAttribute("aria-valuenow");
+  await split.press("ArrowRight");
+  assert.notEqual(await split.getAttribute("aria-valuenow"), width);
+  await page.setViewportSize({width: 420, height: 800});
+  await page.getByRole("tab", {name: "Raw output"}).click();
+  assert.ok(await raw.isVisible());
+  await page.getByRole("tab", {name: "Rows", exact: true}).click();
+  assert.ok(await raw.isHidden());
+  assert.ok(await page.locator("#layout-pane-0").isVisible());
+  await page.locator(".ws-raw-toggle").click();
+  await page.locator(".ws-raw-toggle").click();
+  await raw.waitFor();
+  assert.equal(await page.locator("#layout-tab-1").getAttribute("aria-selected"), "true");
+});
+
 async function openCapture(page) {
   await page.goto("/work/analyze/packets");
   const header = "d4c3b2a1020004000000000000000000ffff000001000000";

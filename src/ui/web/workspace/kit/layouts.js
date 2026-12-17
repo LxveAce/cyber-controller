@@ -155,7 +155,7 @@
       choose(keys[event.key]);
     };
     function paint() {
-      const both = !!grid.querySelector("table") && !raw.hidden && !!raw.textContent;
+      const both = !!grid.querySelector('table, [role="grid"]') && !raw.hidden && !!raw.textContent;
       const preferred = parseFloat(style.getPropertyValue("--layout-details"));
       const fraction = ratio ?? (Number.isFinite(preferred) ? preferred : token("inventory-details")) / 100;
       bounds = !both || style.getPropertyValue("--ws-details-mode").trim() === "tabs" ? null :
@@ -163,7 +163,7 @@
           token("list-min"), token("splitter-target"));
       const compact = both && !bounds;
       const focused = grid.ownerDocument.activeElement;
-      if (tabs.hidden && compact) active = raw.contains(focused) ? 1 : 0;
+      if (tabs.hidden && compact) active = raw.contains(focused) || focused?.matches(".ws-raw-toggle") ? 1 : 0;
       tabs.hidden = !compact;
       bar.hidden = !bounds;
       box.classList.toggle("layout-columns", !!bounds);
