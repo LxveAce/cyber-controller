@@ -2940,8 +2940,11 @@ def create_app(
         if mode not in (None, "", "app", "full"):
             return jsonify({"error": "mode must be 'app' or 'full'"}), 400
         # An update offered from a version read goes only to the connection and the board read.
-        if "reading" in data and not _reading_holds(port, data["reading"]):
-            return jsonify(_stale_read(port)), 409
+        read = None
+        if "reading" in data:
+            read = _reading_of(port, data["reading"])
+            if read is None:
+                return jsonify(_stale_read(port)), 409
         profile_path = profiles.get(profile_name)
         if not profile_path:
             return jsonify({"error": f"Unknown profile: {profile_name}"}), 404
@@ -3005,11 +3008,20 @@ def create_app(
         # The connect and command routes also refuse busy ports. The flash is for the board
         # handed over here, the one a review named by its ``board`` where one did, and the
         # engine checks once it holds the port that it is still that board.
+        # An update from a reading is handed over with the reading, which is used up: from the
+        # connection read, to the board read, which the app knows as Marauder. A replacement
+        # meanwhile is refused and left as it is.
         same = None
-        if port:
-            board = data.get("board")
-            if board is not None and type(board) is not int:
-                return jsonify({"error": "board must be the number its review gave."}), 400
+        board = data.get("board")
+        if board is not None and type(board) is not int:
+            return jsonify({"error": "board must be the number its review gave."}), 400
+        if read is not None:
+            if not port or board not in (None, read[2]) or not _use_reading(port, read):
+                return jsonify(_stale_read(port)), 409
+            same = _hand_over(port, read[2], bound=read[1], firmware="marauder")
+            if same is None:
+                return jsonify(_stale_read(port)), 409
+        elif port:
             same = _hand_over(port, board)
             if same is None:
                 return jsonify(board_api.board_changed(port)), 409
@@ -3480,9 +3492,11 @@ def create_app(
             f"{known}, so its version was not read. An update writes only to a board that runs "
             "Marauder.")}
 
-    # The last version read on each port that a board answered as Marauder: the reading's token
-    # and the connection it was read on. An update offered from it is checked against both.
-    _version_reads: dict[str, tuple[str, ConnectionBinding]] = {}
+    # The last version read on each port that a board answered as Marauder: the reading's token,
+    # the connection it was read on and the generation of the board then. An update offered from
+    # it is checked against all three, and the reading is used up as the board is handed over.
+    _version_reads: dict[str, tuple[str, ConnectionBinding, int]] = {}
+    _version_reads_lock = threading.Lock()
 
     def _stale_read(port: str) -> dict:
         """The refusal of an update offered from a version read, when the connection on *port*
@@ -3498,13 +3512,33 @@ def create_app(
             f"The connection or the board on {port} changed while its version was read, so no "
             "version is given. Read the version again.")}
 
-    def _reading_holds(port: str, reading: object) -> bool:
-        """Whether *reading* is the last version read on *port*, and the port still has the
-        connection it was read on, to a board the app knows as Marauder."""
+    def _reading_of(port: str, reading: object) -> tuple[str, ConnectionBinding, int] | None:
+        """The last version read on *port* when *reading* names it, and the port still has the
+        connection it was read on, to the board of the generation read that the app knows as
+        Marauder; otherwise None."""
         held = _version_reads.get(port)
-        return (isinstance(reading, str) and held is not None
-                and secrets.compare_digest(held[0], reading)
-                and device_manager.bind(port) == held[1] and _firmware_of(port) == "marauder")
+        if not (isinstance(reading, str) and held is not None
+                and secrets.compare_digest(held[0], reading)):
+            return None
+        if (device_manager.bind(port) != held[1] or _firmware_of(port) != "marauder"
+                or not device_manager.selection_is_current(port, held[2])):
+            return None
+        return held
+
+    def _reading_holds(port: str, reading: object) -> bool:
+        """Whether *reading* is the last version read on *port*, as :func:`_reading_of` says."""
+        return _reading_of(port, reading) is not None
+
+    app.extensions["cc_version_reading_holds"] = _reading_holds
+
+    def _use_reading(port: str, held: tuple[str, ConnectionBinding, int]) -> bool:
+        """Use up the reading *held* of *port*: an update goes once from one reading. False when
+        it is not the port's reading now, used by another update or replaced by a newer read."""
+        with _version_reads_lock:
+            if _version_reads.get(port) is not held:
+                return False
+            del _version_reads[port]
+            return True
 
     def _hand_over(port: str, board: int | None = None, **reading):
         """Let go of the app's connection to the board on *port* for work that is to hold the
@@ -3689,12 +3723,14 @@ def create_app(
                                 "kind": broadcast_api.CHANGED_KIND,
                                 "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}), 409
 
-        query = read_on = None
+        query = read_on = read_gen = None
         if reads_version:
             from src.protocols.marauder import VersionReply
 
             query = VersionReply(secrets.token_hex(16))
             command = query.command
+            choice = device_manager.stop_selection(port)
+            read_gen = choice.generation if choice is not None else None
             read_on = device_manager.bind(port)
             conn.on_line(query.receive)
         stale = False
@@ -3706,11 +3742,12 @@ def create_app(
                 # the app knows as Marauder that the read was sent to.
                 stale = (read_on is None or read_on.conn is not conn
                          or device_manager.bind(port) != read_on
-                         or _firmware_of(port) != "marauder")
+                         or _firmware_of(port) != "marauder" or read_gen is None
+                         or not device_manager.selection_is_current(port, read_gen))
                 if not stale:
                     body["running"] = version
                     body["reading"] = secrets.token_hex(16)
-                    _version_reads[port] = (body["reading"], read_on)
+                    _version_reads[port] = (body["reading"], read_on, read_gen)
         finally:
             if query:
                 conn.remove_line_callback(query.receive)

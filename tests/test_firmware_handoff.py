@@ -1,0 +1,157 @@
+"""A version reading, and the update offered from it, reach only the board and the connection the
+reading was made on.
+
+The serial connections are stand-ins that record what reaches their wire, and the flash engine
+answers each flash with a record once it holds the port as the engine holds it. No tool starts,
+no port opens and nothing reaches a board.
+"""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.config import settings as app_settings
+from src.core import device_manager as dm_module
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine, FlashOutcome, _AnotherBoard, another_board
+from src.core.port_arbitration import PortArbiter
+from src.models.device import Device
+from src.ui.web import app as webapp
+from tests.test_web_send_gate import HDR, Audit, FakeSerial
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+COMMAND = "protocolinfo --machine " + TOKEN
+REPLY = (Path(__file__).parent / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
+         ).read_text(encoding="utf-8").splitlines()[1]
+MARAUDER = "ESP32 Marauder"
+UPDATE = {"port": "COM7", "profile_id": MARAUDER, "mode": "app"}
+
+
+class Engine(FlashEngine):
+    """Notes each flash it is asked for once it holds the port, and checks the board there as the
+    engine does."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.asked = []
+        #: Set by a test: runs on the flash's thread before it holds the port.
+        self.before = None
+
+    def flash_outcome(self, port, profile, progress_callback=None, *, work_id="",
+                      pre_backup=False, same_board=None):
+        if self.before is not None:
+            self.before()
+        try:
+            with self._port_guard(port, "flash", work_id, same_board):
+                self.asked.append((port, profile.name, profile.flash_mode))
+        except _AnotherBoard:
+            return FlashOutcome(False, message=another_board(port), wrote=False)
+        return FlashOutcome(True, wrote=True, verified=True)
+
+
+class Rig:
+    def __init__(self, monkeypatch):
+        self.monkeypatch = monkeypatch
+        arbiter = PortArbiter()
+        self.dm = DeviceManager(arbiter=arbiter)
+        self.engine = Engine(arbiter=arbiter)
+        self.audit = Audit()
+        self.closed = False
+        # Each board answers a version read with its own echo and reply.
+        monkeypatch.setattr(dm_module, "SerialConnection",
+                            lambda port, baud=115200, line_ending="\n", dtr=False:
+                            FakeSerial(port, line_ending, ["> #" + COMMAND, REPLY]))
+        monkeypatch.setattr(webapp.secrets, "token_hex", lambda _length: TOKEN)
+        self.dm.add_device(Device(port="COM7", firmware="marauder"))
+        self.conn = self.dm.open_connection("COM7", owner="web")
+        bus = EventBus()
+        self.app, _io = webapp.create_app(self.dm, self.engine, bus, TargetPool(bus),
+                                          audit=self.audit)
+        self.client = self.app.test_client()
+        with self.client.session_transaction() as sess:
+            sess["authenticated"] = True
+            sess["cred_gen"] = self.app.extensions["cc_web_credentials"].generation
+            sess["csrf"] = "tok"
+
+    def post(self, path, body):
+        return self.client.post(path, json=body, headers=HDR)
+
+    def read(self):
+        return self.post("/api/command", {"port": "COM7", "command": "protocolinfo",
+                                          "read_version": True})
+
+    def ghostesp_in_its_place(self):
+        """The connection on COM7 is replaced by one to a board running GhostESP."""
+        self.dm.close_connection("COM7")
+        self.dm.get_device("COM7").firmware = "ghostesp"
+        self.other = self.dm.open_connection("COM7", owner="web")
+
+    def another_marauder_in_its_place(self):
+        """Another Marauder board is registered on COM7, as a swap of cables does."""
+        self.dm.add_device(Device(port="COM7", serial_number="another", firmware="marauder"))
+        self.other = self.dm.open_connection("COM7", owner="web")
+
+    def finished(self):
+        """Close the app, which waits for the work it started, and give what the engine did."""
+        if not self.closed:
+            self.closed = True
+            self.app.extensions["cc_begin_close"]()
+            self.app.extensions["cc_finish_close"]()
+        return self.engine.asked
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    state = copy.deepcopy(app_settings.DEFAULTS)
+    monkeypatch.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
+    made = Rig(monkeypatch)
+    yield made
+    made.finished()
+
+
+def test_an_update_from_a_reading_is_flashed_on_the_board_read_and_uses_the_reading_up(rig):
+    read = rig.read().get_json()
+    assert read["running"] == "v1.21.1" and read["reading"]
+    started = rig.post("/api/flash", {**UPDATE, "reading": read["reading"]})
+    assert started.status_code == 200, started.get_json()
+    # The reading was handed over with the board. It offers no second update.
+    again = rig.post("/api/flash", {**UPDATE, "reading": read["reading"]})
+    assert again.status_code == 409 and again.get_json()["error"] == "stale_read"
+    assert rig.finished() == [("COM7", MARAUDER, "app")]
+    assert rig.conn.is_connected is False
+
+
+@pytest.mark.parametrize("change", ["ghostesp_in_its_place", "another_marauder_in_its_place"])
+def test_a_replacement_after_the_reading_check_is_refused_and_left_connected(rig, change):
+    """The reading check passes, and the connection is replaced while the route loads the
+    profile. The replacement is not closed and gets no flash."""
+    reading = rig.read().get_json()["reading"]
+    load = rig.engine.load_profile
+
+    def loaded(path):
+        getattr(rig, change)()
+        return load(path)
+    rig.monkeypatch.setattr(rig.engine, "load_profile", loaded)
+    refused = rig.post("/api/flash", {**UPDATE, "reading": reading})
+    assert refused.status_code == 409, refused.get_json()
+    assert refused.get_json()["error"] == "stale_read"
+    assert rig.other.is_connected is True and rig.dm.get_connection("COM7") is rig.other
+    assert "flash" not in rig.audit.actions()
+    assert rig.finished() == []
+
+
+def test_a_board_set_to_other_firmware_after_the_handover_gets_no_update(rig):
+    """The route handed the board read over. A firmware set for the port before the flash holds
+    it ends the flash with nothing written."""
+    reading = rig.read().get_json()["reading"]
+    rig.engine.before = lambda: rig.dm.set_firmware("COM7", "ghostesp", forced=True)
+    assert rig.post("/api/flash", {**UPDATE, "reading": reading}).status_code == 200
+    assert rig.finished() == []
