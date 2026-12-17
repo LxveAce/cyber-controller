@@ -4516,19 +4516,22 @@ def create_app(
     _serial_subs_lock = threading.Lock()
 
     @socketio.on("subscribe_serial")
-    def on_subscribe_serial(data: dict) -> None:
+    def on_subscribe_serial(data: dict) -> dict:
+        """Follow a port's serial lines. A client that asks for an acknowledgement learns
+        whether it is following the port: the lines in brackets below reach the page as
+        board output and cannot tell it so."""
         if not _socket_authed():
-            return
+            return {"following": False, "reason": "signed-out"}
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
         # Both clients discard lines without a port, including rate-limit notices.
         if not cmd_limiter.allow(_client_ip()):
             emit("serial_output", {"port": port, "line": "[Rate limited]"})
-            return
+            return {"port": port, "following": False, "reason": "limited"}
         if not _known_port(port):
             emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
-            return
+            return {"port": port, "following": False, "reason": "unknown"}
         # A reconnect between lookup and registration could strand the callback on
         # the old connection. Take the subscription lock before the device manager
         # lock here and in the reconnect hook.
@@ -4555,8 +4558,9 @@ def create_app(
                 subscribed = True
         if subscribed:
             emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]"})
-        else:
-            emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+            return {"port": port, "following": True}
+        emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+        return {"port": port, "following": False, "reason": "not-connected"}
 
     def _reconcile_serial_on_open(port: str, _conn: Any) -> None:
         """Move an active serial subscription to the port's current connection on open_connection

@@ -344,6 +344,32 @@ def test_the_stream_carries_every_board_line_as_data(desk):
     socket.disconnect()
 
 
+def test_a_subscription_says_whether_it_is_followed_and_a_refused_one_can_be_asked_again(desk):
+    desk.board("COM7")
+    desk.board("COM8")
+    now = [1000.0]
+    desk.start(clock=lambda: now[0])
+    desk.dm.close_connection("COM8")
+    with desk.client.session_transaction() as session:
+        csrf = session["csrf"]
+    socket = desk.sio.test_client(desk.app, flask_test_client=desk.client, auth={"csrf": csrf})
+
+    def subscribe(port):
+        return socket.emit("subscribe_serial", {"port": port}, callback=True)
+    assert subscribe("COM7") == {"port": "COM7", "following": True}
+    assert subscribe("COM8") == {"port": "COM8", "following": False, "reason": "not-connected"}
+    assert subscribe("COM5") == {"port": "COM5", "following": False, "reason": "unknown"}
+    # The app takes a subscription from the command budget. A refusal says so, and the
+    # bracketed line it also sends is only board output to the page.
+    while (answer := subscribe("COM7")).get("following"):
+        pass
+    assert answer == {"port": "COM7", "following": False, "reason": "limited"}
+    assert socket.get_received()[-1]["args"][0] == {"port": "COM7", "line": "[Rate limited]"}
+    now[0] += 11
+    assert subscribe("COM7") == {"port": "COM7", "following": True}
+    socket.disconnect()
+
+
 def test_a_bad_socket_is_refused_and_hears_nothing(desk):
     desk.board("COM7")
     desk.start()
@@ -390,9 +416,23 @@ def browser_request(desk, socket, data):
         if not socket[0].is_connected():
             socket[0] = None
             return {"connected": False, "events": []}
+    elif "later" in data:
+        desk.later[0] += data["later"]
+    elif "exhaust" in data:
+        # Spend the command budget the way a burst of requests would.
+        with desk.client.session_transaction() as session:
+            csrf = session["csrf"]
+        other = desk.sio.test_client(desk.app, flask_test_client=desk.client, auth={"csrf": csrf})
+        for _ in range(61):
+            other.emit("subscribe_serial", {"port": "COM5"})
+        other.disconnect()
     elif data.get("socket") == "emit":
         if socket[0] is not None:
-            socket[0].emit(data["name"], data.get("data"))
+            ack = socket[0].emit(data["name"], data.get("data"), callback=bool(data.get("ack")))
+            if data.get("ack"):
+                events = socket[0].get_received()
+                return {"connected": True, "ack": ack,
+                        "events": [[item["name"], *item["args"]] for item in events]}
     else:
         path = data["path"]
         assert path.split("?")[0] in (COMMANDS, INVOKE, QUERY, "/api/work/boards") or path.startswith(
@@ -413,6 +453,7 @@ if __name__ == "__main__":
     import copy
     import sys
     import tempfile
+    import time
 
     from src.config import settings as app_settings
 
@@ -428,7 +469,10 @@ if __name__ == "__main__":
         rig = Desk(mp, apps)
         rig.board("COM7")
         rig.board("COM8")
-        rig.start(sys.argv[1] if len(sys.argv) > 1 else "/work/devices/inventory")
+        # The rate limits read this clock, so the page can wait out a window at once.
+        rig.later = [0.0]
+        rig.start(sys.argv[1] if len(sys.argv) > 1 else "/work/devices/inventory",
+                  clock=lambda: time.monotonic() + rig.later[0])
         peer = [None]
         try:
             for message in sys.stdin:

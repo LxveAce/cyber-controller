@@ -326,10 +326,12 @@
   // terminal and Operate / Console. A board line is data: nothing it says changes what the
   // page says of a board, which comes from the board list alone.
   function createLive(win, { csrf, devices, fetch, storage = null }) {
+    const ANSWER = 5000, RETRY_FIRST = 1000, RETRY_MAX = 10000;
     const key = "workspace.device";
     const valid = item => item && typeof item.id === "string" && typeof item.port === "string";
     const watchers = new Set();
     const listeners = new Map();
+    const follows = new Map();
     let boards = (Array.isArray(devices) ? devices : []).filter(valid);
     let chosen = null;
     let stream = "Stream not started";
@@ -344,13 +346,42 @@
     }
     try { keep(storage?.getItem(key) || null); } catch { keep(null); }
 
+    // What the stream says of a port: the app's own acknowledgement of each subscription.
+    // The bracketed lines the app sends with it arrive as board output and decide nothing.
+    function following(port) {
+      const follow = follows.get(port);
+      if (!socket?.connected || !follow) return stream;
+      const wait = follow.retry ? " Trying again in " + Math.round(follow.retry / 1000) + " s." : "";
+      return {
+        joining: "Joining the stream of " + port,
+        following: stream,
+        limited: "Not following " + port + ". The app is limiting requests." + wait,
+        lost: "Not following " + port + ". The app did not answer." + wait,
+        "not-connected": "Not following " + port + ". It is not connected.",
+        unknown: "Not following " + port + ". The app does not know this port.",
+        "signed-out": "Not following " + port + ". Reopen the page to sign in again.",
+      }[follow.state];
+    }
+
     function state() {
-      return { boards, board: boards.find(item => item.port === chosen) || null, stream };
+      const board = boards.find(item => item.port === chosen) || null;
+      return { boards, board, stream: board ? following(board.port) : stream };
     }
 
     function notify() {
       const now = state();
       for (const watcher of [...watchers]) watcher(now);
+    }
+
+    // A subscription made while a watcher is being told of a change is told after it.
+    let told = false;
+    function soon() {
+      if (told) return;
+      told = true;
+      queueMicrotask(() => {
+        told = false;
+        if (!closed) notify();
+      });
     }
 
     function choose(id) {
@@ -376,8 +407,33 @@
       }
     }
 
+    // The app takes a subscription from the same budget as commands, so it can turn one
+    // away. A refused or unanswered subscription is asked again, later each time.
     function join(port) {
-      if (socket?.connected) socket.emit("subscribe_serial", { port });
+      const old = follows.get(port);
+      clearTimeout(old?.timer);
+      if (!socket?.connected || !listeners.has(port)) return;
+      const tries = old?.state === "following" ? 0 : old?.tries || 0;
+      const follow = { state: "joining", tries, timer: null, retry: 0 };
+      const asked = socket;
+      follows.set(port, follow);
+      soon();
+      asked.timeout(ANSWER).emit("subscribe_serial", { port }, (error, ack) => {
+        if (closed || asked !== socket || follows.get(port) !== follow) return;
+        const answer = !error && ack && typeof ack === "object" ? ack : {};
+        const reason = answer.reason === "signed-out" ? answer.reason
+          : answer.port !== port ? "lost" : answer.following === true ? "following"
+          : ["limited", "not-connected", "unknown"].includes(answer.reason) ? answer.reason : "lost";
+        follow.state = reason;
+        if (reason === "limited" || reason === "lost") {
+          follow.retry = Math.min(RETRY_MAX, RETRY_FIRST * 2 ** follow.tries);
+          follow.tries++;
+          follow.timer = setTimeout(() => join(port), follow.retry);
+        } else {
+          follow.tries = 0;
+        }
+        notify();
+      });
     }
 
     function deliver(kind, data) {
@@ -410,7 +466,11 @@
         for (const port of listeners.keys()) join(port);
         said("Stream connected");
       });
-      socket.on("disconnect", () => said("Stream lost. Reconnecting."));
+      socket.on("disconnect", () => {
+        for (const follow of follows.values()) clearTimeout(follow.timer);
+        follows.clear();
+        said("Stream lost. Reconnecting.");
+      });
       socket.on("connect_error", () => said("Stream refused. Reopen the page to sign in again."));
       socket.on("serial_output", data => deliver("line", data));
       socket.on("serial_notice", data => deliver("notice", data));
@@ -431,7 +491,11 @@
       if (first) join(port);
       return () => {
         set.delete(listener);
-        if (!set.size && listeners.get(port) === set) listeners.delete(port);
+        if (!set.size && listeners.get(port) === set) {
+          listeners.delete(port);
+          clearTimeout(follows.get(port)?.timer);
+          follows.delete(port);
+        }
       };
     }
 
@@ -444,6 +508,8 @@
       },
       destroy() {
         closed = true;
+        for (const follow of follows.values()) clearTimeout(follow.timer);
+        follows.clear();
         watchers.clear();
         listeners.clear();
         socket?.disconnect();
