@@ -249,7 +249,7 @@ if (process.env.FIRMWARE_FILES_PROOF || process.env.FIRMWARE_FILES_HEADLESS) {
       await page.locator('#hide-results').click();
       await confirm('restore');
       assert.deepEqual(await lastCall(), ['/api/restore',
-        { port: 'USB A', name: 'baseline.bin', confirm: true }, 'restore_progress']);
+        { port: 'USB A', board: 'board-a', name: 'baseline.bin', confirm: true }, 'restore_progress']);
       assert.match(await panel.innerText(), /Uncertain write/);
       await panel.getByLabel('Backup label').fill('Lab');
       await confirm('backup');
@@ -258,12 +258,30 @@ if (process.env.FIRMWARE_FILES_PROOF || process.env.FIRMWARE_FILES_HEADLESS) {
       assert.match(await panel.innerText(), /CYD panel Sample/);
       await confirm('erase');
       assert.match(await panel.innerText(), /Erase completed/);
+      assert.deepEqual(await lastCall(), ['/api/erase', { port: 'USB A', board: 'board-a', confirm: true },
+        'erase_progress']);
+      for (const url of ['/api/backup', '/api/board/cyd']) {
+        assert.equal(await page.evaluate(u => calls.findLast(([called]) => called === u)[1].board, url), 'board-a');
+      }
+      // Another board on the same port has another name. The review of the first one ends, and a
+      // start names the board on the port now, which is the one this page shows.
+      const erases = () => page.evaluate(() => calls.filter(([url]) => url === '/api/erase').length);
+      const before = await erases();
+      await action('erase').click();
+      await page.evaluate(() => change({ currentDevice: 'board-c',
+        devices: [{ id: 'board-c', port: 'USB A', label: 'Test board C', connected: true }] }));
+      assert.ok(await dialog.isHidden());
+      assert.equal(await erases(), before);
+      await confirm('erase');
+      assert.deepEqual(await lastCall(), ['/api/erase', { port: 'USB A', board: 'board-c', confirm: true },
+        'erase_progress']);
       await panel.getByLabel('Flash address').fill('0x123');
       assert.ok(await action('flash').isDisabled());
       await panel.getByLabel('Flash address').fill('0x1000');
       await confirm('flash');
       assert.deepEqual(await lastCall(), ['/api/flash-file',
-        { port: 'USB A', name: 'display-test.bin', place: '0x1000', confirm: true }, 'flash_file_progress']);
+        { port: 'USB A', board: 'board-c', name: 'display-test.bin', place: '0x1000', confirm: true },
+        'flash_file_progress']);
       await panel.getByLabel('Stored firmware files').selectOption('map.hex');
       assert.ok(await action('flash').isDisabled());
       await action('coverage').click();

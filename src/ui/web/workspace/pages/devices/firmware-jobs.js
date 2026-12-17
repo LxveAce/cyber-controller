@@ -173,7 +173,10 @@
     const descriptor = action => current.registry.commands.find(c => c.id === id(action));
     const profile = () => profiles.find(row => row.name === firmware.value);
     const device = name => devices.find(d => d.port === name);
-    const identity = d => d && JSON.stringify([d.id, d.port, d.serial_number]);
+    // The name the app gives the board on a port, which changes with the board there. A start
+    // sends it, so another board put on the port after the review gets nothing.
+    const boardOf = d => text(d?.board) || text(d?.id);
+    const identity = d => d && JSON.stringify([d.id, boardOf(d), d.port, d.serial_number]);
     const stamp = () => ({ documentId, revision: current.revision, registryRevision: current.registry.revision });
     const online = () => current.connected !== false && socket?.connected === true;
     const available = () => !current.denied && !current.registry.reason(id('refresh'), current);
@@ -308,6 +311,8 @@
       const request = { port: row?.port === 'none' ? '' : port.value, profile_id: firmware.value,
         variant: variant.value, mode: mode.value };
       if (row?.why === 'not shown') request.unproven = true;
+      const board = request.port && boardOf(device(request.port));
+      if (board) request.board = board;
       return { kind: 'flash', request, identity: identity(device(request.port)), backend: row?.backend,
         caution: [row?.danger, row?.reason].filter(Boolean).join(' · ') };
     }
@@ -343,8 +348,10 @@
           typeof request.mode === 'string' && Object.hasOwn(modes, request.mode)) {
         const allowed = ['port', 'profile_id', 'variant', 'mode'];
         if (row.why === 'not shown') allowed.push('unproven');
+        const board = request.port && boardOf(device(request.port));
+        if (board) allowed.push('board');
         if (Object.keys(request).length === allowed.length && allowed.every(k => Object.hasOwn(request, k)) &&
-            (row.why !== 'not shown' || request.unproven === true)) {
+            (row.why !== 'not shown' || request.unproven === true) && (!board || request.board === board)) {
           if (port.value !== request.port) {
             chipRequest++;
             detected.textContent = 'Detected: Unknown';
@@ -540,9 +547,10 @@
           return { request: { literal: JSON.stringify(plan.request) }, plans: [plan] };
         case 'stop': case 'cancel': return { job, request: { port: job.request.port, work: job.id } };
         case 'backup': case 'detect': case 'erase': {
-          const request = { port: portName };
+          const board = boardOf(device(portName));
+          const request = { port: portName, ...(board ? { board } : {}) };
           if (key !== 'backup') request.confirm = true;
-          return { request: { port: portName }, plans: [{ kind: key, request }] };
+          return { request: { port: portName }, board, plans: [{ kind: key, request }] };
         }
         case 'chip': case 'provision': return { request: { port: portName } };
         case 'up': case 'down': return { request: { index } };
@@ -604,7 +612,8 @@
       close();
       if (!action || reason(action.key)) return;
       const fresh = actionData(action.key);
-      if (fresh.job !== action.job || JSON.stringify(fresh.request) !== JSON.stringify(action.request)) return;
+      if (fresh.job !== action.job || fresh.board !== action.board ||
+          JSON.stringify(fresh.request) !== JSON.stringify(action.request)) return;
       current.registry.resolve(action.event, current);
       execute(action);
     };

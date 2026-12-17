@@ -289,10 +289,12 @@
       if (local.has(action) && !here) return localReason;
       const request = {};
       if (jobs[action]) {
-        if (!device) return 'Select one board in Devices.';
+        if (!device || typeof device.id !== 'string' || !device.id) return 'Select one board in Devices.';
         if (device.owner) return 'Busy · ' + device.owner;
         if (!current.boardJob) return 'Board progress unavailable. Reconnect first.';
         request.port = device.port;
+        // The board reviewed: another one put on the port after the review gets nothing.
+        request.board = device.id;
       }
       if (targets[action]) {
         const row = selected(targets[action]);

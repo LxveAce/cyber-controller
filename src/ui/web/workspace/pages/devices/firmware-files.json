@@ -18,7 +18,7 @@
       "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.backup",
-      "requestSchema": {"port": "string", "label": "string"}, "confirmation": "required",
+      "requestSchema": {"port": "string", "board": "string", "label": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
@@ -54,7 +54,7 @@
       "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.restore",
-      "requestSchema": {"port": "string", "name": "string"}, "confirmation": "required",
+      "requestSchema": {"port": "string", "board": "string", "name": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
@@ -117,7 +117,7 @@
       "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.flash",
-      "requestSchema": {"port": "string", "name": "string", "place": "string"}, "confirmation": "required",
+      "requestSchema": {"port": "string", "board": "string", "name": "string", "place": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
@@ -162,7 +162,7 @@
       "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.erase",
-      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "requestSchema": {"port": "string", "board": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
@@ -171,7 +171,7 @@
       "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.detect",
-      "requestSchema": {"port": "string"}, "confirmation": "required",
+      "requestSchema": {"port": "string", "board": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     }
   ]

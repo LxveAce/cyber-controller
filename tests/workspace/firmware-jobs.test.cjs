@@ -203,7 +203,9 @@ if (process.env.FIRMWARE_JOBS_PROOF || process.env.FIRMWARE_JOBS_HEADLESS) {
           await page.addScriptTag({ content: read(name + '.js') });
         }
         await page.evaluate(async ({ snapshot, catalog }) => {
-          const devices = ['USB A', 'USB B', 'USB C'].map(port => ({ id: port, label: port, port }));
+          const devices = ['USB A', 'USB B', 'USB C'].map(port => ({ id: port, label: port, port,
+            board: 'board on ' + port }));
+          window.devices = devices;
           const profiles = [{ name: 'Panel', backend: 'fixture', port: 'handed', boards: [{ name: 'display' }] }];
           const frame = WorkspaceFrame.mount(document);
           const listeners = new Map();
@@ -269,6 +271,8 @@ if (process.env.FIRMWARE_JOBS_PROOF || process.env.FIRMWARE_JOBS_HEADLESS) {
         assert.match(await dialog.innerText(), /USB A[\s\S]+USB B[\s\S]+USB C/);
         await accept();
         assert.equal((await calls()).length, 1);
+        // Each start names the board it was reviewed for.
+        assert.equal((await calls())[0][1].board, 'board on USB A');
         await send(event('USB A', 'job-1', { ...verified, message: 'Image verified.' }));
         assert.equal((await calls()).length, 2);
         await send(event('USB B', 'job-2', { percent: 42, message: 'Writing image' }));
@@ -300,6 +304,7 @@ if (process.env.FIRMWARE_JOBS_PROOF || process.env.FIRMWARE_JOBS_HEADLESS) {
         assert.match(await dialog.innerText(), /App only/);
         await accept();
         assert.equal((await calls())[4][1].mode, 'app');
+        assert.equal((await calls())[4][1].board, 'board on USB C');
         await send(event('USB C', 'job-5', verified));
         await button(/^Clear queue/).click();
         for (const port of ['USB A', 'USB B']) {
@@ -314,6 +319,19 @@ if (process.env.FIRMWARE_JOBS_PROOF || process.env.FIRMWARE_JOBS_HEADLESS) {
         assert.equal((await calls()).length, 6);
         assert.match(await pane.innerText(), /Queue paused/);
         assert.equal(await pane.getByRole('listitem').count(), 1);
+        // The queued job was reviewed for the board on USB B. Another board put there is not it.
+        await page.evaluate(() => change({ devices: devices.map(d => d.port === 'USB B' ?
+          { ...d, board: 'another board on USB B' } : d) }));
+        assert.ok(await button(/^Flash queue/).isDisabled());
+        assert.equal((await calls()).length, 6);
+        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
+        for (const name of [/^Erase Flash/, /^Detect board/, /^Backup/]) {
+          await button(name).click();
+          await accept();
+          const [url, body] = (await calls()).at(-1);
+          assert.ok(['/api/erase', '/api/board/cyd', '/api/backup'].includes(url), url);
+          assert.equal(body.board, 'board on USB A', url);
+        }
         await page.evaluate(() => change({ role: 'viewer' }));
         assert.match(await pane.innerText(), /Access denied/);
         assert.doesNotMatch(await pane.innerText(), /USB C/);
