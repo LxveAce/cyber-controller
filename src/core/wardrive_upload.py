@@ -42,6 +42,10 @@ class UploadError(Exception):
     surfaces the message and leaves the CSV on disk to retry later."""
 
 
+class UploadStopped(UploadError):
+    """The upload was stopped before the request left this computer."""
+
+
 class NotAWardriveFile(UploadError):
     """The file is not one this module sends: it is larger than one upload, or (as
     :class:`NotAWigleCsv`) not a WiGLE CSV where only one is taken. Nothing was sent."""
@@ -174,11 +178,12 @@ def _is_wigle_csv(data: bytes) -> bool:
 
 
 def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, donate: bool = False,
-               timeout: float = DEFAULT_TIMEOUT, any_format: bool = False) -> Dict[str, Any]:
+               timeout: float = DEFAULT_TIMEOUT, any_format: bool = False,
+               check_stop: Callable[[], None] | None = None) -> Dict[str, Any]:
     """Upload the WigleWifi CSV at *csv_path* to the chosen *provider* using *token*. Returns the parsed
     result (a ``transid``/``message``) and the ``format`` the file was sent as; raises
     :class:`UploadError` on any failure (no token, unreadable file, offline, non-2xx, rejection).
-    Never raises anything else.
+    After file preparation, *check_stop* can raise :class:`UploadStopped` to cancel the request.
 
     A file larger than :data:`MAX_UPLOAD_BYTES` is never sent, and a file that is not a WiGLE CSV
     is sent only when *any_format* says the caller takes one: both raise
@@ -225,6 +230,8 @@ def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, d
             "User-Agent": _USER_AGENT,
         },
     )
+    if check_stop is not None:
+        check_stop()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — fixed https endpoint
             status = getattr(resp, "status", 200)

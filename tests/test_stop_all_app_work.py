@@ -892,6 +892,56 @@ def test_stop_all_takes_effect_before_upload_cleanup_runs(ws, sharing):  # noqa:
         settle(ctx)
 
 
+@pytest.mark.parametrize("point", ["body", "path", "configured", "reading", "prepared", "no_queue"])
+def test_direct_wardrive_upload_stays_local_when_stop_all_precedes_contact(
+        ws, tmp_path, monkeypatch, point):  # noqa: F811
+    import io
+    import urllib.request
+
+    from src.config import settings
+    from src.core import local_paths, wardrive_upload
+
+    sent = []
+
+    def transport(request, **kwargs):
+        sent.append(request.data)
+        return io.BytesIO(b'{"success":true,"transid":"receipt"}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    ws.board()
+    ws.start(host_shell_loopback=True)
+    ctx = ws.app.extensions["cc_field"]
+    if point != "no_queue":
+        assert ctx.service("uploads") is not None
+    load = settings.load_settings
+    monkeypatch.setattr(settings, "load_settings", lambda: {
+        **load(), "uploads": {"wigle_token": "synthetic"},
+    })
+    target = {
+        "body": ws.app.request_class.get_json,
+        "path": local_paths.refusal,
+        "configured": wardrive_upload.is_configured,
+        "reading": wardrive_upload.upload_csv,
+        "prepared": urllib.request.Request.__init__,
+        "no_queue": wardrive_upload.build_multipart,
+    }[point]
+    url = "/api/wardrive/upload"
+    data = {"path": str(survey(tmp_path)), "donate": True}
+
+    def interrupt():
+        assert stop_all(ws).status_code == 200
+        settle(ctx)
+
+    with during_call(target, interrupt, "call" if point == "reading" else "return"):
+        response = ws.post(url, data)
+    assert sent == []
+    assert response.status_code == 409 and response.json["stopped"] and not response.json["ok"]
+    if point == "no_queue":
+        assert "uploads" not in ctx._services
+    assert ws.post(url, data).json["transid"] == "receipt"
+    assert len(sent) == 1 and b"donate" in sent[0]
+
+
 @pytest.mark.parametrize("point", ["csrf", "parsed", "selected", "eligible"])
 def test_manual_upload_stopped_during_request_stays_local(ws, sharing, point):  # noqa: F811
     ctx, queue, provider, selection = sharing

@@ -189,7 +189,7 @@ class FieldContext:
             raise ExceptionGroup("Field services could not shut down", failures)
 
 
-def admit_upload(app, ctx):
+def admit_upload(app, ctx=None):
     """Capture the queue at URL matching, before request hooks or CSRF can read the body."""
     def decorate(view):
         @app.url_value_preprocessor
@@ -197,12 +197,13 @@ def admit_upload(app, ctx):
             if endpoint != view.__name__:
                 return
             # Don't build a service or wait for a builder before authentication.
-            if isinstance(ctx, FieldContext):
-                before = ctx._before_uploads
-                queue = ctx._services.get("uploads")
+            field = ctx if ctx is not None else app.extensions["cc_field"]
+            if isinstance(field, FieldContext):
+                before = field._before_uploads
+                queue = field._services.get("uploads")
             else:
                 before = None
-                queue = ctx.service("uploads")
+                queue = field.service("uploads")
             values["upload_admission"] = (queue, queue.admit()) if queue is not None else (before, 0)
 
         return view
@@ -215,6 +216,12 @@ def upload_stop_count(ctx, queue, admission):
     if origin is queue or origin is getattr(ctx, "_before_uploads", None):
         return count
     return -1
+
+
+def upload_stopped(ctx, admission):
+    """Check a direct upload without starting the queue."""
+    queue = ctx._services.get("uploads") if isinstance(ctx, FieldContext) else ctx.service("uploads")
+    return upload_stop_count(ctx, queue, admission) != (queue.admit() if queue is not None else 0)
 
 
 def register_field_routes(app, ctx: FieldContext) -> None:

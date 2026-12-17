@@ -2180,10 +2180,11 @@ def create_app(
         )
 
     @app.route("/api/wardrive/upload", methods=["POST"])
+    @field_wiring.admit_upload(app)
     @requires_auth
     @requires_csrf
     @gate_api.refusals
-    def api_wardrive_upload():
+    def api_wardrive_upload(*, upload_admission):
         """Upload an existing WigleWifi CSV to WiGLE. Live surveys still require a connected GPS
         device and have no web backend. Send nothing until Settings has a WiGLE token. Use only
         wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
@@ -2203,11 +2204,19 @@ def create_app(
         token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
+
+        def check_stop():
+            if field_wiring.upload_stopped(field_ctx, upload_admission):
+                raise wardrive_upload.UploadStopped("STOP ALL canceled the upload. Nothing was sent.")
+
         _audit("wardrive_upload", user=session.get("user"))
         try:
+            check_stop()
             res = wardrive_upload.upload_csv(path, token, provider="wigle",
                                              donate=bool(data.get("donate", False)),
-                                             any_format=True)
+                                             any_format=True, check_stop=check_stop)
+        except wardrive_upload.UploadStopped as exc:
+            return jsonify({"ok": False, "stopped": True, "error": str(exc)}), 409
         except wardrive_upload.NotAWardriveFile as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         except wardrive_upload.UploadError as exc:
