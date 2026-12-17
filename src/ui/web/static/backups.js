@@ -216,7 +216,9 @@
         const answer = await fetch("/api/restore", {
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-          body: JSON.stringify({ port, name: row.name, confirm: true })
+          // The SHA-256 listed with the backup holds the restore to those bytes.
+          body: JSON.stringify({ port, name: row.name, confirm: true,
+            ...(/^[0-9a-f]{64}$/.test(row.sha256 || "") ? { sha256: row.sha256 } : {}) })
         }).then(json);
         if (!answer || answer.port !== port || !answer.work) {
           finish("Restore response had no matching work ID. The write and verification outcomes are unknown.");
