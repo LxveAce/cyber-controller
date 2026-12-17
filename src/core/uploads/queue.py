@@ -67,9 +67,15 @@ class UploadFile:
     check_stop: Callable[[], None] | None = None
 
 
-def _stopped_key_check() -> dict:
-    return {"ok": False, "stopped": True, "state": "stopped",
-            "detail": "STOP ALL interrupted the key check. Check the key again."}
+def _check_key(provider) -> dict:
+    try:
+        answer = dict(provider.test_key())
+    except Exception:
+        answer = {"ok": False, "state": RETRY, "detail": "The key check stopped unexpectedly"}
+    return {
+        "ok": answer.get("ok") is True, "state": str(answer.get("state") or ""),
+        "detail": str(answer.get("detail") or "")[:DETAIL_LIMIT], "time": int(time.time()),
+    }
 
 
 def _head(path: Path) -> bytes:
@@ -177,7 +183,7 @@ class UploadQueue:
         self._lock = threading.RLock()
         self._jobs: dict[tuple[str, str], UploadFile] = {}
         self._blocked: dict[str, str] = {}
-        self._tests: dict[str, dict] = {}
+        self._tests: dict[str, tuple[int, dict]] = {}
         self._current: dict | None = None
         self._thread: threading.Thread | None = None
         self._stopping = False
@@ -294,24 +300,17 @@ class UploadQueue:
             if provider is None:
                 results[name] = {"ok": False, "state": REJECTED, "detail": "Unknown upload service"}
                 continue
-            if self._stops != asked_at:
-                results[name] = _stopped_key_check()
-                continue
-            try:
-                answer = dict(provider.test_key())
-            except Exception:
-                answer = {"ok": False, "state": RETRY, "detail": "The key check stopped unexpectedly"}
-            result = {
-                "ok": answer.get("ok") is True, "state": str(answer.get("state") or ""),
-                "detail": str(answer.get("detail") or "")[:DETAIL_LIMIT], "time": int(time.time()),
-            }
+            result = _check_key(provider) if self._stops == asked_at else None
             with self._lock:
-                if self._stops != asked_at:
-                    results[name] = _stopped_key_check()
-                    continue
-                self._tests[name] = result
-                if result["ok"]:
+                if result is None or self._stops != asked_at:
+                    result = {"ok": False, "stopped": True, "state": "stopped",
+                              "detail": "STOP ALL interrupted the key check. Check the key again"}
+                elif result["ok"]:
                     self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
+                # A check interrupted by STOP ALL can return after a fresh check.
+                previous = self._tests.get(name)
+                if previous is None or previous[0] <= asked_at:
+                    self._tests[name] = (asked_at, result)
             results[name] = result
         passed = sum(1 for result in results.values() if result["ok"])
         known = sorted(name for name in results if name in self._providers)
@@ -326,12 +325,15 @@ class UploadQueue:
             current = dict(self._current) if self._current else None
             running = self._thread is not None
             blocked = set(self._blocked)
-            tests = {name: dict(result) for name, result in self._tests.items()}
+            tests = {name: dict(result) for name, (_, result) in self._tests.items()}
             failures = self._failures
         section = (self._settings() or {}).get("uploads")
         automatic = isinstance(section, dict) and section.get("auto_upload") is True
         services = {}
         for name in self._providers:
+            if name in blocked:
+                check = tests.setdefault(name, {"ok": False, "state": AUTH, "detail": ""})
+                check["detail"] = ". ".join(filter(None, ("Uploads are blocked", check["detail"])))
             counts = {"sent": 0, "waiting": 0, "refused": 0, "nothing": 0}
             last = None
             for file_key, per_service in entries.items():

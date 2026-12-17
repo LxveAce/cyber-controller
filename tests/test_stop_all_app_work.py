@@ -963,10 +963,57 @@ def test_upload_key_check_overtaken_by_stop_all_reports_no_success(
     assert not answer["ok"] and answer["stopped"]
     assert response.status_code == 409 and "STOP ALL" in response.json["error"]
     state = queue.state()["services"]["wigle"]
-    assert state["blocked"] and not state["test"]
+    assert state["blocked"] and state["test"] and state["test"]["stopped"]
     assert ws.post(url, data).json["wigle"]["ok"]
     assert not queue.state()["services"]["wigle"]["blocked"]
     assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+
+
+@pytest.mark.parametrize("point", ["parsing", "checking", "reply"])
+def test_stopped_upload_key_check_survives_share_refreshes(ws, sharing, point):  # noqa: F811
+    ctx, queue, provider, selection = sharing
+    url = "/api/uploads/test"
+    data = {"service": "wigle"}
+
+    def refresh():
+        return ws.client.get("/api/uploads/state").json["services"]["wigle"]
+
+    assert ws.post(url, data).json["wigle"]["ok"]
+    assert queue.wait_idle(WAIT)
+    provider.answer = "auth"
+    assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+    assert queue.wait_idle(WAIT) and refresh()["blocked"]
+    assert "blocked" in refresh()["test"]["detail"]
+    target = ws.app.request_class.get_json if point == "parsing" else provider.test_key
+    with during_call(target, lambda: stop_uploads(ws, ctx), "return" if point == "reply" else "call"):
+        response = ws.post(url, data)
+    assert response.status_code == 409
+    for _ in range(2):
+        state = refresh()
+        assert state["blocked"] and not state["test"]["ok"]
+        assert state["test"]["stopped"] and response.json["error"] in state["test"]["detail"]
+        assert "blocked" in state["test"]["detail"]
+    assert ws.post(url, data).json["wigle"]["ok"]
+    state = refresh()
+    assert not state["blocked"] and state["test"]["ok"]
+    assert "blocked" not in state["test"]["detail"] and "STOP ALL" not in state["test"]["detail"]
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+
+
+def test_late_stopped_upload_key_check_keeps_the_newer_answer(ws, sharing):  # noqa: F811
+    ctx, queue, provider, _ = sharing
+    url = "/api/uploads/test"
+    data = {"service": "wigle"}
+
+    def check_again():
+        stop_uploads(ws, ctx)
+        assert ws.post(url, data).json["wigle"]["ok"]
+
+    with during_call(provider.test_key, check_again, "return"):
+        assert ws.post(url, data).status_code == 409
+    latest = ws.client.get("/api/uploads/state").json["services"]["wigle"]["test"]
+    assert latest["ok"] and not latest.get("stopped")
+    assert queue.wait_idle(WAIT)
 
 
 @pytest.mark.parametrize("point", ["selected", "hashing", "hashed", "prepared", "reselected"])
