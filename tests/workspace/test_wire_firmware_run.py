@@ -382,6 +382,51 @@ def test_reads_report_the_chip_and_the_builds():
         assert finished(desk) == [("board", "USB-A")]
 
 
+def test_a_build_that_sends_the_flash_to_a_drive_is_refused_before_any_review():
+    # A Meshtastic build of a UF2 board is written by the UF2 tool to whatever drive it finds,
+    # not to the board on the chosen port, even where the person says it is meant.
+    with desktop() as desk:
+        for variant in ("rak4631", " rak4631 ", "nrf52840"):
+            refused = ask(desk, run.FLASH, port="USB-A", profile="Meshtastic", variant=variant,
+                          mode="", preBackup=False, unproven=True)()
+            assert refused.status_code == 409, refused.json
+            assert refused.json["refused"] is True and refused.json["error"] == run.PORTLESS_BUILD
+        actions = [call.args[0] for call in desk.audit.record.call_args_list]
+        assert "workspace_review" not in actions
+        # A build for a board on a serial port is still reviewed, and names its backend.
+        review = ask(desk, run.FLASH, port="USB-A", profile="Meshtastic", variant="tbeam",
+                     mode="", preBackup=False, unproven=False)()
+        assert review.status_code == 428, review.json
+        assert finished(desk) == []
+
+
+def test_the_build_list_marks_the_builds_flashed_by_their_own_tool():
+    with desktop() as desk, patch("src.core.flash_engine.FlashEngine.builds_of") as listed:
+        listed.return_value = SimpleNamespace(
+            builds=[{"name": "firmware-tbeam-2.5.0.bin", "label": "T-Beam", "chip": "esp32",
+                     "kept": ""},
+                    {"name": "firmware-rak4631-2.5.0.uf2", "label": "RAK4631",
+                     "chip": "nrf52840", "kept": ""}],
+            fetched=True, problem="", asked=False, not_asked="", wait_until="", release="")
+        builds = ask(desk, run.BUILDS, profile="Meshtastic")().json["result"]
+        assert [(v["name"], v["portless"]) for v in builds["variants"]] == [
+            ("firmware-tbeam-2.5.0.bin", False), ("firmware-rak4631-2.5.0.uf2", True)]
+        assert finished(desk) == []
+
+
+def test_the_review_of_a_firmware_marked_dangerous_carries_its_label():
+    with desktop() as desk:
+        listed = {row["name"]: row for row in ask(desk, run.LOOK)().json["result"]["firmware"]}
+        assert listed["POSEIDON"]["danger"] == "illegal-tx"
+        review = ask(desk, run.FLASH, port="USB-A", profile="POSEIDON", variant="", mode="",
+                     preBackup=False, unproven=False)()
+        assert review.status_code == 428, review.json
+        assert run.DANGER["illegal-tx"] in review.json["consequences"]
+        plain = ask(desk, run.FLASH, **requests()[run.FLASH])().json["consequences"]
+        assert "This firmware is marked" not in plain
+        assert finished(desk) == []
+
+
 # The headless browser test drives this app through the page. Each line on stdin is a request
 # the page made, or a step of the test; each line on stdout is the answer.
 
@@ -401,10 +446,18 @@ def exchange(desk, data):
 
 def browser():
     with desktop(capture=False) as desk, patch("src.core.flash_engine.FlashEngine.builds_of") as listed:
-        listed.return_value = SimpleNamespace(
+        meshtastic = SimpleNamespace(
+            builds=[{"name": "firmware-tbeam-2.5.0.bin", "label": "T-Beam", "chip": "esp32",
+                     "kept": ""},
+                    {"name": "firmware-rak4631-2.5.0.uf2", "label": "RAK4631",
+                     "chip": "nrf52840", "kept": ""}],
+            fetched=True, problem="", asked=False, not_asked="", wait_until="", release="")
+        marauder = SimpleNamespace(
             builds=[{"name": "esp32_marauder_v1_22_0_old_hardware.bin", "label": "Old hardware",
                      "chip": "esp32", "kept": ""}],
             fetched=True, problem="", asked=False, not_asked="", wait_until="", release="v1.22.0")
+        listed.side_effect = lambda profile: (meshtastic if profile.name == "Meshtastic"
+                                              else marauder)
         kept_backup()
         kept_file()
         desk.engine.hold = threading.Event()

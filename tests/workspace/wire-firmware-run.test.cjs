@@ -105,9 +105,21 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await page.getByRole("button", {name: "Detect chip"}).click();
   await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
 
-  await page.getByRole("combobox", {name: "Firmware", exact: true}).selectOption("ESP32 Marauder");
-  await page.getByRole("button", {name: "Look up builds"}).click();
+  // A firmware keeps the danger label the existing card shows.
+  const firmware = page.getByRole("combobox", {name: "Firmware", exact: true});
+  assert.equal(await firmware.locator("option", {hasText: /^POSEIDON · illegal-tx/}).count(), 1);
+
+  // A build that its own tool writes to a drive is listed, marked and not offered here.
   const build = page.getByLabel("Build", {exact: true});
+  await firmware.selectOption("Meshtastic");
+  await page.getByRole("button", {name: "Look up builds"}).click();
+  const rak = build.locator("option", {hasText: "RAK4631 · written by its own tool"});
+  await rak.waitFor({state: "attached"});
+  assert.equal(await rak.evaluate(option => option.disabled), true);
+  assert.equal(await build.locator("option", {hasText: /^T-Beam$/}).evaluate(option => option.disabled), false);
+
+  await firmware.selectOption("ESP32 Marauder");
+  await page.getByRole("button", {name: "Look up builds"}).click();
   await build.locator("option", {hasText: "Old hardware"}).waitFor({state: "attached"});
   await build.selectOption("esp32_marauder_v1_22_0_old_hardware.bin");
   await page.getByLabel("Mode").selectOption("app");

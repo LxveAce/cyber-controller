@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 from flask import abort, current_app, make_response
 
-from src.core import firmware_files
+from src.core import firmware_files, flash_backends, flash_badges
 from src.protocols import resolve_protocol_name
 
 from ..kit.dispatch import fixed_view
@@ -57,6 +57,15 @@ WARNINGS = ("Keep the board connected until the job's final result. Interrupting
             "the cable.")
 PORTLESS = ("This firmware is found by its own tool, not on a serial port. Flash it from the "
             "existing Firmware card.")
+PORTLESS_BUILD = ("This build is written by its own tool to the drive it finds, not to the board "
+                  "on the chosen port. Flash it from the existing Firmware card.")
+# The labels of the existing Firmware card, with what each means (src/core/safety.py).
+DANGER = {
+    "illegal-tx": "This firmware is marked illegal-tx: it can transmit in ways that are illegal "
+                  "in most jurisdictions.",
+    "lab-only": "This firmware is marked lab-only: its transmissions are for an authorized, "
+                "controlled lab only.",
+}
 CHANGED = "The choice changed after the review. Nothing was started. Review it again."
 CHOOSE_BOARD = "Choose a board from the list."
 MARAUDER = "marauder"
@@ -111,6 +120,12 @@ def _firmware(device):
     return device.firmware or resolve_protocol_name(device.name) or ""
 
 
+def _danger(row):
+    label = row.get("danger") or ""
+    return DANGER.get(label, f"This firmware is marked {label}.") if label else ""
+
+
+
 def _row_view(row):
     # Requirements can name a local tool path. The page gets them from Builds, redacted.
     keep = ("name", "id", "label", "cat", "backend", "danger", "reason", "why", "file", "tool",
@@ -152,6 +167,26 @@ def bind(services):
             _refuse(PORTLESS, 409)
         return row
 
+    def profile_path(name):
+        path = current_app.extensions["cc_flash_profiles"].get(name) if isinstance(
+            name, str) else None
+        if path is None:
+            _refuse("Choose a firmware from the list.", 404)
+        return path
+
+    def build_row(name, variant):
+        """The firmware row for the build a flash names, as the flash route judges it, which
+        strips the name first: a build can send the flash to another backend, a UF2 board's to a
+        drive the tool finds."""
+        (row,) = flash_badges.rows(paths={name: profile_path(name)}, build=variant.strip())
+        if row.port == "none" or row.backend == "uf2":
+            _refuse(PORTLESS_BUILD, 409)
+        return row.as_dict()
+
+    def flash_row(call):
+        row_of(call.request["profile"])
+        return build_row(call.request["profile"], call.request["variant"])
+
     def marauder():
         found = [row for row in rows().values() if row.get("id") == MARAUDER]
         if len(found) != 1 or found[0].get("port") == "none":
@@ -190,9 +225,10 @@ def bind(services):
                                           "size_detected")}
 
     def build(call):
-        row = row_of(call.request["profile"])
+        row = flash_row(call)
         return "build:" + json.dumps(dict(
-            profile=row["name"], firmware=_digest(row), variant=call.request["variant"],
+            profile=row["name"], backend=row["backend"], firmware=_digest(row),
+            variant=call.request["variant"],
             mode=call.request["mode"], preBackup=call.request["preBackup"],
             unproven=call.request["unproven"]), sort_keys=True)
 
@@ -204,7 +240,7 @@ def bind(services):
                      if known else
                      f"The app does not know which firmware the board on {port} runs")
                     + ", so no update is offered. A full flash sets up any board.", 409)
-        row = marauder()
+        row = build_row(marauder()["name"], call.request["variant"])
         return "update:" + json.dumps(dict(
             profile=row["name"], firmware=_digest(row), variant=call.request["variant"],
             mode="app", running=MARAUDER), sort_keys=True)
@@ -247,6 +283,10 @@ def bind(services):
             _refuse(_said(data, "The build list could not be read."), max(status, 400))
         status, needs = _read("api_firmware_requirements", "/api/firmware-requirements",
                               profile_id=row["id"], build="")
+        # A build that sends the flash to its own tool is listed, marked, and not flashed here.
+        raw = flash_badges._read(profile_path(row["name"])) or {}
+        data["variants"] = [dict(item, portless=flash_backends.backend_of(
+            raw, str(item.get("name") or ""))[0] == "uf2") for item in data.get("variants") or ()]
         return dict(kind="firmware-builds", profile=row["name"], **data,
                     requirements=needs if status == 200 else None)
 
@@ -334,17 +374,19 @@ def bind(services):
     def flash_words(call):
         words = [f"Flash {call.request['profile']}, build "
                  f"{call.request['variant'] or 'chosen by the board chip'}.",
-                 MODES[call.request["mode"]]]
+                 _danger(flash_row(call)), MODES[call.request["mode"]]]
         if call.request["preBackup"]:
             words.append("First back up the board. A failed backup stops before flashing.")
         if call.request["unproven"]:
             words.append("No board has shown this firmware flashed with its tool yet.")
         words.append("This overwrites the device firmware and cannot be undone mid-write.")
-        return " ".join(words)
+        return " ".join(word for word in words if word)
 
     def update_words(call):
+        danger = _danger(marauder())
         return (f"Update Marauder on the board to build "
                 f"{call.request['variant'] or 'chosen by the board chip'}, app only. "
+                + (danger + " " if danger else "") +
                 f"{UPDATE_WRITES}\n\n{UPDATE_KEEPS}\n\nIf the table has no place for the build, "
                 "nothing is written and a full flash is offered.")
 
@@ -367,7 +409,7 @@ def bind(services):
         request = call.request
         if (request["mode"] in MODES and len(request["variant"]) <= 120
                 and request["variant"].isprintable()):
-            row_of(request["profile"])
+            flash_row(call)
             return {"WRITES", "ERASES"}, set()
         return set(), set()
 

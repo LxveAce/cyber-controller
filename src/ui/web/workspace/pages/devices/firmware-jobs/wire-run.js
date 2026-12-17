@@ -105,7 +105,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
 
   const chosenBoard = () => choices?.boards.find(item => item.port === board.value);
   const chosenRow = () => choices?.firmware?.find(item => item.name === firmware.value);
-  const marauder = () => choices?.firmware?.find(item => item.name === choices.update);
+  const chosenBuild = () => builds?.profile === firmware.value ?
+    builds.variants?.find(item => item.name === build.value) : undefined;
 
   // Rows the workspace can flash: on a serial port, and either offered or only not shown yet.
   function flashable(row) {
@@ -187,6 +188,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       const row = chosenRow();
       if (!row) return "Choose a firmware.";
       if (row.portless) return "Found by its own tool. Use the existing Firmware card.";
+      if (chosenBuild()?.portless) {
+        return "This build is written by its own tool to the drive it finds. Use the existing " +
+          "Firmware card.";
+      }
       if (row.reason && row.why !== "not shown") return row.reason;
       if (row.why === "not shown" && !unproven.checked) {
         return row.reason + " Check the box to flash it anyway.";
@@ -254,13 +259,28 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       select.options[0]?.value ?? "";
   }
 
+  function boardText(item) {
+    return item.port + " · " + (item.firmware || "firmware not known") +
+      (item.connected ? "" : " · not connected");
+  }
+
+  function forgetBuilds() {
+    builds = null;
+    build.replaceChildren();
+    buildNote.textContent = "";
+    unproven.checked = false;
+  }
+
   function showChoices(detail) {
     choices = detail;
-    fill(board, detail.boards, item => item.port + " · " + (item.firmware || "firmware not known") +
-      (item.connected ? "" : " · not connected"), item => item.port, "Choose a board");
+    fill(board, detail.boards, boardText, item => item.port, "Choose a board");
     if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
+    // A firmware keeps its danger label, as the existing Firmware card shows it.
+    const before = firmware.value;
     fill(firmware, (detail.firmware || []).filter(row => !row.portless), row => row.name +
-      (row.reason ? " · " + row.reason : ""), row => row.name, "Choose a firmware");
+      (row.danger ? " · " + row.danger : "") + (row.reason ? " · " + row.reason : ""),
+    row => row.name, "Choose a firmware");
+    if (firmware.value !== before) forgetBuilds();
     for (const option of firmware.options) {
       const row = detail.firmware?.find(item => item.name === option.value);
       option.disabled = !!row && !flashable(row);
@@ -276,8 +296,13 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
 
   function showBuilds(detail) {
     builds = detail;
-    fill(build, (detail.variants || []).filter(item => item.name), item => item.label || item.name,
-      item => item.name, "Chosen by the board chip");
+    fill(build, (detail.variants || []).filter(item => item.name), item => (item.label ||
+      item.name) + (item.portless ? " · written by its own tool" : ""), item => item.name,
+    "Chosen by the board chip");
+    for (const option of build.options) {
+      option.disabled = !!detail.variants?.find(item => item.name === option.value)?.portless;
+    }
+    if (build.selectedOptions[0]?.disabled) build.value = "";
     const notes = [];
     if (detail.fetched === false) notes.push("Lookup failed.");
     if (detail.problem) notes.push(detail.problem);
@@ -359,10 +384,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     select.addEventListener("change", controls, options);
   }
   firmware.addEventListener("change", () => {
-    builds = null;
-    build.replaceChildren();
-    buildNote.textContent = "";
-    unproven.checked = false;
+    forgetBuilds();
     controls();
   }, options);
   for (const box of [preBackup, unproven]) box.addEventListener("change", controls, options);

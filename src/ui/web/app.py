@@ -333,6 +333,8 @@ def create_app(
     origins = allowed_origins if allowed_origins is not None else []
     socketio = SocketIO(app, async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
+    # The workspace judges a flash by the row of the same profiles, for the build it names.
+    app.extensions["cc_flash_profiles"] = profiles
 
     # The shell and server must share the same single-use token.
     _desktop_bootstrap = (desktop_token if isinstance(desktop_token, DesktopBootstrap)
