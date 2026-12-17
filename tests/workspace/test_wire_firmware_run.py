@@ -22,7 +22,7 @@ import pytest
 from src.core import backup, firmware_files, flash_core, tool_process
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.cyd_detect import CydResult
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, HotPlugMonitor
 from src.core.flash_engine import (
     BackupOutcome,
     EraseOutcome,
@@ -1135,3 +1135,40 @@ def test_shared_board_id_depends_on_port_and_generation_but_firmware_checks_usb_
         desk.manager.get_device(port).serial_number = "replacement"
         assert post(decision).status_code in (403, 409)
         assert finished(desk) == []
+
+
+@pytest.mark.parametrize("field", ["vid", "pid", "serial_number"])
+@pytest.mark.parametrize("initial", [True, False])
+def test_a_same_port_swap_needs_one_new_choice_then_allows_work(field, initial):
+    with desktop() as desk:
+        port = "USB-A"
+        manager = desk.manager
+        first = manager.get_device(port)
+        link = connect(desk)
+        old = shown(desk)[port]
+        new = Device(port, name="next", serial_number=first.serial_number)
+        setattr(new, field, "1234")
+        changes = []
+        manager.on_device_connected(lambda device: changes.append(device.name))
+        monitor = HotPlugMonitor(manager, interval=0)
+        scans = [[new] if initial else [first], [new], [replace(new)]]
+
+        def scan():
+            row = scans.pop(0)
+            if not scans:
+                monitor._stop_event.set()
+            return row
+
+        manager.scan_ports = scan
+        monitor.run()
+        manager.scan_ports = lambda: [new]
+        assert changes == ["next"] and not link.is_connected
+        assert manager.get_device(port) is new and new.firmware != first.firmware
+        current = shown(desk)[port]
+        assert current != old
+        body = dict(port=port, confirm=True, board=old)
+        assert desk.client.post("/api/erase", json=body, headers=desk.headers).status_code == 409
+        with completion(desk):
+            body["board"] = current
+            assert desk.client.post("/api/erase", json=body, headers=desk.headers).status_code == 200
+        assert finished(desk) == [("erase", port)]

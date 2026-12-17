@@ -797,7 +797,8 @@ class DeviceManager:
         if gone is not None:
             device.given_back(gone, _same_board(gone, device))
 
-    def remove_device(self, port: str, *, gone: bool = False) -> Device | None:
+    def remove_device(self, port: str, *, gone: bool = False,
+                      expected: Device | None = None) -> Device | None:
         """Remove a device by port, closing its connection if open. *gone* says that the system
         no longer lists the port (the hot-plug monitor): the board may still be sending, on a
         battery, so what the app saw it run when its connection ended, and whether it said armed
@@ -806,6 +807,8 @@ class DeviceManager:
         self._end_owed_stop(port, "The board left before STOP ALL was sent. Nothing was sent.")
         with self.firmware_choice(port):
             with self._lock:
+                if expected is not None and self._devices.get(port) is not expected:
+                    return None
                 if gone:
                     self._manual_disconnects.discard(port)
                     self._arrival_notes.pop(port, None)
@@ -2417,39 +2420,43 @@ class HotPlugMonitor(threading.Thread):
         self._stop_event.set()
         self.join(timeout=self._interval + 1)
 
+    def _poll(self, *, initial: bool = False) -> None:
+        registered = {d.port: d for d in self._manager.list_devices()}
+        current = {d.port: d for d in self._manager.scan_ports()}
+        # A swap between scans has the same lifecycle as departure followed by arrival.
+        # Startup seeds the list without disturbing existing links. The first live poll
+        # follows immediately and also checks any board registered before startup.
+        changed = set() if initial else {
+            port for port in current.keys() & registered.keys()
+            if usb_identity(current[port]) != usb_identity(registered[port])
+        }
+        for port in (self._known_ports - current.keys()) | changed:
+            if port in registered:
+                old = self._manager.remove_device(port, gone=True, expected=registered[port])
+                if old:
+                    self._manager._fire_disconnected(old)
+                    log.info("HotPlug: device disconnected — %s", port)
+
+        for port in (current.keys() - self._known_ports) | changed:
+            with self._manager.firmware_choice(port):
+                dev = self._manager.get_device(port)
+                if dev is None:
+                    dev = current[port]
+                    self._manager.add_device(dev)
+                elif initial or port in changed:
+                    # Another path already registered it, possibly while the scan ran.
+                    continue
+            self._manager._fire_connected(dev)
+            if not initial:
+                self._manager._fire_arrived(dev)
+            log.info("HotPlug: device connected — %s", dev.display_name)
+        self._known_ports = set(current)
+
     def run(self) -> None:
-        # Qt relies on the monitor for its initial device list. Ports present at startup need
-        # registration too, unless another caller already registered them.
-        initial = self._manager.scan_ports()
-        for dev in initial:
-            if self._manager.get_device(dev.port) is None:
-                self._manager.add_device(dev)
-                self._manager._fire_connected(dev)
-                log.info("HotPlug: device present at start — %s", dev.display_name)
-        self._known_ports = {d.port for d in initial}
+        self._poll(initial=True)
         while not self._stop_event.is_set():
             try:
-                current = self._manager.scan_ports()
-                current_ports = {d.port for d in current}
-                current_map = {d.port: d for d in current}
-
-                for port in current_ports - self._known_ports:
-                    # A record another path registered first (a person's Connect) stays.
-                    dev = self._manager.get_device(port)
-                    if dev is None:
-                        dev = current_map[port]
-                        self._manager.add_device(dev)
-                    self._manager._fire_connected(dev)
-                    self._manager._fire_arrived(dev)
-                    log.info("HotPlug: device connected — %s", dev.display_name)
-
-                for port in self._known_ports - current_ports:
-                    dev = self._manager.remove_device(port, gone=True)
-                    if dev:
-                        self._manager._fire_disconnected(dev)
-                        log.info("HotPlug: device disconnected — %s", port)
-
-                self._known_ports = current_ports
+                self._poll()
             except Exception:
                 log.exception("HotPlug monitor error")
 

@@ -68,9 +68,9 @@ _AnotherBoard = tool_process.PortChanged
 
 def another_board(port: str) -> str:
     return (f"The board on {port} changed or could not be confirmed. The next tool did not "
-            "start. Check the board and try again. The app compares USB vendor and product IDs "
-            "and the serial number. Identical adapters or a missing serial number can hide a "
-            "swap. It cannot detect a cable move while a tool holds the port.")
+            "start. Refresh and choose the board again. The app compares USB vendor and "
+            "product IDs and the serial number. Identical adapters or a missing serial number "
+            "can hide a swap. It cannot detect a cable move while a tool holds the port.")
 
 
 class _StoppedBeforeTheDrive(Exception):
