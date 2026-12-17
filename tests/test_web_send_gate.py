@@ -1406,17 +1406,24 @@ def _rule_lines(client):
             if event["name"] == "serial_output"]
 
 
-def test_a_rule_fire_is_shown_on_the_destination_board_terminal(rig, monkeypatch):
-    hub, conn, _emitted = _rules(rig, monkeypatch)
+def _following_terminal(rig):
     socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
     assert socket.is_connected()
+    assert socket.emit("subscribe_serial", {"port": "COM7"}, callback=True)["following"]
+    _rule_lines(socket)
+    return socket
+
+
+def test_a_rule_fire_is_shown_on_the_destination_board_terminal(rig, monkeypatch):
+    hub, conn, _emitted = _rules(rig, monkeypatch)
+    socket = _following_terminal(rig)
     assert _add_rule(rig, "channel -s {channel}").status_code == 201
 
     _see_ap(rig)
 
     assert conn.wire == ["channel -s 6\n"]
     assert _rule_lines(socket) == [{
-        "port": "COM7",
+        "port": "COM7", "app": True,
         "line": "[Rule 'r' sent its command to COM7 for a target that a board reported. "
                 "A board that prints the names other devices send can be made to print such a row "
                 "by a device nearby, so that target may not be there. "
@@ -1427,8 +1434,7 @@ def test_a_rule_fire_is_shown_on_the_destination_board_terminal(rig, monkeypatch
 
 def test_an_uncertain_rule_write_is_shown_as_may_have_reached_the_board(rig, monkeypatch):
     hub, conn, _emitted = _rules(rig, monkeypatch)
-    socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
-    assert socket.is_connected()
+    socket = _following_terminal(rig)
     assert _add_rule(rig, "channel -s {channel}").status_code == 201
     write = conn.write
 
@@ -1451,8 +1457,7 @@ def test_an_uncertain_rule_write_is_shown_as_may_have_reached_the_board(rig, mon
 @pytest.mark.parametrize("raises", [False, True])
 def test_a_reported_key_ends_the_terminal_line_after_the_apps_words(rig, monkeypatch, raises):
     hub, conn, _emitted = _rules(rig, monkeypatch)
-    socket = rig.sio.test_client(rig.app, flask_test_client=rig.client, auth={"csrf": "tok"})
-    assert socket.is_connected()
+    socket = _following_terminal(rig)
     assert _add_rule(rig, "channel -s {channel}").status_code == 201
     if raises:
         write = conn.write

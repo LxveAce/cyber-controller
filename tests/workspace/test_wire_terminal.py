@@ -22,8 +22,8 @@ from src.ui.web.workspace.kit.registry import Access
 from tests.test_web_send_gate import PROMPT_LINE
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
-from tests.workspace.test_wire_fleet import QUERY
 from tests.workspace.test_wire_broadcast_send import Boards
+from tests.workspace.test_wire_fleet import QUERY
 
 UNCLASSIFIED = "Command classification missing or inconsistent."
 EXPIRED = "Decision expired or changed."
@@ -403,6 +403,51 @@ def test_a_subscription_says_whether_it_is_followed_and_a_refused_one_can_be_ask
     socket.disconnect()
 
 
+@pytest.mark.parametrize("stage", ["before", "following", "detached"])
+def test_terminal_feedback_reaches_its_own_audience(desk, stage):
+    board = desk.board("COM7")
+    desk.board("COM8")
+    desk.start()
+    with desk.client.session_transaction() as session:
+        csrf = session["csrf"]
+
+    def connect():
+        return desk.sio.test_client(desk.app, flask_test_client=desk.client, auth={"csrf": csrf})
+
+    def lines(peer):
+        return [event["args"][0] for event in peer.get_received()
+                if event["name"] == "serial_output"]
+
+    sender, viewer, other = connect(), connect(), connect()
+    viewer.emit("subscribe_serial", {"port": "COM7"})
+    other.emit("subscribe_serial", {"port": "COM8"})
+    if stage != "before":
+        sender.emit("subscribe_serial", {"port": "COM7"})
+    if stage == "detached":
+        sender.emit("unsubscribe_serial", {"port": "COM7"})
+    for peer in (sender, viewer, other):
+        lines(peer)
+
+    sender.emit("send_command", {"port": "COM7", "command": ""})
+    sender.emit("send_command", {"port": "COM7", "command": "help"})
+    desk.bus.publish("route.refused", {"port": "COM7", "rule": "quiet", "reason": "paused"})
+    desk.bus.publish("route.fired", {"port": "COM7", "words": "Done"})
+    desk.bus.publish("route.uncertain", {"port": "COM7", "words": "Unknown"})
+    board.emit("[Done]")
+
+    def notice(line):
+        return {"port": "COM7", "line": line, "app": True}
+
+    shared = [notice("[rule 'quiet' did not fire: paused]"), notice("[Done]"),
+              notice("[Unknown]"), {"port": "COM7", "line": "[Done]"}]
+    assert lines(other) == []
+    assert lines(viewer) == shared
+    assert lines(sender) == [notice("[Empty command ignored]"), notice("> help")] + (
+        shared if stage == "following" else [])
+    for peer in (sender, viewer, other):
+        peer.disconnect()
+
+
 def test_board_lines_reach_only_a_socket_whose_subscription_was_taken(desk):
     com7 = desk.board("COM7")
     desk.board("COM8")
@@ -520,6 +565,9 @@ def browser_request(desk, socket, data):
         port, line = data["say"]
         for text in line if isinstance(line, list) else [line]:
             desk.conns[port].emit(text)
+    elif "refused" in data:
+        desk.bus.publish("route.refused", {
+            "port": data["refused"], "rule": "log", "reason": "busy"})
     elif "link" in data:
         port, connected = data["link"]
         if connected:

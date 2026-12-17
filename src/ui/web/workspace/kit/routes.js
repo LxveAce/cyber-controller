@@ -383,7 +383,7 @@
     } catch { keep(null); }
 
     // What the stream says of a port: the app's own acknowledgement of each subscription.
-    // The bracketed lines the app sends with it arrive as board output and decide nothing.
+    // A notice or board line never decides whether the app accepted the subscription.
     function following(port) {
       const follow = follows.get(port);
       if (!socket?.connected || !follow) return stream;
@@ -497,7 +497,7 @@
       const text = kind === "line" ? data?.line : data?.message;
       if (typeof data?.port !== "string" || typeof text !== "string") return;
       const follow = follows.get(data.port);
-      // The app's own answer to this page's subscription, which no board line can pass for.
+      // Only the app marks a notice. Board text can repeat its words.
       if (data.app === true) kind = "notice";
       else if (follow?.state === "joining") {
         if (follow.held.length === HELD) {

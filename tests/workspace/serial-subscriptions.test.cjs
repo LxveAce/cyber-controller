@@ -107,3 +107,50 @@ test("Console discards waiting lines and their loss count on refusal", async t =
   assert.doesNotMatch(await log.textContent(), /Late board line|lost while joining/);
   assert.deepEqual(rig.errors, []);
 });
+
+test("The terminal distinguishes app feedback from identical board text", async t => {
+  const rig = await open(t, "/terminal/COM7");
+  if (!rig) return;
+  const {page} = rig;
+  await page.goto(rig.origin + "/terminal/COM7");
+  const log = page.locator("#terminal-output");
+  await log.getByText("[Subscribed to COM7]", {exact: true}).waitFor();
+  await rig.say("COM7", ["> help", "[Empty command ignored]"]);
+  await page.evaluate(() => socket.emit("send_command", {port: "COM7", command: ""}));
+  await page.locator("#cmd-input").fill("help");
+  await page.locator("#btn-send").click();
+  await log.getByText("> help", {exact: true}).nth(1).waitFor();
+  assert.deepEqual(await log.locator(".cmd").allTextContents(), ["> help"]);
+  assert.deepEqual(await log.locator(".system").allTextContents(),
+    ["[Subscribed to COM7]", "[Empty command ignored]"]);
+  assert.deepEqual(rig.errors, []);
+});
+
+test("A rule notice reaches Console while a matching board line waits for the answer", async t => {
+  const rig = await open(t, consolePath);
+  if (!rig) return;
+  const {page} = rig;
+  await page.goto(rig.origin + consolePath);
+  const log = page.getByRole("log", {name: "Console transcript"});
+  const words = "[rule 'log' did not fire: busy]";
+  const board = log.locator(".console-line").filter({hasText: words});
+  const notice = log.locator(".ws-warning").filter({hasText: words});
+  const {promise, resolve} = Promise.withResolvers();
+  page.beforeAck = async (name, ack) => {
+    if (name === "subscribe_serial" && ack.following) {
+      await rig.say("COM7", words);
+      await rig.refused("COM7");
+      await promise;
+    }
+  };
+  await choose(page, "COM7");
+  try {
+    await notice.waitFor();
+    assert.equal(await board.count(), 0);
+  } finally {
+    resolve();
+  }
+  await board.waitFor();
+  assert.equal(await notice.count(), 1);
+  assert.deepEqual(rig.errors, []);
+});

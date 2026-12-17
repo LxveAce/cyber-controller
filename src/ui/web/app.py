@@ -4390,18 +4390,21 @@ def create_app(
                 armed.append(rule.name)
         return armed
 
+    def _serial_room(port: str) -> str:
+        return "serial:" + port
+
+    def _rule_notice(port: str, words: str) -> None:
+        socketio.emit("serial_output", {"port": port, "line": f"[{words}]", "app": True},
+                      to=_serial_room(port))
+
     def _on_route_refused(_topic: str, payload: dict) -> None:
-        # Show the refusal in the affected board's terminal.
-        socketio.emit("serial_output", {
-            "port": payload["port"],
-            "line": f"[rule {payload['rule']!r} did not fire: {payload['reason']}]"})
+        _rule_notice(payload["port"], f"rule {payload['rule']!r} did not fire: {payload['reason']}")
 
     callbacks.register(lambda cb: event_bus.subscribe("route.refused", cb),
                        lambda cb: event_bus.unsubscribe("route.refused", cb), _on_route_refused)
 
     def _on_route_outcome(_topic: str, payload: dict) -> None:
-        socketio.emit("serial_output", {
-            "port": payload["port"], "line": f"[{payload['words']}]"})
+        _rule_notice(payload["port"], payload["words"])
 
     for topic in ("route.fired", "route.uncertain"):
         callbacks.register(lambda cb, topic=topic: event_bus.subscribe(topic, cb),
@@ -4650,9 +4653,6 @@ def create_app(
     # a let-go, which Socket.IO can handle out of order, act in the order the page asked.
     _serial_asks: dict[str, dict[str, int]] = {}
 
-    def _serial_room(port: str) -> str:
-        return "serial:" + port
-
     def _serial_ask_is_newest(port: str, data: dict) -> bool:
         """Whether this socket's request for *port* is newer than every other it made for
         that port. A request with no ``ask`` always is. A socket's first 64 port names are
@@ -4781,47 +4781,50 @@ def create_app(
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
-        # Keep the port on refusals so the terminal displays them.
+
+        def feedback(line: str) -> None:
+            emit("serial_output", {"port": port, "line": line, "app": True})
+
         if not cmd_limiter.allow(_client_ip()):
-            emit("serial_output", {"port": port, "line": "[Rate limited]"})
+            feedback("[Rate limited]")
             return
         command = str(data.get("command", ""))
         # Writing an empty command still sends a line terminator to the board.
         if not command:
-            emit("serial_output", {"port": port, "line": "[Empty command ignored]"})
+            feedback("[Empty command ignored]")
             return
         if len(command) > _MAX_COMMAND_LEN:
-            emit("serial_output", {"port": port, "line": "[Command too long]"})
+            feedback("[Command too long]")
             return
         if not _known_port(port):
-            emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
+            feedback(f"[Unknown port {port}]")
             return
         # A terminal write during a flash can brick the board.
         if flash_engine.is_port_busy(port):
             busy = flash_engine.busy_words(port, f"Port {port} is busy with a flash")
-            emit("serial_output", {"port": port, "line": f"[{busy}]"})
+            feedback(f"[{busy}]")
             return
         conn = device_manager.get_connection(port)
         if not (conn and conn.is_connected):
-            emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+            feedback(f"[Not connected to {port}]")
             return
         # Sockets have no HTTP status code. Send a separate event so the page can
         # ask for confirmation and resubmit through the same checks as /api/command.
         status, body = _send(port, command, _confirmed(data))
         if status == 200:
             _audit_command("serial_command_ws", command, user=session.get("user"), port=port)
-            emit("serial_output", {"port": port, "line": f"> {command}"})
+            feedback(f"> {command}")
             if "note" in body:
-                emit("serial_output", {"port": port, "line": f"[{body['note']}]"})
+                feedback(f"[{body['note']}]")
         elif body.get("status") == "unknown":
             _audit_command("serial_command_ws", [], user=session.get("user"), port=port,
                            not_known=[command])
-            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
+            feedback(f"[{body['error']}]")
         elif body.get("needs_confirm"):
             emit("confirm_required", {"port": port, "command": command,
                                       "danger": body["danger"], "label": body["label"]})
         else:
-            emit("serial_output", {"port": port, "line": f"[{body['error']}]"})
+            feedback(f"[{body['error']}]")
 
     # Register no shell handlers on LAN binds or without explicit loopback opt-in.
     # Each socket owns at most one shell. Close it on disconnect and apply the same

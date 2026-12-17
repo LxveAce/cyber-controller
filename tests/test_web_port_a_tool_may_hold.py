@@ -161,8 +161,9 @@ def test_the_terminal_says_a_port_a_tool_may_hold_is_held_and_sends_nothing(rig,
         refused = rig.typed(monkeypatch)
 
     assert busy == [("serial_output",
-                     {"port": PORT, "line": f"[Port {PORT} is busy with a flash]"})]
-    assert refused == [("serial_output", {"port": PORT, "line": f"[{NOT_GONE}]"})]
+                     {"port": PORT, "app": True, "line":
+                      f"[Port {PORT} is busy with a flash]"})]
+    assert refused == [("serial_output", {"port": PORT, "app": True, "line": f"[{NOT_GONE}]"})]
 
 
 def test_health_lists_a_port_a_tool_may_hold_apart_and_does_not_call_it_flashing(rig):

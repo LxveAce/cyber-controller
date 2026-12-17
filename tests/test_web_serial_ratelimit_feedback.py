@@ -68,7 +68,7 @@ def _drive(app, handler, payload):
 def test_rate_limited_send_command_feeds_back_to_request_port_no_dispatch(monkeypatch):
     app, captured, emits, calls = _build(monkeypatch, deny=True)
     _drive(app, captured["send_command"], {"port": "COM4", "command": "scanap"})
-    assert emits == [("serial_output", {"port": "COM4", "line": "[Rate limited]"})], \
+    assert emits == [("serial_output", {"port": "COM4", "line": "[Rate limited]", "app": True})], \
         "the refusal is routed to the request's own port, not a portless line"
     assert calls["get_connection"] == 0, "a denied command reaches no device lookup/dispatch"
 
@@ -85,5 +85,5 @@ def test_rate_limited_absent_or_bad_port_stays_portless(monkeypatch, payload):
     # Without a port, never guess which one is active.
     app, captured, emits, calls = _build(monkeypatch, deny=True)
     _drive(app, captured["send_command"], payload)
-    assert emits == [("serial_output", {"port": "", "line": "[Rate limited]"})]
+    assert emits == [("serial_output", {"port": "", "line": "[Rate limited]", "app": True})]
     assert calls["get_connection"] == 0

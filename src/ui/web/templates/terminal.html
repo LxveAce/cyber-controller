@@ -85,10 +85,8 @@
         line.className = 'terminal-line';
         if (withheld) {
             line.classList.add('withheld');
-        } else if (data.line.startsWith('>')) {
-            line.classList.add('cmd');
-        } else if (data.line.startsWith('[')) {
-            line.classList.add('system');
+        } else if (data.app === true) {
+            line.classList.add(data.line.startsWith('>') ? 'cmd' : 'system');
         }
         line.textContent = data.line;
         output.appendChild(line);
@@ -124,7 +122,8 @@
     let opened = 0;
     let waitingForLink = false;
     function notFollowing(why) {
-        onSerialOutput({port: currentPort, line: '[Not following ' + currentPort + ': ' + why + ']'});
+        onSerialOutput({port: currentPort, app: true,
+            line: '[Not following ' + currentPort + ': ' + why + ']'});
     }
     function subscribe() {
         clearTimeout(retry);
@@ -180,7 +179,7 @@
         if (window.confirm(data.label)) {
             socket.emit('send_command', {port: currentPort, command: data.command, confirm: true});
         } else {
-            onSerialOutput({port: currentPort, line: '[Cancelled: ' + data.command + ']'});
+            onSerialOutput({port: currentPort, app: true, line: '[Cancelled: ' + data.command + ']'});
         }
     });
 

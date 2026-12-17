@@ -89,7 +89,8 @@ def test_a_line_from_the_terminal_shows_the_words_after_it(
                          {"port": "COM8", "command": "subghz rx"}, monkeypatch)
 
     assert [data for event, data in emitted if event == "serial_output"] == [
-        {"port": "COM8", "line": "> subghz rx"}, {"port": "COM8", "line": f"[{LINE_LOW}]"}]
+        {"port": "COM8", "app": True, "line": "> subghz rx"},
+        {"port": "COM8", "app": True, "line": f"[{LINE_LOW}]"}]
     assert flipper.wire == ["subghz rx\r"]
 
 
@@ -101,7 +102,7 @@ def test_a_line_from_the_terminal_to_a_flipper_that_listens_shows_only_the_line(
                          {"port": "COM8", "command": "subghz rx"}, monkeypatch)
 
     assert [data for event, data in emitted if event == "serial_output"] == [
-        {"port": "COM8", "line": "> subghz rx"}]
+        {"port": "COM8", "app": True, "line": "> subghz rx"}]
 
 
 def test_one_line_to_several_boards_says_it_of_the_flipper_alone(rig):  # noqa: F811

@@ -137,6 +137,9 @@ async function open(t, start) {
       const reply = await ask({say: [port, lines]});
       return () => deliver(reply);
     },
+    async refused(port) {
+      deliver(await ask({refused: port}));
+    },
     async link(port, connected) {
       deliver(await ask({link: [port, connected]}));
     },
