@@ -15,6 +15,9 @@ from .recordings import RATE
 
 _FRAME = RATE // 50 * 2
 _CAPACITY = 30 * RATE * 2
+# How long a stop of every session waits for them to end. A read from a stick pulled out
+# mid-read can hold a session past it; that session is left to end on its own.
+_STOP_WAIT = 15.0
 _RTL_ID = codec.pattern(r"rtlsdr:[A-Za-z0-9_.-]{1,57}")
 _FAILURE = re.compile(
     r"failed to open|open failed|usb_claim|libusb error|usb error|no supported devices|"
@@ -372,12 +375,16 @@ class ListenService:
         return bool(self._sessions)
 
     def cancel_all(self):
+        """Tell every session to stop and wait up to ``_STOP_WAIT`` seconds in all for them to
+        end. One still reading then keeps its stick until it ends, and is told again by the next
+        stop."""
         with self._lock:
             sessions = list(self._sessions.values())
             for session in sessions:
                 session.claim.cancel.set()
+        deadline = time.monotonic() + _STOP_WAIT
         for session in sessions:
-            session.thread.join()
+            session.thread.join(max(0.0, deadline - time.monotonic()))
 
     def close(self):
         with self._lock:

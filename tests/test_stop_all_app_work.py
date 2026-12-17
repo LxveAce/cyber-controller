@@ -73,9 +73,10 @@ def context(**services) -> FieldContext:
 
 def settle(ctx: FieldContext) -> None:
     """Wait for every stop STOP ALL started on its own thread."""
-    for thread in list(ctx._stopping.values()):
-        thread.join(WAIT)
-        assert not thread.is_alive()
+    for threads in list(ctx._stopping.values()):
+        for thread in list(threads):
+            thread.join(WAIT)
+            assert not thread.is_alive()
 
 
 def stop_all(client, **fields):
@@ -176,9 +177,12 @@ def test_a_board_is_sent_stop_all_while_a_field_stop_waits_and_another_fails(
     assert after.stopped.wait(WAIT) and raises.told == 1
     # The boards were reached while the stop is still waiting.
     assert not blocks.go.is_set() and not blocks.stopped.is_set()
-    # A second STOP ALL reaches the boards again and does not tell the waiting stop twice.
-    assert stop_all(ws).get_json()["sent"] == 2
-    assert blocks.told == 1
+    # A second STOP ALL reaches the boards again. The waiting service and the one whose stop
+    # failed still say their work runs, so each is told again and named. The one that stopped
+    # is told again too, and not named.
+    again = stop_all(ws).get_json()
+    assert (again["sent"], again["field_stopped"]) == (2, ["blocks", "raises"])
+    assert (blocks.told, raises.told, after.told) == (2, 2, 2)
     blocks.go.set()
     settle(ctx)
     assert blocks.stopped.is_set()
@@ -389,4 +393,82 @@ def test_the_board_is_sent_stop_all_before_the_activity_log_is_written(ws, mine)
     assert (said["sent"], said["field_stopped"]) == (1, ["survey_"])
     assert [details["work"] for action, details in ws.audit.records
             if action == "stop_all_work"] == ["survey_"]
+
+
+class ListenLike:
+    """Stands in for Listen: its stop tells the sessions there now, then waits for them, here
+    until the test lets it go. A new session can start meanwhile."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.sessions = {}
+        self.go = threading.Event()
+        self.told = 0
+
+    def start(self, name):
+        with self._lock:
+            self.sessions[name] = threading.Event()
+
+    def running(self):
+        return bool(self.sessions)
+
+    def cancel_all(self):
+        with self._lock:
+            self.told += 1
+            sessions = list(self.sessions.items())
+            for _, cancel in sessions:
+                cancel.set()
+        self.go.wait(WAIT)
+        with self._lock:
+            for name, _ in sessions:
+                self.sessions.pop(name, None)
+
+
+def test_work_started_while_an_earlier_stop_waits_is_told_by_the_next_stop_all():
+    listen = ListenLike()
+    ctx = context(listen=listen)
+    listen.start("first")
+    assert ctx.ask_to_stop() == ["listen"]
+    listen.start("second")
+    second = listen.sessions["second"]
+
+    assert ctx.ask_to_stop() == ["listen"]
+
+    assert second.wait(WAIT) and listen.told == 2
+    listen.go.set()
+    settle(ctx)
+    assert not listen.sessions
+
+
+def test_a_service_with_nothing_running_is_left_to_its_earlier_stop_and_not_named():
+    blocks = Blocks()
+    ctx = context(blocks=blocks)
+    assert ctx.ask_to_stop() == ["blocks"]
+    assert blocks.entered.wait(WAIT)
+    blocks.stopped.set()  # its work ended; its stop has not returned yet
+
+    assert ctx.ask_to_stop() == []
+
+    assert blocks.told == 1
+    blocks.go.set()
+    settle(ctx)
+
+
+def test_a_listen_session_that_does_not_end_does_not_hold_stop_all_for_ever(monkeypatch):
+    from src.core.sdr import audio
+    monkeypatch.setattr(audio, "_STOP_WAIT", 0.2)
+    listen = audio.ListenService(Mock(), None)
+    stuck = threading.Event()
+    reading = threading.Thread(target=stuck.wait, args=(WAIT,), daemon=True)
+    reading.start()
+    session = SimpleNamespace(claim=SimpleNamespace(cancel=threading.Event()), thread=reading)
+    listen._sessions["job"] = session
+    try:
+        began = time.monotonic()
+        listen.cancel_all()
+        assert time.monotonic() - began < WAIT / 2
+        assert session.claim.cancel.is_set() and listen.running()
+    finally:
+        stuck.set()
+        reading.join(WAIT)
 

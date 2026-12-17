@@ -74,7 +74,7 @@ class FieldContext:
     _services: dict[str, object] = field(init=False, default_factory=dict)
     _attempted: set[str] = field(init=False, default_factory=set)
     _lock: threading.RLock = field(init=False, default_factory=threading.RLock)
-    _stopping: dict[str, threading.Thread] = field(init=False, default_factory=dict)
+    _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
     _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
     def service(self, name: str) -> object | None:
@@ -105,13 +105,18 @@ class FieldContext:
 
     def ask_to_stop(self) -> list[str] | None:
         """Tell every field service to stop its running work, as STOP ALL does, and give the
-        names of those that said they had work running, or ``None`` when a service could not
-        be told.
+        names of those told while they said they had work running, or ``None`` when a service
+        could not be told.
 
         Each ``cancel_all`` runs on a thread of its own: some wait for a worker to end, and
-        neither the caller nor another service waits on that. A service still being told by
-        an earlier STOP ALL is not told again. A stop that fails is logged and the others go
-        on. Nothing here takes the context's lock, which a service being built holds.
+        neither the caller nor another service waits on that. A stop that fails is logged and
+        the others go on. Nothing here takes the context's lock, which a service being built
+        holds.
+
+        A service whose stop from an earlier STOP ALL is still at work is told again only when
+        it says work is running: work started since then, or work that earlier stop did not
+        end, would otherwise go on while the receipt named it. One that says nothing runs is
+        left to that earlier stop and not named.
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
@@ -128,17 +133,19 @@ class FieldContext:
                 log.exception("A field service could not say whether it was running")
                 busy = False
             with self._stop_lock:
-                earlier = self._stopping.get(name)
-                if earlier is None or not earlier.is_alive():
-                    thread = threading.Thread(target=self._cancel_one, args=(name, cancel),
-                                              name=f"stop-{name}", daemon=True)
-                    try:
-                        thread.start()
-                    except RuntimeError:
-                        log.exception("A field service could not be told to stop")
-                        told = False
-                        continue
-                    self._stopping[name] = thread
+                earlier = [thread for thread in self._stopping.get(name, ()) if thread.is_alive()]
+                self._stopping[name] = earlier
+                if earlier and not busy:
+                    continue
+                thread = threading.Thread(target=self._cancel_one, args=(name, cancel),
+                                          name=f"stop-{name}", daemon=True)
+                try:
+                    thread.start()
+                except RuntimeError:
+                    log.exception("A field service could not be told to stop")
+                    told = False
+                    continue
+                earlier.append(thread)
             if busy:
                 named.append(name)
         return named if told else None
