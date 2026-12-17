@@ -95,7 +95,7 @@
     status.setAttribute("role", "status");
     add(panel, "h3", "Raw output");
     const raw = add(panel, "pre", "", "hosts-run-output");
-    raw.setAttribute("aria-label", "Raw output");
+    raw.setAttribute("aria-label", "Current run output");
     raw.tabIndex = 0;
     add(panel, "h3", "Hosts");
     const hostRows = add(panel, "table", null, "hosts-run-hosts");

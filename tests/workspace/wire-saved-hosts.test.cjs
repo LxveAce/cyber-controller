@@ -93,6 +93,7 @@ test("keyboard and page read the signed-in document through Flask", {
   await press("Enter");
   const raw = page.locator('pre.hosts-saved[aria-label="Raw output"]');
   await raw.waitFor();
+  assert.equal(await page.getByLabel("Current run output", {exact: true}).count(), 1);
   assert.equal(posts.length, 1);
   const {message, response} = posts[0];
   assert.equal(message.method, "POST");
