@@ -545,7 +545,9 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
 
     if stop_asked():
         return not_started_cancelled(say, name)
+    check_port()
     say(CommandEcho(echo))
+    # A progress callback can take time. Recheck just before creating the process.
     check_port()
     if stop_asked():
         return not_started_cancelled(say, name)

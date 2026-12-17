@@ -930,7 +930,7 @@ def completion(desk):
         assert done.wait(10)
 
 
-@pytest.mark.parametrize("when", ["before reservation", "after chip", "tool echo", "unchanged"])
+@pytest.mark.parametrize("when", ["before reservation", "after chip", "before echo", "tool echo", "unchanged"])
 def test_erase_checks_usb_at_each_tool(when):
     with desktop() as desk:
         manager = desk.manager
@@ -949,11 +949,16 @@ def test_erase_checks_usb_at_each_tool(when):
                 manager.add_device(visible[0])
             return flash_core.Board("esp32", 4)
 
+        lines = []
+
         def echo(line):
+            lines.append(line)
             if when == "tool echo" and isinstance(line, tool_process.CommandEcho):
                 change()
 
         def erase(port, chip, capture):
+            if when == "before echo":
+                change()
             return tool_process.run(["fake"], echo, echo="fake", name="fake", silence=1)
 
         def tool(*args):
@@ -970,6 +975,8 @@ def test_erase_checks_usb_at_each_tool(when):
                 patch.object(tool_process, "_Tree", tool), completion(desk):
             assert post(decision).status_code == 200
         assert calls == (["private-number"] if when == "unchanged" else [])
+        assert any(isinstance(line, tool_process.CommandEcho) for line in lines) == (
+            when in ("tool echo", "unchanged"))
         assert not desk.engine.is_port_busy("USB-A")
         if when != "unchanged":
             last = [p for n, p in desk.events if n == "erase_progress" and p.get("done")][-1]
