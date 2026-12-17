@@ -68,6 +68,8 @@ DANGER = {
                 "controlled lab only.",
 }
 CHANGED = "The choice changed after the review. Nothing was started. Review it again."
+STALE_READING = ("The connection or the board on {port} changed after its version was read, so "
+                 "that reading offers no update. Read the version again.")
 CHOOSE_BOARD = "Choose a board from the list."
 MARAUDER = "marauder"
 
@@ -243,6 +245,8 @@ def bind(services):
             unproven=call.request["unproven"]), sort_keys=True)
 
     def update_target(call):
+        """The update a review is of: the build, and the version read it was offered from, which
+        still has to be of the board on the port and the connection it was read on."""
         port, device = board(call)
         known = _firmware(device)
         if known != MARAUDER:
@@ -250,10 +254,13 @@ def bind(services):
                      if known else
                      f"The app does not know which firmware the board on {port} runs")
                     + ", so no update is offered. A full flash sets up any board.", 409)
+        reading = call.request["reading"]
+        if not current_app.extensions["cc_version_reading_holds"](port, reading):
+            _refuse(STALE_READING.format(port=port), 409)
         row = build_row(marauder()["name"], call.request["variant"])
         return "update:" + json.dumps(dict(
             profile=row["name"], firmware=_digest(row), variant=call.request["variant"],
-            mode="app", running=MARAUDER), sort_keys=True)
+            mode="app", running=MARAUDER, reading=reading), sort_keys=True)
 
     def file_target(call):
         return "file:" + json.dumps(kept(call.request["name"]), sort_keys=True)
@@ -320,7 +327,11 @@ def bind(services):
             _refuse("Rate limited.", 429)
         if response.status_code == 200 and isinstance(data, dict):
             running = data.get("running")
+            # The app's name for the reading: an update is offered from it, and only while the
+            # board and the connection it was read on are the port's.
+            reading = data.get("reading") if running else None
             return dict(kind="firmware-version", port=port, running=running, refused=None,
+                        reading=reading if isinstance(reading, str) else None,
                         message="" if running else "No matching reply.")
         known = isinstance(data, dict) and data.get("error") == "not_marauder"
         # Only a read the board answered offers an update. A refused read offers none.
@@ -358,7 +369,8 @@ def bind(services):
         unchanged(call, target)
         body = {"port": port, "board": generation,
                 "profile_id": json.loads(target[7:])["profile"],
-                "variant": call.request["variant"], "mode": "app"}
+                "variant": call.request["variant"], "mode": "app",
+                "reading": call.request["reading"]}
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def flash_file(call):
@@ -427,7 +439,9 @@ def bind(services):
         return set(), set()
 
     def update_class(call):
-        if len(call.request["variant"]) <= 120 and call.request["variant"].isprintable():
+        reading = call.request["reading"]
+        if (len(call.request["variant"]) <= 120 and call.request["variant"].isprintable()
+                and len(reading) == 32 and all(char in "0123456789abcdef" for char in reading)):
             update_target(call)
             return {"WRITES", "ERASES"}, set()
         return set(), set()

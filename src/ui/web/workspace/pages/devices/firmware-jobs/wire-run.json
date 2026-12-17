@@ -203,7 +203,8 @@
       "handler": "firmware-jobs.update",
       "requestSchema": {
         "port": "string",
-        "variant": "string"
+        "variant": "string",
+        "reading": "string"
       },
       "confirmation": "required",
       "outputs": [

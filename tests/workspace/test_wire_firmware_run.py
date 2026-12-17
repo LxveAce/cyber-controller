@@ -108,6 +108,59 @@ class Engine(FlashEngine):
                             "flash-file", port, name, place)
 
 
+# Marauder's answer to a version read, as v1.21.1 gives it, here saying v1.0.0.
+FIXTURE = Path(__file__).parents[1] / "fixtures/marauder/v1_21_1_protocolinfo_647_657.txt"
+FIXTURE_TOKEN = "0123456789abcdef0123456789abcdef"
+VERSION_REPLY = FIXTURE.read_text(encoding="utf-8").splitlines()[1].replace("v1.21.1", "v1.0.0")
+
+
+class Marauder:
+    """A stand-in for the app's connection to a Marauder board: it answers a version read with
+    the request's own echo and reply, and notes every line written to it."""
+
+    def __init__(self, port):
+        self.port, self.is_connected, self.wire, self._lines = port, True, [], []
+
+    def on_line(self, callback):
+        self._lines.append(callback)
+
+    def remove_line_callback(self, callback):
+        if callback in self._lines:
+            self._lines.remove(callback)
+
+    def on_state_change(self, _callback):
+        pass
+
+    def disconnect(self):
+        self.is_connected = False
+
+    def write(self, text):
+        self.wire.append(text)
+        if text.startswith("protocolinfo --machine "):
+            token = text.rsplit(" ", 1)[1]
+            for line in ("> #" + text, VERSION_REPLY.replace(FIXTURE_TOKEN, token)):
+                for callback in list(self._lines):
+                    callback(line)
+
+
+def connect(desk, port="USB-A"):
+    """The app connects to the Marauder board on *port*, as Inventory's Connect does."""
+    conn = Marauder(port)
+    desk.manager.close_connection(port)
+    with desk.manager._lock:
+        desk.manager._connections[port] = conn
+    desk.manager.get_device(port).connected = True
+    return conn
+
+
+def read_version(desk, port="USB-A"):
+    """Connect to the board on *port* and read its running version: the reading's name."""
+    connect(desk, port)
+    answer = ask(desk, run.VERSION, port=port)()
+    assert answer.status_code == 200, answer.json
+    return answer.json["result"]["reading"]
+
+
 def kept_backup(name="kept.bin", content=b"\x5a" * 64):
     path = Path(backup.folder(), name)
     path.write_bytes(content)
@@ -180,13 +233,16 @@ def reviewed(desk, command, **request):
     return review.json, post, post(review.json["decision"])
 
 
-def requests():
+def requests(desk=None):
+    """The request of each start. An update's names a version read of the board, made on *desk*
+    when one is given."""
+    reading = {run.UPDATE: read_version(desk)} if desk else {}
     return {
         run.BACKUP: dict(port="USB-A"),
         run.ERASE: dict(port="USB-A"),
         run.FLASH: dict(port="USB-A", profile=MARAUDER, variant="", mode="app", preBackup=False,
                         unproven=False),
-        run.UPDATE: dict(port="USB-A", variant=""),
+        run.UPDATE: dict(port="USB-A", variant="", reading=reading.get(run.UPDATE, "0" * 32)),
         run.FILE: dict(port="USB-A", name="mine.bin"),
         run.RESTORE: dict(port="USB-A", name="kept.bin"),
     }
@@ -243,7 +299,7 @@ def test_each_start_is_reviewed_with_its_board_its_target_and_the_warnings(comma
     with desktop() as desk:
         kept_backup()
         kept_file()
-        request = requests()[command]
+        request = requests(desk if command == run.UPDATE else None)[command]
         post = ask(desk, command, **request)
         review = post()
         assert review.status_code == 428, review.json
@@ -281,7 +337,7 @@ def test_a_forged_or_replayed_start_is_refused(command):
     with desktop() as desk:
         kept_backup()
         kept_file()
-        request = requests()[command]
+        request = requests(desk if command == run.UPDATE else None)[command]
         post = ask(desk, command, **request)
         # No request token.
         assert post(headers={}).status_code in (400, 403)
@@ -297,7 +353,12 @@ def test_a_forged_or_replayed_start_is_refused(command):
         review = post().json
         assert post(review["decision"]).status_code == 200
         replay = post(review["decision"])
-        assert replay.status_code == 403 and replay.json["error"] == "Decision expired or changed."
+        if command == run.UPDATE:
+            # The reading went with the update. Nothing is offered from it again.
+            assert replay.status_code == 409 and "Read the version again" in replay.json["error"]
+        else:
+            assert replay.status_code == 403
+            assert replay.json["error"] == "Decision expired or changed."
         assert len(finished(desk)) == 1
 
 
@@ -321,12 +382,42 @@ def test_the_job_shows_in_the_job_list_while_it_runs():
 
 def test_no_update_is_offered_to_a_board_the_app_knows_as_other_firmware():
     with desktop() as desk:
-        refused = ask(desk, run.UPDATE, port="USB-B", variant="")()
+        refused = ask(desk, run.UPDATE, port="USB-B", variant="", reading="0" * 32)()
         assert refused.status_code == 409 and refused.json["refused"] is True
         assert "as ghostesp, not Marauder" in refused.json["error"]
         version = ask(desk, run.VERSION, port="USB-B")().json["result"]
         assert version["refused"] == "not_marauder" and version["running"] is None
         assert finished(desk) == []
+
+
+def test_an_update_is_offered_from_a_version_read_on_the_connection_it_goes_to():
+    """Update names the version read it was offered from. A reconnect on the same port, to the
+    board the app still knows as Marauder, is another connection: the reading offers it nothing,
+    and a new read does."""
+    with desktop() as desk:
+        first = connect(desk)
+        version = ask(desk, run.VERSION, port="USB-A")().json["result"]
+        assert version["running"] == "v1.0.0" and version["reading"]
+        assert len(first.wire) == 1
+        update = dict(port="USB-A", variant="", reading=version["reading"])
+        connect(desk)
+        refused = ask(desk, run.UPDATE, **update)()
+        assert refused.status_code == 409 and refused.json["refused"] is True, refused.json
+        assert "Read the version again" in refused.json["error"]
+        # Reviewed on one connection, confirmed after a reconnect: refused, nothing written.
+        update["reading"] = read_version(desk)
+        post = ask(desk, run.UPDATE, **update)
+        review = post()
+        assert review.status_code == 428, review.json
+        connect(desk)
+        refused = post(review.json["decision"])
+        assert refused.status_code in (403, 409) and refused.json["refused"] is True
+        assert desk.engine.asked == []
+        # Read again on the live connection: reviewed, confirmed and flashed, the app alone.
+        update["reading"] = read_version(desk)
+        _, _, sent = reviewed(desk, run.UPDATE, **update)
+        assert sent.status_code == 200, sent.json
+        assert finished(desk) == [("flash", "USB-A", MARAUDER, "", "app", False)]
 
 
 def test_a_restore_is_bound_to_the_backup_the_review_named():
@@ -597,6 +688,10 @@ def browser():
                 result = peer.get_received() if peer else []
             elif "asked" in data:
                 result = desk.engine.asked
+            elif "connect" in data:
+                # The app connects to the Marauder board on the port, as Inventory's Connect does.
+                connect(desk, data["connect"])
+                result = {}
             elif "plug" in data:
                 # Another board is registered: the document changes under the page.
                 desk.manager.add_device(Device(data["plug"], firmware="bruce"))

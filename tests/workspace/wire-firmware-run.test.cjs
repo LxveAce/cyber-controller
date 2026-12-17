@@ -145,6 +145,31 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await notice.filter({hasText: "Not started."}).waitFor();
   assert.deepEqual(await app.request({asked: true}), [["board", "USB-A"]]);
 
+  // The board connects and answers its version: an update is offered from that reading, and the
+  // update names it.
+  await app.request({connect: "USB-A"});
+  await page.getByRole("button", {name: "Read running version"}).click();
+  await offer.filter({hasText: "Running v1.0.0, older than the listed release v1.22.0."}).waitFor();
+  const update = page.getByRole("button", {name: /^Update Marauder/});
+  assert.equal(await update.isHidden(), false);
+  const read = posts.filter(post => post.event.id === "firmware-jobs.version").at(-1);
+  assert.match(read.reply.result.reading, /^[0-9a-f]{32}$/);
+  await update.click();
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /Update Marauder on the board to build/);
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await notice.filter({hasText: "Not started."}).waitFor();
+  const offered = posts.filter(post => post.event.id === "firmware-jobs.update");
+  assert.deepEqual(offered.map(post => post.status), [428]);
+  assert.equal(offered[0].event.request.reading, read.reply.result.reading);
+
+  // Reading the chip closes that connection: the chip stays, and the update offer goes with it.
+  await page.getByRole("button", {name: "Detect chip"}).click();
+  await offer.filter({hasText: "Running v1.0.0 when last read."}).waitFor();
+  assert.equal(await update.isHidden(), true);
+  await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
+  assert.deepEqual(await app.request({asked: true}), [["board", "USB-A"], ["board", "USB-A"]]);
+
   // Another board arrives: the next start is refused as stale and the page refreshes, but what
   // was read of the board and what was chosen stay, and the board list gains the new board.
   await app.request({plug: "USB-C"});
@@ -158,7 +183,7 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   assert.equal(await firmware.inputValue(), "ESP32 Marauder");
   assert.equal(await build.inputValue(), "esp32_marauder_v1_22_0_old_hardware.bin");
   assert.equal(await page.getByLabel("Mode").inputValue(), "app");
-  await offer.filter({hasText: "Version not read."}).waitFor();
+  await offer.filter({hasText: "Running v1.0.0 when last read."}).waitFor();
 
   assert.equal(await flash.isEnabled(), true);
   await flash.click();
@@ -195,7 +220,7 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   assert.equal(replay.status, 403);
   assert.equal(JSON.parse(replay.body).error, "Decision expired or changed.");
   const asked = await app.request({asked: true});
-  assert.deepEqual(asked, [["board", "USB-A"], ["flash", "USB-A", "ESP32 Marauder",
+  assert.deepEqual(asked, [["board", "USB-A"], ["board", "USB-A"], ["flash", "USB-A", "ESP32 Marauder",
     "esp32_marauder_v1_22_0_old_hardware.bin", "app", false]]);
   if (process.env.WIRE_FIRMWARE_RUN_PROOF) {
     await page.screenshot({path: process.env.WIRE_FIRMWARE_RUN_PROOF, fullPage: true});

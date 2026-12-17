@@ -8,7 +8,7 @@
     {"scope": "firmware-jobs", "id": "firmware-jobs.backup", "handler": "firmware-jobs.backup", "classes": ["WRITES"]},
     {"scope": "firmware-jobs", "id": "firmware-jobs.erase", "handler": "firmware-jobs.erase", "classes": ["ERASES"]},
     {"scope": "firmware-jobs", "id": "firmware-jobs.flashBuild", "handler": "firmware-jobs.flashBuild", "classes": ["WRITES", "ERASES"], "freeText": ["profile", "variant", "mode"]},
-    {"scope": "firmware-jobs", "id": "firmware-jobs.update", "handler": "firmware-jobs.update", "classes": ["WRITES", "ERASES"], "freeText": ["variant"]},
+    {"scope": "firmware-jobs", "id": "firmware-jobs.update", "handler": "firmware-jobs.update", "classes": ["WRITES", "ERASES"], "freeText": ["variant", "reading"]},
     {"scope": "firmware-jobs", "id": "firmware-jobs.flashFile", "handler": "firmware-jobs.flashFile", "classes": ["WRITES", "ERASES"]},
     {"scope": "firmware-jobs", "id": "firmware-jobs.restore", "handler": "firmware-jobs.restore", "classes": ["WRITES", "ERASES"]}
   ]

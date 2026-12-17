@@ -25,7 +25,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   let pending = null;
   let choices = null;
   let builds = null;
-  // What the app read of each board: {chip, flashMb, notRead, running, refused, message}.
+  // What the app read of each board: {chip, flashMb, notRead, running, refused, message, reading,
+  // board}. `reading` is the app's name for a version read, which an update is offered from while
+  // the connection it was read on stays; `board` is the board's id in the list when it was read.
+  // The chip stays when that connection closes, the update offer does not.
   let readings = new Map();
   let waiting = false;
   const REFRESH = "firmware-jobs.refresh";
@@ -130,7 +133,11 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     const running = reading.running;
     if (!VERSION_TEXT.test(running || "")) {
       return {text: "Running version unknown. " + (reading.message || "No matching reply.") +
-        " An update writes the app alone to a board that runs Marauder.", update: true};
+        " An update needs a version the board answered. A full flash sets up any board."};
+    }
+    if (!reading.reading) {
+      return {text: "Running " + running + " when last read. The connection it was read on " +
+        "has closed or changed, so no update is offered. Read the running version again."};
     }
     if (!VERSION_TEXT.test(release || "")) {
       return {text: "Running " + running + ". Look up the Marauder builds to compare with the " +
@@ -155,7 +162,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       [BUILDS]: {profile: firmware.value},
       [FLASH]: {port, profile: firmware.value, variant: build.value, mode: mode.value,
         preBackup: preBackup.checked, unproven: row?.why === "not shown" && unproven.checked},
-      [UPDATE]: {port, variant: builds?.profile === choices?.update ? build.value : ""},
+      [UPDATE]: {port, variant: builds?.profile === choices?.update ? build.value : "",
+        reading: readings.get(port)?.reading || ""},
       [FILE]: {port, name: file.value},
       [RESTORE]: {port, name: backup.value}
     }[id];
@@ -275,9 +283,14 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
 
   function showChoices(detail) {
     choices = detail;
-    // What was read of a board stays while the board is in the document.
-    for (const port of readings.keys()) {
-      if (!detail.boards.some(item => item.port === port)) readings.delete(port);
+    // What was read of a board stays while the board is in the document. A version reading
+    // offers an update only while the board is the one read and still connected.
+    for (const [port, reading] of readings) {
+      const item = detail.boards.find(entry => entry.port === port);
+      if (!item) readings.delete(port);
+      else if (reading.reading && (item.id !== reading.board || !item.connected)) {
+        readings.set(port, {...reading, reading: ""});
+      }
     }
     fill(board, detail.boards, boardText, item => item.port, "Choose a board");
     if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
@@ -329,8 +342,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     if (detail?.kind === "firmware-look") showChoices(detail);
     else if (detail?.kind === "firmware-builds" && detail.profile === firmware.value) showBuilds(detail);
     else if (detail?.kind === "firmware-board") {
+      // Reading the chip closed the connection a version was read on: the chip is kept, and the
+      // update offered from that reading is not.
       readings.set(detail.port, {...readings.get(detail.port), chip: detail.chip,
-        flashMb: detail.flashMb, notRead: detail.notRead, message: detail.message});
+        flashMb: detail.flashMb, notRead: detail.notRead, message: detail.message, reading: ""});
       // The app let go of its connection to read the chip, as the existing card does.
       const item = choices?.boards.find(entry => entry.port === detail.port);
       if (item?.connected) {
@@ -339,8 +354,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
         if (option) option.textContent = boardText(item);
       }
     } else if (detail?.kind === "firmware-version") {
+      const item = choices?.boards.find(entry => entry.port === detail.port);
       readings.set(detail.port, {...readings.get(detail.port), running: detail.running,
-        refused: detail.refused, message: detail.message});
+        refused: detail.refused, message: detail.message, reading: detail.reading || "",
+        board: item?.id});
     } else return;
     controls();
   }
