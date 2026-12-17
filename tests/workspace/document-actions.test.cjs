@@ -124,3 +124,14 @@ test("toolbar Start explains the same missing selection as the page", async t =>
     assert.equal(await start.getAttribute("title"), await button.getAttribute("title"));
   }
 });
+
+test("Quiet explains when alerts are unavailable", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/devices/inventory");
+  await page.locator("#warnings").click();
+  const quiet = page.getByRole("button", {name: "Quiet 10 min"});
+  await quiet.waitFor();
+  assert.equal(await quiet.isDisabled(), true);
+  assert.match(await quiet.getAttribute("title"), /Alerts unavailable/);
+});

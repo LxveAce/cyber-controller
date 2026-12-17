@@ -849,7 +849,7 @@
         add(row, "span", task.updated ?? "Update unknown", "ws-secondary");
       }
       quiet.textContent = muted ? "Resume" : "Quiet 10 min";
-      disable(quiet, !context.emit && "Notifications unavailable");
+      disable(quiet, (!context.emit || !alerts) && "Alerts unavailable. Use the existing pages to manage notifications.");
       const focused = doc.activeElement?.dataset.fault;
       faults.replaceChildren();
       if (!alerts?.length) add(faults, "div", alerts ? "No current alerts" : "Alerts unavailable");
