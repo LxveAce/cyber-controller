@@ -40,6 +40,22 @@ async function workspace(t) {
   return page;
 }
 
+test("Hosts gives a next step while a run is active", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/scan/hosts");
+  await page.locator(".hosts-run-status").waitFor({state: "attached"});
+  const states = await page.locator("#document").evaluate(root => {
+    const receipt = (state, started) => {
+      root.dispatchEvent(new CustomEvent("result", {detail: {kind: "netscan", runId: "example", state, started}}));
+      return root.querySelector(".hosts-run-status").textContent;
+    };
+    return [receipt("running", true), receipt("stopping", false)];
+  });
+  assert.match(states[0], /running.*Stop.*partial results/);
+  assert.doesNotMatch(states[1], /partial results/);
+});
+
 test("STOP ALL keeps the scan request visible when board delivery is unavailable", async t => {
   const page = await workspace(t);
   if (!page) return;

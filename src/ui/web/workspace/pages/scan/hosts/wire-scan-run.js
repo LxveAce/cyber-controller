@@ -160,6 +160,7 @@
       const percent = report.progress?.percent;
       if (report.state === "running" && Number.isFinite(percent)) parts.push(Math.round(percent) + "%");
       if (report.message) parts.push(report.message);
+      if (report.state === "running") parts.push("Use Stop to end the run and keep partial results.");
       return parts.join(" · ");
     }
 
