@@ -64,6 +64,7 @@ def _flash_events(engine, variant=None):
     write to stop, so it does not wait for one that is still on its way."""
     dm = DeviceManager()
     dm.add_device(Device(port=PORT, name="fake board"))
+    dm.scan_ports = dm.list_devices
     app, sio = create_app(dm, engine, EventBus(), TargetPool())
     events = []
     sio.emit = lambda name, payload=None, **_kw: events.append((name, payload))
@@ -344,6 +345,7 @@ def _post_a_flash(engine, **asked):
     flash and what was recorded in the activity log."""
     dm = DeviceManager()
     dm.add_device(Device(port=PORT, name="fake board"))
+    dm.scan_ports = dm.list_devices
     records = _Records()
     app, sio = create_app(dm, engine, EventBus(), TargetPool(), audit=records)
     events = []

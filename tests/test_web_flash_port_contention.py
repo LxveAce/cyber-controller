@@ -64,7 +64,13 @@ def test_flash_releases_managed_connection_before_esptool(monkeypatch):
     dm = DeviceManager()
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
     closed: list[str] = []
-    monkeypatch.setattr(dm, "close_connection", lambda port, owner=None: closed.append(port))
+    close = dm.close_connection
+
+    def record_close(port, **options):
+        closed.append(port)
+        return close(port, **options)
+
+    monkeypatch.setattr(dm, "close_connection", record_close)
 
     fe = FlashEngine()
     # The route may set the saved baud rate on the profile.
@@ -84,7 +90,6 @@ def test_flash_shares_the_per_ip_command_rate_limiter(monkeypatch):
     # Commands and flashes share a per-IP limit. Exhaust it through the other route.
     dm = DeviceManager()
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM5", name="ESP32-Marauder")])
-    monkeypatch.setattr(dm, "close_connection", lambda port, owner=None: None)
     fe = FlashEngine()
     monkeypatch.setattr(fe, "is_port_busy", lambda port: False)
     monkeypatch.setattr(fe, "load_profile", lambda path: object())

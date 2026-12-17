@@ -65,6 +65,9 @@ class InertConnection:
     def remove_line_callback(self, callback):
         pass
 
+    def disconnect(self):
+        self.is_connected = False
+
     def write(self, command):
         self.sent.append(command)
 
@@ -78,7 +81,7 @@ def desktop(monkeypatch):
         dm, engine, bus, conn = DeviceManager(), FlashEngine(), EventBus(), InertConnection()
         dm.add_device(Device(port=conn.port, firmware="marauder"))
         dm._connections[conn.port] = conn
-        monkeypatch.setattr(dm, "close_connection", lambda _port, **_only: None)
+        monkeypatch.setattr(dm, "scan_ports", dm.list_devices)
         if macro_recorder is not None:
             create_app = webapp.create_app
             monkeypatch.setattr(webapp, "create_app", lambda *args, **kwargs: create_app(

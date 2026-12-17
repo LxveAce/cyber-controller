@@ -91,9 +91,14 @@ def test_escaped_work_error_does_not_claim_a_write_never_began(
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_escaped_work_error_stays_private_in_web_events(monkeypatch, route):
+def test_escaped_work_error_stays_private_in_web_events(monkeypatch, route, tmp_path):
     _break_work(monkeypatch, route, RuntimeError(f"{PRIVATE_PATH} {PRIVATE_TOKEN}"))
-    monkeypatch.setattr(backup, "path_of", lambda _name: "fake-backup")
+    image = tmp_path / "image.bin"
+    image.write_bytes(b"image")
+    backup.write_meta(str(image), chip="esp32", port=PORT, flash_size="0x5", size_detected=True)
+    monkeypatch.setattr(backup, "folder", lambda: str(tmp_path))
+    monkeypatch.setattr(backup, "path_of", lambda _name: str(image))
+    monkeypatch.setattr(firmware_files, "path_of", lambda _name: str(image))
     monkeypatch.setattr(firmware_files, "what_is", lambda _name: object())
     monkeypatch.setattr(flash_engine, "written_as_it_is_at", lambda *_args: None)
     engine = FlashEngine()

@@ -75,8 +75,9 @@ class _Devices(DeviceManager):
         self.closed = []
         self.scans = 0
 
-    def close_connection(self, port, owner=None):
+    def close_connection(self, port, owner=None, **options):
         self.closed.append(port)
+        return super().close_connection(port, owner, **options)
 
     def scan_ports(self):
         self.scans += 1

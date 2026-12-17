@@ -20,9 +20,6 @@ from src.ui.web.app import create_app
 class _Devices(DeviceManager):
     """A board on COM7 that is only a record: no connection is closed, no port is scanned."""
 
-    def close_connection(self, port, owner=None):
-        pass
-
     def scan_ports(self):
         return []
 

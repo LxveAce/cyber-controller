@@ -56,6 +56,9 @@ class InertConnection:
         if callback in self.lines:
             self.lines.remove(callback)
 
+    def disconnect(self):
+        self.is_connected = False
+
     def write(self, _command):
         raise AssertionError("No hardware command is permitted in this test")
 
@@ -79,14 +82,17 @@ def request(port, path, cookie=None):
         conn.close()
 
 
-def assert_closed(server, dm, bus, conn):
+def assert_closed(server, dm, bus, conn, *, handed_over=False):
     assert not server.alive
     with socket.socket() as probe:
         probe.settimeout(1)
         assert probe.connect_ex(("127.0.0.1", server.port)) != 0
     assert dm._on_conn_opened == dm._on_changed == dm._on_connected == dm._on_disconnected == []
     assert conn.lines == []
-    assert conn.is_connected and dm.get_connection(conn.port) is conn
+    if handed_over:
+        assert not conn.is_connected and dm.get_connection(conn.port) is None
+    else:
+        assert conn.is_connected and dm.get_connection(conn.port) is conn
     assert all(not callbacks for topic, callbacks in bus._subscribers.items() if topic != "*")
 
 
@@ -314,7 +320,7 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
     readable = webapp.flash_badges.PROFILES_DIR / "bruce.json"
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": readable})
     monkeypatch.setattr(engine, "load_profile", lambda _path: types.SimpleNamespace())
-    monkeypatch.setattr(dm, "close_connection", lambda _port, **_only: None)
+    monkeypatch.setattr(dm, "scan_ports", dm.list_devices)
 
     def flash(*args, **kwargs):
         started.set()
@@ -364,7 +370,7 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
         release.set()
         closer.join(5)
     assert not errors and committed.is_set() and closed.is_set()
-    assert_closed(server, dm, bus, conn)
+    assert_closed(server, dm, bus, conn, handed_over=True)
 
 
 def test_qt_failure_before_application_creation_still_closes_server(monkeypatch):
