@@ -102,8 +102,8 @@ def test_the_send_itself_answers_a_gate_raised_after_two_bytes_as_not_known(
     _through_the_serial_layer(lambda: _Port(2, write_exc=PortGated("COM7")))(
         rig, conn, monkeypatch)
 
-    # The app's send, as the survey is handed it.
-    status, body = boards._send("COM7", "scanall")
+    # The app's send, as the survey is handed it, with no confirmation for the command.
+    status, body = boards._send("COM7", "scanall", False)
 
     assert (status, body) == (502, {"status": "unknown", "port": "COM7",
                                     "error": MAY_HAVE_REACHED, "disposition": SOME})
