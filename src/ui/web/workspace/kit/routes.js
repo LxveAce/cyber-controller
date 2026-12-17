@@ -923,7 +923,7 @@
     async function settle(event, quiet = false, own = false) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
-        for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close();
+        for (const dialog of doc.querySelectorAll("dialog[open]:not(#first-use)")) dialog.close();
         return {state: "done", result: await frame.requestStop()};
       }
       const mapCommand = snapshot.capabilities["placeRead." + event.id] === true;

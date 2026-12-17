@@ -629,10 +629,12 @@
       const accept = get("first-use-accept");
       const say = words => { get("first-use-status").textContent = words; };
       let accepted = false;
-      notice.close();
-      notice.showModal();
+      if (!notice.matches(":modal")) {
+        // Promote the server's open fallback in one turn. close() would queue a close event.
+        notice.removeAttribute("open");
+        notice.showModal();
+      }
       listen(notice, "cancel", event => event.preventDefault());
-      listen(notice, "close", () => { if (!accepted && !notice.open) notice.showModal(); });
       listen(doc.defaultView, "keydown", event => {
         if (accepted || event.ctrlKey && event.shiftKey && event.key === "F12") return;
         if (event.key === "Escape") event.preventDefault();
@@ -661,6 +663,7 @@
         } catch {
           say("Could not save your acceptance. Check that the app is still running, then press Accept again.");
           accept.disabled = false;
+          if (!notice.contains(doc.activeElement)) accept.focus();
         }
       });
     }
