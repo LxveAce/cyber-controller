@@ -423,6 +423,27 @@ def test_stop_all_at_the_door_of_a_confirmed_scan_keeps_it_from_starting(hosts, 
     assert hosts.trail.of("recon_start") == []
 
 
+def test_stop_all_while_a_confirmed_scan_s_scope_is_read_keeps_it_from_starting(hosts, monkeypatch):
+    # Reading a scope can wait on a name lookup for seconds, before the door is reached.
+    real, asked, confirmed = netscan.parse_scope, [], []
+
+    async def stop_all_during_the_lookup(*args, **options):
+        if confirmed and not asked:
+            asked.append(hosts.service.cancel_network())
+        return await real(*args, **options)
+
+    monkeypatch.setattr(netscan, "parse_scope", stop_all_during_the_lookup)
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    decision = post().json["decision"]
+    confirmed.append(True)
+    started = post(decision)
+    assert asked == [[]]
+    assert started.status_code == 409, started.json
+    assert "STOP ALL was pressed" in started.json["error"] and started.json["refused"] is True
+    assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
+    assert hosts.trail.of("recon_start") == []
+
+
 def test_stop_all_before_the_confirmation_leaves_the_confirmed_scan_to_start(hosts):
     post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
     decision = post().json["decision"]

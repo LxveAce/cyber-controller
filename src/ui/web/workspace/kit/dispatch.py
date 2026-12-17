@@ -293,7 +293,7 @@ def register(app, bp, book, services, requires_auth, authorize):
             audit("workspace_refused", call)
         return jsonify(error=reason, refused=True, stale=stale), status
 
-    def prepare(event, call, handler, token, challenge):
+    def prepare(event, call, handler, token, challenge, admission=None):
         stop = call.command["dangerClass"] == ["STOP"]
         if not stop and services.field.limited():
             return jsonify(error="Rate limited.", refused=True), 429
@@ -322,12 +322,6 @@ def register(app, bp, book, services, requires_auth, authorize):
         elif token is not None:
             return refused(call, "Unexpected decision.")
 
-        admission = None
-        if review:
-            # Taken before the confirmed call can wait to be admitted: a stop while it waits, or
-            # once it is let in, reaches the handler's start.
-            admit = getattr(handler, "admit", None)
-            admission = admit() if callable(admit) else None
         with services.field.starting() if review else nullcontext(True) as admitted:
             if not admitted:
                 return refused(call, "The application is closing.", 503)
@@ -368,6 +362,11 @@ def register(app, bp, book, services, requires_auth, authorize):
                 abort(400)
             if event["id"] == "stop-all" and "stop-all" in bound:
                 return bound["stop-all"]()
+            # Taken as soon as a confirmed call arrives, before its inputs are read (a scope can
+            # wait on a name lookup) or it waits to be admitted: a stop from now on reaches the
+            # handler's start.
+            admit = getattr(bound.get(event["id"]), "admit", None)
+            admission = admit() if token and callable(admit) else None
             call = resolve(event)
         except (ValueError, RecursionError) as error:
             if token and not services.field.limited():
@@ -383,7 +382,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         if handler is None:
             return jsonify(error=unavailable + "Local action only.", refused=True), 403
         try:
-            prepared = prepare(event, call, handler, token, challenge)
+            prepared = prepare(event, call, handler, token, challenge, admission)
         except HTTPException:
             raise
         except Exception as error:
