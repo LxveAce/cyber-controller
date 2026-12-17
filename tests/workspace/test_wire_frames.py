@@ -12,6 +12,7 @@ from src.core.toolkit.block_file import BlockFile, Interface, Option, Packet, Se
 from src.core.toolkit.capture_flow import block_frames, classic_frames
 from src.core.toolkit.packet_index import PacketIndex
 from src.core.toolkit.packet_session import PacketSession
+from src.ui.web.workspace.handlers import wire_frames
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/packets"
@@ -158,6 +159,39 @@ def test_new_upload_preserves_an_active_transfer_in_another_document(opened):
     assert "full" in extra["error"] and "fileRef" not in extra
     assert post(first, **scope).json["result"]["received"] == 46080
     assert post(tail).status_code == 403
+
+
+def test_decoding_one_capture_leaves_other_documents_readable():
+    index = wire_frames.Captures()
+    with patch.object(wire_frames, "Captures", return_value=index), offline() as (client, headers):
+        def send(scope, data):
+            document = scope["documentId"]
+            snapshot = client.get(COMMANDS, headers={"X-Workspace-Document": document}).json
+            return client.post(INVOKE, headers=headers, json=dict(
+                id="packets.open", revision=scope["revision"], documentId=document,
+                registryRevision=snapshot["revision"], request=data))
+
+        for n in (3, 4):
+            assert send(bootstrap(client, PAGE)[1], request(classic(n))).status_code == 200
+        first = bootstrap(client, PAGE)[1]
+        ref = send(first, request(classic(1, 21))).json["result"]["fileRef"]
+        second = bootstrap(client, PAGE)[1]
+        extra = bootstrap(client, PAGE)[1]
+        table = wire_frames.Capture.table
+        reads = []
+
+        def during_decode(capture, key):
+            if not index.lock.locked() and not reads:
+                reads.append(send(first, request(ref=ref, row=21)))
+                reads.append(send(extra, request(classic(5))))
+            return table(capture, key)
+
+        with patch.object(wire_frames.Capture, "table", during_decode):
+            assert send(second, request(classic(2))).status_code == 200
+        assert len(reads) == 2
+        assert reads[0].json["result"]["selected"] == 21
+        assert "full" in reads[1].json["result"]["error"]
+        assert not index.building
 
 
 def test_opening_more_files_elsewhere_preserves_the_current_page(opened):

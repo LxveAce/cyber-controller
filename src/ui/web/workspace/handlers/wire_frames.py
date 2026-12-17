@@ -12,7 +12,7 @@ from pathlib import Path
 from re import ASCII, fullmatch
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Condition, Lock
 from time import monotonic
 
 from flask import abort, request
@@ -175,6 +175,8 @@ class Captures:
 
     def __init__(self):
         self.lock = Lock()
+        self.ready = Condition(self.lock)
+        self.building = set()
         self.views = OrderedDict()
         self.pending = {}
 
@@ -220,7 +222,7 @@ def classify(call):
 def bind(services):
     unshared = Captures()
 
-    def open_capture(index, owner, req, now):
+    def prepare(index, owner, req, now):
         captures, pending = index.views, index.pending
         ref = req["fileRef"]
         if not req["data"]:
@@ -254,8 +256,8 @@ def bind(services):
         if len(chunk) > CHUNK or len(data) + len(chunk) > MAX_BYTES:
             abort(413)
         # Each document needs a slot for its latest selection, even during an upload.
-        current = {identity: file_ref for identity, file_ref in captures}
-        owners = set(current) | {identity for identity, _, _ in pending}
+        owners = {identity for identity, _ in captures} | index.building
+        owners.update(identity for identity, _, _ in pending)
         if len(owners | {owner}) > CACHE_SIZE:
             return {"error": "The capture viewer is full. Try again when an unfinished upload "
                              "expires or a view has been idle for 30 minutes."}
@@ -270,6 +272,9 @@ def bind(services):
             return dict(fileRef=ref, received=len(data))
         pending.pop(transfer, None)
         data.extend(chunk)
+        return ref, data
+
+    def finish(index, owner, ref, data):
         try:
             capture = Capture.build(data)
         except (ClassicFileError, BlockFileError) as error:
@@ -285,12 +290,33 @@ def bind(services):
                 "The decoded fields exceed the table limits. "
                 "You can still page through the frames and bytes here.")
         result = capture.select(ref, 1, 0)
-        if len(captures) >= CACHE_SIZE:
-            current.pop(owner, None)
-            previous = next(key for key in captures if key not in current.items())
-            del captures[previous]
-        captures[owner, ref] = capture
+        with index.lock:
+            index.expire(monotonic())
+            if len(index.views) >= CACHE_SIZE:
+                current = {identity: file_ref for identity, file_ref in index.views}
+                current.pop(owner, None)
+                previous = next(key for key in index.views if key not in current.items())
+                del index.views[previous]
+            index.views[owner, ref] = capture
         return result
+
+    def open_capture(index, owner, req):
+        with index.ready:
+            # Serialize final uploads for one document while others can still read or open.
+            if req["data"] and req["final"]:
+                index.ready.wait_for(lambda: owner not in index.building)
+            now = monotonic()
+            index.expire(now)
+            staged = prepare(index, owner, req, now)
+            if isinstance(staged, dict):
+                return staged
+            index.building.add(owner)
+        try:
+            return finish(index, owner, *staged)
+        finally:
+            with index.ready:
+                index.building.remove(owner)
+                index.ready.notify_all()
 
     def read(call):
         if call.access.role != "operator" or not call.access.capabilities["local"]:
@@ -300,12 +326,11 @@ def bind(services):
             abort(409, description="The capture document changed. Reopen the page.")
         owner = (call.user, call.document_id, call.document.revision)
         index = services.captures or unshared
+        if call.command["id"] == "packets.open":
+            result = open_capture(index, owner, call.request)
+            return dict(result, kind="capture", selectionId=call.request["selectionId"])
         with index.lock:
-            now = monotonic()
-            index.expire(now)
-            if call.command["id"] == "packets.open":
-                result = open_capture(index, owner, call.request, now)
-                return dict(result, kind="capture", selectionId=call.request["selectionId"])
+            index.expire(monotonic())
             for (identity, ref), capture in reversed(index.views.items()):
                 if identity == owner:
                     return capture.select(ref, capture.row, capture.byte_offset)
