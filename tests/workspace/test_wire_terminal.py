@@ -392,14 +392,91 @@ def test_a_subscription_says_whether_it_is_followed_and_a_refused_one_can_be_ask
     assert subscribe("COM8") == {"port": "COM8", "following": False, "reason": "not-connected"}
     assert subscribe("COM5") == {"port": "COM5", "following": False, "reason": "unknown"}
     # The app takes a subscription from the command budget. A refusal says so, and the
-    # bracketed line it also sends is only board output to the page.
+    # bracketed line it also sends is marked as the app's own.
     while (answer := subscribe("COM7")).get("following"):
         pass
     assert answer == {"port": "COM7", "following": False, "reason": "limited"}
-    assert socket.get_received()[-1]["args"][0] == {"port": "COM7", "line": "[Rate limited]"}
+    assert socket.get_received()[-1]["args"][0] == {"port": "COM7", "line": "[Rate limited]",
+                                                    "app": True}
     now[0] += 11
     assert subscribe("COM7") == {"port": "COM7", "following": True}
     socket.disconnect()
+
+
+def test_board_lines_reach_only_a_socket_whose_subscription_was_taken(desk):
+    com7 = desk.board("COM7")
+    desk.board("COM8")
+    now = [1000.0]
+    desk.start(clock=lambda: now[0])
+    with desk.client.session_transaction() as session:
+        csrf = session["csrf"]
+
+    def socket():
+        made = desk.sio.test_client(desk.app, flask_test_client=desk.client, auth={"csrf": csrf})
+        assert made.is_connected()
+        return made
+    a, b = socket(), socket()
+    asks = iter(range(1, 1000))
+
+    def follow(port):
+        return a.emit("subscribe_serial", {"port": port, "ask": next(asks)}, callback=True)
+
+    def leave(port, ask=None):
+        return a.emit("unsubscribe_serial", {"port": port, "ask": next(asks) if ask is None
+                                             else ask}, callback=True)
+
+    def heard(client, port="COM7"):
+        events = [(item["name"], item["args"][0]) for item in client.get_received()]
+        return [(data.get("app", False), data["line"]) for name, data in events
+                if name == "serial_output" and data.get("port") == port]
+
+    assert follow("COM7") == {"port": "COM7", "following": True}
+    com7.emit("ONE")
+    assert heard(a) == [(True, "[Subscribed to COM7]"), (False, "ONE")]
+    assert heard(b) == [], "a socket that never followed COM7 hears none of it"
+
+    # A to B: the page lets COM7 go as it follows COM8.
+    assert follow("COM8") == {"port": "COM8", "following": True}
+    assert leave("COM7") == {"port": "COM7", "following": False}
+    com7.emit("AWAY")
+    assert heard(a) == [] and heard(b) == []
+
+    # Back to A while the budget is spent: refused, and the board's lines wait with the retry.
+    while b.emit("subscribe_serial", {"port": "COM5"}, callback=True).get("reason") != "limited":
+        pass
+    assert follow("COM7") == {"port": "COM7", "following": False, "reason": "limited"}
+    com7.emit("WHILE WAITING")
+    assert heard(a) == [(True, "[Rate limited]")]
+    now[0] += 11
+    assert follow("COM7") == {"port": "COM7", "following": True}
+    com7.emit("BACK")
+    assert heard(a) == [(True, "[Subscribed to COM7]"), (False, "BACK")]
+
+    # A refused try ends a subscription that was taken, as a page that never let go sees it.
+    for _ in range(61):
+        b.emit("subscribe_serial", {"port": "COM5"})
+    assert follow("COM7")["reason"] == "limited"
+    com7.emit("AFTER THE REFUSAL")
+    assert heard(a) == [(True, "[Rate limited]")]
+    now[0] += 11
+
+    # An older let-go that arrives after a newer subscription leaves it in place.
+    assert follow("COM7") == {"port": "COM7", "following": True}
+    latest = next(asks) - 1
+    assert leave("COM7", ask=latest - 1) == {"port": "COM7", "stale": True}
+    com7.emit("STILL HERE")
+    assert heard(a)[-1] == (False, "STILL HERE")
+    assert heard(b) == []
+
+    # A socket that goes takes its subscription with it.
+    a.disconnect()
+    com7.emit("NOBODY")
+    assert heard(b) == []
+    c = socket()
+    com7.emit("LATER")
+    assert heard(c) == []
+    b.disconnect()
+    c.disconnect()
 
 
 def test_a_bad_socket_is_refused_and_hears_nothing(desk):

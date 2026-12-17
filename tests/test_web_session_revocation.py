@@ -195,6 +195,9 @@ def _capture_socket_handlers(monkeypatch) -> dict:
 def test_stale_generation_socket_events_are_noops(monkeypatch):
     emitted: list[dict] = []
     monkeypatch.setattr(webapp, "emit", lambda _e, payload=None, **k: emitted.append(payload or {}))
+    # Outside a socket there is no room to join or leave either.
+    monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+    monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
     captured = _capture_socket_handlers(monkeypatch)
     app, _sio = _make()
     subscribe = captured["subscribe_serial"]

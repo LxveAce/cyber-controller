@@ -23,10 +23,11 @@ test("Operate / Console lists the board's commands, sends lines through the door
     await panel.getByText(/Stream connected/).waitFor();
     const transcript = panel.getByRole("log", {name: "Console transcript"});
     await transcript.getByText("[Subscribed to COM7]", {exact: true}).waitFor();
-    // Lines before any command are filed under no command, and nothing claims a send.
+    // Lines before any command are filed under no command, and nothing claims a send. The
+    // app's word that it follows the board is badged as its notice.
     const before = transcript.locator(".console-entry").first();
-    assert.equal(await before.textContent(), "Before the first command[Subscribed to COM7]");
-    assert.equal(await before.locator(".dock-badge").count(), 0);
+    assert.equal(await before.textContent(), "Before the first commandNotice[Subscribed to COM7]");
+    assert.deepEqual(await before.locator(".dock-badge").allTextContents(), ["Notice"]);
     const badge = entry => entry.locator(".dock-line .dock-badge").first();
 
     // The catalog shows how the app reads each command before it is sent.

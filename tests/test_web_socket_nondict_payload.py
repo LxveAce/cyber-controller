@@ -44,6 +44,9 @@ def _capture_socket_handlers(monkeypatch) -> dict:
 def test_socket_handlers_ignore_non_dict_payload(monkeypatch, event, payload):
     captured = _capture_socket_handlers(monkeypatch)
     monkeypatch.setattr(webapp, "emit", lambda *a, **k: None)
+    # Outside a socket there is no room to join or leave either.
+    monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+    monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
 
     dm = DeviceManager()
     dm.add_device(Device(port="COM3", name="Marauder", firmware="marauder", connected=True))

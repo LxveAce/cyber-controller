@@ -75,6 +75,9 @@ def test_concurrent_subscribe_same_port_keeps_single_callback(monkeypatch):
     captured = _capture_socket_handlers(monkeypatch)
     # Direct calls have no socket context for the acknowledgement.
     monkeypatch.setattr(webapp, "emit", lambda *a, **k: None)
+    # Outside a socket there is no room to join or leave either.
+    monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+    monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
 
     port = "COM3"
     # The timeout releases a lone waiter when the lock serializes the calls.

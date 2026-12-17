@@ -81,6 +81,9 @@ def _capture_socket_handlers(monkeypatch) -> dict:
 def _build(monkeypatch, ports):
     captured = _capture_socket_handlers(monkeypatch)
     monkeypatch.setattr(webapp, "emit", lambda *a, **k: None)  # neutralize the ack (no socket ctx)
+    # Outside a socket there is no room to join or leave either.
+    monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+    monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
 
     dm = DeviceManager()
     links: dict = {}

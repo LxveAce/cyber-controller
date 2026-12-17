@@ -43,6 +43,9 @@ def _build(monkeypatch, *, deny):
     captured = _capture_socket_handlers(monkeypatch)
     emits: list = []
     monkeypatch.setattr(webapp, "emit", lambda *a, **k: emits.append(a))
+    # Outside a socket there is no room to join or leave either.
+    monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+    monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
     monkeypatch.setattr(webapp.RateLimiter, "allow", lambda self, ip: not deny)
     dm = DeviceManager()
     dm.add_device(Device(port="COM4", name="Marauder", firmware="marauder", connected=True))
@@ -73,7 +76,7 @@ def test_rate_limited_send_command_feeds_back_to_request_port_no_dispatch(monkey
 def test_rate_limited_subscribe_feeds_back_to_request_port_no_subscribe(monkeypatch):
     app, captured, emits, calls = _build(monkeypatch, deny=True)
     _drive(app, captured["subscribe_serial"], {"port": "COM4"})
-    assert emits == [("serial_output", {"port": "COM4", "line": "[Rate limited]"})]
+    assert emits == [("serial_output", {"port": "COM4", "line": "[Rate limited]", "app": True})]
     assert calls["get_connection"] == 0, "a denied subscribe binds no callback"
 
 

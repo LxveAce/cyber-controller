@@ -46,7 +46,7 @@ from flask import (
     send_from_directory,
     session,
 )
-from flask_socketio import SocketIO, emit, join_room
+from flask_socketio import SocketIO, emit, join_room, leave_room
 
 from src.config import loadout
 from src.config import settings as app_settings
@@ -4639,12 +4639,45 @@ def create_app(
     # duplicating every serial line. Reconnects need the original connection to detach it.
     _serial_subs: dict = {}
     _serial_subs_lock = threading.Lock()
+    # A port's lines go only to the sockets in its room: those whose last subscription to it
+    # was taken. The newest ``ask`` each socket gave for each port, kept so a subscription and
+    # a let-go, which Socket.IO can handle out of order, act in the order the page asked.
+    _serial_asks: dict[str, dict[str, int]] = {}
+
+    def _serial_room(port: str) -> str:
+        return "serial:" + port
+
+    def _serial_ask_is_newest(port: str, data: dict) -> bool:
+        """Whether this socket's request for *port* is newer than every other it made for
+        that port. A request with no ``ask`` always is. A socket's first 64 port names are
+        kept. Called under ``_serial_subs_lock``."""
+        ask = data.get("ask")
+        if type(ask) is not int:
+            return True
+        seen = _serial_asks.setdefault(request.sid, {})
+        if port in seen and ask <= seen[port]:
+            return False
+        if port in seen or len(seen) < 64:
+            seen[port] = ask
+        return True
+
+    def _serial_refused(port: str, data: dict, line: str, reason: str) -> dict:
+        """Answer a subscription that was not taken. The socket follows *port* no more: the
+        page says it is not following it, and no line of the board reaches it until a later
+        subscription is taken. The app's own words come with ``app`` set, which no board line
+        has."""
+        with _serial_subs_lock:
+            if _serial_ask_is_newest(port, data):
+                leave_room(_serial_room(port))
+        emit("serial_output", {"port": port, "line": line, "app": True})
+        return {"port": port, "following": False, "reason": reason}
 
     @socketio.on("subscribe_serial")
     def on_subscribe_serial(data: dict) -> dict:
         """Follow a port's serial lines. A client that asks for an acknowledgement learns
-        whether it is following the port: the lines in brackets below reach the page as
-        board output and cannot tell it so."""
+        whether it is following the port; the app's lines in brackets come with ``app`` set,
+        and a board can print the same words. ``ask``, a number that grows with each request
+        of the socket, orders this subscription and the socket's let-go of the port."""
         if not _socket_authed():
             return {"following": False, "reason": "signed-out"}
         if not isinstance(data, dict):
@@ -4652,18 +4685,20 @@ def create_app(
         port = str(data.get("port", ""))
         # Both clients discard lines without a port, including rate-limit notices.
         if not cmd_limiter.allow(_client_ip()):
-            emit("serial_output", {"port": port, "line": "[Rate limited]"})
-            return {"port": port, "following": False, "reason": "limited"}
+            return _serial_refused(port, data, "[Rate limited]", "limited")
         if not _known_port(port):
-            emit("serial_output", {"port": port, "line": f"[Unknown port {port}]"})
-            return {"port": port, "following": False, "reason": "unknown"}
+            return _serial_refused(port, data, f"[Unknown port {port}]", "unknown")
         # A reconnect between lookup and registration could strand the callback on
         # the old connection. Take the subscription lock before the device manager
         # lock here and in the reconnect hook.
         subscribed = False
         with _serial_subs_lock:
+            if not _serial_ask_is_newest(port, data):
+                return {"port": port, "following": False, "reason": "stale"}
             conn = device_manager.get_connection(port)
-            if conn is not None and conn.is_connected:
+            if conn is None or not conn.is_connected:
+                leave_room(_serial_room(port))
+            else:
                 prev = _serial_subs.get(port)
                 if prev is not None:
                     prev_cb, prev_conn = prev
@@ -4672,20 +4707,37 @@ def create_app(
                         prev_conn.remove_line_callback(prev_cb)
                     conn.remove_line_callback(prev_cb)
                 def terminal_event(event: str | WithheldLine, p: str = port) -> None:
+                    room = _serial_room(p)
                     if isinstance(event, WithheldLine):
-                        socketio.emit("serial_notice", {"port": p, "message": event.message})
+                        socketio.emit("serial_notice", {"port": p, "message": event.message},
+                                      to=room)
                     else:
-                        socketio.emit("serial_output", {"port": p, "line": event})
+                        socketio.emit("serial_output", {"port": p, "line": event}, to=room)
 
                 cb = callbacks.guard(terminal_event)
                 _serial_subs[port] = (cb, conn)
                 getattr(conn, "on_terminal_line", conn.on_line)(cb)
+                join_room(_serial_room(port))
                 subscribed = True
         if subscribed:
-            emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]"})
+            emit("serial_output", {"port": port, "line": f"[Subscribed to {port}]", "app": True})
             return {"port": port, "following": True}
-        emit("serial_output", {"port": port, "line": f"[Not connected to {port}]"})
+        emit("serial_output", {"port": port, "line": f"[Not connected to {port}]", "app": True})
         return {"port": port, "following": False, "reason": "not-connected"}
+
+    @socketio.on("unsubscribe_serial")
+    def on_unsubscribe_serial(data: dict) -> dict:
+        """Stop following a port's lines on this socket, as a page does when it lets the board
+        go. Never limited. An older let-go than the socket's last subscription to the port
+        changes nothing."""
+        if not isinstance(data, dict):
+            data = {}
+        port = str(data.get("port", ""))
+        with _serial_subs_lock:
+            if not _serial_ask_is_newest(port, data):
+                return {"port": port, "stale": True}
+            leave_room(_serial_room(port))
+        return {"port": port, "following": False}
 
     def _reconcile_serial_on_open(port: str, _conn: Any) -> None:
         """Move an active serial subscription to the port's current connection on open_connection
@@ -4878,6 +4930,9 @@ def create_app(
         sid = request.sid
         with _sids_lock:
             _connected_sids.pop(sid, None)
+        # Socket.IO takes the socket out of every port's room as it goes.
+        with _serial_subs_lock:
+            _serial_asks.pop(sid, None)
         if host_shell_enabled:
             _close_host_shell(sid)
 

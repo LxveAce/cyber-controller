@@ -351,9 +351,11 @@
 
   // The boards of the device picker and the app's serial stream, shared by the dock's live
   // terminal and Operate / Console. A board line is data: nothing it says changes what the
-  // page says of a board, which comes from the board list alone.
+  // page says of a board, which comes from the board list alone. A board's lines reach the
+  // page only while the app has taken its subscription; the app's own words about a
+  // subscription come marked as its own and are shown as notices.
   function createLive(win, { csrf, devices, fetch, storage = null }) {
-    const ANSWER = 5000, RETRY_FIRST = 1000, RETRY_MAX = 10000;
+    const ANSWER = 5000, RETRY_FIRST = 1000, RETRY_MAX = 10000, HELD = 200;
     const key = "workspace.device";
     const valid = item => item && typeof item.id === "string" && typeof item.port === "string";
     const watchers = new Set();
@@ -366,6 +368,8 @@
     let script = null;
     let reading = 0;
     let closed = false;
+    // Numbers each subscription and let-go, so the app takes them in the order they were asked.
+    let asks = 0;
 
     function keep(port) {
       chosen = boards.some(item => item.port === port) ? port
@@ -452,17 +456,21 @@
       clearTimeout(old?.timer);
       if (!socket?.connected || !listeners.has(port)) return;
       const tries = old?.state === "following" ? 0 : old?.tries || 0;
-      const follow = { state: "joining", tries, timer: null, retry: 0 };
+      const follow = { state: "joining", tries, timer: null, retry: 0, held: [] };
       const asked = socket;
       follows.set(port, follow);
       soon();
-      asked.timeout(ANSWER).emit("subscribe_serial", { port }, (error, ack) => {
+      asked.timeout(ANSWER).emit("subscribe_serial", { port, ask: ++asks }, (error, ack) => {
         if (closed || asked !== socket || follows.get(port) !== follow) return;
         const answer = !error && ack && typeof ack === "object" ? ack : {};
         const reason = answer.reason === "signed-out" ? answer.reason
           : answer.port !== port ? "lost" : answer.following === true ? "following"
           : ["limited", "not-connected", "unknown"].includes(answer.reason) ? answer.reason : "lost";
         follow.state = reason;
+        // Lines that came while the app answered are shown only once it took this subscription.
+        const held = follow.held;
+        follow.held = [];
+        if (reason === "following") for (const [kind, data] of held) deliver(kind, data);
         if (reason === "limited" || reason === "lost") {
           follow.retry = Math.min(RETRY_MAX, RETRY_FIRST * 2 ** follow.tries);
           follow.tries++;
@@ -477,6 +485,13 @@
     function deliver(kind, data) {
       const text = kind === "line" ? data?.line : data?.message;
       if (typeof data?.port !== "string" || typeof text !== "string") return;
+      const follow = follows.get(data.port);
+      // The app's own answer to this page's subscription, which no board line can pass for.
+      if (data.app === true) kind = "notice";
+      else if (follow?.state === "joining") {
+        if (follow.held.length < HELD) follow.held.push([kind, data]);
+        return;
+      } else if (follow?.state !== "following") return;
       for (const listener of [...(listeners.get(data.port) || [])]) listener({ kind, text });
     }
 
@@ -533,6 +548,8 @@
           listeners.delete(port);
           clearTimeout(follows.get(port)?.timer);
           follows.delete(port);
+          // The app stops sending this board's lines to the page.
+          if (socket?.connected) socket.emit("unsubscribe_serial", { port, ask: ++asks });
         }
       };
     }

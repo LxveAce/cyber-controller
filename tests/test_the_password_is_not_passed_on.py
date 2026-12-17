@@ -75,6 +75,9 @@ class Readers:
 
         monkeypatch.setattr(webapp.SocketIO, "on", capturing)
         monkeypatch.setattr(webapp, "emit", lambda *a, **k: None)
+        # Outside a socket there is no room to join or leave either.
+        monkeypatch.setattr(webapp, "join_room", lambda *a, **k: None)
+        monkeypatch.setattr(webapp, "leave_room", lambda *a, **k: None)
         self.app, sio = webapp.create_app(dm, FlashEngine(), EventBus(), TargetPool())
         self.emitted: list = []
         monkeypatch.setattr(sio, "emit", lambda *a, **k: self.emitted.append(a))
