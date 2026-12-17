@@ -65,7 +65,7 @@
       script.onerror = () => {
         scripts.delete(src);
         script.remove();
-        resolve();
+        resolve(false);
       };
       doc.head.append(script);
     });
@@ -76,9 +76,12 @@
   const mapAssets = "/api/work/maps/assets/";
   let libre;
   async function loadMap(doc, nonce) {
-    await loadScript(doc, "place-fallback.js", nonce, mapAssets);
-    await loadScript(doc, "place-gl.js", nonce, mapAssets);
-    await loadScript(doc, "pages/analyze/map/wire-place-view.js", nonce);
+    for (const [path, base] of [["place-fallback.js", mapAssets], ["place-gl.js", mapAssets],
+      ["pages/analyze/map/wire-place-view.js"]]) {
+      if (await loadScript(doc, path, nonce, base) === false) {
+        throw new Error("Map asset unavailable. Reopen the map to try again.");
+      }
+    }
   }
 
   function loadLibre(doc) {
@@ -86,8 +89,13 @@
       const style = doc.createElement("link");
       style.rel = "stylesheet";
       style.href = mapAssets + "libre/maplibre-gl.css";
-      doc.head.append(style);
-      libre = import("/api/work/maps/assets/libre/maplibre-gl.mjs");
+      const css = new Promise((resolve, reject) => {
+        style.onload = resolve;
+        style.onerror = () => reject(new Error("Map stylesheet unavailable."));
+        doc.head.append(style);
+      });
+      libre = Promise.all([import("/api/work/maps/assets/libre/maplibre-gl.mjs"), css])
+        .then(([module]) => module);
     }
     return libre;
   }
