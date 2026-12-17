@@ -637,7 +637,7 @@
     const life = new AbortController();
     const {signal} = life;
     // The picker's boards stay out of the page snapshot. Pages read their own device lists.
-    const {csrf, names, route, devices: boards, ...identity} = initial;
+    const {csrf, names, route, devices: boards, disconnected = [], ...identity} = initial;
     function capabilities(server) {
       return {...server, detach: server.detach !== false && !!win.CCDetach &&
         typeof win.open === "function" && !win.opener};
@@ -1410,6 +1410,16 @@
     // no table of its own.
     win.CCLayouts?.appearance(doc, initial.display);
     mountOwnPage();
+    if (route.slug === "help" && disconnected.length) {
+      const details = add(host, "details");
+      add(details, "summary", "Pages not connected in this build");
+      const list = add(details, "ul");
+      for (const stage of catalog.stages) {
+        for (const page of stage.pages) {
+          if (disconnected.includes(page.slug)) add(list, "li", stage.label + " / " + page.label);
+        }
+      }
+    }
     if (initial.hasTable && !pageHost.querySelector(".cc-grid")) {
       const label = add(bar, "label", "Display filter");
       label.prepend(win.CCWorkspaceTokens.symbol("filter"));
@@ -1456,7 +1466,7 @@
     doc.querySelector(".stage").hidden = true;
     if (route.refs.pane) get("breadcrumb").textContent += " / " + route.refs.pane;
     const opened = restoreFiles();
-    const composed = frame.compose({catalog, router, files: opened,
+    const composed = frame.compose({catalog, router, disconnected, files: opened,
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
     views.push(composed);

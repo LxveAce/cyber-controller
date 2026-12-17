@@ -58,6 +58,8 @@ class Services:
     # The registered boards for the device picker: id, port, label, link and connection.
     boards: Callable = lambda: []
     open_files: Callable = lambda: ()
+    # Pages with a live table even in the absence of page commands.
+    table_pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,8 @@ def redact(value, withheld):
 
 def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
+    connected = {book.owners[name] for name in bound}.union(services.table_pages)
+    disconnected = sorted(PAGES.keys() - connected)
     csrf = services.field.requires_csrf_header
     if "api_broadcast_intent" in app.view_functions:
         bound["stop-all"] = lambda: _stop_all(app)
@@ -227,6 +231,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
         opened = current(key)
         return dict(**describe(*opened), readOnly="file" in route["refs"],
+                    disconnected=disconnected,
                     names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
                     display=persistence.display(user(), route["slug"], authorize,
                                                 services.storage),

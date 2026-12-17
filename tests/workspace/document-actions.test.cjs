@@ -40,6 +40,29 @@ async function workspace(t) {
   return page;
 }
 
+test("Help lists the same disconnected destinations marked in the rail", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/settings/help");
+  await page.locator("#navigation a").first().waitFor({state: "attached"});
+  const marked = page.locator("#navigation a").filter({hasText: /not connected/});
+  const paths = await marked.evaluateAll(nodes => nodes.map(a => a.pathname));
+  assert.ok(paths.includes("/work/analyze/map"));
+  assert.ok(paths.includes("/work/capture/capture-packets"));
+  for (const path of ["/work/capture/drive", "/work/analyze/packets", "/work/scan/wifi"]) {
+    assert.ok(!paths.includes(path), path);
+  }
+  const list = page.locator("#document details").filter({hasText: "Pages not connected"});
+  await list.locator("summary").click();
+  assert.deepEqual(await list.locator("li").allInnerTexts(),
+    await marked.evaluateAll(nodes => nodes.map(a =>
+      a.closest(".ws-stage").querySelector(".ws-stage-name").textContent + " / " + a.firstChild.textContent)));
+  await page.locator('[aria-controls="stage-analyze"]').click();
+  await marked.filter({hasText: "Map"}).click();
+  await page.waitForURL("**/work/analyze/map");
+  await page.locator(".ws-unconnected-notice").waitFor();
+});
+
 async function openCapture(page) {
   await page.goto("/work/analyze/packets");
   const header = "d4c3b2a1020004000000000000000000ffff000001000000";

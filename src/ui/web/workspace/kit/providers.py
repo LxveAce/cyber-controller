@@ -15,6 +15,8 @@ from .query import Table
 from .registry import read_manifest
 from .routes import PAGES, ROOT
 
+RECORDING_PAGES = ("drive", "library")
+
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
@@ -216,7 +218,7 @@ class FieldDocuments:
                            ("firmware", "Firmware", "string"),
                            ("connected", "Connected", "boolean")],
                           rows)
-        if page in {"drive", "library"} and ("run" in refs or not refs.get("pane")):
+        if page in RECORDING_PAGES and ("run" in refs or not refs.get("pane")):
             # A session is named by whoever recorded it, so its name is masked as the library's
             # own replies mask it.
             rows = [dict(id=s.id, name=redact(s.name, Known()).text, origin=s.origin, state=s.state)
@@ -290,6 +292,7 @@ def mount(app, field):
         return "browser"
 
     services = Services(field, document=documents.document, role=documents.role, host=host,
+                        table_pages=("inventory", *RECORDING_PAGES),
                         decisions=Reviews(), subjects=documents.subjects,
                         required=("context.filter",), captures=captures, boards=documents.boards,
                         open_files=documents.open_files)
