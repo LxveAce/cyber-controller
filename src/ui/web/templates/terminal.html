@@ -23,9 +23,6 @@
 <script nonce="{{ csp_nonce }}">
     const currentPort = {{ port|tojson }};
 
-    // Subscribe to serial output for this port
-    socket.emit('subscribe_serial', {port: currentPort});
-
     // Follow the tail only when the reader is at the bottom; when they scroll up to read history, hold
     // their position -- captured from ACTUAL scroll (not the scroll position at append time) and
     // re-pinned to their anchor node exactly across the 300-line trim (fractional-measurement safe).
@@ -113,6 +110,45 @@
     function onSerialNotice(data) {
         renderSerial({port: data.port, line: data.message}, true);
     }
+
+    // The app sends a board's lines only to a socket whose subscription it took, and a socket that
+    // reconnects is a new one: ask on every connect, and again after a refusal for the request
+    // limit. While the page is not following the board, it says so.
+    const REFUSED = {
+        'unknown': 'the app does not know this port',
+        'not-connected': 'the board is not connected',
+        'signed-out': 'you are signed out',
+    };
+    let retry = null;
+    function notFollowing(why) {
+        onSerialOutput({port: currentPort, line: '[Not following ' + currentPort + ': ' + why + ']'});
+    }
+    function subscribe() {
+        clearTimeout(retry);
+        retry = null;
+        socket.emit('subscribe_serial', {port: currentPort}, function (ack) {
+            if (!ack || ack.following !== false) return;
+            if (ack.reason === 'limited') {
+                notFollowing('the app is limiting requests. Trying again in 2 s.');
+                retry = setTimeout(function () {
+                    retry = null;
+                    if (socket.connected) subscribe();   // otherwise the next connect asks
+                }, 2000);
+            } else {
+                notFollowing((REFUSED[ack.reason] || 'the app turned the request away') + '.');
+            }
+        });
+    }
+    socket.on('connect', subscribe);
+    socket.on('disconnect', function (reason) {
+        clearTimeout(retry);
+        retry = null;
+        // Only a connection the app itself closed is not taken up again on its own.
+        notFollowing(reason === 'io server disconnect'
+            ? 'the app closed the connection. Reload the page to follow the board again.'
+            : 'the connection to the app was lost. Following again once it is back.');
+    });
+    if (socket.connected) subscribe();
 
     function sendCommand() {
         const input = document.getElementById('cmd-input');

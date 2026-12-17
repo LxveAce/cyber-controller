@@ -521,7 +521,14 @@ def browser_request(desk, socket, data):
         desk.conns[port].emit(line)
     elif "wire" in data:
         return {"wire": list(desk.conns[data["wire"]].wire)}
+    elif data.get("socket") == "disconnect":
+        if socket[0] is not None and socket[0].is_connected():
+            socket[0].disconnect()
+        socket[0] = None
     elif data.get("socket") == "connect":
+        # A page that connects again is a new socket; the one it had is gone.
+        if socket[0] is not None and socket[0].is_connected():
+            socket[0].disconnect()
         socket[0] = desk.sio.test_client(desk.app, flask_test_client=desk.client,
                                          auth=data.get("auth"))
         if not socket[0].is_connected():
@@ -547,7 +554,8 @@ def browser_request(desk, socket, data):
     else:
         path = data["path"]
         assert path.split("?")[0] in (COMMANDS, INVOKE, QUERY, "/api/work/boards") or path.startswith(
-            ("/work/", "/static/vendor/socket.io")), path
+            ("/work/", "/static/vendor/socket.io", "/terminal/", "/static/style.css",
+             "/manifest.webmanifest")), path
         if path == QUERY or data.get("body") is not None:
             response = desk.client.post(path, headers=data["headers"], data=data["body"])
         else:
@@ -582,7 +590,9 @@ if __name__ == "__main__":
         rig.board("COM8")
         # The rate limits read this clock, so the page can wait out a window at once.
         rig.later = [0.0]
-        rig.start(sys.argv[1] if len(sys.argv) > 1 else "/work/devices/inventory",
+        first = sys.argv[1] if len(sys.argv) > 1 else "/work/devices/inventory"
+        # An older page has no workspace document; the rig still opens one to sign in on.
+        rig.start(first if first.startswith("/work/") else "/work/devices/inventory",
                   clock=lambda: time.monotonic() + rig.later[0])
         peer = [None]
         try:

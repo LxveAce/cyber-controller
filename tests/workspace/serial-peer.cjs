@@ -79,7 +79,10 @@ async function open(t, start) {
     }
     if (request.method() === "GET") return poll(route);
     for (const packet of (request.postData() || "").split("\x1e")) {
-      if (packet.startsWith("40")) {
+      if (packet === "1") {
+        // The page closed its transport: the app's socket goes with it.
+        await ask({socket: "disconnect"});
+      } else if (packet.startsWith("40")) {
         const reply = await ask({socket: "connect", auth: JSON.parse(packet.slice(2) || "{}")});
         push(reply.connected ? '40{"sid":"page"}' : '44{"message":"refused"}');
         deliver(reply);
@@ -104,6 +107,9 @@ async function open(t, start) {
     }
     if (url.pathname === "/socket.io/") return socket(route, request, url);
     if (!(url.pathname.startsWith("/work/") || url.pathname === "/static/vendor/socket.io.min.js" ||
+        // The older terminal page and what its frame loads.
+        url.pathname.startsWith("/terminal/") || url.pathname === "/static/style.css" ||
+        url.pathname === "/manifest.webmanifest" ||
         ["/api/work/commands", "/api/work/invoke", "/api/work/boards", "/api/work/query"]
           .includes(url.pathname))) {
       errors.push(url.pathname);
