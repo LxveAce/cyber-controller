@@ -30,7 +30,6 @@ def opened(root):
     ):
         app.config["WORKSPACE_ENABLED"] = True
         field = app.extensions["cc_field"]
-        field.load_settings = lambda: {}
         field.health = lambda: {}
         ingestor = SimpleNamespace(add_event_observer=Mock(), remove_event_observer=Mock())
         field._services.update(
