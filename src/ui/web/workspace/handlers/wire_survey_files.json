@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "drive-report",
+      "id": "drive-report.importSurvey",
+      "handler": "drive-report.importSurvey",
+      "classes": ["READ"],
+      "freeText": ["format", "content"]
+    }
+  ]
+}
