@@ -70,8 +70,7 @@ class Invocation:
     command: dict
     request: dict
     subjects: tuple[str, ...] = ()
-    # What the handler's ``admit`` gave before the door admitted this confirmed call, or None.
-    admitted: object = None
+    network_stops: int | None = None
 
     def decision_key(self, revision):
         return json.dumps([
@@ -334,7 +333,7 @@ def register(app, bp, book, services, requires_auth, authorize):
                 if (selected is None or selected.decision_key(event["registryRevision"]) != key
                         or not _classified(book, handler, fresh)):
                     return refused(call, "The selection changed.", 409, stale=True)
-                call = replace(selected, admitted=admission)
+                call = replace(selected, network_stops=admission)
                 audit("workspace_accepted", call)
                 audit("workspace_started", call)
         # The service guards its actual start. Never hold up shutdown during a run.
@@ -355,6 +354,9 @@ def register(app, bp, book, services, requires_auth, authorize):
                 or not 0 < (request.content_length or 0) <= 65536):
             abort(400)
         token = request.headers.get("X-Workspace-Decision")
+        # The body identifies the command, but reading it can outlast a STOP ALL.
+        recon = app.extensions.get("cc_recon") if token else None
+        admission = recon.admit() if recon is not None else None
         challenge = services.decisions.take(token) if services.decisions and token else None
         try:
             event = json.loads(request.get_data(), object_pairs_hook=_unique_keys)
@@ -362,11 +364,6 @@ def register(app, bp, book, services, requires_auth, authorize):
                 abort(400)
             if event["id"] == "stop-all" and "stop-all" in bound:
                 return bound["stop-all"]()
-            # Taken as soon as a confirmed call arrives, before its inputs are read (a scope can
-            # wait on a name lookup) or it waits to be admitted: a stop from now on reaches the
-            # handler's start.
-            admit = getattr(bound.get(event["id"]), "admit", None)
-            admission = admit() if token and callable(admit) else None
             call = resolve(event)
         except (ValueError, RecursionError) as error:
             if token and not services.field.limited():

@@ -27,6 +27,7 @@ from src.models.device import Device
 from src.ui.web.app import create_app
 from src.ui.web.workspace.handlers import wire_scan_run
 from src.ui.web.workspace.kit import bindings, routes
+from src.ui.web.workspace.kit.decisions import Decisions
 from src.ui.web.workspace.kit.registry import Access
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
 
@@ -444,7 +445,41 @@ def test_stop_all_while_a_confirmed_scan_s_scope_is_read_keeps_it_from_starting(
     assert hosts.trail.of("recon_start") == []
 
 
+@pytest.mark.parametrize("when", ["before take", "after take", "after body"])
+def test_stop_all_during_confirmation_prevents_registration(hosts, monkeypatch, when):
+    hosts.wire.held.add("127.0.0.1")
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    decision = post().json["decision"]
+    stops = []
+    take = Decisions.take
+    read = hosts.app.request_class.get_data
+
+    def interrupt(point):
+        if point == when:
+            stops.append(hosts.service.cancel_network())
+
+    def taking(self, token):
+        interrupt("before take")
+        challenge = take(self, token)
+        interrupt("after take")
+        return challenge
+
+    def reading(self, *args, **kwargs):
+        data = read(self, *args, **kwargs)
+        if self.path == INVOKE:
+            interrupt("after body")
+        return data
+
+    monkeypatch.setattr(Decisions, "take", taking)
+    monkeypatch.setattr(hosts.app.request_class, "get_data", reading)
+    reply = post(decision)
+    assert stops == [[]]
+    assert reply.status_code == 409 and "STOP ALL was pressed" in reply.json["error"]
+    assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
+
+
 def test_stop_all_before_the_confirmation_leaves_the_confirmed_scan_to_start(hosts):
+    hosts.wire.held.add("127.0.0.1")
     post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
     decision = post().json["decision"]
     assert hosts.service.cancel_network() == []
