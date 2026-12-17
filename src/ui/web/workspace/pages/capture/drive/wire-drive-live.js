@@ -6,6 +6,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
   const life = new AbortController();
   const requests = context.requests;
   let recording = "";
+  let stoppedRecord = "";
   let cursor = 0;
   let missed = 0;
   let timer;
@@ -70,6 +71,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
 
   function poll(delay) {
     clearTimeout(timer);
+    if (context.registry.reason("drive.monitor", context)) return;
     timer = setTimeout(() => {
       if (doc.querySelector("dialog[open]")) poll(1500);
       else run("drive.monitor");
@@ -98,7 +100,6 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
         doc.getElementById("command-announcement").textContent || "Request cancelled.";
       if (follows && outcome.state === "refused") {
         halt.hidden = !!context.registry.reason("drive.halt", context);
-        return;
       }
       if (recording || outcome.state === "unknown") poll(2000);
     }
@@ -156,7 +157,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
   }
 
   function showStatus(data) {
-    const last = recording;
+    const last = recording || stoppedRecord;
+    stoppedRecord = "";
     recording = data.record;
     stop.hidden = !recording || data.auto;
     halt.hidden = !recording || !data.auto;
@@ -209,9 +211,11 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
         break;
       case "driveEnded":
       case "driveHalted":
+        stoppedRecord = recording;
+        recording = "";
         clearSources();
         status.textContent = "Drive stopped.";
-        if (!context.registry.reason("drive.monitor", context)) poll(0);
+        poll(0);
         break;
       case "driveReport": {
         const info = detail.overview;

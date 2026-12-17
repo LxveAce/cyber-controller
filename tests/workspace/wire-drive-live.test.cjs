@@ -24,6 +24,7 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   const posts = [];
   const errors = [];
   let forwarded = false;
+  let dropMonitor = false;
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
     const request = route.request();
@@ -37,6 +38,10 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
     if (message.path === "/api/work/invoke") {
       const {id} = JSON.parse(message.data);
       if (id.startsWith("drive.")) posts.push(id);
+      if (id === "drive.monitor" && dropMonitor) {
+        dropMonitor = false;
+        return route.abort();
+      }
     }
     server.stdin.write(JSON.stringify(message) + "\n");
     const line = await lines.next();
@@ -58,6 +63,18 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
     assert.doesNotMatch(await page.locator("#document").innerText(), /fixture|synthetic|private/i);
   }
   await begin();
+  const halt = page.getByRole("button", {name: "End drive locally", exact: true});
+  const monitors = () => posts.filter(id => id === "drive.monitor").length;
+  const before = monitors();
+  dropMonitor = true;
+  await halt.waitFor({timeout: 5000});
+  const warning = page.locator("#document .ws-warning").filter({hasText: "Interrupted. State unknown."});
+  await warning.waitFor({timeout: 5000});
+  assert.ok(await halt.isEnabled());
+  await warning.waitFor({state: "hidden", timeout: 7000});
+  assert.ok(monitors() >= before + 2);
+  assert.ok(await halt.isHidden());
+  await page.getByRole("status").filter({hasText: "0 new observations"}).waitFor({timeout: 5000});
   await page.getByRole("button", {name: "Stop and save", exact: true}).click();
   await page.getByText(/1 saved row/).waitFor();
   await page.getByRole("button", {name: "Open drive report", exact: true}).click();
@@ -70,11 +87,15 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   assert.equal(posts.filter(id => id === "drive.halt").length, 1);
   await begin();
   forwarded = true;
-  const halt = page.getByRole("button", {name: "End drive locally", exact: true});
   await page.getByRole("button", {name: "Refresh drive", exact: true}).click();
   await halt.click({timeout: 5000});
   await page.getByText("Drive stopped.", {exact: true}).waitFor({timeout: 5000});
   assert.ok(await page.getByRole("grid", {name: "Drive sources"}).isHidden());
+  // A refused final refresh must not restart the polling loop after a confirmed halt.
+  await page.locator("#document .ws-warning").filter({hasText: "Refused."}).waitFor({timeout: 5000});
+  await assert.rejects(page.waitForRequest(request =>
+    new URL(request.url()).pathname === "/api/work/invoke" &&
+    request.postDataJSON().id === "drive.monitor", {timeout: 3000}), {name: "TimeoutError"});
   forwarded = false;
   await begin();
   forwarded = true;
