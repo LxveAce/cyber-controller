@@ -34,12 +34,12 @@ def sections():
 
 
 @contextmanager
-def offline():
+def offline(*, target_pool=None):
     with (
         patch("socket.socket.connect", side_effect=AssertionError) as connect,
         patch("serial.Serial.open", side_effect=AssertionError) as port,
         patch("subprocess.Popen", side_effect=AssertionError) as process,
-        factory() as app,
+        factory(target_pool=target_pool) as app,
     ):
         app.config["WORKSPACE_ENABLED"] = True
         yield sign_in(app)

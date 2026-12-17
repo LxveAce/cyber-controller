@@ -35,13 +35,14 @@ class OfflineField(FieldContext):
 
 
 @contextmanager
-def factory():
+def factory(*, target_pool=None):
     devices = DeviceManager()
     devices._devices = {port: Device(port, firmware="demo", connected=port == "USB-A")
                         for port in ("USB-A", "USB-B")}
     devices.scan_ports = MagicMock(side_effect=AssertionError)
     with patch("src.security.win_acl._run_icacls", return_value=False):
-        app, _ = create_app(devices, *(MagicMock() for _ in range(3)), desktop_token="one-use",
+        pool = target_pool if target_pool is not None else MagicMock()
+        app, _ = create_app(devices, MagicMock(), MagicMock(), pool, desktop_token="one-use",
                             host_shell_loopback=True, field=OfflineField)
         try:
             yield app

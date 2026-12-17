@@ -753,7 +753,7 @@
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
     return { update, setDevices, refreshSafety, requestStop, updateOwed: log.updateOwed,
-      compose: options => compose(doc, options),
+      compose: options => compose(doc, options, adapters.fetch),
       destroy() {
         life.abort();
         ++readId;
@@ -792,7 +792,7 @@
   }
 
   // The served frame: the stage tree, the session list and the toolbar bound to the open page.
-  function compose(doc, { catalog, route, router, trigger, symbol, files = [] }) {
+  function compose(doc, { catalog, route, router, trigger, symbol, files = [] }, fetch) {
     const get = id => doc.getElementById(id);
     const life = new AbortController();
     const current = stageOf(catalog, route.slug);
@@ -892,6 +892,26 @@
     const lists = { devices: get("device-list"), targets: get("target-list"), files: get("file-list") };
     const tabs = Array.from(get("session-tabs").querySelectorAll("[role=tab]"));
     const filter = get("session-filter");
+    const targetCount = make(lists.targets, "p", "", "ws-empty");
+    targetCount.setAttribute("role", "status");
+    let targetRead = 0;
+    async function loadTargets() {
+      const read = ++targetRead;
+      targetCount.textContent = "Loading target count…";
+      let count;
+      try {
+        const response = await fetch("/api/targets/state", {
+          credentials: "same-origin", cache: "no-store", signal: life.signal
+        });
+        if (response.ok) count = (await response.json()).count;
+      } catch {
+        // A failed read says nothing about the size of the pool.
+      }
+      if (life.signal.aborted || read !== targetRead) return;
+      targetCount.textContent = Number.isSafeInteger(count) && count >= 0
+        ? count + (count === 1 ? " target" : " targets") + " in this session."
+        : "Target count unavailable.";
+    }
     function choose(name, focus) {
       for (const tab of tabs) {
         const chosen = tab.dataset.list === name;
@@ -900,6 +920,7 @@
         lists[tab.dataset.list].hidden = !chosen;
         if (chosen && focus) tab.focus();
       }
+      if (name === "targets") loadTargets();
       narrow();
     }
     function narrow() {
@@ -920,7 +941,6 @@
       }, { signal: life.signal });
     }
     filter.addEventListener("input", narrow, { signal: life.signal });
-    make(lists.targets, "p", "Targets not loaded yet.", "ws-empty");
     function drawFiles(items) {
       lists.files.replaceChildren();
       if (!items.length) make(lists.files, "p", "No files opened in this session.", "ws-empty");

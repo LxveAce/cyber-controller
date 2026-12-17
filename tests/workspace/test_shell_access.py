@@ -11,7 +11,8 @@ from unittest.mock import patch
 import pytest
 
 from src.core.broadcast import BroadcastEngine
-from src.core.cross_comm import EventBus
+from src.core.cross_comm import EventBus, TargetPool
+from src.models.target import Target, TargetType
 from src.ui.web.workspace.kit.dispatch import Document
 from src.ui.web.workspace.kit.providers import FieldDocuments
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap
@@ -48,7 +49,10 @@ def test_desktop_shells_cannot_host_a_detached_document(host):
         assert refresh["registry"]["disabled"]["detach"] == "Detach requires a second window."
 
 
-def respond(client, field, data):
+def respond(client, field, pool, data):
+    if data.get("addTarget"):
+        pool.add(Target(mac=f"02:00:00:00:00:{pool.count:02x}", target_type=TargetType.AP))
+        return {}
     if data.get("viewer"):
         field.local_only = False
         return {}
@@ -58,7 +62,7 @@ def respond(client, field, data):
         return {}
     path = data["path"]
     assert path.split("?")[0] in (HOME, PAGE, COMMANDS, INVOKE, "/api/work/query",
-                                  "/api/broadcast/intent") or path.startswith("/work/assets/")
+                                  "/api/broadcast/intent", "/api/targets/state") or path.startswith("/work/assets/")
     with client.open(path, method=data["method"], headers=data["headers"],
                      data=data["body"]) as response:
         return dict(status=response.status_code, contentType=response.content_type,
@@ -66,7 +70,8 @@ def respond(client, field, data):
 
 
 if __name__ == "__main__":
-    with redirect_stderr(StringIO()), offline() as (client, _):
+    pool = TargetPool()
+    with redirect_stderr(StringIO()), offline(target_pool=pool) as (client, _):
         field = client.application.extensions["cc_field"]
         manager = field.device_manager
         manager.get_device("USB-A").connected = False
@@ -76,5 +81,5 @@ if __name__ == "__main__":
         print(json.dumps(base64.b64encode(classic(170)).decode()))
         with patch.object(engine, "dispatch", side_effect=AssertionError) as dispatch:
             for line in sys.stdin:
-                print(json.dumps(respond(client, field, json.loads(line))))
+                print(json.dumps(respond(client, field, pool, json.loads(line))))
             dispatch.assert_not_called()

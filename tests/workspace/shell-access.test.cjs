@@ -103,13 +103,26 @@ test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks
   assert.equal(await disabled.getAttribute("aria-disabled"), "true");
 });
 
-test("Targets does not claim an unloaded pool is empty", async t => {
+test("Targets reads the current pool on each visit and reports a refused read", async t => {
   const app = await workspace(t);
   if (!app) return;
-  const {page} = app;
+  const {page, send} = app;
   await page.goto(inventory);
-  await page.locator("[data-list=targets]").click();
-  assert.equal(await page.locator("#target-list").innerText(), "Targets not loaded yet.");
+  const targets = page.locator("[data-list=targets]");
+  const list = page.locator("#target-list");
+  await targets.click();
+  await list.getByText("0 targets in this session.", {exact: true}).waitFor();
+  await page.locator("[data-list=devices]").click();
+  await send({addTarget: true});
+  await page.keyboard.press("ArrowRight");
+  await list.getByText("1 target in this session.", {exact: true}).waitFor();
+  await send({addTarget: true});
+  await targets.click();
+  await list.getByText("2 targets in this session.", {exact: true}).waitFor();
+  await page.route(origin + "/api/targets/state", route => route.fulfill({status: 401}));
+  await targets.click();
+  await list.getByText("Target count unavailable.", {exact: true}).waitFor();
+  assert.doesNotMatch(await list.innerText(), /2 targets/);
 });
 
 for (const change of ["viewer", "renew"]) {
