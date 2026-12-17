@@ -40,6 +40,27 @@ async function workspace(t) {
   return page;
 }
 
+test("STOP ALL keeps the scan request visible when board delivery is unavailable", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.route("**/api/broadcast/intent", route => {
+    assert.equal(route.request().postDataJSON().verb, "stop_all");
+    return route.fulfill({status: 503, json: {
+      error: "The device layer is not running in this window.", scans_stopped: ["run-1"]
+    }});
+  });
+  await page.goto("/work/devices/inventory");
+  await page.locator("#stop-all").click();
+  const status = page.locator("#stop-status");
+  await status.filter({hasText: "503"}).waitFor();
+  for (const receipt of [status, page.locator("#presses")]) {
+    const text = await receipt.innerText();
+    assert.match(text, /The device layer is not running in this window/);
+    assert.match(text, /1 network scan asked to stop/);
+    assert.doesNotMatch(text, /confirmed stops|sent in full/);
+  }
+});
+
 test("recording tables say read only in the rail while Inventory has actions", async t => {
   const page = await workspace(t);
   if (!page) return;
