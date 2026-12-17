@@ -177,12 +177,14 @@ class WardriftProvider:
             return {"eligible": True, "reason": _aircraft_age(doc, time.time())}
         return {"eligible": True, "reason": ""}
 
-    def _post(self, endpoint, body, content_type, name="", timeout=180):
+    def _post(self, endpoint, body, content_type, name="", timeout=180, *, check_stop=None):
         key = self._key()
         headers = {"X-API-Key": key, "Content-Type": content_type, "Accept": "application/json",
                    "User-Agent": "Mozilla/5.0 CyberController/3"}
         if name:
             headers["X-File-Name"] = "".join(c for c in name if " " <= c <= "~" and c not in "\r\n")[:200]
+        if check_stop is not None:
+            check_stop()
         try:
             status, raw = self._transport("POST", _BASE + endpoint, headers, body, timeout)
         except (OSError, ValueError):
@@ -268,7 +270,8 @@ class WardriftProvider:
                     return _answer(REJECTED, "A mesh node is too large", sent=sent)
                 end += 1
             body = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode()
-            status, answer = self._post("mesh", body, "application/json", timeout=90)
+            status, answer = self._post("mesh", body, "application/json", timeout=90,
+                                        check_stop=file.check_stop)
             result = self._result(status, answer, batch_id=batch_id, sent=sent)
             if result["state"] != DONE:
                 return result
@@ -317,7 +320,8 @@ class WardriftProvider:
                         updated["seen"] = max(0, round(seen + now - float(doc.get("now", now)), 1))
                     batch.append(updated)
                 body = gzip.compress(json.dumps({"now": now, "aircraft": batch}, separators=(",", ":")).encode())
-                status, answer = self._post("signals", body, "application/gzip", file.name)
+                status, answer = self._post("signals", body, "application/gzip", file.name,
+                                            check_stop=file.check_stop)
                 result = self._result(status, answer, sent=sent)
                 if result["state"] not in (DONE, DUPLICATE):
                     return result
@@ -325,7 +329,7 @@ class WardriftProvider:
                 if progress:
                     progress(sent, len(aircraft))
             return _answer(DONE, f"Wardrift accepted {sent} aircraft", sent=sent)
-        status, answer = self._post("signals", data, "text/csv", file.name)
+        status, answer = self._post("signals", data, "text/csv", file.name, check_stop=file.check_stop)
         return self._result(status, answer)
 
     def test_key(self):

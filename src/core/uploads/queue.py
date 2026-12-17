@@ -58,12 +58,13 @@ class UploadFile:
     """A finished file and the name the ledger files its outcomes under.
 
     ``sent`` is how much of it a service confirmed on an earlier try, for a provider that can go
-    on from there; the queue fills it in from the ledger."""
+    on from there. The queue supplies the offset and the stop check for this attempt."""
     key: str
     path: Path
     name: str
     kind: str
     sent: int = 0
+    check_stop: Callable[[], None] | None = None
 
 
 def _stopped_key_check() -> dict:
@@ -145,9 +146,14 @@ class ServiceProvider:
         return {"eligible": True, "reason": ""}
 
     def send(self, file: UploadFile, *, progress=None) -> dict:
+        def request(*args):
+            if file.check_stop is not None:
+                file.check_stop()
+            return self._transport(*args)
+
         return wardrive_upload.send_file(
             self.service, file.path, self._token(), kind=file.kind, name=file.name,
-            transport=self._transport, progress=progress,
+            transport=request, progress=progress, sent=file.sent,
         )
 
     def test_key(self) -> dict:
@@ -359,10 +365,8 @@ class UploadQueue:
         return self._thread is not None
 
     def cancel_all(self) -> None:
-        """Stop after the file being sent now. What is waiting stays waiting in the ledger, and
-        the queue lets go of it as of a file queued before the app started: it leaves this
-        computer only when a person queues it again and confirms. A key check, a retry and
-        files queued later do not send it."""
+        """Let an in-flight request finish. Keep confirmed offsets in the ledger, but detach
+        the files. Sending the rest requires selecting and confirming the files again."""
         finish = self.request_stop()
         finish()
 
@@ -556,6 +560,10 @@ class UploadQueue:
                 gone.add((file.key, service))
                 continue
             with self._lock:
+                # The same bytes may have been confirmed again while the last reply arrived.
+                if (result.get("stopped") and self._apply_stops() != selected_at
+                        and (file.key, service) in self._jobs):
+                    result.update(state=PENDING, detail="Waiting to continue")
                 saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
                                    result.get("sent"))
             if not saved or result["state"] == RETRY:
@@ -572,13 +580,29 @@ class UploadQueue:
         entry = self._ledger.get(file.key).get(service, {})
         if _digest(file.path) != entry.get("sha256"):
             return None
-        ready = replace(file, sent=entry.get("sent", 0))
+        confirmed = entry.get("sent", 0)
+
+        def check_stop():
+            if self._closed or self._stops != selected_at:
+                raise wardrive_upload.UploadStopped
+
+        def progress(done, total):
+            nonlocal confirmed
+            confirmed = done
+            self._progress(done, total)
+            if done < total:
+                check_stop()
+
+        ready = replace(file, sent=confirmed, check_stop=check_stop)
         provider = self._providers[service]
         with self._lock:
             if self._stopping or self._stops != selected_at:
                 return None
         try:
-            answer = provider.send(ready, progress=self._progress)
+            answer = provider.send(ready, progress=progress)
+        except wardrive_upload.UploadStopped:
+            return {"state": RETRY, "stopped": True, "detail": "Upload stopped. Queue the file again to continue.",
+                    "ref": "", "sent": confirmed}
         except FileNotFoundError:
             return None
         except Exception:
@@ -590,6 +614,8 @@ class UploadQueue:
         result = {"state": state, "detail": str(answer.get("detail") or ""), "ref": str(answer.get("ref") or "")}
         if isinstance(answer.get("sent"), int):
             result["sent"] = answer["sent"]
+        elif confirmed > ready.sent and state in (DONE, DUPLICATE, RETRY):
+            result["sent"] = confirmed
         return result
 
     def _progress(self, done: int, total: int) -> None:

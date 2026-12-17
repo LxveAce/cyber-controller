@@ -579,7 +579,8 @@ def _send_wdgwars_file(name: str, data: bytes, auth: "Tuple[str, str]", file_typ
     return wdgwars_outcome(status, text)
 
 
-def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport, progress) -> Dict[str, str]:
+def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport, progress,
+                       sent: int) -> Dict[str, str]:
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as archive:
             plain = archive.read(MESH_FILE_LIMIT + 1)
@@ -593,7 +594,8 @@ def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport
         return outcome(NOTHING, "Nothing to send. No node gave its own position")
     headers = _headers(auth, "application/json")
     tally = MeshTally()
-    for start in range(0, len(records), MESH_BATCH):
+    sent = min(max(sent, 0), len(records))
+    for start in range(sent, len(records), MESH_BATCH):
         batch = records[start:start + MESH_BATCH]
         status, text = _call(transport, "POST", _WDGWARS + "/api/upload", headers,
                              wdgwars_mesh_body(batch, key), SEND_TIMEOUT)
@@ -602,17 +604,18 @@ def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport
             return ended
         if progress is not None:
             progress(start + len(batch), len(records))
-    return tally.result(len(records), len(document["nodes"]) - len(records))
+    return tally.result(len(records) - sent, len(document["nodes"]) - len(records))
 
 
 def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind: str, name: str = "",
-              transport=https_request, progress: "Callable[[int, int], None] | None" = None) -> Dict[str, str]:
+              transport=https_request, progress: "Callable[[int, int], None] | None" = None,
+              sent: int = 0) -> Dict[str, str]:
     """Send one finished file to ``service`` and say how it went, as ``{"state", "detail", "ref"}``.
 
     ``kind`` is the file's kind as the field records name it (``wigle``, ``aircraft_gz``,
     ``mesh_gz``). A WiGLE CSV larger than :data:`MAX_UPLOAD_BYTES` is not sent. The key never
-    appears in the answer. A file that is no longer there raises ``FileNotFoundError``; nothing
-    else is raised."""
+    appears in the answer. For mesh files, ``sent`` counts eligible nodes already processed.
+    A missing file raises ``FileNotFoundError``. A canceled request raises ``UploadStopped``."""
     provider = PROVIDERS.get(service)
     if provider is None or service not in ACCEPTS:
         return outcome(REJECTED, "Unknown upload service")
@@ -637,15 +640,16 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
             return outcome(NOTHING, "Nothing to send. The file has no rows")
     try:
         return _deliver(provider, kind, _attachment_name(name or Path(path).name), data, key,
-                        _keeping_back(transport, key), progress)
+                        _keeping_back(transport, key), progress, sent)
     except _Unreachable:
         return outcome(RETRY, f"{provider.label} could not be reached. Try again when online")
 
 
-def _deliver(provider: Provider, kind: str, name: str, data: bytes, key: str, transport, progress) -> Dict[str, str]:
+def _deliver(provider: Provider, kind: str, name: str, data: bytes, key: str, transport, progress,
+             sent: int) -> Dict[str, str]:
     auth = provider.auth_header(key)
     if kind == "mesh_gz":
-        return _send_wdgwars_mesh(data, key, auth, transport, progress)
+        return _send_wdgwars_mesh(data, key, auth, transport, progress, sent)
     if provider.key == "wigle":
         content_type, body = build_multipart(name, data)
         status, text = _call(transport, "POST", provider.url, _headers(auth, content_type), body, SEND_TIMEOUT)

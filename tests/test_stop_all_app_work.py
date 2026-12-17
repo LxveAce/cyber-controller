@@ -3,6 +3,9 @@ wait for it. The boards are stand-in ports; the field services are the fakes the
 tests use, or fakes of the test's own. Nothing reaches a radio or the network."""
 from __future__ import annotations
 
+import base64
+import gzip
+import json
 import sys
 import threading
 import time
@@ -789,6 +792,123 @@ def sharing(ws, mine, tmp_path):  # noqa: F811
     selection = {"files": [str(survey(tmp_path))], "services": ["wigle"], "confirm": True}
     yield ctx, queue, provider, selection
     queue.close()
+
+
+@pytest.mark.parametrize("service, kind, size", [
+    ("wardrift", "aircraft", 5000), ("wardrift", "mesh", 100), ("wdgwars", "mesh", 1000),
+])
+@pytest.mark.parametrize("point, completed", [
+    ("preparing", 0), ("first", 1), ("between", 1), ("second", 2), ("last", 3), ("reconfirmed", 1),
+])
+def test_stop_all_allows_only_the_current_upload_batch_to_finish(
+        ws, sharing, tmp_path, service, kind, size, point, completed):  # noqa: F811
+    from src.core import wardrive_upload
+    from src.core.uploads.queue import ServiceProvider
+    from tests.test_uploads_core import mesh_file, node, settings
+    from tests.test_wardrift import provider
+
+    ctx, queue, _, _ = sharing
+    count = 12000 if kind == "aircraft" else 2 * size + 5
+    if kind == "aircraft":
+        rows = [{"hex": f"{i:06x}", "seen": 1} for i in range(count)]
+        data = json.dumps({"now": time.time(), "aircraft": rows}).encode()
+        path = survey(tmp_path, "trip.aircraft.json.gz", gzip.compress(data))
+    else:
+        path = mesh_file(tmp_path, [node(f"{i:08x}", last_seen=1767225600) for i in range(count)])
+    batches = []
+    paused, resume = threading.Event(), threading.Event()
+
+    def transport(method, url, headers, body, timeout):
+        if kind == "aircraft":
+            rows = json.loads(gzip.decompress(body))["aircraft"]
+            ids = [int(row["hex"], 16) for row in rows]
+            answer = {"item_count": len(ids)}
+        else:
+            envelope = json.loads(body)
+            if service == "wardrift":
+                rows = envelope["nodes"]
+                answer = {"ok": True, "batch_id": envelope["batch_id"], "receipt_id": "receipt"}
+            else:
+                rows = json.loads(base64.b64decode(envelope["data"]))["meshcore_nodes"]
+                answer = {"meshcore_imported": len(rows)}
+            ids = [int(row["node_id"], 16) for row in rows]
+        batches.append(ids)
+        if point in ("first", "second", "last", "reconfirmed") and len(batches) == completed:
+            paused.set()
+            resume.wait(WAIT)
+        return 200, json.dumps(answer)
+
+    if service == "wardrift":
+        client, _ = provider(transport)
+        target, event = client._post, "call"
+    else:
+        client = ServiceProvider(service, settings(), transport=transport)
+        target, event = wardrive_upload.wdgwars_mesh_body, "return"
+    queue._providers[service] = client
+
+    def preparing(frame, what, arg):
+        if what == event and frame.f_code is target.__code__ and len(batches) == completed:
+            paused.set()
+            resume.wait(WAIT)
+
+    url = "/api/uploads/queue"
+    data = {"files": [str(path)], "services": [service], "confirm": True}
+    previous = threading.getprofile()
+    if point in ("preparing", "between"):
+        threading.setprofile(preparing)
+    try:
+        assert ws.post(url, data).json["queued"] == 1
+        assert paused.wait(WAIT)
+        stop_uploads(ws, ctx)
+        if point == "reconfirmed":
+            assert ws.post(url, data).json["queued"] == 1
+    finally:
+        threading.setprofile(previous)
+        resume.set()
+    assert queue.wait_idle(WAIT)
+    if completed < 3 and point != "reconfirmed":
+        assert len(batches) == completed
+        entry = ws.client.get("/api/uploads/ledger").json["entries"][path.name][service]
+        assert entry["state"] == "retry" and entry["sent"] == completed * size
+        assert ws.post("/api/uploads/retry", {}).json["reopened"] == 0
+        assert ws.post(url, {**data, "confirm": False}).status_code == 409
+        assert queue.wait_idle(WAIT) and len(batches) == completed
+        assert ws.post(url, data).json["queued"] == 1
+        assert queue.wait_idle(WAIT)
+    assert len(batches) == 3
+    assert [i for batch in batches for i in batch] == list(range(count))
+    final = ws.client.get("/api/uploads/ledger").json["entries"][path.name][service]
+    assert final["state"] == "done" and final["sent"] == count
+
+
+@pytest.mark.parametrize("status", [404, 405])
+def test_stop_all_prevents_an_upload_to_the_fallback_address(ws, sharing, status):  # noqa: F811
+    from src.core.uploads.queue import ServiceProvider
+    from tests.test_uploads_core import settings
+
+    ctx, queue, _, selection = sharing
+    addresses = []
+    started, resume = threading.Event(), threading.Event()
+
+    def transport(method, url, headers, body, timeout):
+        addresses.append(url)
+        if len(addresses) == 1:
+            started.set()
+            resume.wait(WAIT)
+            return status, "{}"
+        return 200, '{"ok":true}'
+
+    queue._providers["wdgwars"] = ServiceProvider("wdgwars", settings(), transport=transport)
+    selection["services"] = ["wdgwars"]
+    try:
+        assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+        assert started.wait(WAIT)
+        stop_uploads(ws, ctx)
+    finally:
+        resume.set()
+    assert queue.wait_idle(WAIT) and len(addresses) == 1
+    assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+    assert queue.wait_idle(WAIT) and addresses == [addresses[0]] * 2
 
 
 @pytest.mark.parametrize("point", ["before", "parsed", "handler"])
