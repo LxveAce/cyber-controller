@@ -259,8 +259,9 @@ def bind(services):
         owners = {identity for identity, _ in captures} | index.building
         owners.update(identity for identity, _, _ in pending)
         if len(owners | {owner}) > CACHE_SIZE:
-            return {"error": "The capture viewer is full. Try again when an unfinished upload "
-                             "expires or a view has been idle for 30 minutes."}
+            return {"error": "The capture viewer is full. Open the file in a tab already showing "
+                             "a capture. Otherwise, retry after an unfinished upload has been "
+                             "idle for 2 minutes or a view has been idle for 30 minutes."}
         if not req["final"]:
             if len(chunk) != CHUNK:
                 abort(400)

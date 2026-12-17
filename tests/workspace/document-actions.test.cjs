@@ -27,12 +27,13 @@ async function workspace(t, held = false) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
   t.after(() => browser.close());
-  const page = await browser.newPage({baseURL: origin, serviceWorkers: "block"});
-  page.setDefaultTimeout(5000);
-  page.setDefaultNavigationTimeout(30000);
+  const context = await browser.newContext({baseURL: origin, serviceWorkers: "block"});
+  context.setDefaultTimeout(5000);
+  context.setDefaultNavigationTimeout(30000);
+  const page = await context.newPage();
   const auth = await page.request.get("/desktop-auth?token=one-use", {maxRedirects: 0});
   assert.equal(auth.status(), 302);
-  await page.route("**/*", route => {
+  await context.route("**/*", route => {
     const url = new URL(route.request().url());
     return url.origin === origin && /^\/(work|api\/work)\//.test(url.pathname)
       ? route.continue() : route.abort();
@@ -271,14 +272,18 @@ test("an operator sees missing support instead of an access warning on disconnec
   }
 });
 
-async function openCapture(page) {
-  await page.goto("/work/analyze/packets");
+async function loadCapture(page, tail = "00") {
   const header = "d4c3b2a1020004000000000000000000ffff000001000000";
-  const frame = "01000000000000000e0000000e0000000200000000010200000000020800";
+  const frame = "01000000000000000e0000000e00000002000000000102000000000208" + tail;
   await page.getByLabel("Local capture").setInputFiles({
     name: "sample.pcap", mimeType: "application/octet-stream", buffer: Buffer.from(header + frame, "hex")
   });
   await page.getByRole("button", {name: "Open capture", exact: true}).click();
+}
+
+async function openCapture(page) {
+  await page.goto("/work/analyze/packets");
+  await loadCapture(page);
   await page.getByText("Open decoded fields of this capture").click();
   await page.locator(".cc-grid [role=gridcell]").first().waitFor();
 }
@@ -338,6 +343,25 @@ test("missing recordings recover only on a document navigation", async t => {
     assert.equal(new URL(page.url()).search + new URL(page.url()).hash, "");
     await page.locator("#document .cc-grid").waitFor();
   }
+});
+
+test("a full capture viewer explains how to reuse an existing view", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  const path = "/work/analyze/packets";
+  for (let i = 0; i < 4; i++) {
+    await page.goto(path);
+    await loadCapture(page);
+    await page.getByLabel("Frame bytes").waitFor();
+  }
+  const next = await page.context().newPage();
+  await next.goto(path);
+  await loadCapture(next, "ab");
+  const message = next.locator("#document [role=status]").filter({hasText: "viewer is full"});
+  assert.match(await message.innerText(), /tab already showing a capture/);
+  assert.equal(await next.getByLabel("Frame bytes").count(), 0);
+  await loadCapture(page, "ab");
+  await page.getByLabel("Frame bytes").filter({hasText: /08 ab$/}).waitFor();
 });
 
 test("an expired capture in Files offers a new local selection", async t => {
