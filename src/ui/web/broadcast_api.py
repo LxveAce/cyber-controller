@@ -11,7 +11,8 @@ routes reach a board.
 Each STOP ALL records the original boards and their outcomes, including skipped boards. The
 STOP ALL that names no board also asks this app's own work to stop: its network scans, with the
 scan service's own stop, then its field services and a macro being played. The receipt says
-which were asked, not that they have stopped. No board's send waits for them.
+which were asked, not that they have stopped. No board's send waits for them: they are asked
+without waiting, and what was asked is written to the activity log only after the boards' send.
 
 The device layer (the hub) is built by the web runtime after the app, and a window that did not
 build it has none. Every route asks for it when it is called and says so when there is none.
@@ -214,7 +215,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              confirm_body: Callable[[str, str, str], dict],
              gate_body: Callable[[str], dict | None],
              stop_scans: Callable[[], list[str]] = list,
-             stop_work: Callable[[], dict] = dict) -> None:
+             stop_work: Callable[[], dict] = dict,
+             record_stops: Callable[[dict], None] = lambda said: None) -> None:
     """*hub* gives the device layer, or ``None``. *audit_command* records what went to a board,
     without a password in it. *limited* says whether a request is over the limit that typed
     commands share, and *known_ports* which of the ports named the app knows. *confirmed*
@@ -223,7 +225,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     refusal at a gate gives it. *stop_scans* asks this app's network scans to stop and gives
     the IDs of those it asked: STOP ALL calls it before anything else, boards or none.
     *stop_work* then asks the rest of this app's own work to stop without waiting for any of it
-    and gives what the receipt says of it."""
+    and gives what the receipt says of it. Neither writes the activity log: *record_stops* is
+    given what the receipt says of the app's work once the boards were sent their stop, or
+    refused, and records it. The log's file lock and its flush to disk never hold up a board."""
     stopping: set[str] = set()
     stopping_lock = threading.Lock()
     hooked: set[int] = set()
@@ -247,6 +251,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             log.exception("STOP ALL could not ask this app's work to stop")
             said.update(field_stopped=None, macro_stopped=None)
         return said
+
+    def note_app_stops(said: dict) -> None:
+        try:
+            record_stops(said)
+        except Exception:  # noqa: BLE001 - the receipt already says what was asked
+            log.exception("STOP ALL could not record what it asked this app's work to do")
 
     def owed_rows(found) -> list[dict]:
         return [{key: value for key, value in row.items() if key != "lines"}
@@ -374,7 +384,16 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": "rate limited"}), 429
         # Only the global STOP ALL, which names no board, stops this app's own work. A stop of
         # the checked boards leaves it, and its receipt says nothing of it.
-        app_work = app_stopped() if stop and data.get("ports") is None else {}
+        if not (stop and data.get("ports") is None):
+            return sent_intent(data, stop, {})
+        app_work = app_stopped()
+        try:
+            return sent_intent(data, stop, app_work)
+        finally:
+            note_app_stops(app_work)
+
+    def sent_intent(data: dict, stop: bool, app_work: dict):
+        """Send the intent of *data* and answer with its receipt, *app_work* in it."""
         wrong = send_wrong(data, known_ports)
         if wrong:
             return jsonify({"error": wrong, **app_work}), 400

@@ -326,3 +326,48 @@ def test_the_lora_sender_sends_again_after_stop_all(tmp_path, monkeypatch):
     outgoing.submit("meshtastic", "again", user="person", confirmed=True)
     service.offer()
     assert outgoing.messages()[1].state == "sent" and service.device.frames
+
+
+# What review found: the activity log, a stop still at work, and a macro step about to go.
+
+class HeldLog:
+    """The app's activity log, whose first record of STOP ALL's app stops waits until the test
+    lets it go, as a log whose file another program holds does. It notes what the board had
+    been sent when that record began."""
+
+    def __init__(self, log, wire):
+        self._log, self._wire = log, wire
+        self.entered, self.go = threading.Event(), threading.Event()
+        self.wire_then = None
+
+    def record(self, action, details):
+        if action == "stop_all_work" and not self.entered.is_set():
+            self.wire_then = list(self._wire)
+            self.entered.set()
+            self.go.wait(WAIT)
+        return self._log.record(action, details)
+
+    def __getattr__(self, name):
+        return getattr(self._log, name)
+
+
+def test_the_board_is_sent_stop_all_before_the_activity_log_is_written(ws, mine):  # noqa: F811
+    marauder = ws.board("COM7", "marauder")
+    ws.audit = held = HeldLog(ws.audit, marauder.wire)
+    ws.start()
+    mine(survey_=Running())
+    answers = []
+    request = threading.Thread(target=lambda: answers.append(stop_all(ws)))
+    request.start()
+    try:
+        assert held.entered.wait(WAIT)
+        # The record that waits began after the board had its stop line.
+        assert held.wire_then == ["stopscan\n"]
+    finally:
+        held.go.set()
+        request.join(WAIT)
+    said = answers[0].get_json()
+    assert (said["sent"], said["field_stopped"]) == (1, ["survey_"])
+    assert [details["work"] for action, details in ws.audit.records
+            if action == "stop_all_work"] == ["survey_"]
+

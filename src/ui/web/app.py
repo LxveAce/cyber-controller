@@ -665,11 +665,9 @@ def create_app(
         requires_csrf=requires_csrf, body=lambda: _json_body(), audit=_audit)
 
     def _stop_network_scans() -> list[str]:
-        """STOP ALL stops this app's network scans too, each with the scan service's own stop."""
-        asked = list(recon_service.cancel_network())
-        for scan_id in asked:
-            _audit("recon_cancel", user=session.get("user"), scan=scan_id)
-        return asked
+        """STOP ALL stops this app's network scans too, each with the scan service's own stop.
+        What was asked is recorded by ``_record_app_stops``, after the boards' send."""
+        return list(recon_service.cancel_network())
 
     def _stop_app_work() -> dict:
         """STOP ALL also stops this app's own work that sends, listens or records: every field
@@ -681,11 +679,11 @@ def create_app(
         restore) are left alone: none of them sends, listens or records.
 
         The field services are told on threads of their own, so nothing here waits for one to
-        end. What is said is what was asked, not what has stopped: ``macro_stopped`` when a
-        macro was playing and ``field_stopped`` with the services that had work running, each
-        ``None`` when it could not be asked."""
+        end, and nothing here writes the activity log: ``_record_app_stops`` does, once the
+        boards were sent their stop. What is said is what was asked, not what has stopped:
+        ``macro_stopped`` when a macro was playing and ``field_stopped`` with the services that
+        had work running, each ``None`` when it could not be asked."""
         said: dict = {}
-        user = session.get("user")
         try:
             playing = macro_recorder.is_playing
             macro_recorder.stop_playback()
@@ -695,7 +693,6 @@ def create_app(
         else:
             if playing:
                 said["macro_stopped"] = True
-                _audit("stop_all_work", user=user, work="macro")
         try:
             field_work = field_ctx.ask_to_stop()
         except Exception:  # noqa: BLE001 - the boards are still stopped whatever this did
@@ -705,9 +702,19 @@ def create_app(
             said["field_stopped"] = None
         elif field_work:
             said["field_stopped"] = field_work
-            for name in field_work:
-                _audit("stop_all_work", user=user, work=name)
         return said
+
+    def _record_app_stops(said: dict) -> None:
+        """Write to the activity log what STOP ALL asked of this app's own work, as *said* in
+        its receipt. Each record takes the log's file lock and waits for the disk, so it is
+        written after the boards' send, never before."""
+        user = session.get("user")
+        for scan_id in said.get("scans_stopped") or ():
+            _audit("recon_cancel", user=user, scan=scan_id)
+        if said.get("macro_stopped") is True:
+            _audit("stop_all_work", user=user, work="macro")
+        for name in said.get("field_stopped") or ():
+            _audit("stop_all_work", user=user, work=name)
 
     from src.ui.web import broadcast_api
     broadcast_api.register(
@@ -719,7 +726,7 @@ def create_app(
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
         gate_body=lambda port: _gate_body(port), stop_scans=_stop_network_scans,
-        stop_work=_stop_app_work)
+        stop_work=_stop_app_work, record_stops=_record_app_stops)
 
     # The SAFE lamp and send confirmations share the board's reported arm state.
     from src.core import arm_gate
