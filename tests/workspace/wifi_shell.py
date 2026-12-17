@@ -24,9 +24,10 @@ def respond(client, request):
 if __name__ == "__main__":
     ble = sys.argv[1:] == ["ble"]
     path = "/work/scan/ble" if ble else "/work/scan/wifi"
-    with TemporaryDirectory() as folder, desktop(Path(folder), page_path=path) as page:
+    mode = "persistent" if ble else None
+    with TemporaryDirectory() as folder, desktop(Path(folder), page_path=path, history_mode=mode) as page:
         if not ble:
-            page.stop(page.start("SIM8"))
+            page.stop(page.start("COM8"))
         for line in sys.stdin:
             reply = respond(page.client, json.loads(line))
             if ble and reply["status"] == 200 and reply["contentType"] == "application/json":

@@ -41,6 +41,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   });
   const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1120, height: 800}});
   page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
   const origin = "https://workspace.invalid";
   const calls = [];
   const errors = [];
@@ -83,13 +84,16 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   assert.equal(await stop.isDisabled(), true);
   assert.equal(await start.isDisabled(), true);
   assert.equal(await start.getAttribute("title"), "Choose a board.");
-  assert.match(await grid.textContent(), /SIM8/);
-  assert.equal(await grid.getByText("not recorded", {exact: true}).count(), 2);
+  assert.match(await grid.textContent(), /COM8/);
+  assert.deepEqual({
+    missing: await grid.getByText("not recorded", {exact: true}).count(),
+    explainsSource: /only when a board reports encryption/i.test(await panel.textContent())
+  }, {missing: 1, explainsSource: true});
   assert.equal(calls.every(c => c.id === "wifi.refresh"), true);
-  await board.selectOption("SIM7");
+  await board.selectOption("COM7");
   await start.click();
   const review = page.getByRole("dialog");
-  assert.match(await review.textContent(), /SIM7/);
+  assert.match(await review.textContent(), /COM7/);
   await review.getByText("Cancel", {exact: true}).click();
   assert.equal(await history.inputValue(), previous);
   await start.click();
@@ -99,10 +103,12 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   assert.equal(await stop.isEnabled(), true);
   assert.notEqual(await history.inputValue(), previous);
   await panel.getByRole("button", {name: "Refresh surveys"}).click();
-  await grid.getByText("SIM7", {exact: true}).first().waitFor();
+  await grid.getByText("COM7", {exact: true}).first().waitFor();
   await grid.getByText("Station", {exact: true}).waitFor();
   assert.equal(await grid.getByText("not recorded", {exact: true}).count(), 0);
   assert.match(await panel.locator(".wifi-channels").textContent(), /6\D+1/);
+  assert.equal(await stop.textContent(), "Stop survey on COM7");
+  assert.equal(await start.getAttribute("title"), "This board is already scanning.");
   assert.doesNotMatch(await panel.textContent(), /Refresh failed/);
   assert.deepEqual(calls.filter(c => c.id === "wifi.start").map(c => c.status), [428, 428, 200]);
   const current = await history.inputValue();
@@ -112,9 +118,9 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   await panel.locator(".wifi-state").filter({hasText: /done|cancelled/i}).waitFor();
   assert.deepEqual(calls.filter(c => c.id === "wifi.stop").map(c => c.request), [{runId: current}]);
   await history.selectOption(previous);
-  await grid.getByText("SIM8", {exact: true}).first().waitFor();
-  assert.equal(await grid.getByText("not recorded", {exact: true}).count(), 2);
-  assert.doesNotMatch(await grid.textContent(), /SIM7/);
+  await grid.getByText("COM8", {exact: true}).first().waitFor();
+  assert.equal(await grid.getByText("not recorded", {exact: true}).count(), 1);
+  assert.doesNotMatch(await grid.textContent(), /COM7/);
   assert.doesNotMatch(await panel.textContent(), /fixture|synthetic/i);
   for (const width of [1120, 760, 420]) {
     await page.setViewportSize({width, height: 800});

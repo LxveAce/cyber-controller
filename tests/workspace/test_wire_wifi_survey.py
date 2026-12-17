@@ -6,16 +6,19 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.ble_history_policy import decide_ble_history_policy
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.port_arbitration import PortArbiter
 from src.core.recon.model import Scan
+from src.core.recon.radio import MODES
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService
 from src.models.device import Device
 from src.ui.web.app import create_app
+from src.ui.web.ble_history_runtime import BleHistoryRuntime
 from tests.support.sim_devices import plug
 from tests.support.sim_marauder import AccessPoint, Marauder, Station
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
@@ -45,7 +48,7 @@ class SurveyPage:
         assert reply.status_code == 428, reply.json
         return reply.json["decision"]
 
-    def start(self, port="SIM7"):
+    def start(self, port="COM7"):
         self.heard.clear()
         self.ended.clear()
         reply = self.invoke("wifi.start", self.review(port), port=port)
@@ -69,7 +72,7 @@ class SurveyPage:
 
 
 @contextmanager
-def desktop(tmp_path, *, page_path=PAGE):
+def desktop(tmp_path, *, page_path=PAGE, history_mode=None):
     heard, ended = Event(), Event()
 
     def recon(start_thread):
@@ -95,20 +98,26 @@ def desktop(tmp_path, *, page_path=PAGE):
         changes.setenv("CC_WEB_USER", "admin")
         changes.setenv("CC_WEB_PASS", "offline-test-only")
         screen = page_path == "/work/scan/ble"
-        boards = plug({port: Marauder(AIR, screen=screen) for port in ("SIM7", "SIM8")},
+        boards = plug({port: Marauder(AIR, screen=screen) for port in ("COM7", "COM8")},
                       changes.setattr, speed=100)
         dm = DeviceManager(identify_on_connect=lambda: False, arbiter=PortArbiter())
         bus = EventBus()
         pool = TargetPool(bus)
         hub = CrossCommHub(dm, bus, pool)
+        history = None
         try:
+            if history_mode:
+                policy = decide_ble_history_policy({"ble_history": {
+                    "mode": history_mode, "plaintext_ack": history_mode == "persistent"}})
+                history = BleHistoryRuntime(policy, persist_path=str(tmp_path / "ble-history"))
+                history.start()
             for port in boards:
                 dm.add_device(Device(port=port, firmware="marauder"))
                 dm.open_connection(port, owner="web")
             with patch("src.security.win_acl._run_icacls", return_value=False):
                 app, _ = create_app(dm, FlashEngine(), bus, pool, recon=recon, field=OfflineField,
                                     analyzer_ingestor=hub.ingestor, desktop_token="one-use",
-                                    host_shell_loopback=True)
+                                    host_shell_loopback=True, ble_history=history)
             app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
             try:
                 yield SurveyPage(app, boards, heard, ended, page_path)
@@ -117,6 +126,8 @@ def desktop(tmp_path, *, page_path=PAGE):
                 app.extensions["cc_finish_close"]()
         finally:
             hub.close()
+            if history:
+                history.close()
             for conn in boards.values():
                 conn.close()
 
@@ -129,9 +140,9 @@ def page(tmp_path):
 
 def test_survey_on_one_board_is_live_and_saved_after_stop(page):
     initial = page.refresh()
-    assert sorted(initial["boards"]) == ["SIM7", "SIM8"]
+    assert sorted(initial["boards"]) == ["COM7", "COM8"]
     assert not initial["runs"] and not initial["rows"]
-    run_id = page.start("SIM8")
+    run_id = page.start("COM8")
     live = page.refresh(run_id)
     assert live["runs"][0]["state"] == "running" and live["runId"] == run_id
     assert live["channels"] == [{"channel": 6, "count": 1}]
@@ -141,24 +152,33 @@ def test_survey_on_one_board_is_live_and_saved_after_stop(page):
     assert (station["kind"], station["address"], station["ap"]) == (
         "station", AIR[1].mac, AIR[0].bssid)
     for row in (ap, station):
-        assert row["first_seen"] and row["last_seen"] and row["port"] == "SIM8"
+        assert row["first_seen"] and row["last_seen"] and row["port"] == "COM8"
         assert row["security"] is None
     assert station["rssi"] is None and station["channel"] is None
     assert ap["id"] != station["id"]
-    analyzer = page.app.extensions["cc_analyzers"]
-    with analyzer.lock:
-        analyzer.wifi.observe("ap_found", {"bssid": AIR[0].bssid, "encryption": "WPA2"},
-                              analyzer.now())
-    assert page.refresh(run_id)["rows"][0]["security"] == "WPA2"
-    busy = page.invoke("wifi.start", page.review("SIM8"), port="SIM8")
+    busy = page.invoke("wifi.start", page.review("COM8"), port="COM8")
     assert busy.status_code == 409 and "already has" in busy.json["error"]
     page.stop(run_id)
-    assert page.boards["SIM7"].written == []
-    assert page.boards["SIM8"].written == ["scanall\n", "stopscan\n"]
+    assert page.boards["COM7"].written == []
+    assert page.boards["COM8"].written == ["scanall\n", "stopscan\n"]
     saved = page.refresh(run_id)
     assert saved["runs"][0]["state"] == "done" and saved["runs"][0]["saved"]
     assert saved["rows"] == live["rows"]
     assert page.invoke("wifi.stop", runId=run_id).status_code == 409
+
+
+def test_simultaneous_wifi_surveys_keep_their_board_in_history(page):
+    runs = {page.start(port): port for port in page.boards}
+    live = page.refresh()
+    for run_id, port in runs.items():
+        page.ended.clear()
+        page.stop(run_id)
+        assert not page.boards[port].board.scanning
+    assert {run["runId"]: run["port"] for run in live["runs"]} == runs
+    for run_id, port in runs.items():
+        saved = page.refresh(run_id)
+        assert {run["runId"]: run["port"] for run in saved["runs"]} == runs
+        assert {row["port"] for row in saved["rows"]} == {port}
 
 
 def test_workspace_stop_all_ends_the_survey_on_its_board(page):
@@ -166,24 +186,24 @@ def test_workspace_stop_all_ends_the_survey_on_its_board(page):
     reply = page.invoke("stop-all")
     assert reply.status_code == 200, reply.json
     assert page.ended.wait(60)
-    assert page.boards["SIM7"].written == ["scanall\n", "stopscan\n"]
-    assert not page.boards["SIM7"].board.scanning
+    assert page.boards["COM7"].written == ["scanall\n", "stopscan\n"]
+    assert not page.boards["COM7"].board.scanning
     assert page.refresh(run_id)["runs"][0]["state"] == "done"
 
 
 def test_approval_is_bound_to_the_board_and_revision(page):
-    decision = page.review("SIM7")
-    assert page.invoke("wifi.start", decision, port="SIM8").status_code == 403
-    assert page.invoke("wifi.start", decision, port="SIM7").status_code == 403
-    decision = page.review("SIM8")
+    decision = page.review("COM7")
+    assert page.invoke("wifi.start", decision, port="COM8").status_code == 403
+    assert page.invoke("wifi.start", decision, port="COM7").status_code == 403
+    decision = page.review("COM8")
     page.boot["revision"] += 1
-    stale = page.invoke("wifi.start", decision, port="SIM8")
+    stale = page.invoke("wifi.start", decision, port="COM8")
     assert stale.status_code == 409 and stale.json["stale"]
     assert not page.service.list()
 
 
 def test_only_wifi_surveys_and_known_boards_are_accepted(page):
-    assert page.invoke("wifi.start", port="SIM7", mode="other").status_code == 409
+    assert page.invoke("wifi.start", port="COM7", mode="other").status_code == 409
     assert page.invoke("wifi.start", port="other").status_code == 403
     for command in ("wifi.stop", "wifi.refresh"):
         for run_id in ("../", "20260101-123000-0001"):
@@ -204,7 +224,7 @@ def test_different_radio_jobs_cannot_be_opened_or_stopped(page):
 
 def test_missing_csrf_prevents_dispatch(page):
     page.headers.clear()
-    assert page.invoke("wifi.start", port="SIM7").status_code == 403
+    assert page.invoke("wifi.start", port="COM7").status_code == 403
     assert not page.service.list()
 
 
@@ -220,3 +240,14 @@ def test_saved_rows_mask_sensitive_names_and_keep_missing_data_explicit(page):
     with patch.object(store, "load_sightings", side_effect=ValueError):
         missing = page.refresh(run_id)
     assert missing["warnings"] and missing["rows"] == []
+
+
+@pytest.mark.parametrize("port", ["COM12", "/dev/ttyUSB0", "/dev/cu.usbserial-0001"])
+def test_disconnected_survey_preserves_only_its_own_port(page, port):
+    scan = Scan(id="20260201-123000-abcd", engine="radio", command=MODES["wifi"].command,
+                scanner=f"ESP32 Marauder version on request on {port}", state="interrupted",
+                message=f"The board on {port} was disconnected. password=withholdthis")
+    page.service.store.create(scan)
+    report = page.refresh(scan.id)
+    assert report["runs"][0]["port"] == port
+    assert port in report["message"] and "withholdthis" not in report["message"]

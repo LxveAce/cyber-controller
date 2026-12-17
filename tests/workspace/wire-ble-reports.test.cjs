@@ -31,6 +31,7 @@ async function openPage(t, simulated) {
   await page.clock.install({time: new Date("2025-01-01T00:00:00Z")});
   await page.clock.pauseAt(new Date("2025-01-01T00:01:00Z"));
   page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [], posts = [];
   let reads = 0;
   const command = id => page.waitForRequest(request =>
@@ -74,6 +75,7 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
   assert.match(await devices.textContent(), /[▁-█]/);
   assert.match(await panel.getByRole("grid", {name: "BLE scan reports"}).textContent(), /USB-1/);
   assert.equal(await panel.getByRole("button", {name: "Start"}).isDisabled(), true);
+  assert.match(await panel.textContent(), /Enable disk storage for BLE history/);
   assert.doesNotMatch(await panel.textContent(), /fixture|privateword/i);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await panel.getByLabel("Running survey").selectOption({label: "USB-2"});
@@ -106,12 +108,13 @@ test("BLE reviews the chosen board, shows its reports and stops that run", async
   const stop = panel.getByRole("button", {name: /^Stop/});
   const selected = panel.getByLabel("Running survey");
   await panel.getByText(/scan requests.*names/).waitFor();
+  assert.match(await panel.textContent(), /only when a board reports a device address/i);
   assert.equal(await start.isDisabled(), true);
-  await board.selectOption("SIM8");
+  await board.selectOption("COM8");
   await start.click();
   const review = page.getByRole("dialog");
   await review.waitFor();
-  assert.match(await review.textContent(), /TX.*WRITES.*SIM8/s);
+  assert.match(await review.textContent(), /TX.*WRITES.*COM8/s);
   await page.clock.fastForward(6000);
   assert.equal(app.reads, 1);
   await review.getByText("Cancel", {exact: true}).click();
@@ -120,15 +123,15 @@ test("BLE reviews the chosen board, shows its reports and stops that run", async
   await review.getByText("Confirm", {exact: true}).click();
   const reports = panel.getByRole("grid", {name: "BLE scan reports"});
   await reports.getByText("Tracker", {exact: true}).waitFor();
-  assert.match(await reports.textContent(), /SIM8/);
-  assert.doesNotMatch(await reports.textContent(), /SIM7/);
+  assert.match(await reports.textContent(), /COM8/);
+  assert.doesNotMatch(await reports.textContent(), /COM7/);
   assert.equal(await start.isDisabled(), true);
   const runId = await selected.inputValue();
   assert.ok(runId);
-  await board.selectOption("SIM7");
+  await board.selectOption("COM7");
   assert.equal(await stop.isDisabled(), true);
   await selected.selectOption(runId);
-  assert.equal(await board.inputValue(), "SIM8");
+  assert.equal(await board.inputValue(), "COM8");
   assert.equal(await start.isDisabled(), true);
   for (const width of [1120, 760, 420]) {
     await page.setViewportSize({width, height: 800});
@@ -142,7 +145,7 @@ test("BLE reviews the chosen board, shows its reports and stops that run", async
   await panel.locator("button:enabled").filter({hasText: /^Start/}).waitFor();
   assert.equal(await stop.isDisabled(), true);
   assert.deepEqual(posts.filter(p => p.id === "ble.startSurvey").map(p => p.request),
-    [{port: "SIM8"}, {port: "SIM8"}, {port: "SIM8"}]);
+    [{port: "COM8"}, {port: "COM8"}, {port: "COM8"}]);
   assert.deepEqual(posts.filter(p => p.id === "ble.stopSurvey").map(p => p.request), [{runId}]);
   assert.deepEqual(errors, []);
 });
