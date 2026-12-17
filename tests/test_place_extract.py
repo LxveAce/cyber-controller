@@ -25,7 +25,7 @@ class Mirror:
         self.data = data
         self.calls = []
 
-    def __call__(self, url, headers, timeout):
+    def __call__(self, url, headers, timeout, cancelled=None):
         assert url == SOURCE.url and 0 < timeout <= 120
         assert headers["Accept-Encoding"] == "identity"
         assert headers.get("If-Match") == ('"v1"' if self.calls else None)
@@ -104,6 +104,52 @@ def test_run_spans_zoom_boundary(tmp_path):
 def test_no_approved_source(tmp_path, change):
     with pytest.raises(ValueError):
         preview(tmp_path, source=replace(SOURCE, **change))
+
+
+def test_daily_build_name_is_bound_to_the_catalogue_date(tmp_path):
+    source = replace(SOURCE, url="https://build.protomaps.com/20261215.pmtiles",
+                     snapshot=date(2026, 12, 15))
+    assert preview(tmp_path, source=source).preview.source == source
+    for url in ("https://build.protomaps.com/20261214.pmtiles", source.url + "?redirect=1",
+                "https://build.protomaps.com:443/20261215.pmtiles", source.url + "#fragment"):
+        with pytest.raises(ValueError):
+            preview(tmp_path, source=replace(source, url=url))
+
+
+def test_transport_receives_stop_during_read(tmp_path):
+    stopped = False
+    bodies = []
+
+    def request(url, headers, timeout, cancelled=None):
+        class Stalled(io.BytesIO):
+            def read(self, size):
+                nonlocal stopped
+                stopped = True
+                if cancelled and cancelled():
+                    raise InterruptedError("transport stopped")
+                pytest.fail("transport cannot observe Stop")
+
+        reply = Mirror()(url, headers, timeout)
+        body = Stalled()
+        bodies.append(body)
+        return replace(reply, body=body)
+
+    with pytest.raises(InterruptedError, match="transport stopped"):
+        confirm(preview(tmp_path), request, cancelled=lambda: stopped)
+    assert bodies[0].closed
+    assert not list(tmp_path.iterdir())
+
+
+def test_each_request_has_a_short_timeout(tmp_path):
+    timeouts = []
+    mirror = Mirror()
+
+    def request(url, headers, timeout, cancelled=None):
+        timeouts.append(timeout)
+        return mirror(url, headers, timeout, cancelled)
+
+    confirm(preview(tmp_path), request)
+    assert timeouts and all(0 < t <= 5 for t in timeouts)
 
 
 @pytest.mark.parametrize("box,lo,hi", [
@@ -195,6 +241,7 @@ def test_concurrent_destination(tmp_path, monkeypatch):
         confirm(job, Mirror())
     assert job.preview.destination.read_bytes() == b"kept"
     assert len(list(tmp_path.glob("*.pmtiles"))) == 1
+    assert not list(tmp_path.glob("*.part"))
 
 
 def test_corrupt_private_stage(tmp_path, monkeypatch):
@@ -202,7 +249,23 @@ def test_corrupt_private_stage(tmp_path, monkeypatch):
     monkeypatch.setattr(area.files, "_write_private", lambda fd, data: write(fd, data[:-1]))
     with pytest.raises(ValueError):
         confirm(preview(tmp_path), Mirror())
-    assert not list(tmp_path.glob("*.pmtiles"))
+    assert not list(tmp_path.iterdir())
+
+
+def test_stop_after_staging(tmp_path):
+    with pytest.raises(InterruptedError):
+        confirm(preview(tmp_path), Mirror(), cancelled=lambda: any(tmp_path.glob("*.part")))
+    assert not list(tmp_path.iterdir())
+
+
+def test_stage_name_collision_leaves_other_file_intact(tmp_path, monkeypatch):
+    name = "a" * 32
+    prior = tmp_path / (name + ".part")
+    prior.write_bytes(b"kept")
+    monkeypatch.setattr(area.secrets, "token_hex", lambda _: name)
+    with pytest.raises(FileExistsError):
+        confirm(preview(tmp_path), Mirror())
+    assert prior.read_bytes() == b"kept"
 
 
 def test_fetch_only_selected_leaf(tmp_path):
