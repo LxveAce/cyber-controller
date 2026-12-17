@@ -139,6 +139,7 @@ def bind(services):
     def refresh(call):
         return _report(recon(), call.request["runId"])
 
+    start.review = lambda call: f"Start a passive Wi-Fi survey on {call.request['port']}."
     stop.classify = lambda call: ({"STOP"}, set())
     refresh.classify = lambda call: ({"READ"}, set())
     return {"wifi.start": start, "wifi.stop": stop, "wifi.refresh": refresh}

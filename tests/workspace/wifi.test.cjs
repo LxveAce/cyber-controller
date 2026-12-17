@@ -96,6 +96,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   await toolbarStart.click();
   const review = page.getByRole("dialog");
   assert.match(await review.textContent(), /COM7/);
+  assert.match(await review.textContent(), /passive Wi-Fi survey on COM7/);
   await review.getByText("Cancel", {exact: true}).click();
   await review.waitFor({state: "hidden"});
   assert.doesNotMatch(await page.locator("#command-announcement").innerText(), /expired/i);
