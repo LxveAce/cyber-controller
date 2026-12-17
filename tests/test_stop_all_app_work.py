@@ -685,6 +685,58 @@ def test_an_upload_being_queued_when_stop_all_comes_does_not_leave(tmp_path, nam
         queue.close()
 
 
+def test_a_drive_stopped_as_stop_all_comes_does_not_upload_its_files(field, tmp_path):  # noqa: F811
+    """A person's Stop (keep) on a drive, with automatic uploads on, is still finishing the drive
+    when STOP ALL comes. The upload it would offer was asked for before the stop: it does not
+    leave, and the drive says it was stopped."""
+    from src.core.field.geo import Fix
+    provider = Provider()
+    queue = fake_queue(tmp_path, provider, automatic=True)
+    field.services["uploads"] = queue
+    field.services["position"] = SimpleNamespace(
+        nearest=lambda when: Fix(when, 1, 2, None, None, None, None, None, "3d", 4, "manual", True),
+        status=lambda: {"usable": True},
+    )
+    drive = field.drive
+    session = drive.start({"sources": ["boards"]})
+    observe, = field.observers
+    observe(SimpleNamespace(event_type="ap_found", data={"bssid": "02:00:00:00:00:AB", "rssi": -50}),
+            "board")
+    ctx = context(uploads=queue, drive=drive)
+    active = drive._active
+    finish = active.finish
+
+    def finishing(keep):
+        # STOP ALL tells each service on its own thread. The queue's stop completes now; the
+        # drive's waits for this Stop, which holds the drive, to end.
+        ctx.ask_to_stop()
+        for thread in list(ctx._stopping.get("uploads", ())):
+            thread.join(WAIT)
+        return finish(keep)
+    active.finish = finishing
+    try:
+        saved = drive.stop(session.id, keep=True)
+        settle(ctx)
+        assert queue.wait_idle(WAIT)
+
+        assert saved.state == "stopped"
+        assert provider.sent == []
+        uploads = drive.state()["uploads"]
+        assert uploads["queued"] == 0 and uploads["stopped"] is True
+        assert not queue.state()["running"]
+        # Queued again and confirmed after STOP ALL, the drive's file goes.
+        assert uploads["files"]
+        queue.enqueue(store_exports(field, session.id), ["fake"], user="ace", confirmed=True)
+        assert queue.wait_idle(WAIT) and provider.sent
+    finally:
+        queue.close()
+
+
+def store_exports(field, session_id):  # noqa: F811
+    folder = field.service("drive_store").session_dir(session_id) / "exports"
+    return [{"path": path, "key": f"{session_id}/{path.name}"} for path in sorted(folder.iterdir())]
+
+
 def test_an_upload_whose_bytes_are_hashed_as_stop_all_comes_does_not_leave(tmp_path, monkeypatch):
     from src.core.uploads import queue as Q
     provider = Provider()

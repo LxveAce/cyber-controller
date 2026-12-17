@@ -233,7 +233,11 @@ class _DriveUploads:
         self.files[path.name] = item
         return item
 
-    def offer(self, store, session):
+    def admit(self):
+        """The queue's admission for an offer asked for now, or ``None`` with no queue."""
+        return self.queue.admit() if self.queue is not None else None
+
+    def offer(self, store, session, asked_at):
         if self.queue is None or session.origin == "import":
             return session
 
@@ -246,7 +250,7 @@ class _DriveUploads:
 
         try:
             # Manual mode leaves the iterator untouched and makes no extra copies.
-            self.result = self.queue.offer(exports(), imported=False)
+            self.result = self.queue.offer(exports(), imported=False, asked_at=asked_at)
         except (OSError, ValueError, RuntimeError):
             self.result = {"error": "Upload preparation failed."}
             return _upload_warning(session, "Drive saved. Upload preparation failed.")
@@ -547,6 +551,9 @@ class DriveService:
                 raise ValueError("No matching drive is running.")
             if not boolean(keep) and confirm_discard is not True:
                 raise ValueError("Confirm discard before stopping without saving.")
+            # The upload this Stop may offer is asked for now: a STOP ALL that comes while the
+            # drive finishes keeps its files on this computer.
+            asked_at = self._uploads.admit()
             try:
                 session = drive.finish(keep)
             finally:
@@ -558,7 +565,7 @@ class DriveService:
                 except OSError as error:
                     raise RuntimeError("Drive stopped. Some local files may remain.") from error
             elif keep and session.state == "stopped":
-                session = self._uploads.offer(drive.recorder.store, session)
+                session = self._uploads.offer(drive.recorder.store, session, asked_at)
             return session
 
     def state(self) -> dict:

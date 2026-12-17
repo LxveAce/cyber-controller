@@ -215,10 +215,14 @@ class UploadQueue:
             self._wake(asked_at)
         return answer
 
-    def offer(self, files, *, imported: bool = False) -> dict:
+    def offer(self, files, *, imported: bool = False, asked_at: int | None = None) -> dict:
         """Tell the queue that files were finished. They are queued for every service with a key
-        only when ``uploads.auto_upload`` is on, and never when they came from an import."""
-        asked_at = self._stop_count()
+        only when ``uploads.auto_upload`` is on, and never when they came from an import.
+
+        *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
+        for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now."""
+        if asked_at is None:
+            asked_at = self._stop_count()
         section = (self._settings() or {}).get("uploads")
         automatic = isinstance(section, dict) and section.get("auto_upload") is True
         if imported or not automatic:
@@ -344,6 +348,11 @@ class UploadQueue:
             self._closed = True
             self._stopping = True
         self.wait_idle(5.0)
+
+    def admit(self) -> int:
+        """Admit work that may offer files later, as it is asked for: give this to :meth:`offer`
+        so a STOP ALL that comes while the work finishes keeps its files here."""
+        return self._stop_count()
 
     def _stop_count(self) -> int:
         with self._lock:
