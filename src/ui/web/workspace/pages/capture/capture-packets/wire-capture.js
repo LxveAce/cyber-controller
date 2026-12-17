@@ -45,7 +45,8 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
   adapter.style.maxWidth = "320px";
   const refresh = button(options, "Refresh interfaces", load);
   const filter = input(options, "Capture filter", "Optional, e.g. tcp port 443");
-  add(panel, "div", "Use ip, ip6, arp, tcp, udp, icmp, icmp6 or a numeric port filter. " +
+  add(panel, "div", "Combine protocols, numeric hosts, CIDR networks, ports and port ranges " +
+    "with and, or, not and parentheses. Try tcp and (port 443 or portrange 8000-8080). " +
     "Each run keeps up to four 2 MiB PCAP files. New frames replace the oldest file when full.");
   const consent = add(panel, "label");
   const ack = add(consent, "input");

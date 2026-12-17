@@ -10,6 +10,7 @@ from collections import deque
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from io import BytesIO
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from secrets import token_hex
 from threading import Event, Lock, Thread
@@ -42,14 +43,73 @@ class Interface:
 
 
 def capture_filter(text):
-    # Keep libpcap's compiler away from host name and service lookups.
-    text = " ".join(text.lower().split())
-    if not text or text in ("ip", "ip6", "arp", "tcp", "udp", "icmp", "icmp6"):
-        return text
-    match = re.fullmatch(r"(?:(tcp|udp) )?(?:(src|dst) )?port ([1-9][0-9]{0,4})", text)
-    if match and int(match[3]) <= 65535:
-        return text
-    raise Unavailable("Choose a protocol or a numeric port filter such as tcp port 443.")
+    """Accept complete numeric pcap primitives without host or service lookups."""
+    invalid = Unavailable("Use protocols, numeric hosts, networks or ports joined by and/or/not.")
+    if not text.isascii() or len(text) > 1024:
+        raise invalid
+    tokens = re.findall(r"[()]|[^()\s]+", text.lower())
+    if not tokens:
+        return ""
+    if len(tokens) > 128:
+        raise invalid
+    words = iter(tokens)
+    token = next(words)
+
+    def take():
+        nonlocal token
+        word = token
+        token = next(words, "")
+        return word
+
+    def primitive():
+        protocol = take() if token in ("ip", "ip6", "tcp", "udp", "arp", "icmp", "icmp6") else ""
+        if protocol and token in ("", "and", "or", ")"):
+            return
+        if token in ("src", "dst"):
+            take()
+        kind, value = take(), take()
+        if kind in ("host", "net"):
+            if "%" in value:
+                raise invalid
+            try:
+                if kind == "host":
+                    ip_address(value)
+                else:
+                    if not re.fullmatch(r"[0-9a-f:.]+/(0|[1-9][0-9]{0,2})", value):
+                        raise invalid
+                    ip_network(value)
+            except ValueError:
+                raise invalid from None
+        elif kind in ("port", "portrange") and protocol in ("", "tcp", "udp"):
+            ports = value.split("-")
+            if (len(ports) != (2 if kind == "portrange" else 1)
+                    or any(not re.fullmatch(r"[1-9][0-9]{0,4}", p) for p in ports)
+                    or not int(ports[0]) <= int(ports[-1]) <= 65535):
+                raise invalid
+        else:
+            raise invalid
+
+    def expression(depth):
+        while True:
+            while token == "not":
+                take()
+            if token == "(":
+                if depth >= 16:
+                    raise invalid
+                take()
+                expression(depth + 1)
+                if take() != ")":
+                    raise invalid
+            else:
+                primitive()
+            if token not in ("and", "or"):
+                return
+            take()
+
+    expression(0)
+    if token:
+        raise invalid
+    return " ".join(tokens).replace("( ", "(").replace(" )", ")")
 
 
 class _Device(c.Structure):
