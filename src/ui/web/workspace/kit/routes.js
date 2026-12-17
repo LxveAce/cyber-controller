@@ -1460,7 +1460,14 @@
     showStatus({});
 
     views.push(win.CCMenus.mount(get("menus"), snapshot));
-    palette = win.CCWorkspacePalette.mount(get("tools"), snapshot);
+    const destinations = catalog.stages.flatMap(stage => stage.pages.map(({slug, label}) => ({
+      slug, label, stage: stage.label,
+      open() {
+        const target = router.resolve("/work/" + stage.id + "/" + slug);
+        win.location.assign(target.fallback || target.href);
+      }
+    })));
+    palette = win.CCWorkspacePalette.mount(get("tools"), snapshot, destinations);
     views.push(palette);
     get("page-name").hidden = true;
     doc.querySelector(".stage").hidden = true;

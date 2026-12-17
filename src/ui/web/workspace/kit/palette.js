@@ -9,7 +9,7 @@
     return command.roles.includes(current.role) && command.hosts.includes(current.host);
   }
 
-  function lookup(current, query) {
+  function lookup(current, query, destinations = []) {
     const { registry, router } = current;
     const text = query.trim().toLowerCase().replace(/\s+/g, " ");
     const words = text.split(" ");
@@ -39,10 +39,18 @@
         exact: !!text && names.includes(text)
       });
     }
-    return matches.sort((a, b) => Number(b.exact) - Number(a.exact));
+    // Legacy aliases keep their command-only resolution. Page names open the rail destination.
+    if (!page) for (const destination of destinations) {
+      const {label, stage, slug} = destination;
+      const names = [label, slug, stage + " " + label].map(name => name.toLowerCase());
+      if (!words.every(word => names.some(name => name.includes(word)))) continue;
+      matches.push({destination, risk: "Page", exact: !!text && names.includes(text)});
+    }
+    const rank = match => match.exact ? (match.destination ? 2 : 1) : 0;
+    return matches.sort((a, b) => rank(b) - rank(a));
   }
 
-  function mount(root, context) {
+  function mount(root, context, destinations = []) {
     const doc = root.ownerDocument;
     let current = context;
     let opener;
@@ -139,7 +147,7 @@
       const match = matches[index];
       accept.disabled = !match || !!match.reason;
       accept.textContent = "Open";
-      if (match?.command.confirmation === "required") accept.textContent = "Review · " + match.risk;
+      if (match?.command?.confirmation === "required") accept.textContent = "Review · " + match.risk;
       if (match?.risk === "STOP") accept.textContent = match.command.label;
       if (!match) {
         input.removeAttribute("aria-activedescendant");
@@ -154,21 +162,22 @@
     }
 
     function filter() {
-      matches = lookup(current, input.value);
+      matches = lookup(current, input.value, destinations);
       list.replaceChildren();
-      matches.forEach(({ command, reason, risk }, index) => {
+      matches.forEach(({ command, destination, reason, risk }, index) => {
         const option = add(list, "div", "", "palette-option");
         option.id = prefix + index;
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", "false");
         option.setAttribute("aria-disabled", String(!!reason));
         const name = add(option, "div");
-        add(name, "div", command.label, "palette-name");
-        const path = command.menuPath;
-        const parts = path.at(-1) === command.label ? path.slice(0, -1) : path;
+        const label = (destination || command).label;
+        add(name, "div", label, "palette-name");
+        const path = destination ? [destination.stage] : command.menuPath;
+        const parts = !destination && path.at(-1) === label ? path.slice(0, -1) : path;
         add(name, "div", parts.join(" › "), "ws-status ws-secondary");
-        if (command.shortcut) add(option, "kbd", command.shortcut, "ws-data ws-secondary");
-        add(option, "span", risk, command.confirmation === "required" ? "ws-danger" : "ws-secondary");
+        if (command?.shortcut) add(option, "kbd", command.shortcut, "ws-data ws-secondary");
+        add(option, "span", risk, command?.confirmation === "required" ? "ws-danger" : "ws-secondary");
         if (reason) add(option, "div", reason, "palette-reason ws-warning");
         option.onclick = () => {
           input.focus();
@@ -228,7 +237,12 @@
         (event.shiftKey ? last : first).focus();
       }
     };
-    accept.onclick = () => invoke(matches[selected].command);
+    accept.onclick = () => {
+      const {command, destination} = matches[selected];
+      if (command) return invoke(command);
+      dialog.close();
+      destination.open();
+    };
     cancel.onclick = () => dialog.close();
     dialog.onclose = () => {
       if (dialog.open) return;

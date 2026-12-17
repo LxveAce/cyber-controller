@@ -63,6 +63,25 @@ test("Help lists the same disconnected destinations marked in the rail", async t
   await page.locator(".ws-unconnected-notice").waitFor();
 });
 
+test("finder opens named pages independently of commands and distinguishes duplicate names", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/devices/inventory");
+  const input = page.locator(".ws-palette input");
+  const selected = page.locator(".palette-option[aria-selected=true]");
+  for (const [name, path] of [["Missions", "/work/operate/missions"], ["Map", "/work/analyze/map"],
+    ["Analyze Packets", "/work/analyze/packets"], ["Capture Packets", "/work/capture/capture-packets"]]) {
+    await page.locator(".palette-trigger").click();
+    await input.fill(name);
+    assert.equal(await selected.count(), 1, name);
+    assert.equal(await selected.locator(".palette-name").textContent(), name.split(" ").at(-1));
+    assert.match(await selected.innerText(), /Page/);
+    await input.press("Enter");
+    await page.waitForURL("**" + path);
+    await page.locator("#navigation [aria-current=page]").waitFor({state: "attached"});
+  }
+});
+
 async function openCapture(page) {
   await page.goto("/work/analyze/packets");
   const header = "d4c3b2a1020004000000000000000000ffff000001000000";
