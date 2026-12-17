@@ -150,6 +150,9 @@ async function open(t, start) {
       const reply = await ask({say: [port, lines]});
       return () => deliver(reply);
     },
+    async emptyCommand(port) {
+      deliver(await ask({socket: "emit", name: "send_command", data: {port, command: ""}}));
+    },
     async refused(port) {
       deliver(await ask({refused: port}));
     },

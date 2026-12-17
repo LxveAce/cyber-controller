@@ -44,3 +44,31 @@ test("Dashboard and Operate resume a wanted link after the socket reconnects", a
   }
   assert.deepEqual(rig.errors, []);
 });
+
+test("Dashboard and Operate distinguish notices from matching board text", async t => {
+  const rig = await landing(t);
+  if (!rig) return;
+  const {page, terminals, shown} = rig;
+  const subscribed = "[Subscribed to COM7]";
+  const refused = "[rule 'log' did not fire: busy]";
+  const ignored = "[Empty command ignored]";
+  await rig.say("COM7", subscribed);
+  await shown(subscribed, 1);
+  page.beforeAck = async (name, ack) => {
+    if (name === "subscribe_serial" && ack.port === "COM7" && ack.following) {
+      await rig.refused("COM7");
+      await rig.say("COM7", refused);
+    }
+  };
+  rig.closeTransport();
+  await shown(refused, 1);
+  await rig.emptyCommand("COM7");
+  await rig.say("COM7", ignored);
+  await shown(ignored, 1);
+  for (const terminal of terminals) {
+    assert.deepEqual(await terminal.locator(".rx").allTextContents(), [subscribed, refused, ignored]);
+    assert.deepEqual(await terminal.locator(".wa").allTextContents(),
+      [subscribed, subscribed, refused, ignored]);
+  }
+  assert.deepEqual(rig.errors, []);
+});

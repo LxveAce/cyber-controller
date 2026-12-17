@@ -363,7 +363,8 @@
     socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
     socket.on("serial_output", function (msg) {
       if (!msg || !msg.port) return;
-      (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "rx", msg.line); });
+      var style = msg.app === true ? "wa" : "rx";
+      (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, style, msg.line); });
     });
     socket.on("serial_notice", function (msg) {
       if (!msg || !msg.port) return;
