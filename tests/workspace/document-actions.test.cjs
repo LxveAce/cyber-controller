@@ -6,7 +6,7 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 
-async function workspace(t, held = false) {
+async function workspace(t, fixture) {
   let chromium;
   try {
     ({chromium} = require("playwright-core"));
@@ -14,7 +14,7 @@ async function workspace(t, held = false) {
     t.skip("Playwright unavailable");
     return;
   }
-  const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server", ...(held ? ["held"] : [])], {
+  const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server", ...(fixture ? [fixture] : [])], {
     windowsHide: true, env: {...process.env, CC_WEB_USER: "admin", CC_WEB_PASS: "offline-test-only"}, stdio: ["pipe", "pipe", "inherit"]
   });
   const done = once(server, "exit");
@@ -42,7 +42,7 @@ async function workspace(t, held = false) {
 }
 
 test("withdrawing a waiting stop needs confirmation and updates the receipt", async t => {
-  const page = await workspace(t, true);
+  const page = await workspace(t, "held");
   if (!page) return;
   await page.route("**/api/broadcast/intent", route => {
     assert.equal(route.request().postDataJSON().verb, "stop_all");
@@ -453,6 +453,44 @@ test("unavailable commands explain missing handlers before focus", async t => {
   const notice = await page.locator(".ws-unconnected-notice").innerText();
   assert.match(notice, /not connected/);
   assert.doesNotMatch(notice, /in the menus/);
+});
+
+test("BLE disk storage requires fresh plaintext consent in Preferences", async t => {
+  const page = await workspace(t, "storage");
+  if (!page) return;
+  const saves = [];
+  page.on("response", response => {
+    if (response.url().endsWith("/api/work/invoke") &&
+        response.request().postDataJSON().id === "preferences.bleSave") saves.push(response.status());
+  });
+  await page.goto("/work/settings/preferences");
+  const mode = page.getByRole("combobox", {name: "History storage", exact: true});
+  const ack = page.getByLabel("I understand persistent BLE reports are stored as plaintext.");
+  const save = page.getByRole("button", {name: /Save storage choice/});
+  await mode.selectOption("persistent");
+  assert.equal(await ack.isChecked(), false);
+  assert.ok(await save.isDisabled());
+  await ack.check();
+  await mode.selectOption("memory");
+  await mode.selectOption("persistent");
+  assert.ok(await save.isDisabled());
+  await ack.check();
+  await save.click();
+  const dialog = page.getByRole("dialog");
+  assert.match(await dialog.innerText(), /WRITES[\s\S]*plaintext/);
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+  await page.waitForFunction(() => !document.querySelector("#ble-ack").checked);
+  assert.deepEqual(saves, [428]);
+  await ack.check();
+  await save.click();
+  await dialog.getByRole("button", {name: "Confirm"}).click();
+  await page.getByText("Storage choice saved. Restart CC to apply it.", {exact: true}).first().waitFor();
+  assert.deepEqual(saves, [428, 428, 200]);
+  assert.equal(await ack.isChecked(), false);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector("#ble-storage-mode")?.value === "persistent");
+  assert.equal(await ack.isChecked(), false);
+  assert.ok(await save.isDisabled());
 });
 
 test("missing Drive and Preferences support does not suggest signing in again", async t => {

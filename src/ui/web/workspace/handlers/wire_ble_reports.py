@@ -44,7 +44,8 @@ def _start_reason():
     response = fixed_view(current_app, "api_ble_history_storage", "/api/ble-history/storage")
     if response.status_code == 200 and response.get_json()["status"].get("durable") is True:
         return ""
-    return "Enable disk storage for BLE history and restart the app before starting a survey."
+    return ("Enable disk storage for BLE history in Settings / Preferences and restart the app "
+            "before starting a survey.")
 
 
 def bind(services):

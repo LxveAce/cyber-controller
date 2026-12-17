@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "preferences", "id": "preferences.bleStorage", "handler": "preferences.bleStorage", "classes": ["READ"]},
+    {"scope": "preferences", "id": "preferences.bleSave", "handler": "preferences.bleSave", "classes": ["WRITES"], "freeText": ["mode"]}
+  ]
+}

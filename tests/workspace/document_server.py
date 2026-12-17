@@ -4,6 +4,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from unittest.mock import patch
 
 from werkzeug.serving import WSGIRequestHandler, make_server
 
@@ -37,6 +38,15 @@ def held_board(app):
             boards["COM7"].close()
 
 
+@contextmanager
+def storage_choices():
+    saved = {"ble_history": {"mode": "memory", "plaintext_ack": False}}
+    with patch("src.config.settings.load_settings", return_value=saved), \
+            patch("src.config.settings.patch_settings", side_effect=saved.update), \
+            patch("src.config.settings.last_change_written", return_value=True):
+        yield
+
+
 class Quiet(WSGIRequestHandler):
     def log_request(self, *args, **kwargs):
         pass
@@ -48,7 +58,8 @@ if __name__ == "__main__":
         app.extensions["cc_field"]._services["drive_store"] = SessionStore(Path(root) / "recordings")
         app.config["WORKSPACE_ENABLED"] = True
         Thread(target=server.serve_forever, daemon=True).start()
-        with held_board(app) if "held" in sys.argv else nullcontext():
+        fixture = {"held": lambda: held_board(app), "storage": storage_choices}
+        with fixture.get(sys.argv[1] if len(sys.argv) > 1 else "", nullcontext)():
             print(server.server_port, flush=True)
             sys.stdin.readline()
         server.shutdown()

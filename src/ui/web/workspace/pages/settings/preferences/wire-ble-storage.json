@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "extends": "preferences",
+  "name": "wire-ble-storage",
+  "title": "BLE session history",
+  "commands": [
+    {
+      "id": "preferences.bleStorage", "label": "Check BLE history storage", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Check BLE history storage"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Open the app on this computer with remote access off."},
+        {"capability": "madeHere", "equals": true, "reason": "Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "preferences.bleStorage",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "view", "redact": []}]
+    },
+    {
+      "id": "preferences.bleSave", "label": "Save storage choice", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Save BLE storage choice · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Open the app on this computer with remote access off."},
+        {"capability": "madeHere", "equals": true, "reason": "Use Preferences on the computer running the app."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "preferences.bleSave",
+      "requestSchema": {"mode": "string", "plaintext_ack": "boolean"}, "confirmation": "required",
+      "outputs": [{"type": "view", "redact": []}]
+    }
+  ]
+}

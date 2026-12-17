@@ -686,6 +686,7 @@
 
     // Menus and the palette have no line editor or board checklist of their own.
     function inputHint(id) {
+      if (id === "preferences.bleSave") return "Use Save storage choice in Preferences to confirm this change.";
       if (/^broadcast\.transmit(Lab|Illegal)?$/.test(id) && !requests[id]?.verb) {
         return "Plan an intent on Broadcast after checking the boards.";
       }

@@ -118,7 +118,7 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
   assert.match(await devices.textContent(), /[▁-█]/);
   assert.match(await panel.getByRole("grid", {name: "BLE scan reports"}).textContent(), /USB-1/);
   assert.equal(await panel.getByRole("button", {name: "Start"}).isDisabled(), true);
-  assert.match(await panel.textContent(), /Enable disk storage for BLE history/);
+  assert.match(await panel.textContent(), /Enable disk storage for BLE history in Settings \/ Preferences/);
   assert.doesNotMatch(await panel.textContent(), /fixture|privateword/i);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await panel.getByLabel("Running survey").selectOption({label: "USB-2"});
