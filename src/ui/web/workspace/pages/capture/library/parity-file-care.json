@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "extends": "library",
+  "name": "parity-file-care",
+  "title": "Saved logs and companions",
+  "commands": [
+    {
+      "id": "library.careList", "label": "List saved logs", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "List saved logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.careList",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    },
+    {
+      "id": "library.carePreview", "label": "Preview file changes", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Preview file changes"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.carePreview",
+      "requestSchema": {"selection": "string", "copies": "string"}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    },
+    {
+      "id": "library.saveSummary", "label": "Write device summary CSV", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Write device summary CSV"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.saveSummary",
+      "requestSchema": {"selection": "string", "proof": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    },
+    {
+      "id": "library.quarantineLog", "label": "Quarantine local log", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Quarantine local log"], "shortcut": null,
+      "dangerClass": ["ERASES","WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.quarantineLog",
+      "requestSchema": {"selection": "string", "proof": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    },
+    {
+      "id": "library.restoreLog", "label": "Undo quarantine", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Undo quarantine"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.restoreLog",
+      "requestSchema": {"selection": "string", "proof": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    },
+    {
+      "id": "library.saveCompanions", "label": "Save missing companions", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Save missing companions"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.saveCompanions",
+      "requestSchema": {"selection": "string", "proof": "string", "copies": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
+    }
+  ]
+}

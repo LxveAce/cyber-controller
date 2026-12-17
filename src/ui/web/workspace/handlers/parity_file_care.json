@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "library", "id": "library.careList", "handler": "library.careList",
+     "classes": ["READ"]},
+    {"scope": "library", "id": "library.carePreview", "handler": "library.carePreview",
+     "classes": ["READ"], "freeText": ["selection","copies"]},
+    {"scope": "library", "id": "library.saveSummary", "handler": "library.saveSummary",
+     "classes": ["WRITES"], "freeText": ["selection","proof"]},
+    {"scope": "library", "id": "library.quarantineLog", "handler": "library.quarantineLog",
+     "classes": ["ERASES","WRITES"], "freeText": ["selection","proof"]},
+    {"scope": "library", "id": "library.restoreLog", "handler": "library.restoreLog",
+     "classes": ["WRITES"], "freeText": ["selection","proof"]},
+    {"scope": "library", "id": "library.saveCompanions", "handler": "library.saveCompanions",
+     "classes": ["WRITES"], "freeText": ["selection","proof","copies"]}
+  ]
+}
