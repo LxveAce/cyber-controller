@@ -12,7 +12,6 @@ pytest.importorskip("flask")
 from src.core import arm_gate, node_provision, safety
 from src.core.device_manager import DeviceManager
 from src.core.nodes_controller import NodesController
-from src.core.port_arbitration import PortArbiter
 from src.core.serial_handler import ConnectionState
 from src.models.device import Device
 from src.ui.web.workspace.kit import registry, routes
@@ -47,7 +46,6 @@ class RelayPort(FakeSerial):
 def offline(monkeypatch):
     monkeypatch.setattr(DeviceManager, "scan_ports", lambda *args: [])
     monkeypatch.setattr(test_web_send_gate, "FakeSerial", RelayPort)
-    monkeypatch.setattr(test_web_send_gate, "DeviceManager", lambda: DeviceManager(arbiter=PortArbiter()))
 
 
 def board(serial="0001", firmware="lxvenode") -> Device:
