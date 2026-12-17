@@ -17,6 +17,13 @@
     return row ? row.dataset.port : "";
   }
 
+  // The name the app gives the board on the selected port, which a start sends: another board put
+  // on the port after the person confirmed gets nothing. None for a port with no board registered.
+  function selectedBoard() {
+    const row = ports.querySelector("tr.dev-row.sel[data-port]");
+    return row && row.dataset.board ? { board: row.dataset.board } : {};
+  }
+
   function setBusy(value) {
     busy = value;
     start.disabled = value;
@@ -26,7 +33,10 @@
 
   async function json(response) {
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ").");
+    if (!response.ok) {
+      throw new Error((data.error === "board_changed" && data.message) || data.error ||
+        "Request failed (" + response.status + ").");
+    }
     return data;
   }
 
@@ -164,11 +174,12 @@
       progressNote.textContent = error.message;
       return;
     }
+    const shown = selectedBoard();
     const review = "Restore backup " + row.name + " (estimated write size: " + size(row.size) +
       ", backup chip: " + (row.chip || "unknown") + ") to the board on " + port +
       "? This overwrites everything on that board. Check the selected board and backup before continuing.";
     if (!window.confirm(review)) return;
-    if (busy || selectedPort() !== port) {
+    if (busy || selectedPort() !== port || selectedBoard().board !== shown.board) {
       progressNote.textContent = "The selected board changed. Review the port and backup again.";
       return;
     }
@@ -217,7 +228,7 @@
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
           // The SHA-256 listed with the backup holds the restore to those bytes.
-          body: JSON.stringify({ port, name: row.name, confirm: true,
+          body: JSON.stringify({ port, ...shown, name: row.name, confirm: true,
             ...(/^[0-9a-f]{64}$/.test(row.sha256 || "") ? { sha256: row.sha256 } : {}) })
         }).then(json);
         if (!answer || answer.port !== port || !answer.work) {
@@ -246,6 +257,7 @@
       progressNote.textContent = "Live progress is unavailable. Reload the page before starting a backup.";
       return;
     }
+    const shown = selectedBoard();
     setBusy(true);
     const job = { port, work: null, early: [], sent: false };
     let finished = false;
@@ -290,7 +302,7 @@
         const answer = await fetch("/api/backup", {
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-          body: JSON.stringify({ port, label: label.value.trim() })
+          body: JSON.stringify({ port, ...shown, label: label.value.trim() })
         }).then(json);
         if (!answer || answer.port !== port || !answer.work) {
           finish("Backup response had no work ID. Refresh the list before retrying.");

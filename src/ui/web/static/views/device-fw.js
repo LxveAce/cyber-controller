@@ -672,6 +672,10 @@ window.CCViews["device-fw"] = function (ctx) {
         if (!Object.hasOwn(modeReview, mode)) return;
         var review = updating || modeReview[mode];
         var target = portless ? "the device found by its tool" : fwPort;
+        // The name the app gives the board the list shows on the port. The flash is for that
+        // board: another one put on the port after the confirmation gets nothing.
+        var shownRow = portless ? null : devices.find(function (d) { return d.port === targetPort; });
+        var shownBoard = shownRow && typeof shownRow.board === "string" ? shownRow.board : "";
         if (!window.confirm((updating ? "Update " + profile + " on " : "Flash " + profile + " to ") +
             target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
         if (modeRetry) modeRetry.hidden = true;
@@ -695,6 +699,7 @@ window.CCViews["device-fw"] = function (ctx) {
         if (driveChoice) request.uf2_drive = driveChoice;
         if (mode) request.mode = mode;
         if (readingToken) request.reading = readingToken;
+        if (shownBoard) request.board = shownBoard;
         postJSON("/api/flash", request)
           .then(function (answer) {
             var early = job.early;

@@ -31,7 +31,9 @@ window.CCViews["device-dash"] = function (ctx) {
   }
   function devicePickerRow(d, port) {
     var selected = d.port === port;
-    return '<tr data-port="' + esc(d.port) + '" class="dev-row' + (selected ? " sel" : "") +
+    // A board registered on the port carries the name the app gives it, which a start sends.
+    return '<tr data-port="' + esc(d.port) + '"' + (d.board ? ' data-board="' + esc(d.board) + '"' : "") +
+      ' class="dev-row' + (selected ? " sel" : "") +
       '"><td class="' + (d.connected ? "con" : "off") + '"><button type="button" class="device-pick" data-picker-port="' +
       esc(d.port) + '" aria-pressed="' + selected + '"><span aria-hidden="true">' +
       (d.connected ? "●" : "○") + '</span><span>' + esc(d.port) + " — " +
@@ -107,6 +109,7 @@ window.CCViews["device-dash"] = function (ctx) {
         button.type = "button";
         button.className = "device-pick";
         button.dataset.pickerPort = d.port;
+        if (d.board) button.dataset.board = d.board;
         button.setAttribute("aria-pressed", String(d.port === selectedPort));
         var dot = button.appendChild(document.createElement("span"));
         dot.setAttribute("aria-hidden", "true");

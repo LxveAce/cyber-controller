@@ -491,6 +491,21 @@ test('with no build chosen the card flashes, is asked, offers the builds and fla
   assert.deepEqual(p.notes[1], ['Flash complete', 'COM9 — Flash complete']);
 });
 
+test('a flash names the board the device list showed on its port when the person confirmed', async () => {
+  const p = page();
+  const COM9 = { port: 'COM9', connected: true, firmware: 'marauder', board: 'b'.repeat(64) };
+  p.context.window.__fwSyncPorts([COM9]);
+  p.context.window.confirm = () => {
+    // Another board is put on the port while the person reads the question.
+    p.context.window.__fwSyncPorts([{ ...COM9, board: 'c'.repeat(64) }]);
+    return true;
+  };
+  p.button.fire('click');
+  await settle();
+  assert.deepEqual(plain(p.posts), [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder',
+    variant: '', board: 'b'.repeat(64) } }]);
+});
+
 test('a flash that was written and not verified says only that it was flashed', async () => {
   const p = page();
   p.button.fire('click');

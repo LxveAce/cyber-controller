@@ -24,6 +24,7 @@ function dashboard() {
   let inventory;
   const ctx = {
     getJSON: async () => inventory,
+    esc: text => String(text).replace(/[&<>"']/g, char => "&#" + char.charCodeAt(0) + ";"),
     wireBtn() {}, bindTerminal() {}, unbindTerminalEl() {}, invalidateSubscription() {},
   };
   vm.runInNewContext(source, { window, document });

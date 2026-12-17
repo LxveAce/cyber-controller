@@ -51,6 +51,14 @@
     return port;
   }
 
+  // The name the app gives the board the picker shows on its selected port. A start sends it, so
+  // another board put on the port after the person confirmed gets nothing. None for a port with no
+  // board registered.
+  function shownBoard(chosen) {
+    const board = chosen && chosen.dataset.board;
+    return board ? { board } : {};
+  }
+
   const observer = new MutationObserver(syncSelection);
   observer.observe(picker, { childList: true, subtree: true, attributeFilter: ["aria-pressed"] });
   observer.observe(panel, { attributeFilter: ["hidden"] });
@@ -118,6 +126,7 @@
       detectResult.textContent = "Live progress is unavailable. Reload the page before detecting.";
       return;
     }
+    const shown = shownBoard(picker.querySelector('.device-pick[aria-pressed="true"]'));
     if (!window.confirm("Detection overwrites the firmware on " + port +
       " with a panel probe. You will need to flash working firmware again afterward. Continue?")) return;
 
@@ -146,7 +155,10 @@
         if (syncSelection() === port) detectResult.textContent = "Detecting panel on " + port + "…";
         return;
       }
-      if (update.status === "cyd" && typeof update.variant === "string" &&
+      if (update.firmware_changed === false) {
+        finish(typeof update.message === "string" && update.message ? update.message :
+          "Detection did not start. The firmware was not changed.");
+      } else if (update.status === "cyd" && typeof update.variant === "string" &&
           typeof update.label === "string") {
         finish("Detected " + update.label + ". For Marauder, choose the build matching " +
           update.variant + " under Firmware. Confirm the board and build before flashing working firmware.");
@@ -173,10 +185,15 @@
         const response = await fetch("/api/board/cyd", {
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-          body: JSON.stringify({ port, confirm: true }),
+          body: JSON.stringify({ port, ...shown, confirm: true }),
         });
         if (detection !== job) return;
         if (!response.ok) {
+          const error = await response.json().catch(() => null);
+          if (error && error.error === "board_changed") {
+            finish("Detection did not start. The board on " + port + " changed. Select it again.");
+            return;
+          }
           finish(response.status === 409 ? "Detection did not start. The port is busy or confirmation was refused." :
             "Detection request failed. Check the selected port and try again.");
           return;
@@ -201,6 +218,7 @@
       if (!window.io) eraseResult.textContent = "Live progress is unavailable. Try again after reloading the page.";
       return;
     }
+    const shown = shownBoard(picker.querySelector('.device-pick[aria-pressed="true"]'));
     if (!window.confirm("Erase everything on the board on " + port + "? This cannot be undone.")) return;
 
     const job = { port, work: null, events: [], requestSent: false };
@@ -254,12 +272,14 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-          body: JSON.stringify({ port, confirm: true }),
+          body: JSON.stringify({ port, ...shown, confirm: true }),
         });
         if (erasure !== job) return;
         if (!response.ok) {
           const error = await response.json().catch(() => null);
-          if (response.status === 409 && error && error.error === "confirm_required") {
+          if (error && error.error === "board_changed") {
+            finish("Erase did not start. The board on " + port + " changed. Select it again.");
+          } else if (response.status === 409 && error && error.error === "confirm_required") {
             finish("Erase did not start on " + port + ". Confirmation was rejected.");
           } else if (response.status === 409) finish("Erase did not start on " + port + ". The port is busy.");
           else if (response.status === 401 || response.status === 403) finish("Erase did not start. Sign in again.");
@@ -299,6 +319,7 @@
       return;
     }
     const name = flash.dataset.firmwareName;
+    const shown = shownBoard(selected);
     const place = flash.parentNode.querySelector("input").value.trim();
     if (!place && flash.dataset.automatic !== "true") {
       fileMessage.textContent = "This file type needs a flash address on this computer.";
@@ -372,11 +393,14 @@
         const response = await fetch("/api/flash-file", {
           method: "POST", credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
-          body: JSON.stringify({ port, name, place, confirm: true }),
+          body: JSON.stringify({ port, ...shown, name, place, confirm: true }),
         });
         if (fileJob !== job) return;
         if (!response.ok) {
-          if (response.status === 401 || response.status === 403) {
+          const error = await response.json().catch(() => null);
+          if (error && error.error === "board_changed") {
+            finish("Flash did not start. The board on " + port + " changed. Select it again.");
+          } else if (response.status === 401 || response.status === 403) {
             finish("Flash did not start. Sign in again or use this computer for a named address.");
           }
           else if (response.status === 409) finish("Flash did not start. The port is busy or confirmation was refused.");

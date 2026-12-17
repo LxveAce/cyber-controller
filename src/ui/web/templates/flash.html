@@ -12,7 +12,7 @@
         <select id="port-select" class="form-control">
             <option value="">Select port...</option>
             {% for p in ports %}
-            <option value="{{ p.port }}">{{ p.port }} - {{ p.name }}</option>
+            <option value="{{ p.port }}"{% if boards.get(p.port) %} data-board="{{ boards[p.port] }}"{% endif %}>{{ p.port }} - {{ p.name }}</option>
             {% endfor %}
         </select>
     </div>
@@ -126,6 +126,8 @@
     async function startFlash() {
         if (job) return;
         const port = portSelect.value;
+        // The board the page listed on the port: another one put there since gets nothing.
+        const board = portSelect.selectedOptions[0]?.dataset.board;
         const profile = profileSelect.value;
         const variant = variantSelect.value;
         if (!port || !profile) return finishFlash('Select both port and profile.');
@@ -144,11 +146,11 @@
             const response = await fetch('/api/flash', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
-                body: JSON.stringify({port, profile_id: profile, variant}),
+                body: JSON.stringify({port, profile_id: profile, variant, ...(board ? {board} : {})}),
             });
             const data = await response.json();
             if (job !== request) return;
-            if (data.error) return finishFlash(data.error);
+            if (data.error) return finishFlash(data.error === 'board_changed' ? data.message : data.error);
             if (!response.ok || !hasFlashId(data) || data.profile !== profile ||
                 (data.port !== port && data.port !== '')) return finishFlash(unknown);
 

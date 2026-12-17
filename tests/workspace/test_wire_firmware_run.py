@@ -827,6 +827,21 @@ def test_an_older_pages_start_is_for_the_board_it_showed(path, body, event):
         assert len(finished(desk)) == 1
 
 
+def test_the_flash_page_names_the_board_it_lists_on_each_port():
+    """The standalone Flash page lists the ports a scan finds. A start from it names the board
+    the page listed, as the device list names it; a port with no board registered names none."""
+    with desktop() as desk:
+        names = shown(desk)
+        scanned = [Device("USB-A"), Device("USB-C")]
+        # The page is served while the workspace is not.
+        with patch.object(desk.manager, "scan_ports", return_value=scanned), \
+                patch.dict(desk.app.config, WORKSPACE_ENABLED=False):
+            page = desk.client.get("/flash", headers=desk.headers).get_data(as_text=True)
+        assert f'<option value="USB-A" data-board="{names["USB-A"]}">' in page
+        assert '<option value="USB-C">' in page
+        assert "...(board ? {board} : {})" in page
+
+
 def test_the_board_list_still_says_whether_a_board_is_connected():
     with desktop() as desk:
         desk.manager.get_device("USB-A").connected = True

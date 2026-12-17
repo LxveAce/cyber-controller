@@ -61,7 +61,10 @@
 
     addButton.addEventListener("click", function () {
       if (running) return;
-      const port = document.querySelector("#fw-ports .dev-row.sel")?.dataset.port;
+      const chosen = document.querySelector("#fw-ports .dev-row.sel");
+      const port = chosen?.dataset.port;
+      // The queue is reviewed for the board on the port now; another one put there later gets nothing.
+      const board = chosen?.dataset.board || "";
       const profile = profileSelect.value;
       const button = Array.from(document.querySelectorAll(".fw-flash[data-profile]"))
         .find(item => item.dataset.profile === profile);
@@ -70,7 +73,7 @@
         return;
       }
       const row = button.closest(".fwrow");
-      jobs.push({ port, profile, variant: row?.querySelector(".fw-variant")?.value || "",
+      jobs.push({ port, board, profile, variant: row?.querySelector(".fw-variant")?.value || "",
         mode: row?.querySelector(".fw-mode")?.value || "", status: "Ready", id: null });
       message.textContent = "Review the order, then flash the queue.";
       render();
@@ -103,6 +106,7 @@
       render();
       const request = { port: active.port, profile_id: active.profile, variant: active.variant };
       if (active.mode) request.mode = active.mode;
+      if (active.board) request.board = active.board;
       ctx.postJSON("/api/flash", request).then(function (reply) {
         if (!active || reply.profile !== active.profile || reply.port !== active.port || !reply.flash) {
           if (active) active.status = "Reply did not match; outcome unknown";
