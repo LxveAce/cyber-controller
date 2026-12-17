@@ -115,7 +115,11 @@ async function open(t, start) {
       return route.abort();
     }
     if (url.pathname === "/socket.io/") return socket(route, request, url);
-    if (!(url.pathname.startsWith("/work/") || url.pathname === "/static/vendor/socket.io.min.js" ||
+    if (start === "/reform") {
+      const asset = /^\/static\/.+\.(js|css)$/.test(url.pathname);
+      if (!asset && path !== "/reform" && path !== "/api/devices") return route.abort();
+    } else if (!(url.pathname.startsWith("/work/") ||
+        url.pathname === "/static/vendor/socket.io.min.js" ||
         // The older terminal page and what its frame loads.
         url.pathname.startsWith("/terminal/") || url.pathname === "/static/style.css" ||
         url.pathname === "/manifest.webmanifest" ||
@@ -136,6 +140,9 @@ async function open(t, start) {
 
   return {
     page, errors, posts, origin,
+    closeTransport() {
+      push(active, "1");
+    },
     async say(port, text) {
       deliver(await ask({say: [port, text]}));
     },

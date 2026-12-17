@@ -608,9 +608,11 @@ def browser_request(desk, socket, data):
                         "events": [[item["name"], *item["args"]] for item in events]}
     else:
         path = data["path"]
-        assert path.split("?")[0] in (COMMANDS, INVOKE, QUERY, "/api/work/boards") or path.startswith(
-            ("/work/", "/static/vendor/socket.io", "/terminal/", "/static/style.css",
-             "/manifest.webmanifest")), path
+        resource = path.split("?")[0]
+        assert (resource in (COMMANDS, INVOKE, QUERY, "/api/work/boards", "/reform")
+                or path == "/api/devices"
+                or resource.startswith(("/work/", "/terminal/", "/manifest.webmanifest"))
+                or (resource.startswith("/static/") and resource.endswith((".js", ".css")))), path
         if path == QUERY or data.get("body") is not None:
             response = desk.client.post(path, headers=data["headers"], data=data["body"])
         else:
@@ -650,6 +652,9 @@ if __name__ == "__main__":
         # An older page has no workspace document; the rig still opens one to sign in on.
         rig.start(first if first.startswith("/work/") else "/work/devices/inventory",
                   clock=lambda: time.monotonic() + rig.later[0])
+        if first == "/reform":
+            rig.app.config["WORKSPACE_ENABLED"] = False
+            mp.setattr(webapp.flash_badges, "tool_installed", lambda backend: False)
         peer = [None]
         try:
             for message in sys.stdin:

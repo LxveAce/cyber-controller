@@ -218,7 +218,8 @@
   // registered for that port, keeping other devices' output separate.
   var socket = null;
   var serialSinks = {};   // port -> [DOM elements]
-  var subscribedPorts = {};
+  var subscribedPorts = Object.create(null);
+  var serialAsk = 0;
   // A password change revokes the old cookie and disconnects its socket.
   // Socket.IO won't retry a server disconnect. Only the tab that saved
   // or cleared the password has a response with the new cookie, so only
@@ -368,11 +369,16 @@
       if (!msg || !msg.port) return;
       (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "wa", msg.message); });
     });
+    socket.on("serial_open", function (msg) {
+      var attempt = subscribedPorts[msg.port];
+      if (attempt && attempt.state === "joining") attempt.opened = true;
+      else if (!attempt || attempt.state === "waiting") resubscribeSubscription(msg.port);
+    });
     socket.on("connect", function () {
       // Serial subscriptions belong to a socket session. After a reconnect
       // the server needs a fresh subscribe_serial for every port still on
       // screen before it can forward output again.
-      subscribedPorts = {};
+      subscribedPorts = Object.create(null);
       Object.keys(serialSinks).forEach(function (p) {
         if (serialSinks[p] && serialSinks[p].length) subscribePort(p);
       });
@@ -408,18 +414,26 @@
   function subscribePort(port) {
     if (!port) return;
     ensureSocket();
-    if (!subscribedPorts[port] && socket) {
-      subscribedPorts[port] = true;
-      socket.emit("subscribe_serial", { port: port, csrf: window.CSRF_TOKEN || "" }, function (ack) {
-        // The app sends a board's lines only to a socket whose subscription it took. One it
-        // turned away for the request limit is asked again while a terminal shows the port.
-        if (!ack || ack.following !== false || ack.reason !== "limited") return;
-        delete subscribedPorts[port];
+    if (!socket || socket.disconnected || subscribedPorts[port]) return;
+    var attempt = {state: "joining", opened: false};
+    subscribedPorts[port] = attempt;
+    socket.emit("subscribe_serial", {
+      port: port, ask: ++serialAsk, csrf: window.CSRF_TOKEN || ""
+    }, function (ack) {
+      if (subscribedPorts[port] !== attempt || !ack) return;
+      if (ack.following) {
+        attempt.state = "following";
+      } else if (ack.reason === "not-connected" || ack.reason === "unknown") {
+        attempt.state = "waiting";
+        // The link can open while the refusal is still on its way.
+        if (attempt.opened) resubscribeSubscription(port);
+      } else if (ack.reason === "limited") {
+        attempt.state = "limited";
         setTimeout(function () {
-          if (serialSinks[port] && serialSinks[port].length) subscribePort(port);
+          if (subscribedPorts[port] === attempt) resubscribeSubscription(port);
         }, 2000);
-      });
-    }
+      }
+    });
   }
   function bindTerminal(port, el, resetLine) {
     if (!port || !el) return;
@@ -440,16 +454,14 @@
       if (i !== -1) serialSinks[p].splice(i, 1);
     });
   }
-  // A serial subscription belongs to one device connection. Reusing
-  // the same port creates a new connection with no callback, even if
-  // the socket stayed up. Forget the subscription and dashboard binding
-  // on disconnect. When the device comes back, every terminal still
-  // watching that port needs a fresh subscription.
+  // A link-open event can restore the subscription before the next inventory arrives.
   function invalidateSubscription(port) {
     delete subscribedPorts[port];
     if (ctx.dashBoundPort === port) ctx.dashBoundPort = null;
   }
   function resubscribeSubscription(port) {
+    var attempt = subscribedPorts[port];
+    if (attempt && (attempt.state === "following" || attempt.state === "joining")) return;
     delete subscribedPorts[port];
     if (serialSinks[port] && serialSinks[port].length) subscribePort(port);
   }
