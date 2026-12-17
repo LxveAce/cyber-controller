@@ -77,6 +77,11 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     const targets = page.getByLabel("Compare with", {exact: true});
     const partitions = page.getByRole("table", {name: "Partitions"});
     await list.waitFor();
+    const status = page.getByRole("button", {name: "Check OS work status"});
+    for (const button of [inspect, status]) {
+      assert.equal(await button.isDisabled(), true);
+      assert.match(await button.getAttribute("title"), /List local images/);
+    }
     const boot = await page.evaluate(() =>
       JSON.parse(document.querySelector("#workspace-config").textContent)[0]);
 
@@ -105,7 +110,15 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     await images.locator("option").filter({hasText: "beta.img"}).waitFor({state: "attached"});
     const choices = await check(1, "os-images.choices");
     assert.equal(choices.images.length, 2);
+    assert.match(await inspect.getAttribute("title"), /Choose an image/);
+    assert.match(await status.getAttribute("title"), /Choose an OS work/);
     await images.selectOption(choices.images[0].ref);
+    assert.equal(await inspect.getAttribute("title"), "");
+    const capacity = page.getByLabel("Capacity (bytes)", {exact: true});
+    await capacity.fill("-1");
+    assert.equal(await inspect.isDisabled(), true);
+    assert.match(await inspect.getAttribute("aria-description"), /positive whole number/);
+    await capacity.fill("");
     await targets.selectOption(choices.targets[0].ref);
     await keyboard("os-images.inspect");
     await partitions.getByRole("cell", {name: "3", exact: true}).first().waitFor();
@@ -131,7 +144,8 @@ test("the signed-in disk page sends one read per selection and shows the actual 
 
     await page.evaluate(() => { document.body.dataset.theme = "light"; });
     await page.getByLabel("OS work", {exact: true}).selectOption(choices.work[0]);
-    await page.getByRole("button", {name: "Check OS work status"}).click();
+    assert.equal(await status.getAttribute("title"), "");
+    await status.click();
     await page.getByText(/Image verification · unverified/).waitFor();
     const work = await check(4, "os-images.work-status");
     assert.equal(work.status.preview.confirmation, "[withheld]");

@@ -101,6 +101,13 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
   link.href = "/reform?workspace=legacy#device";
   link.style.color = "var(--focus)";
 
+  function missingSelection(id) {
+    if (!choices) return "Use List local images to load images and OS work.";
+    if (id === status) return work.disabled ? "No OS work in this session." : "Choose an OS work item.";
+    if (image.disabled) return "No local images found. Add an .img or .iso file and refresh the list.";
+    return image.value ? "Enter a positive whole number of bytes." : "Choose an image to inspect.";
+  }
+
   function sync() {
     const selected = choices?.targets.find(item => item.ref === target.value);
     capacity.disabled = Boolean(selected);
@@ -113,9 +120,11 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
         target: target.value, capacity: Number(capacity.value), sectorSize: Number(sector.value)} : {};
     requests[status] = work.value ? {...common, work: work.value} : {};
     for (const [id, button] of buttons) {
-      const reason = context.registry.reason(id, context);
-      button.disabled = Boolean(reason) || requests[id].generation == null;
-      button.title = reason || "";
+      const reason = context.registry.reason(id, context) ||
+        (requests[id].generation == null ? missingSelection(id) : "");
+      button.disabled = Boolean(reason);
+      button.title = reason;
+      button.setAttribute("aria-description", reason);
     }
   }
 
