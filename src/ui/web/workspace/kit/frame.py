@@ -24,6 +24,7 @@ border:1px solid var(--secondary,#abb9c8);background:var(--chrome,#171e26);color
 margin:10px 0;line-height:1.5">{% for paragraph in notice %}<p style="margin:0 0 10px">\
 {{ paragraph }}</p>{% endfor %}</div>
     <p id="first-use-status" role="status"></p>
+    <p id="first-use-stop-result" role="status"></p>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:end">
       <button type="button" class="emergency" id="first-use-stop" \
 aria-keyshortcuts="Control+Shift+F12">STOP ALL</button>

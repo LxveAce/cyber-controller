@@ -397,6 +397,8 @@
             + " reported sent in full · " + confirmed + " confirmed stops");
           get("stop-status").textContent = ["Latest request", progress, entry.scans, entry.work]
             .filter(Boolean).join(" · ");
+          const firstStop = get("first-use-stop-result");
+          if (firstStop) firstStop.textContent = get("stop-status").textContent;
         }
         if (!entry.rows.length) {
           presses.append(make("h3", title), make("p", notes));
@@ -641,7 +643,7 @@
         event.stopImmediatePropagation();
       }, true);
       listen(doc, "stopRequested", ({ detail }) => {
-        if (!accepted) say(`STOP ALL requested (press ${detail.press}). Accept to see whether each board stopped.`);
+        if (!accepted) say(`STOP ALL requested (press ${detail.press}). A write does not confirm a stop.`);
       });
       listen(accept, "click", async () => {
         accept.disabled = true;

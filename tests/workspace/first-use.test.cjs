@@ -108,6 +108,7 @@ test("the notice holds every part of the workspace until it is accepted, and STO
     await page.locator("#first-use-stop").click();
     await until(() => seen.stops.length === 1);
     assert.match(await status.innerText(), /STOP ALL requested \(press 1\)/);
+    await notice.getByText(/No boards reported/).waitFor({timeout: 3000});
     await page.keyboard.press("Control+Shift+F12");
     await page.waitForFunction(() => /press 2/.test(document.getElementById("first-use-status").textContent));
     await until(() => seen.stops.length === 2);
