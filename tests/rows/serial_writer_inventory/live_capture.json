@@ -1,0 +1,26 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "core/live_capture.py",
+    "function": "_Ring.write",
+    "receiver": "ClassicFile",
+    "writer": "write",
+    "why": "ClassicFile encodes a batch of capture frames into a BytesIO buffer."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/live_capture.py",
+    "function": "_Ring.write",
+    "receiver": "self.current",
+    "writer": "write",
+    "why": "The buffer goes to a local PCAP file created exclusively for this run."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/live_capture.py",
+    "function": "Run.record",
+    "receiver": "ring",
+    "writer": "write",
+    "why": "The recorder passes frames to the current run's rotating set of local PCAP files."
+  }
+]
