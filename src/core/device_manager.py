@@ -1830,7 +1830,8 @@ class DeviceManager:
             return written
 
     def send_text(self, port: str, command: str, *, origin: Origin,
-                  bound: ConnectionBinding | None = None, stop: Stop | None = None) -> bool:
+                  bound: ConnectionBinding | None = None, stop: Stop | None = None,
+                  unless: Callable[[], bool] | None = None) -> bool:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -1844,16 +1845,23 @@ class DeviceManager:
         then refused once the port has another connection. A line of STOP ALL or a disarm is
         sent with its run's *stop*, which keeps the doubt of a gate that held it back.
 
+        A run that can be told to stop passes *unless*, which says whether it was. It is asked
+        under the port's write lock, right before the write, so a line of a run stopped before a
+        STOP ALL line was written to the port never follows that line.
+
         Gives whether the board's command line was open for the line (see :meth:`_deliver`).
 
         Raises:
             PortGated: The board is waiting at its Dead Man's Switch prompt.
             NotIdentified: An automatic send to a board that has not been identified.
-            SendRefused: No live connection, not the connection of *bound*, or the device has no
-                text command channel.
+            SendRefused: No live connection, not the connection of *bound*, the device has no
+                text command channel, or *unless* said the run was stopped.
             ValueError: *command* carries a control character (see ``SerialConnection.write``).
         """
         def write(conn: Any, dev: Device | None) -> bool:
+            if unless is not None and unless():
+                raise SendRefused(
+                    f"The run was stopped before its line to {port}. Nothing was sent.")
             take_back = []
             for cb in self._callback_snapshot(self._on_command_writing):
                 try:

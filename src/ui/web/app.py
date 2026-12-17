@@ -4276,10 +4276,12 @@ def create_app(
 
         def _send_step(text: str) -> None:
             # The user authorized this connection. Stop if another board takes the same
-            # port between steps.
+            # port between steps. A step that waited for the port while STOP ALL was written
+            # to it is not sent after it.
             if replies is not None:
                 replies.clear()
-            if not device_manager.send_text(port, text, origin=Origin.STEP, bound=bound):
+            if not device_manager.send_text(port, text, origin=Origin.STEP, bound=bound,
+                                            unless=lambda: macro_recorder.stop_asked):
                 line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
         with _start_lock:

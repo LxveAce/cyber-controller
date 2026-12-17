@@ -472,3 +472,58 @@ def test_a_listen_session_that_does_not_end_does_not_hold_stop_all_for_ever(monk
         stuck.set()
         reading.join(WAIT)
 
+
+def test_a_macro_step_is_not_sent_once_stop_all_came_while_it_was_shown():
+    recorder, sent, ends = MacroRecorder(), [], []
+
+    def shown(index, total, message):
+        if index == 1:
+            recorder.stop_playback()  # STOP ALL, while the step is being shown
+
+    recorder.play(Macro("two", steps=[MacroStep("scanap"), MacroStep("scansta")]), sent.append,
+                  progress_callback=shown, complete_callback=lambda ok, said: ends.append(said),
+                  async_=False)
+
+    assert sent == ["scanap"] and ends == ["Stopped at step 2/2"]
+
+
+def test_a_macro_step_waiting_for_the_port_is_not_written_after_stop_all(
+        ws, monkeypatch, tmp_path):  # noqa: F811
+    marauder = ws.board("COM7", "marauder")
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    recorder.save_macro(Macro("two", steps=[MacroStep("scanap"), MacroStep("scansta")]))
+    ws.start(macro_recorder=recorder)
+    showing, held, ended = threading.Event(), threading.Event(), []
+    emit = ws.sio.emit
+
+    def emitted(event, data=None, *args, **kwargs):
+        if event == "macro_progress" and data["step"] == 1:
+            showing.set()
+            held.wait(WAIT)  # the port is held now: the step's line waits for it
+        if event == "macro_done":
+            ended.append(data)
+        return emit(event, data, *args, **kwargs)
+    monkeypatch.setattr(ws.sio, "emit", emitted)
+    port = ws.dm.bind("COM7").wire.lock
+
+    assert ws.post("/api/macros/run", {"name": "two", "port": "COM7"}).status_code == 202
+    assert showing.wait(WAIT)
+    answers = []
+    with port:
+        held.set()
+        time.sleep(0.2)
+        request = threading.Thread(target=lambda: answers.append(stop_all(ws)))
+        request.start()
+        deadline = time.monotonic() + WAIT
+        while not recorder.stop_asked:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    request.join(WAIT)
+    deadline = time.monotonic() + WAIT
+    while not ended:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+    assert answers[0].get_json()["macro_stopped"] is True
+    assert marauder.wire == ["scanap\n", "stopscan\n"]
+    assert ended[0]["success"] is False and "Stopped at step 2/2" in ended[0]["message"]

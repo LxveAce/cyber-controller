@@ -703,6 +703,12 @@ class MacroRecorder:
         """Request playback to stop after the current step."""
         self._stop_playback.set()
 
+    @property
+    def stop_asked(self) -> bool:
+        """Whether the playback now running, or the last one, was asked to stop. A sender asks
+        it under the port's write lock right before a step's line (``send_text``'s *unless*)."""
+        return self._stop_playback.is_set()
+
     def _playback_loop(
         self,
         macro: Macro,
@@ -761,6 +767,11 @@ class MacroRecorder:
 
                 if progress:
                     progress(i, total, f"Sending: {shown[i]}")
+                # Showing the step takes time, and STOP ALL may come meanwhile.
+                if self._stop_playback.is_set():
+                    log.info("Macro playback stopped at step %d/%d", i + 1, total)
+                    end(False, f"Stopped at step {i + 1}/{total}")
+                    return
                 try:
                     send_command(cmd)
                 except BaseException as exc:
@@ -769,9 +780,13 @@ class MacroRecorder:
                     from src.core.action_resolver import _not_written
                     from src.core.device_manager import SendRefused
 
+                    # A sender that refused the line because playback was stopped while it
+                    # waited for the port: nothing was sent, and the run was stopped.
+                    if isinstance(exc, SendRefused) and self._stop_playback.is_set():
+                        end(False, f"Stopped at step {i + 1}/{total}")
                     # A refusal's words are the app's own and name a port. Any other error's
                     # text may repeat the step, password and all.
-                    if isinstance(exc, SendRefused) and not has_secrets:
+                    elif isinstance(exc, SendRefused) and not has_secrets:
                         end(False, f"Send error at step {i + 1}: {exc}")
                     elif isinstance(exc, SendRefused) or _not_written(exc):
                         end(False, f"Send error at step {i + 1}: nothing was sent.")
