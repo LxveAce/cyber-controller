@@ -57,6 +57,7 @@ from src.core.command_secrets import lines_without_secrets
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import (
+    BeforeWrite,
     ConnectionBinding,
     DeviceManager,
     UnlockMayHaveCounted,
@@ -3567,7 +3568,7 @@ def create_app(
 
     def _send(port: str, command: str, confirmed: bool, *, origin: Origin = Origin.PERSON,
               bound: ConnectionBinding | None = None,
-              before_write: Callable[[], None] | None = None) -> tuple[int, dict]:
+              before_write: BeforeWrite | None = None) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         Every body says under ``disposition`` how much of the line went to the port, as a
         ``WriteDisposition``: none of it, maybe some, or all of it. A sent command's body has a
@@ -3880,7 +3881,7 @@ def create_app(
             # The batch was gated above on its worst danger, so each board's send is confirmed.
             status, body = _send(port, command, True, origin=Origin.BROADCAST, bound=bound,
                                  before_write=first)
-            if first.refusal:
+            if first.refusal and not unknown:
                 return jsonify(first.refusal), 409
             if status == 200:
                 _audit_command("serial_broadcast", command, user=session.get("user"),

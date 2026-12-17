@@ -26,7 +26,15 @@ from enum import Enum
 from threading import Event, Lock
 from typing import Any
 
-from src.core.device_manager import ConnectionBinding, Origin, PortState, Stop, as_shown, stop_held
+from src.core.device_manager import (
+    BeforeWrite,
+    ConnectionBinding,
+    Origin,
+    PortState,
+    Stop,
+    as_shown,
+    stop_held,
+)
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -112,7 +120,7 @@ class BroadcastPlan:
     # Keep the original identity evidence even if a board disconnects before dispatch.
     confidence: dict[str, dict[str, bool]] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
-    before_write: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+    before_write: BeforeWrite | None = field(default=None, repr=False, compare=False)
 
     @property
     def worst_danger(self) -> str:

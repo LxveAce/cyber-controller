@@ -34,6 +34,8 @@ from src.models.device import BoardType, Device
 log = logging.getLogger(__name__)
 
 DeviceCallback = Callable[[Device], None]
+# Check immediately before delivery and return the callback for a completed write.
+BeforeWrite = Callable[[], Callable[[], None]]
 
 #: How long after a port opens, or after its gate lifts, a Dead Man's Switch prompt is given to
 #: show before the port is reported or probed. A board prints the prompt as it boots.
@@ -1842,7 +1844,7 @@ class DeviceManager:
     def send_text(self, port: str, command: str, *, origin: Origin,
                   bound: ConnectionBinding | None = None, stop: Stop | None = None,
                   unless: Callable[[], bool] | None = None,
-                  before_write: Callable[[], None] | None = None) -> bool:
+                  before_write: BeforeWrite | None = None) -> bool:
         """Write one command line to the device on *port*. Every surface sends through here, and
         every caller says who decided to send (see :class:`Origin`).
 
@@ -1882,9 +1884,10 @@ class DeviceManager:
             written = False
             try:
                 driver = driver_for(dev)
-                if before_write is not None:
-                    before_write()
+                confirm_write = before_write() if before_write is not None else None
                 written = bool(driver.deliver_text(conn, dev, command))
+                if written and confirm_write is not None:
+                    confirm_write()
             finally:
                 if not written:
                     for undo in take_back:
@@ -1915,7 +1918,7 @@ class DeviceManager:
 
     def send_interrupt(self, port: str, presses: int, *, origin: Origin,
                        bound: ConnectionBinding | None = None, stop: Stop | None = None,
-                       before_write: Callable[[], None] | None = None) -> bool:
+                       before_write: BeforeWrite | None = None) -> bool:
         """Press Ctrl+C *presses* times on the board on *port*: that many bytes 0x03 in one
         write, and nothing after them. A line end after a press is read as the next key, and a
         command that read it goes on.
@@ -1937,9 +1940,11 @@ class DeviceManager:
 
         def interrupt(conn, dev):
             driver = driver_for(dev)
-            if before_write is not None:
-                before_write()
-            return driver.deliver_interrupt(conn, dev, presses)
+            confirm_write = before_write() if before_write is not None else None
+            written = driver.deliver_interrupt(conn, dev, presses)
+            if written and confirm_write is not None:
+                confirm_write()
+            return written
 
         heard = self._deliver(port, origin, bound, interrupt, stop)
         if stop is not None:

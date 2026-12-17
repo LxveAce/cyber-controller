@@ -20,6 +20,7 @@ from src.ui.web.workspace.kit import bindings, routes
 from src.ui.web.workspace.kit.registry import Access
 from tests import test_web_send_gate as send_gate
 from tests.ports import identified
+from tests.test_a_send_that_may_have_gone_says_so import _interrupted, _refused_before_a_byte
 from tests.test_web_send_gate import PROMPT_LINE, FakeSerial
 from tests.test_web_target_actions import Workspace, _creds, safety_settings  # noqa: F401
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
@@ -417,6 +418,70 @@ def test_checked_board_reaches_gate_during_preparation(ws, monkeypatch, intent, 
     assert raised and ws.dm.gate("COM7") is not None
     assert (old.wire, later[0].wire, recipient.wire) == ([], [], [])
     assert sent.status_code == 409 and "COM7" in sent.json["error"], sent.json
+
+
+@pytest.mark.parametrize("workspace", [False, True])
+@pytest.mark.parametrize("first", ["meshtastic", "zero bytes"])
+@pytest.mark.parametrize("point", ["take back", "busy", "writing"])
+def test_no_write_keeps_the_whole_selection_at_the_gate(ws, monkeypatch, workspace, first, point):
+    one = ws.board("COM5", "meshtastic" if first == "meshtastic" else "marauder")
+    checked, two = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    if first == "zero bytes":
+        monkeypatch.setattr(one, "write", _refused_before_a_byte(one))
+    busy = ws.engine.is_port_busy
+    refused = []
+
+    def take_back():
+        refused.append("COM5")
+        if point == "take back":
+            checked.emit(PROMPT_LINE)
+
+    def writing(port, line):
+        if port == "COM5":
+            return take_back
+        if port == "COM9" and point == "writing":
+            checked.emit(PROMPT_LINE)
+
+    def checking(port):
+        if port == "COM9" and refused and point == "busy":
+            checked.emit(PROMPT_LINE)
+        return busy(port)
+
+    ws.dm.on_command_writing(writing)
+    monkeypatch.setattr(ws.engine, "is_port_busy", checking)
+    if workspace:
+        _, reply = ws.reviewed("broadcast.line", command="help", consent=False,
+                               ports='["COM5", "COM9", "COM7"]')
+    else:
+        reply = ws.client.post("/api/broadcast", headers=ws.headers, json={
+            "command": "help", "ports": ["COM5", "COM9"], "checked": ["COM7"]})
+    assert refused == ["COM5"] and ws.dm.gate("COM7") is not None
+    assert one.wire == two.wire == checked.wire == []
+    assert reply.status_code == 409 and "COM7" in reply.json["error"]
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_a_later_gate_never_erases_an_earlier_write_receipt(ws, monkeypatch, uncertain):
+    one, checked, two = ws.board("COM5"), ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    if uncertain:
+        monkeypatch.setattr(one, "write", _interrupted(one))
+
+    def writing(port, line):
+        if port == "COM9":
+            checked.emit(PROMPT_LINE)
+
+    ws.dm.on_command_writing(writing)
+    reply = ws.client.post("/api/broadcast", headers=ws.headers, json={
+        "command": "help", "ports": ["COM5", "COM9"], "checked": ["COM7"]})
+    assert one.wire == ["help\n"] and not checked.wire
+    assert reply.status_code == 200
+    if uncertain:
+        assert reply.json["unknown"] == 1 and not two.wire
+        assert "Nothing was sent to any device" not in str(reply.json)
+    else:
+        assert reply.json["sent"] == 2 and two.wire == one.wire
 
 
 def test_gate_while_the_first_recipient_waits_stops_every_recipient(ws):

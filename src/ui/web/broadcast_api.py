@@ -117,28 +117,34 @@ def send_wrong(data: dict, known_ports: Callable[[list[str]], set[str]]) -> str:
 
 
 class FirstWrite:
-    """All recipients share one decision after waiting for their respective ports."""
+    """Check every attempt until a driver confirms a write. A refusal binds the batch."""
 
     def __init__(self, ports, gate_body, rest):
         self.ports = tuple(dict.fromkeys(ports))
         self.gate_body = gate_body
         self.rest = rest
         self.lock = threading.Lock()
-        self.decided = False
+        self.written = False
         self.refusal = None
+
+    def confirm_write(self):
+        with self.lock:
+            self.written = True
 
     def __call__(self):
         with self.lock:
-            if not self.decided:
+            if not self.written and not self.refusal:
                 gated = [(p, gate) for p in self.ports if (gate := self.gate_body(p)) is not None]
                 if gated:
                     self.refusal = {
                         "error": gates_refusal(gated, self.rest), "gated": True,
                         "ports": [p for p, _ in gated], "gates": [gate for _, gate in gated],
                     }
-                self.decided = True
             if self.refusal:
-                raise SendRefused(self.refusal["error"])
+                # A different recipient may still be writing or have an uncertain receipt.
+                gates = list(zip(self.refusal["ports"], self.refusal["gates"]))
+                raise SendRefused(gates_refusal(gates, "this board"))
+            return self.confirm_write
 
 
 def reached(board: ConcreteCommand, result: BroadcastResult) -> tuple[str, ...]:
@@ -480,7 +486,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # Concurrent stops on the same port get an immediate reply.
         with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
             results = _dispatched(found.broadcast, plan, boards)
-        if not stop and first.refusal:
+        if not stop and first.refusal and not any(
+                result.written or result.status == "unknown" for result in results):
             return jsonify(first.refusal), 409
         record_intent(found.bus, plan, results)
         return jsonify({**_sent(plan, results, owed_rows(found) if stop else []), **app_work})
