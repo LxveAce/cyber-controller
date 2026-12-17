@@ -147,7 +147,14 @@ class FieldDocuments:
             rows = [d for d in self._devices() if refs.get("device", d["id"]) == d["id"]]
             if "device" in refs and not rows:
                 return None
-            return Document(int(_digest(rows)[:13], 16), "document", tuple(d["id"] for d in rows))
+            if page == "firmware":
+                # Firmware work does not use the app's connection to a board, and its reads and
+                # jobs close it. A closed connection must not make the next reviewed start stale.
+                counted = [{k: v for k, v in d.items() if k != "connected"} for d in rows]
+            else:
+                counted = rows
+            return Document(int(_digest(counted)[:13], 16), "document",
+                            tuple(d["id"] for d in rows))
         rows = list(self._devices())
         context = page if page in {"appearance", "hosts", "packets", "broadcast"} else "document"
         return Document(int(_digest(rows)[:13], 16), context, tuple(d["id"] for d in rows))

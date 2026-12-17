@@ -105,6 +105,9 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await page.getByRole("button", {name: "Detect chip"}).click();
   await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
 
+  // Detect chip says first that it closes the app's connection to the board.
+  assert.match(await panel.textContent(), /Detect chip closes the app's connection to the board/);
+
   // A firmware keeps the danger label the existing card shows.
   const firmware = page.getByRole("combobox", {name: "Firmware", exact: true});
   assert.equal(await firmware.locator("option", {hasText: /^POSEIDON · illegal-tx/}).count(), 1);
@@ -142,6 +145,21 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await notice.filter({hasText: "Not started."}).waitFor();
   assert.deepEqual(await app.request({asked: true}), [["board", "USB-A"]]);
 
+  // Another board arrives: the next start is refused as stale and the page refreshes, but what
+  // was read of the board and what was chosen stay, and the board list gains the new board.
+  await app.request({plug: "USB-C"});
+  assert.equal(await flash.isEnabled(), true);
+  await flash.click();
+  await page.getByText("Refused. The page changed.").waitFor({state: "attached"});
+  await board.locator("option", {hasText: "USB-C"}).waitFor({state: "attached"});
+  assert.equal(posts.filter(post => post.event.id === "firmware-jobs.look").length, 2);
+  await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
+  assert.equal(await board.inputValue(), "USB-A");
+  assert.equal(await firmware.inputValue(), "ESP32 Marauder");
+  assert.equal(await build.inputValue(), "esp32_marauder_v1_22_0_old_hardware.bin");
+  assert.equal(await page.getByLabel("Mode").inputValue(), "app");
+  await offer.filter({hasText: "Version not read."}).waitFor();
+
   assert.equal(await flash.isEnabled(), true);
   await flash.click();
   await dialog.waitFor();
@@ -153,8 +171,10 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await dialog.getByRole("button", {name: "Confirm"}).click();
   await notice.filter({hasText: /^Started flash on USB-A · job [0-9a-f]{8}\./}).waitFor();
 
-  const starts = posts.filter(post => post.event.id === "firmware-jobs.flashBuild");
-  assert.deepEqual(starts.map(post => post.status), [428, 200]);
+  const all = posts.filter(post => post.event.id === "firmware-jobs.flashBuild");
+  assert.deepEqual(all.map(post => post.status), [409, 428, 200]);
+  assert.equal(all[0].reply.stale, true);
+  const starts = all.slice(1);
   assert.deepEqual(starts[1].event.request, {port: "USB-A", profile: "ESP32 Marauder",
     variant: "esp32_marauder_v1_22_0_old_hardware.bin", mode: "app", preBackup: false,
     unproven: false});

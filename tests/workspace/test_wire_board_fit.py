@@ -163,7 +163,8 @@ def test_denied_and_stale_requests_do_not_reach_the_engine():
         assert submit(desk, message, documentId="expired").status_code == 409
         assert submit(desk, message, revision=message["revision"] + 1).status_code == 409
         assert submit(desk, message, registryRevision="expired").status_code == 409
-        desk.manager.get_device("USB-A").connected = True
+        # The firmware page does not count the app's connection; a board that arrives counts.
+        desk.manager._devices["USB-B"] = Device("USB-B", firmware="sample")
         assert submit(desk, message).status_code == 409
         desk.calls.assert_not_called()
 
@@ -184,7 +185,8 @@ def browser_request(desk, message):
         board, url, profile = skid_example()
         return dict(board=asdict(board), url=url, profile=profile)
     if message.get("changeSelection"):
-        desk.manager.get_device("USB-A").connected = True
+        # A board arrives. The firmware page does not count the app's connection.
+        desk.manager._devices["USB-B"] = Device("USB-B", firmware="sample")
         return {}
     path = message["path"]
     assert path in {PAGE, COMMANDS, INVOKE} or path.startswith("/work/assets/")

@@ -11,6 +11,7 @@ import pytest
 from flask import g, request
 
 import build
+from src.models.device import Device
 from src.ui.web import activity_words
 from src.ui.web.workspace.kit import bindings, routes
 from src.ui.web.workspace.kit.decisions import Decisions
@@ -358,7 +359,10 @@ def test_stale_marker_and_snapshot_refresh(live, installed):  # noqa: F811
     assert fresh["registry"]["revision"] != body["registryRevision"]
     with temporary(installed) as (send, field, _):
         post = send(port="USB-A")
+        # Firmware work does not count the app's connection; a board that arrives is a change.
         field.device_manager.get_device("USB-B").connected = True
+        assert post().status_code == 428
+        field.device_manager.add_device(Device("USB-C", firmware="demo"))
         assert post().json["stale"] is True
 
 

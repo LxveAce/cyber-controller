@@ -54,6 +54,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const board = field(top, "Board");
   const detect = add(top, "button", "Detect chip");
   const read = add(top, "button", "Read running version");
+  add(body, "div", "Detect chip closes the app's connection to the board, and a version read " +
+    "needs that connection. To update Marauder, read the running version first.", "ws-secondary");
   const facts = add(body, "div", "", "fj-notice");
   facts.setAttribute("role", "status");
   facts.setAttribute("aria-label", "On the board");
@@ -273,6 +275,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
 
   function showChoices(detail) {
     choices = detail;
+    // What was read of a board stays while the board is in the document.
+    for (const port of readings.keys()) {
+      if (!detail.boards.some(item => item.port === port)) readings.delete(port);
+    }
     fill(board, detail.boards, boardText, item => item.port, "Choose a board");
     if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
     // A firmware keeps its danger label, as the existing Firmware card shows it.
@@ -325,6 +331,13 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     else if (detail?.kind === "firmware-board") {
       readings.set(detail.port, {...readings.get(detail.port), chip: detail.chip,
         flashMb: detail.flashMb, notRead: detail.notRead, message: detail.message});
+      // The app let go of its connection to read the chip, as the existing card does.
+      const item = choices?.boards.find(entry => entry.port === detail.port);
+      if (item?.connected) {
+        item.connected = false;
+        const option = [...board.options].find(entry => entry.value === item.port);
+        if (option) option.textContent = boardText(item);
+      }
     } else if (detail?.kind === "firmware-version") {
       readings.set(detail.port, {...readings.get(detail.port), running: detail.running,
         refused: detail.refused, message: detail.message});
@@ -368,12 +381,16 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   }
 
   function update(next) {
+    // The same document keeps what was read and chosen; the next Look drops boards that left.
+    const same = next.documentId === context.documentId;
     context = next;
     pending = null;
-    choices = builds = null;
-    readings = new Map();
-    notice.textContent = "";
-    for (const select of [board, firmware, build, file, backup]) select.replaceChildren();
+    if (!same) {
+      choices = builds = null;
+      readings = new Map();
+      notice.textContent = "";
+      for (const select of [board, firmware, build, file, backup]) select.replaceChildren();
+    }
     controls();
     // The job list beside this panel reads first: a newer read replaces one still unanswered.
     waiting = !context.registry.reason(REFRESH, context) && context.connected;

@@ -427,6 +427,29 @@ def test_the_review_of_a_firmware_marked_dangerous_carries_its_label():
         assert finished(desk) == []
 
 
+def test_detect_chip_closes_the_connection_and_the_next_start_is_not_stale():
+    with desktop() as desk:
+        desk.manager.get_device("USB-A").connected = True
+        boot = bootstrap(desk.client, PAGE)[1]
+        assert ask(desk, run.CHIP, boot=boot, port="USB-A")().status_code == 200
+        # The chip read let go of the app's connection, as the existing card's does.
+        assert desk.manager.get_device("USB-A").connected is False
+        post = ask(desk, run.ERASE, boot=boot, port="USB-A")
+        review = post()
+        assert review.status_code == 428, review.json
+        sent = post(review.json["decision"])
+        assert sent.status_code == 200, sent.json
+        assert finished(desk) == [("board", "USB-A"), ("erase", "USB-A")]
+
+
+def test_the_board_list_still_says_whether_a_board_is_connected():
+    with desktop() as desk:
+        desk.manager.get_device("USB-A").connected = True
+        boards = ask(desk, run.LOOK)().json["result"]["boards"]
+        assert [(b["port"], b["connected"]) for b in boards] == [("USB-A", True),
+                                                                 ("USB-B", False)]
+
+
 # The headless browser test drives this app through the page. Each line on stdin is a request
 # the page made, or a step of the test; each line on stdout is the answer.
 
@@ -474,6 +497,10 @@ def browser():
                 result = peer.get_received() if peer else []
             elif "asked" in data:
                 result = desk.engine.asked
+            elif "plug" in data:
+                # Another board is registered: the document changes under the page.
+                desk.manager.add_device(Device(data["plug"], firmware="bruce"))
+                result = {}
             else:
                 result = exchange(desk, data)
             print(json.dumps(result, default=str), flush=True)
