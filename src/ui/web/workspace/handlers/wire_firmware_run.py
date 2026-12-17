@@ -119,6 +119,15 @@ def _started(kind, port, data):
                 status=data.get("status"), profile=data.get("profile"))
 
 
+def _target(call, kind):
+    """The target of *kind* the decision on *call* is made on, as its subject holds it. The
+    review is written from it, and a start hands its SHA-256 on to the work."""
+    for subject in call.subjects:
+        if subject.startswith(kind + ":"):
+            return json.loads(subject[len(kind) + 1:])
+    _refuse(CHANGED, 409)
+
+
 def _firmware(device):
     return device.firmware or resolve_protocol_name(device.name) or ""
 
@@ -376,15 +385,20 @@ def bind(services):
     def flash_file(call):
         port, generation = reviewed(call)
         unchanged(call, file_target(call))
+        # The work compares the copy it stages with the SHA-256 reviewed before the board is read.
         return _started("flash-file", port, _post("api_flash_file", "/api/flash-file", {
-            "port": port, "board": generation, "name": call.request["name"]}))
+            "port": port, "board": generation, "name": call.request["name"],
+            "sha256": _target(call, "file")["sha256"]}))
 
     def restore(call):
         port, generation = reviewed(call)
         unchanged(call, backup_target(call))
-        # The route checks the backup's hash, the board's chip and its capacity before writing.
-        return _started("restore", port, _post("api_restore", "/api/restore", {
-            "port": port, "board": generation, "name": call.request["name"], "confirm": True}))
+        # The route checks the backup's hash, the board's chip and its capacity before writing,
+        # and the work compares the copy it stages with the SHA-256 reviewed.
+        body = {"port": port, "board": generation, "name": call.request["name"], "confirm": True}
+        if _target(call, "backup")["sha256"]:
+            body["sha256"] = _target(call, "backup")["sha256"]
+        return _started("restore", port, _post("api_restore", "/api/restore", body))
 
     # Reviews.
 
@@ -416,14 +430,14 @@ def bind(services):
                 "nothing is written and a full flash is offered.")
 
     def file_words(call):
-        item = kept(call.request["name"])
+        item = _target(call, "file")
         return (f"Write the kept file {item['name']} ({item['size']} bytes, SHA-256 "
                 f"{item['sha256']}) where its kind puts it. It says it is {item['kind']}"
                 + (f" for {item['chip']}" if item["chip"] else "") + ". This overwrites the "
                 "device firmware and cannot be undone mid-write.")
 
     def restore_words(call):
-        item = saved(call.request["name"])
+        item = _target(call, "backup")
         return (f"Write the backup {item['name']} ({item['size']} bytes, SHA-256 "
                 f"{item['sha256'] or 'not recorded'}, chip {item['chip'] or 'not recorded'}, "
                 f"flash {item['flash_size'] or 'not recorded'}) over everything on the board. "

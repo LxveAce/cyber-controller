@@ -81,7 +81,7 @@ class Engine(FlashEngine):
         return self._answer("backup", progress_callback, port, label, baud)
 
     def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id="",
-                        same_board=None):
+                        same_board=None, sha256=""):
         self.ids.append(work_id)
         return self._answer("restore", progress_callback, port, name, baud)
 
@@ -91,7 +91,7 @@ class Engine(FlashEngine):
         return self._answer("erase", progress_callback, port, chip)
 
     def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None,
-                           work_id="", same_board=None):
+                           work_id="", same_board=None, sha256=""):
         self.ids.append(work_id)
         return self._answer("flash-file", progress_callback, port, name, baud, place)
 

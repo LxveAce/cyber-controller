@@ -492,6 +492,11 @@ def _backup_changed(name: str) -> str:
             "it was taken, so it is not the backup it was. Take a new one.")
 
 
+def _not_the_one_reviewed(name: str) -> str:
+    return (f"Nothing was written. {name} is not the one reviewed: its SHA-256 changed after the "
+            "review. Review it again.")
+
+
 def _backup_with_no_record(name: str) -> str:
     return (f"Nothing was written. {name} has no record of the chip it was taken from and of "
             "its SHA-256, so it cannot be held against the board.")
@@ -2981,11 +2986,13 @@ class FlashEngine:
     def restore_outcome(self, port: str, name: str,
                         progress_callback: ProgressCallback | None = None, *,
                         baud: int = 921600, work_id: str = "",
-                        same_board: Callable[[], bool] | None = None) -> RestoreOutcome:
+                        same_board: Callable[[], bool] | None = None,
+                        sha256: str = "") -> RestoreOutcome:
         """Write the backup called *name* back to the board on *port*, and say what it came to.
 
         Nothing is written when the store has no such backup, when the file no longer matches
-        the SHA-256 its record holds or has no record, when the board cannot be read, when the
+        the SHA-256 its record holds or has no record, when the copy made for this restore is not
+        the *sha256* a person reviewed, where one is given, when the board cannot be read, when the
         backup was taken from another chip than the board is, and when it is larger than the
         board's flash. The file is written as it is (``flash_core.AS_IT_IS``), so that the
         board gets back the bytes that were read from it, and esptool checks the hash of what
@@ -2996,7 +3003,7 @@ class FlashEngine:
             lambda: _in_a_scratch_folder(
                 _A_FILE, progress_callback,
                 lambda scratch: self._restore_from_the_store(
-                    port, name, progress_callback, baud, scratch),
+                    port, name, progress_callback, baud, scratch, sha256),
                 lambda message: RestoreOutcome(False, message=message, wrote=False)),
             RestoreOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. Nothing was written.")),
@@ -3004,7 +3011,7 @@ class FlashEngine:
             kind="restore", work_id=work_id, same_board=same_board)
 
     def _restore_from_the_store(self, port: str, name: str, progress: ProgressCallback | None,
-                                baud: int, scratch: str) -> RestoreOutcome:
+                                baud: int, scratch: str, sha256: str = "") -> RestoreOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> RestoreOutcome:
@@ -3025,11 +3032,13 @@ class FlashEngine:
         if not record.get("sha256") or not record.get("chip"):
             return refused(_backup_with_no_record(name))
         try:
-            intact = flash_backups._sha256_file(copy) == record["sha256"]
+            staged = flash_backups._sha256_file(copy)
         except OSError:
             return refused(_nothing_to_write(name))
-        if not intact:
+        if staged != record["sha256"]:
             return refused(_backup_changed(name))
+        if sha256 and staged != sha256:
+            return refused(_not_the_one_reviewed(name))
         board = flash_core.read_board(port, on_line)
         if not board.chip:
             return refused(_board_not_read(port, board, "restore"), **_unread(board))
@@ -3150,7 +3159,8 @@ class FlashEngine:
     def flash_file_outcome(self, port: str, name: str,
                            progress_callback: ProgressCallback | None = None, *,
                            baud: int = 921600, place=None, work_id: str = "",
-                           same_board: Callable[[], bool] | None = None) -> FlashOutcome:
+                           same_board: Callable[[], bool] | None = None,
+                           sha256: str = "") -> FlashOutcome:
         """Write the firmware file kept as *name* to the board on *port*, and say what it came
         to.
 
@@ -3180,11 +3190,12 @@ class FlashEngine:
         made on that copy and esptool is handed that copy, so what was checked is what is
         written, whatever happens to the kept file while the board is read. The folder is
         removed when the work ends. One that the system does not let go of is left, and that
-        is logged: it changes nothing of what was written.
+        is logged: it changes nothing of what was written. Where a person reviewed the file by
+        its *sha256*, a copy with another is not written, and the board is not read for it.
         """
         def work() -> FlashOutcome:
             return _in_a_scratch_folder(_A_FILE, progress_callback, lambda scratch: (
-                self._flash_a_file(port, name, scratch, progress_callback, baud, place)))
+                self._flash_a_file(port, name, scratch, progress_callback, baud, place, sha256)))
 
         return self._on_the_port(
             port, progress_callback, FlashStatus.FLASHING, work,
@@ -3194,7 +3205,8 @@ class FlashEngine:
             kind="flash-file", work_id=work_id, same_board=same_board)
 
     def _flash_a_file(self, port: str, name: str, scratch: str,
-                      progress: ProgressCallback | None, baud: int, place) -> FlashOutcome:
+                      progress: ProgressCallback | None, baud: int, place,
+                      sha256: str = "") -> FlashOutcome:
         on_line = _percent_adapter(progress)
 
         def refused(message: str, **what) -> FlashOutcome:
@@ -3211,6 +3223,13 @@ class FlashEngine:
             return refused(flash_core.downloads.not_copied(name, exc.strerror))
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
+        if sha256:
+            try:
+                staged = flash_core._sha256_file(path)
+            except OSError:
+                return refused(_nothing_to_write(name))
+            if staged != sha256:
+                return refused(_not_the_one_reviewed(name))
         with open(path, "rb") as file:
             head = file.read(firmware_file.HEAD)
         what = firmware_file.read(head)

@@ -28,7 +28,7 @@ from typing import Any, Callable
 from flask import jsonify, request, session
 
 from src.core import backup as flash_backups
-from src.core import firmware_files, flash_backends, flash_engine, safety
+from src.core import firmware_files, flash_backends, flash_core, flash_engine, safety
 from src.core.backends import sd_backend
 from src.core.cyd_detect import VARIANT_LABELS
 from src.ui.web.gate_api import asked_here, refusals, sent
@@ -91,6 +91,16 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if same is None:
             return None, (jsonify(board_changed(port)), 409)
         return same, None
+
+    def reviewed_bytes(data: dict, recorded: str = ""):
+        """The SHA-256 a request names for the file it writes, which the work compares with the
+        copy it stages before the board is read, or *recorded* where it names none; or the
+        answer that refuses a value that is no SHA-256."""
+        sha256 = data.get("sha256", recorded)
+        if not isinstance(sha256, str) or (sha256 and (
+                len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256))):
+            return None, (jsonify({"error": "sha256 must be the file's SHA-256 in hex."}), 400)
+        return sha256, None
 
     def busy(port: str):
         """The answer for a port that is busy, in the words of what holds it."""
@@ -407,6 +417,13 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         name = str(data.get("name", ""))
         if flash_backups.path_of(name) is None:
             return jsonify({"error": f"There is no backup called {name}."}), 404
+        # The backup the request was made on: the one it names by its SHA-256, or the one its
+        # record names now. A backup put in its place, with a record of its own, is not written.
+        recorded = next((row.get("sha256") or "" for row in flash_backups.known()
+                         if row.get("name") == name), "")
+        sha256, wrong = reviewed_bytes(data, recorded)
+        if wrong:
+            return wrong
         wrong = not_meant(data, "restore", (
             f"This writes {name} over everything that is on the board on {port}."))
         if wrong:
@@ -419,7 +436,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         return started(
             "restore_progress", port, "restore",
             lambda progress, work: engine.restore_outcome(port, name, progress, baud=speed,
-                                                          work_id=work, same_board=same),
+                                                          work_id=work, same_board=same,
+                                                          sha256=sha256),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     @app.route("/api/erase", methods=["POST"])
@@ -467,6 +485,15 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         what = firmware_files.what_is(name)
         if what is None:
             return jsonify({"error": f"There is no firmware file called {name}."}), 404
+        # The file the request was made on: the one it names by its SHA-256, or the bytes kept
+        # under its name now. Bytes that change before the work stages its copy are not written.
+        try:
+            kept = flash_core._sha256_file(firmware_files.path_of(name) or "")
+        except OSError:
+            kept = ""
+        sha256, wrong = reviewed_bytes(data, kept)
+        if wrong:
+            return wrong
         try:
             at = flash_engine.written_as_it_is_at(what, flash_engine.place_named(data.get("place")))
         except flash_engine.NotAPlace as none:
@@ -487,7 +514,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             "flash_file_progress", port, "flash-file",
             lambda progress, work: engine.flash_file_outcome(port, name, progress, baud=speed,
                                                              place=at, work_id=work,
-                                                             same_board=same),
+                                                             same_board=same, sha256=sha256),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     def cancel_requested(port: str, work: str):

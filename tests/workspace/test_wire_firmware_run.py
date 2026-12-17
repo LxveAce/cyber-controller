@@ -5,6 +5,7 @@ The flash engine is faked at its boundary, as the route tests fake it: each piec
 answered with a record and noted, and no tool starts, no port opens and nothing reaches a board.
 """
 
+import hashlib
 import io
 import json
 import sys
@@ -90,7 +91,7 @@ class Engine(FlashEngine):
                             "backup", port)
 
     def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id="",
-                        same_board=None):
+                        same_board=None, sha256=""):
         return self._answer(progress_callback, RestoreOutcome(False, wrote=False),
                             RestoreOutcome(ok=True, wrote=True, verified=True), work_id,
                             same_board, "restore", port, name)
@@ -102,7 +103,7 @@ class Engine(FlashEngine):
                             port)
 
     def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None,
-                           work_id="", same_board=None):
+                           work_id="", same_board=None, sha256=""):
         return self._answer(progress_callback, FlashOutcome(False, wrote=False),
                             FlashOutcome(ok=True, wrote=True, verified=True), work_id, same_board,
                             "flash-file", port, name, place)
@@ -442,6 +443,133 @@ def test_a_kept_file_changed_after_the_review_is_not_written():
         changed = post(review["decision"])
         assert changed.status_code == 403 and changed.json["refused"] is True
         assert finished(desk) == []
+
+
+@contextmanager
+def staged_for_real(desk):
+    """The engine stages kept files and backups as it does, and the board read that would come
+    next is noted and answers that nothing was read: no tool starts and nothing is written."""
+    read = []
+
+    def board_read(port, _on_line=None):
+        read.append(port)
+        return flash_core.Board(None, None, "no-reply", "")
+    with patch.object(Engine, "flash_file_outcome", FlashEngine.flash_file_outcome), \
+            patch.object(Engine, "restore_outcome", FlashEngine.restore_outcome), \
+            patch("src.core.flash_core.read_board", board_read):
+        yield read
+
+
+def changed_at_the_route(desk, endpoint, change):
+    """*change* happens as the start reaches the app's route, after the handler's last check."""
+    route = desk.app.view_functions[endpoint]
+
+    def changed():
+        change()
+        return route()
+    desk.app.view_functions[endpoint] = changed
+
+
+@pytest.mark.parametrize("command", [run.FILE, run.RESTORE])
+def test_bytes_changed_after_the_last_check_are_not_staged_for_the_board(command):
+    """The review named the file's SHA-256. Bytes that change after the handler's last check,
+    with the name and the size the same, are refused once staged and before the board is read."""
+    with desktop() as desk, staged_for_real(desk) as read:
+        if command == run.FILE:
+            path = Path(firmware_files.path_of(kept_file()))
+            change = lambda: path.write_bytes(b"\xe9" + b"\x00" * 62 + b"\x01")  # noqa: E731
+            endpoint, event = "api_flash_file", "flash_file_progress"
+        else:
+            kept_backup()
+            # The backup and its record are put in place together, so they agree.
+            change = lambda: kept_backup(content=b"\x5a" * 63 + b"\x00")  # noqa: E731
+            endpoint, event = "api_restore", "restore_progress"
+        review, post = None, ask(desk, command, **requests()[command])
+        review = post()
+        assert review.status_code == 428, review.json
+        changed_at_the_route(desk, endpoint, change)
+        started = post(review.json["decision"])
+        assert started.status_code == 200, started.json
+        finished(desk)
+        assert read == []
+        last = [payload for name, payload in desk.events if name == event and payload.get("done")]
+        assert len(last) == 1 and last[0]["success"] is False and last[0]["wrote"] is False
+        assert "not the one reviewed" in last[0]["message"], last[0]["message"]
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["port and name", "listed SHA-256"])
+def test_an_older_pages_restore_is_held_to_the_backup_its_route_accepted(listed):
+    """The Backups page posts the port, the name and the SHA-256 it lists. A backup put in its
+    place with a record of its own before the work stages it is not written."""
+    with desktop() as desk, staged_for_real(desk) as read:
+        kept_backup()
+        body = {"port": "USB-A", "name": "kept.bin", "confirm": True}
+        if listed:
+            body["sha256"] = backup.known()[0]["sha256"]
+
+        def replaced_then_restored(self, *args, **kwargs):
+            kept_backup(content=b"\x5a" * 63 + b"\x00")
+            return FlashEngine.restore_outcome(self, *args, **kwargs)
+        with patch.object(Engine, "restore_outcome", replaced_then_restored):
+            answer = desk.client.post("/api/restore", json=body, headers=desk.headers)
+            assert answer.status_code == 200, answer.json
+            finished(desk)
+        assert read == []
+        last = [payload for name, payload in desk.events
+                if name == "restore_progress" and payload.get("done")]
+        assert len(last) == 1 and last[0]["success"] is False and last[0]["wrote"] is False
+        assert "not the one reviewed" in last[0]["message"]
+
+
+def test_an_older_pages_file_flash_is_held_to_the_bytes_its_route_accepted():
+    """The older pages post the port and the name of a kept file. Bytes changed under that name
+    after the route accepted the work, before the work stages its copy, are not written."""
+    with desktop() as desk, staged_for_real(desk) as read:
+        path = Path(firmware_files.path_of(kept_file()))
+
+        def changed_then_flashed(self, *args, **kwargs):
+            path.write_bytes(b"\xe9" + b"\x00" * 62 + b"\x01")
+            return FlashEngine.flash_file_outcome(self, *args, **kwargs)
+        with patch.object(Engine, "flash_file_outcome", changed_then_flashed):
+            answer = desk.client.post("/api/flash-file", json={
+                "port": "USB-A", "name": path.name, "confirm": True}, headers=desk.headers)
+            assert answer.status_code == 200, answer.json
+            finished(desk)
+        assert read == []
+        last = [payload for name, payload in desk.events
+                if name == "flash_file_progress" and payload.get("done")]
+        assert len(last) == 1 and last[0]["success"] is False and last[0]["wrote"] is False
+        assert "not the one reviewed" in last[0]["message"]
+
+
+@pytest.mark.parametrize("command", [run.FILE, run.RESTORE])
+def test_the_review_shows_the_bytes_its_decision_is_bound_to(command):
+    """The review's words come from the target the decision was made on: a file that changes
+    while the review is written is not shown with another digest."""
+    with desktop() as desk:
+        if command == run.FILE:
+            path = Path(firmware_files.path_of(kept_file()))
+            original = path.read_bytes()
+            change = lambda: path.write_bytes(b"\xe9" + b"\x00" * 62 + b"\x01")  # noqa: E731
+            listing = "api_firmware_files"
+        else:
+            path = kept_backup()
+            original = path.read_bytes()
+            change = lambda: kept_backup(content=b"\x5a" * 63 + b"\x00")  # noqa: E731
+            listing = "api_backups"
+        listed = run._read
+        seen = []
+
+        def read_once_then_change(endpoint, *args, **query):
+            if endpoint == listing:
+                seen.append(endpoint)
+                if len(seen) == 2:
+                    change()
+            return listed(endpoint, *args, **query)
+        with patch.object(run, "_read", read_once_then_change):
+            review = ask(desk, command, **requests()[command])()
+        assert review.status_code == 428, review.json
+        assert hashlib.sha256(original).hexdigest() in review.json["consequences"]
 
 
 def test_the_route_refusal_after_the_review_says_refused_and_nothing_starts():
