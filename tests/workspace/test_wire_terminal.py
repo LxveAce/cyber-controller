@@ -25,7 +25,8 @@ from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootst
 from tests.workspace.test_wire_broadcast_send import Boards
 from tests.workspace.test_wire_fleet import QUERY
 
-UNCLASSIFIED = "Command classification missing or inconsistent."
+UNCLASSIFIED = ("The app now reads this line differently. Nothing was sent. Send it again to "
+                "see how it is read.")
 EXPIRED = "Decision expired or changed."
 SAFE, LAB = "scanap", "attack -t deauth"
 TERMINAL_PAGES = ("/work/devices/inventory", "/work/operate/console", "/work/operate/broadcast",
@@ -84,6 +85,16 @@ def desk(monkeypatch, safety_settings):  # noqa: F811
 
 DOORS = [pytest.param(wire_terminal.TERMINAL, id="terminal"),
          pytest.param(wire_console.CONSOLE, id="console")]
+
+
+@pytest.mark.parametrize("ids", DOORS)
+def test_a_changed_reading_refuses_before_writing(desk, ids):
+    board = desk.board("COM7")
+    desk.start()
+    with patch.object(wire_terminal, "qualifiers", return_value=("lab-only",)):
+        blocked = desk.ask(ids[()], port="COM7", command="help")()
+    assert board.wire == []
+    assert (blocked.status_code, blocked.json["error"]) == (403, UNCLASSIFIED)
 
 
 def test_production_binds_every_line_by_its_reading_and_the_terminal_on_every_page():

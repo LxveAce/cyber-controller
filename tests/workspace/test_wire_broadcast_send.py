@@ -27,7 +27,9 @@ from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootst
 
 PAGE = "/work/operate/broadcast"
 DEAUTH_WIRE = ["select -a all\n", "attack -t deauth\n"]
-UNCLASSIFIED = "Command classification missing or inconsistent."
+UNCLASSIFIED = ("The app now reads this line differently. Nothing was sent. Send it again to "
+                "see how it is read.")
+CHANGED_ACTION = "The app now classifies this action differently. Nothing was sent. Check the plan again."
 
 
 class Board(FakeSerial):
@@ -126,6 +128,19 @@ def ws(monkeypatch, safety_settings):  # noqa: F811
         app.extensions["cc_finish_close"]()
 
 
+def test_a_changed_reading_refuses_before_broadcast(ws):
+    board = ws.board("COM7")
+    ws.start()
+    listed = ws.intent("find_aps", ["COM7"])
+    with patch.object(send, "qualifiers", return_value=("lab-only",)):
+        action = ws.ask("broadcast.transmit", verb="find_aps", signature=listed["signature"],
+                        ports='["COM7"]', consent=False)()
+        line = ws.ask("broadcast.line", command="help", ports='["COM7"]', consent=False)()
+    assert board.wire == []
+    assert (action.status_code, action.json["error"]) == (403, CHANGED_ACTION)
+    assert (line.status_code, line.json["error"]) == (403, UNCLASSIFIED)
+
+
 def test_production_binds_the_two_sends_with_their_labels_and_leaves_the_rest():
     access = Access("operator", "browser", {})
     book = bindings.catalogue(routes.ROOT, required={"context.filter"})
@@ -181,7 +196,7 @@ def test_a_labelled_intent_goes_only_through_its_labelled_command_and_its_consen
     listed = ws.intent("deauth_all", ["COM7"])
     request = dict(verb="deauth_all", signature=listed["signature"], ports='["COM7"]')
     plain = ws.ask("broadcast.transmit", **request, consent=True)()
-    assert (plain.status_code, plain.json["error"]) == (403, UNCLASSIFIED)
+    assert (plain.status_code, plain.json["error"]) == (403, CHANGED_ACTION)
     review, refused = ws.reviewed("broadcast.transmitLab", **request, consent=False)
     assert "CONTROLLED-LAB-ONLY WARNING" in review["consequences"]
     assert refused.status_code == 403

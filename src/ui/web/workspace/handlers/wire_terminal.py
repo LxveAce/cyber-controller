@@ -19,7 +19,7 @@ from flask import abort, current_app, make_response
 from src.core.serial_handler import WriteDisposition
 
 from ..kit.dispatch import fixed_view
-from .wire_broadcast_send import qualifiers
+from .wire_broadcast_send import CHANGED_READING, qualifiers
 
 #: The longest line the route takes.
 LONGEST = 256
@@ -27,8 +27,6 @@ TERMINAL = {"read": "terminal.reading", (): "terminal.line", ("lab-only",): "ter
             ("illegal-tx",): "terminal.lineIllegal"}
 UNKNOWN = ("Interrupted. The line may have reached the board. Check the terminal and the log "
            "before sending it again.")
-CHANGED_READING = ("The app now reads this line differently. Nothing was sent. Send it again to "
-                   "see how it is read.")
 
 
 def label(level):
@@ -137,6 +135,7 @@ def lines(services, ids):
 
     reading.classify = lambda call: ({"READ"}, set())
     send.classify, send.subjects = classify, subjects
+    send.classification_error = CHANGED_READING
     return {ids["read"]: reading, **{ids[level]: send for level in TERMINAL if level != "read"}}
 
 

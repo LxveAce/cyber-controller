@@ -30,6 +30,8 @@ LINE = {(): "broadcast.line", ("lab-only",): "broadcast.lineLab",
         ("illegal-tx",): "broadcast.lineIllegal"}
 CHANGED_KIND = broadcast_api.CHANGED_KIND
 CHANGED_BOARD = broadcast_api.CHANGED_BOARD
+CHANGED_READING = ("The app now reads this line differently. Nothing was sent. Send it again to "
+                   "see how it is read.")
 STOP = "STOP ALL has its own button. Use it, or Stop checked devices."
 
 
@@ -251,5 +253,8 @@ def bind(services):
     look.classify = lambda call: ({"READ"}, set())
     transmit.classify, transmit.subjects = transmit_class, transmit_subjects
     line.classify, line.subjects = line_class, line_subjects
+    line.classification_error = CHANGED_READING
+    transmit.classification_error = ("The app now classifies this action differently. Nothing was "
+                                     "sent. Check the plan again.")
     return {"broadcast.sendPlan": look, **dict.fromkeys(INTENT.values(), transmit),
             **dict.fromkeys(LINE.values(), line)}
