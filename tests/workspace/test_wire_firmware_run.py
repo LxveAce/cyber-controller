@@ -1032,3 +1032,76 @@ def test_a_cable_change_during_pre_backup_stops_the_next_chip_read():
         assert reads == ["USB-A"] and len(backup.known()) == 1
         assert any("serial" in p.get("message", "") for n, p in desk.events
                    if n == "flash_progress" and p.get("done"))
+
+
+@pytest.mark.parametrize("record", ["missing", "empty", "malformed"])
+def test_no_restore_decision_can_adopt_a_later_digest(record):
+    with desktop() as desk:
+        path = Path(backup.folder(), "kept.bin")
+        path.write_bytes(b"A" * 64)
+        if record != "missing":
+            digest = "" if record == "empty" else "z" * 64
+            Path(str(path) + ".meta").write_text("chip=esp32\nsha256=" + digest, encoding="utf-8")
+        post = ask(desk, run.RESTORE, **requests()[run.RESTORE])
+        response = post()
+        if response.status_code == 428:
+            changed_at_the_route(desk, "api_restore", lambda: kept_backup(content=b"B" * 64))
+            response = post(response.json["decision"])
+        assert response.status_code == 409 and "SHA-256" in response.json["error"]
+        assert finished(desk) == []
+
+
+@pytest.mark.parametrize("action", ["restore", "flash-file"])
+@pytest.mark.parametrize("when", ["blank", "no record"])
+def test_an_image_start_needs_a_digest_even_on_the_older_routes(action, when):
+    with desktop() as desk, staged_for_real(desk) as reads:
+        if action == "restore":
+            path = Path(backup.folder(), "kept.bin")
+            if when == "blank":
+                kept_backup()
+            else:
+                path.write_bytes(b"A" * 64)
+        else:
+            path = Path(firmware_files.path_of(kept_file()))
+        conn = connect(desk)
+        body = dict(name=path.name, port="USB-A", confirm=True)
+        if when == "blank":
+            body["sha256"] = ""
+        with ExitStack() as stack:
+            if action == "flash-file" and when == "no record":
+                stack.enter_context(patch.object(flash_core, "_sha256_file", side_effect=OSError))
+            answer = desk.client.post("/api/" + action, json=body, headers=desk.headers)
+        assert answer.status_code == (400 if when == "blank" else 409)
+        assert conn.is_connected and finished(desk) == [] and reads == []
+
+
+@pytest.mark.parametrize("action", ["restore", "flash-file"])
+def test_a_staged_image_changed_while_the_chip_is_read_never_reaches_the_writer(action):
+    with desktop() as desk, staged_for_real(desk):
+        kept_backup()
+        kept_file()
+        staged = []
+        copy = flash_core.copy_into
+
+        def stage(*args):
+            staged.append(Path(copy(*args)))
+            return str(staged[0])
+
+        def chip(*args):
+            staged[0].write_bytes(b"B" * 64)
+            return flash_core.Board("esp32", 4)
+
+        body = dict(port="USB-A", confirm=True)
+        if action == "restore":
+            body.update(name="kept.bin")
+        else:
+            body.update(name="mine.bin", place="0x1000")
+        with patch.object(flash_core, "copy_into", stage), \
+                patch.object(flash_core, "read_board", chip), \
+                patch.object(flash_core, "esptool_argv", lambda *args: args), \
+                patch.object(flash_core, "_run_stream", return_value=1) as writer, completion(desk):
+            result = desk.client.post("/api/" + action, json=body, headers=desk.headers)
+            assert result.status_code == 200
+        assert staged and not writer.called
+        assert any(p.get("wrote") is False and "SHA-256" in p.get("message", "")
+                   for _, p in desk.events if isinstance(p, dict) and p.get("done"))

@@ -105,7 +105,11 @@ def for_work(stop: Optional[threading.Event], held: Optional[list] = None, *,
         _work.check = previous_check
 
 
-class PortChanged(Exception):
+class TargetChanged(Exception):
+    """The board or the bytes for the next tool could not be confirmed."""
+
+
+class PortChanged(TargetChanged):
     """The next tool would open a different device."""
 
 

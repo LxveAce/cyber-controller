@@ -714,7 +714,7 @@ def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int 
             name="esptool" if esptool else argv[0],
             silence=tool_process.ESPTOOL_SILENCE if esptool else tool_process.TOOL_SILENCE,
             env=_tool_environment())
-    except tool_process.PortChanged:
+    except tool_process.TargetChanged:
         raise
     except Exception as e:
         on_line(f"[error] {e}")
@@ -3393,6 +3393,11 @@ def _safe_bundle_join(bundle_dir: str, name: str) -> str:
             f"refusing manifest file name that escapes the bundle dir: {name!r}"
         )
     return joined
+
+
+def valid_sha256(value: object) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value))
 
 
 def _sha256_file(path: str) -> str:

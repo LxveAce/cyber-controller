@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import secrets
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from flask import jsonify, request, session
@@ -35,6 +36,12 @@ from src.ui.web.gate_api import asked_here, refusals, sent
 
 #: Destructive requests need explicit confirmation.
 CONFIRM = "confirm"
+
+
+@dataclass(frozen=True)
+class _ImageTarget:
+    board: Callable[[], bool]
+    sha256: str
 
 
 def board_named(board: Any) -> bool:
@@ -105,11 +112,11 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         """The SHA-256 a request names for the file it writes, which the work compares with the
         copy it stages before the board is read, or *recorded* where it names none; or the
         answer that refuses a value that is no SHA-256."""
-        sha256 = data.get("sha256", recorded)
-        if not isinstance(sha256, str) or (sha256 and (
-                len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256))):
+        if "sha256" in data and not flash_core.valid_sha256(data["sha256"]):
             return None, (jsonify({"error": "sha256 must be the file's SHA-256 in hex."}), 400)
-        return sha256, None
+        if not flash_core.valid_sha256(recorded):
+            return None, (jsonify({"error": "No valid SHA-256 was recorded for this file."}), 409)
+        return data.get("sha256", recorded), None
 
     def busy(port: str):
         """The answer for a port that is busy, in the words of what holds it."""
@@ -449,13 +456,14 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         same, wrong = handed(port, data)
         if wrong:
             return wrong
+        target = _ImageTarget(same, sha256)
         audit("restore", user=session.get("user"), port=port, name=name)
         speed = baud()
         return started(
             "restore_progress", port, "restore",
             lambda progress, work: engine.restore_outcome(port, name, progress, baud=speed,
-                                                          work_id=work, same_board=same,
-                                                          sha256=sha256),
+                                                          work_id=work, same_board=target.board,
+                                                          sha256=target.sha256),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     @app.route("/api/erase", methods=["POST"])
@@ -525,6 +533,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         same, wrong = handed(port, data)
         if wrong:
             return wrong
+        target = _ImageTarget(same, sha256)
         audit("flash_file", user=session.get("user"), port=port, name=name,
               place="" if at is None else hex(at))
         speed = baud()
@@ -532,7 +541,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             "flash_file_progress", port, "flash-file",
             lambda progress, work: engine.flash_file_outcome(port, name, progress, baud=speed,
                                                              place=at, work_id=work,
-                                                             same_board=same, sha256=sha256),
+                                                             same_board=target.board,
+                                                             sha256=target.sha256),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     def cancel_requested(port: str, work: str):

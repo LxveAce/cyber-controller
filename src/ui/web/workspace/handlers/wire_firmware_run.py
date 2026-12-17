@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 from flask import abort, current_app, make_response
 
-from src.core import firmware_files, flash_backends, flash_badges
+from src.core import firmware_files, flash_backends, flash_badges, flash_core
 from src.core.device_manager import usb_identity
 from src.protocols import resolve_protocol_name
 
@@ -245,6 +245,8 @@ def bind(services):
         if not listed:
             _refuse(f"There is no backup called {name}.", 404)
         row = listed[0]
+        if not flash_core.valid_sha256(row.get("sha256")):
+            _refuse("No valid SHA-256 was recorded for this backup. Take a new backup.", 409)
         return {key: row[key] for key in ("name", "size", "sha256", "chip", "flash_size",
                                           "size_detected")}
 
@@ -399,8 +401,7 @@ def bind(services):
         # The route checks the backup's hash, the board's chip and its capacity before writing,
         # and the work compares the copy it stages with the SHA-256 reviewed.
         body = {"port": port, "board": identity, "name": call.request["name"], "confirm": True}
-        if _target(call, "backup")["sha256"]:
-            body["sha256"] = _target(call, "backup")["sha256"]
+        body["sha256"] = _target(call, "backup")["sha256"]
         return _started("restore", port, _post("api_restore", "/api/restore", body))
 
     # Reviews.
@@ -442,7 +443,7 @@ def bind(services):
     def restore_words(call):
         item = _target(call, "backup")
         return (f"Write the backup {item['name']} ({item['size']} bytes, SHA-256 "
-                f"{item['sha256'] or 'not recorded'}, chip {item['chip'] or 'not recorded'}, "
+                f"{item['sha256']}, chip {item['chip'] or 'not recorded'}, "
                 f"flash {item['flash_size'] or 'not recorded'}) over everything on the board. "
                 "The app checks the file against its hash, the board's chip and its capacity "
                 "before writing, and refuses a backup that fails any of them.")

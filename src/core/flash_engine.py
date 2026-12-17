@@ -1233,6 +1233,18 @@ class _Work:
     #: The work has ended. It holds its port on while a tree it left is not seen gone.
     over: bool = False
     ownership: ExitStack = field(default_factory=ExitStack)
+    image: tuple[str, str] | None = None
+
+    def check_image(self) -> None:
+        if self.image is None:
+            return
+        path, digest = self.image
+        try:
+            if flash_core._sha256_file(path) == digest:
+                return
+        except OSError:
+            pass
+        raise tool_process.TargetChanged(_not_the_one_reviewed(os.path.basename(path)))
 
 
 class FlashEngine:
@@ -1385,8 +1397,13 @@ class FlashEngine:
                 work.stop.set()
         before = getattr(self._here, "work", None)
         self._here.work = work
+
+        def check_target() -> bool:
+            work.check_image()
+            return same_board is None or same_board()
+
         try:
-            with tool_process.for_work(work.stop, work.held, check=same_board):
+            with tool_process.for_work(work.stop, work.held, check=check_target):
                 tool_process.check_port()
                 yield
         finally:
@@ -2858,7 +2875,7 @@ class FlashEngine:
                     self._status = status
                 try:
                     outcome = work()
-                except _AnotherBoard:
+                except tool_process.TargetChanged:
                     raise
                 except Exception:  # noqa: BLE001 - log the full error, return a bounded answer
                     log.exception("work on %s failed", port)
@@ -2869,10 +2886,10 @@ class FlashEngine:
                 with self._lock:
                     self._status = FlashStatus.DONE if outcome.ok else FlashStatus.ERROR
                 return outcome
-        except _AnotherBoard:
+        except tool_process.TargetChanged as error:
             with self._lock:
                 self._status = FlashStatus.ERROR
-            refused = replace(busy, busy=False, message=another_board(port))
+            refused = replace(busy, busy=False, message=str(error) or another_board(port))
             if progress:
                 progress(0, refused.message)
             return refused
@@ -3047,6 +3064,7 @@ class FlashEngine:
             return refused(_backup_changed(name))
         if sha256 and staged != sha256:
             return refused(_not_the_one_reviewed(name))
+        self._here.work.image = copy, staged
         tool_process.check_port()
         board = flash_core.read_board(port, on_line)
         if not board.chip:
@@ -3234,12 +3252,8 @@ class FlashEngine:
         if _nothing_in((path,)):
             return refused(_nothing_to_write(name))
         if sha256:
-            try:
-                staged = flash_core._sha256_file(path)
-            except OSError:
-                return refused(_nothing_to_write(name))
-            if staged != sha256:
-                return refused(_not_the_one_reviewed(name))
+            self._here.work.image = path, sha256
+            self._here.work.check_image()
         with open(path, "rb") as file:
             head = file.read(firmware_file.HEAD)
         what = firmware_file.read(head)
