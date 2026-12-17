@@ -1,6 +1,7 @@
 # Line ending changes invalidate the upstream SHA-256 and SHA-384 hashes
 # recorded in static/vendor/README.md.
 src/ui/web/static/vendor/** -text
+src/ui/web/static/maps/libre/* -text
 
 # Keep the exact SecLists bytes for the SHA-256 checks in wordlist_manager.CATALOG.
 # On Windows, CRLF conversion can also leave a literal \r at the end of each entry.
