@@ -175,6 +175,44 @@ def test_survey_on_one_board_is_live_and_saved_after_stop(page):
     assert page.invoke("wifi.stop", runId=run_id).status_code == 409
 
 
+def test_quiet_surveys_survive_an_interruption_before_stop(page, monkeypatch):
+    # The simulated boards report exactly two rows each, then fall silent.
+    monkeypatch.setattr("src.core.recon.service.HOSTS_SAVE_INTERVAL_S", 0.5)
+    store = page.service.store
+    saved = Event()
+    written = set()
+    write = store.save_sightings
+
+    def observe(run_id, rows, dropped):
+        write(run_id, rows, dropped)
+        if len(rows) == 2:
+            written.add(run_id)
+            if len(written) == len(page.boards):
+                saved.set()
+
+    monkeypatch.setattr(store, "save_sightings", observe)
+    runs = {port: page.start(port) for port in page.boards}
+    try:
+        assert saved.wait(4)
+        assert written == set(runs.values())
+        # A fresh store sees only the files a crash would have left, without the
+        # original service's live records or its final save.
+        recovered = ScanStore(store.root)
+        for port, run_id in runs.items():
+            current = page.refresh(run_id)
+            assert {row["port"] for row in current["rows"]} == {port}
+            assert all(run["state"] == "running" for run in current["runs"])
+            assert recovered.load(run_id).state == "interrupted"
+            rows, dropped = recovered.load_sightings(run_id)
+            assert [row.kind for row in rows] == ["ap", "station"]
+            assert dropped == 0
+    finally:
+        for run_id in runs.values():
+            page.ended.clear()
+            page.stop(run_id)
+    assert all(store.load(run_id).state == "done" for run_id in runs.values())
+
+
 def test_simultaneous_wifi_surveys_keep_their_board_in_history(page):
     runs = {page.start(port): port for port in page.boards}
     live = page.refresh()

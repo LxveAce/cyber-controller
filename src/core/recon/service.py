@@ -84,6 +84,7 @@ class _Live:
     port: str = ""
     #: For a survey: what it has seen so far.
     survey: SurveyLog | None = None
+    sightings_dirty: bool = False
 
 
 @dataclass
@@ -289,7 +290,8 @@ class ReconService:
         live.survey = SurveyLog()
         return self._launch(live, lambda **hooks: self._run_survey(
             boards, board, chosen, seconds,
-            take=lambda event_type, data: self._take(live, event_type, data), **hooks))
+            take=lambda event_type, data: self._take(live, event_type, data),
+            on_idle=lambda: self._checkpoint_survey(live), **hooks))
 
     def start_radio_net(self, port: str, plan: NetScan, seconds: float | None, *,
                         confirmed: bool = False) -> Scan:
@@ -427,11 +429,20 @@ class ReconService:
         """One parsed line of a survey's board. True when it was a sighting that was kept.
         What it adds is written to disk now and then."""
         with self._lock:
-            if live.survey.take(event_type, data, self._now().isoformat()) is None:
-                return False
-            self._save_now_and_then(
-                live, "sightings", lambda: self._save_sightings(live.scan.id, live.survey))
-            return True
+            kept = live.survey.take(event_type, data, self._now().isoformat()) is not None
+            if kept:
+                live.sightings_dirty = True
+            self._checkpoint_survey(live)
+            return kept
+
+    def _checkpoint_survey(self, live: _Live) -> None:
+        def write():
+            self._save_sightings(live.scan.id, live.survey)
+            live.sightings_dirty = False
+
+        with self._lock:
+            if live.sightings_dirty:
+                self._save_now_and_then(live, "sightings", write)
 
     def _save_now_and_then(self, live: _Live, what: str, save: Callable[[], None]) -> None:
         """*save* writes what a running scan has found so far, once in an interval, whether the

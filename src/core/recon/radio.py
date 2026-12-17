@@ -223,7 +223,8 @@ class Link:
 def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | None, *,
                take: Callable[[str, dict], bool], on_output: Callable[[str], None],
                should_cancel: Callable[[], bool], clock: Callable[[], float] = time.monotonic,
-               poll_s: float = POLL_S, **_hosts_and_progress) -> Scan:
+               poll_s: float = POLL_S, on_idle: Callable[[], None] | None = None,
+               **_hosts_and_progress) -> Scan:
     """Listen with *board* until it is stopped, *seconds* have passed or the board is gone.
 
     *take* is given every parsed line from the start line on, decides what a sighting is, and
@@ -231,7 +232,8 @@ def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | No
     it was stopped or its time was up: a survey has no end of its own, so being stopped is how
     it finishes. The service's hooks for hosts and progress are taken and not used: a survey
     has neither. *poll_s* is how long one wait for a line lasts before the survey looks at the
-    time and at its stop flag again.
+    time and at its stop flag again. A timed-out wait gives the service a chance to
+    save pending sightings even if the board stays silent.
     """
     result = Scan(engine="radio", label=mode.label, command=mode.command, scanner=board.scanner)
     link = Link(boards, board, on_output, clock, poll_s)
@@ -266,6 +268,8 @@ def run_survey(boards: Boards, board: BoardInfo, mode: Mode, seconds: float | No
                 return result
             event = link.one(poll_s)
             if event is None:
+                if on_idle is not None:
+                    on_idle()
                 continue
             if _says(event, STOPPED):
                 result.state, result.message = "done", STOPPED_ELSEWHERE
