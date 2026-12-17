@@ -91,10 +91,14 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   }, {missing: 1, explainsSource: true});
   assert.equal(calls.every(c => c.id === "wifi.refresh"), true);
   await board.selectOption("COM7");
-  await start.click();
+  const toolbarStart = page.locator('#tools [data-verb="start"]');
+  assert.equal(await toolbarStart.getAttribute("aria-disabled"), "false");
+  await toolbarStart.click();
   const review = page.getByRole("dialog");
   assert.match(await review.textContent(), /COM7/);
   await review.getByText("Cancel", {exact: true}).click();
+  await review.waitFor({state: "hidden"});
+  assert.doesNotMatch(await page.locator("#command-announcement").innerText(), /expired/i);
   assert.equal(await history.inputValue(), previous);
   await start.click();
   dropNextRead = true;
@@ -109,6 +113,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   assert.match(await panel.locator(".wifi-channels").textContent(), /6\D+1/);
   assert.equal(await stop.textContent(), "Stop survey on COM7");
   assert.equal(await start.getAttribute("title"), "This board is already scanning.");
+  assert.equal(await toolbarStart.getAttribute("aria-disabled"), "true");
   assert.doesNotMatch(await panel.textContent(), /Refresh failed/);
   assert.deepEqual(calls.filter(c => c.id === "wifi.start").map(c => c.status), [428, 428, 200]);
   const current = await history.inputValue();

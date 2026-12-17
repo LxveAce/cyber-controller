@@ -25,6 +25,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   const board = add(add(line, "label", "Board "), "select", "");
   board.setAttribute("aria-label", "Board");
   const begin = add(line, "button", "Start survey · TX · WRITES");
+  begin.dataset.startCommand = start;
   add(line, "span", "The board sends scan requests to ask nearby devices for their names.");
   const storage = add(root, "p", "");
   const actions = add(root, "div", "", "ble-line");

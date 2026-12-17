@@ -108,3 +108,19 @@ test("an expired capture in Files offers a new local selection", async t => {
   assert.equal(await page.getByLabel("Local capture").isEnabled(), true);
   assert.equal(await page.locator(".cc-grid [role=gridcell]").count(), 0);
 });
+
+test("toolbar Start explains the same missing selection as the page", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  for (const [path, label] of [["devices/inventory", "Start passive capture"],
+    ["scan/wifi", "Start survey"], ["scan/ble", "Start survey"]]) {
+    await page.goto("/work/" + path);
+    const button = page.locator("#document button").filter({hasText: label}).first();
+    await button.waitFor();
+    const start = page.locator('[data-verb="start"]');
+    assert.equal(await button.isDisabled(), true);
+    assert.equal(await start.getAttribute("aria-disabled"), "true", path);
+    assert.ok(await button.getAttribute("title"));
+    assert.equal(await start.getAttribute("title"), await button.getAttribute("title"));
+  }
+});

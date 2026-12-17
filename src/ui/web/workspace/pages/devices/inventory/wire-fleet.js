@@ -28,6 +28,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-fleet", (root, initial) => 
   const bar = add(root, "div", "", "inv-bar");
   const refresh = add(bar, "button", "Refresh port owners");
   const start = add(bar, "button", "Start passive capture");
+  start.dataset.startCommand = startId;
   const hint = add(root, "div", "", "inv-line");
   hint.setAttribute("role", "status");
   const table = add(add(root, "div", "", "table-scroll"), "table");

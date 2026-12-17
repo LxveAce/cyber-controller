@@ -1481,6 +1481,7 @@
       if (signal.aborted) view.destroy();
       else views.push(view);
     }
+    composed.followStart(host.querySelector("button[data-start-command]"));
     win.CCLayouts?.install(doc, {route, display: initial.display, grid: grid && output.querySelector(":scope > .cc-grid"),
       raw, signal});
 

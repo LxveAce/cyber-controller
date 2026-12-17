@@ -833,6 +833,24 @@
     }
 
     const tools = get("tools");
+    let startControl;
+    function syncStart() {
+      const verb = verbs.find(item => item.id === "start");
+      const {command, reason} = bound(snapshot.registry, snapshot, pages, verb);
+      if (command?.id !== startControl.dataset.startCommand) return;
+      off(tools.querySelector('[data-verb="start"]'), reason || (startControl.disabled
+        ? startControl.title || "Complete the selection on this page." : ""));
+    }
+
+    function followStart(control) {
+      if (!control) return;
+      startControl = control;
+      const observer = new MutationObserver(syncStart);
+      observer.observe(control, {attributes: true, attributeFilter: ["disabled", "title"]});
+      life.signal.addEventListener("abort", () => observer.disconnect(), {once: true});
+      syncStart();
+    }
+
     const buttons = verbs.map(verb => {
       const button = make(tools, "button", verb.label, "ws-tool");
       button.type = "button";
@@ -840,7 +858,9 @@
       button.prepend(symbol(verb.id));
       button.addEventListener("click", () => {
         const { command } = bound(snapshot.registry, snapshot, pages, verb);
-        if (command && button.getAttribute("aria-disabled") !== "true") trigger(command);
+        if (!command || button.getAttribute("aria-disabled") === "true") return;
+        if (command.id === startControl?.dataset.startCommand) startControl.click();
+        else trigger(command);
       }, { signal: life.signal });
       if (verb.id === "restart") make(tools, "span", null, "ws-tool-gap");
       return button;
@@ -978,6 +998,7 @@
         const { reason } = bound(next.registry, next, pages, verb);
         off(buttons[index], reason);
       }
+      if (startControl) syncStart();
       const devices = Array.isArray(next.devices) ? next.devices.length : null;
       const live = Array.isArray(next.jobs) ? next.jobs.filter(job => job?.active) : [];
       for (const [id, node] of counts) {
@@ -988,7 +1009,7 @@
       narrow();
     }
     return {
-      update, files: drawFiles,
+      update, files: drawFiles, followStart,
       destroy() {
         life.abort();
         for (const button of buttons) button.remove();

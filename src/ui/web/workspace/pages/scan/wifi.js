@@ -29,6 +29,7 @@ globalThis.CCWifi = (() => {
     const board = add(add(bar, "label", "Board"), "select");
     board.setAttribute("aria-label", "Board");
     const start = add(bar, "button", "Start survey · WRITES", "wifi-start");
+    start.dataset.startCommand = "wifi.start";
     const stop = add(bar, "button", "Stop survey", "wifi-stop");
     const refresh = add(bar, "button", "Refresh surveys");
     const hint = add(panel, "p", "", "wifi-note");
