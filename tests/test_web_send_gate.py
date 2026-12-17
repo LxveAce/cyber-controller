@@ -170,8 +170,10 @@ class Rig:
         return conn
 
     def start(self, **kwargs):
+        # The engine asks the manager's port owner, as the app's two share the desktop's.
         self.app, self.sio = webapp.create_app(
-            self.dm, FlashEngine(), self.bus, self.pool, audit=self.audit, **kwargs)
+            self.dm, FlashEngine(arbiter=self.dm.port_arbiter), self.bus, self.pool,
+            audit=self.audit, **kwargs)
         self._apps.append(self.app)
         self.client = self.app.test_client()
         with self.client.session_transaction() as sess:

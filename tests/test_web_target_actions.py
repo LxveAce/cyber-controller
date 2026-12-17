@@ -89,7 +89,8 @@ class Workspace(Rig):
 
     def __init__(self, monkeypatch, apps):
         super().__init__(monkeypatch, apps)
-        self.engine = FlashEngine()
+        # The engine asks the manager's port owner, as the app's two share the desktop's.
+        self.engine = FlashEngine(arbiter=self.dm.port_arbiter)
         self.hub = None
         #: What a board's list holds, number to address, for the question.
         self.holds = {3: BSSID}

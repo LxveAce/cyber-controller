@@ -10,8 +10,6 @@ from unittest.mock import patch
 import pytest
 
 from src.core.cross_comm_hub import CrossCommHub
-from src.core.device_manager import DeviceManager
-from src.core.port_arbitration import PortArbiter
 from src.core.serial_handler import ConnectionState
 from src.ui.web import app as webapp
 from src.ui.web.broadcast_api import CHANGED
@@ -55,7 +53,6 @@ class Boards(Workspace):
 
     def __init__(self, monkeypatch, apps):
         super().__init__(monkeypatch, apps)
-        self.dm = DeviceManager(arbiter=PortArbiter())
         monkeypatch.setattr(send_gate, "FakeSerial", Board)
 
     def start(self):
