@@ -518,7 +518,8 @@ def browser_request(desk, socket, data):
     """One request of the headless page, or one step of its Socket.IO peer, through the app."""
     if "say" in data:
         port, line = data["say"]
-        desk.conns[port].emit(line)
+        for text in line if isinstance(line, list) else [line]:
+            desk.conns[port].emit(text)
     elif "link" in data:
         port, connected = data["link"]
         if connected:

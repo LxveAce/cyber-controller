@@ -456,7 +456,7 @@
       clearTimeout(old?.timer);
       if (!socket?.connected || !listeners.has(port)) return;
       const tries = old?.state === "following" ? 0 : old?.tries || 0;
-      const follow = { state: "joining", tries, timer: null, retry: 0, held: [] };
+      const follow = { state: "joining", tries, timer: null, retry: 0, held: [], lost: 0 };
       const asked = socket;
       follows.set(port, follow);
       soon();
@@ -470,7 +470,14 @@
         // Lines that came while the app answered are shown only once it took this subscription.
         const held = follow.held;
         follow.held = [];
-        if (reason === "following") for (const [kind, data] of held) deliver(kind, data);
+        if (reason === "following") {
+          if (follow.lost) {
+            const lines = follow.lost === 1 ? "line" : "lines";
+            deliver("notice", { port, message:
+              follow.lost + " earlier " + lines + " lost while joining " + port + "." });
+          }
+          for (const [kind, data] of held) deliver(kind, data);
+        }
         if (follow.opened && (reason === "not-connected" || reason === "unknown")) {
           join(port);
           return;
@@ -493,7 +500,11 @@
       // The app's own answer to this page's subscription, which no board line can pass for.
       if (data.app === true) kind = "notice";
       else if (follow?.state === "joining") {
-        if (follow.held.length < HELD) follow.held.push([kind, data]);
+        if (follow.held.length === HELD) {
+          follow.held.shift();
+          follow.lost++;
+        }
+        follow.held.push([kind, data]);
         return;
       } else if (follow?.state !== "following") return;
       for (const listener of [...(listeners.get(data.port) || [])]) listener({ kind, text });

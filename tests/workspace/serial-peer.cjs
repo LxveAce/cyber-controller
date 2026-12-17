@@ -133,6 +133,10 @@ async function open(t, start) {
     async say(port, text) {
       deliver(await ask({say: [port, text]}));
     },
+    async delayLines(port, lines) {
+      const reply = await ask({say: [port, lines]});
+      return () => deliver(reply);
+    },
     async link(port, connected) {
       deliver(await ask({link: [port, connected]}));
     },
