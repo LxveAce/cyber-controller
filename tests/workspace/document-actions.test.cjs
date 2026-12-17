@@ -1,0 +1,89 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+
+async function workspace(t) {
+  let chromium;
+  try {
+    ({chromium} = require("playwright-core"));
+  } catch {
+    t.skip("Playwright unavailable");
+    return;
+  }
+  const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server"], {
+    windowsHide: true, env: {...process.env, CC_WEB_USER: "admin", CC_WEB_PASS: "offline-test-only"}, stdio: ["pipe", "pipe", "inherit"]
+  });
+  const done = once(server, "exit");
+  t.after(async () => {
+    server.stdin.end();
+    assert.equal((await done)[0], 0);
+  });
+  const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
+  const origin = "http://127.0.0.1:" + (await lines.next()).value;
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
+  t.after(() => browser.close());
+  const page = await browser.newPage({baseURL: origin, serviceWorkers: "block"});
+  page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(30000);
+  const auth = await page.request.get("/desktop-auth?token=one-use", {maxRedirects: 0});
+  assert.equal(auth.status(), 302);
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    return url.origin === origin && /^\/(work|api\/work)\//.test(url.pathname)
+      ? route.continue() : route.abort();
+  });
+  return page;
+}
+
+async function openCapture(page) {
+  await page.goto("/work/analyze/packets");
+  const header = "d4c3b2a1020004000000000000000000ffff000001000000";
+  const frame = "01000000000000000e0000000e0000000200000000010200000000020800";
+  await page.getByLabel("Local capture").setInputFiles({
+    name: "sample.pcap", mimeType: "application/octet-stream", buffer: Buffer.from(header + frame, "hex")
+  });
+  await page.getByRole("button", {name: "Open capture", exact: true}).click();
+  await page.getByText("Open decoded fields of this capture").click();
+  await page.locator(".cc-grid [role=gridcell]").first().waitFor();
+}
+
+test("a selected inventory row copies as text and downloads as CSV", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/devices/inventory");
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {
+    async writeText(text) { window.copied = text; }
+  }}));
+  const grid = page.locator(".work-results .cc-grid");
+  await grid.getByText("USB-A", {exact: true}).click();
+  const copy = grid.getByRole("button", {name: "Copy", exact: true});
+  await copy.click();
+  assert.match(await page.evaluate(() => window.copied || ""), /\tUSB-A\tdemo\ttrue$/);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), grid.getByRole("button", {name: "Export"}).click()
+  ]);
+  const csv = await require("node:fs/promises").readFile(await download.path(), "utf8");
+  assert.match(csv, /^Device,Port,Firmware,Connected\r\n[^,]+,USB-A,demo,true$/);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
+  });
+  await copy.click();
+  await page.getByText(/Clipboard unavailable/).waitFor();
+});
+
+test("export includes the selected decoded frame", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await openCapture(page);
+  await page.locator(".cc-grid [role=gridcell]").first().click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"), page.getByRole("button", {name: "Export", exact: true}).last().click()
+  ]);
+  const csv = await require("node:fs/promises").readFile(await download.path(), "utf8");
+  assert.match(csv, /\r\n1,[^,]+,14,eth$/);
+});

@@ -1189,7 +1189,24 @@
         bytes: Array.from(reply.bytesHex.match(/../g) || [], pair => Number.parseInt(pair, 16))};
     }
 
+    async function selectedRows(event) {
+      if (event.type === "copy") {
+        try {
+          await win.navigator.clipboard.writeText(event.text);
+        } catch {
+          status.textContent = "Clipboard unavailable. Export the selected rows instead.";
+        }
+      } else if (event.type === "export") {
+        const link = doc.createElement("a");
+        link.download = route.slug + ".csv";
+        link.href = win.URL.createObjectURL(new win.Blob([event.text], {type: "text/csv;charset=utf-8"}));
+        link.click();
+        win.setTimeout(() => win.URL.revokeObjectURL(link.href), 1000);
+      }
+    }
+
     function pageEvent(event) {
+      if (event?.type === "copy" || event?.type === "export") return selectedRows(event);
       if (event?.type === "document" && event.document) {
         showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
           selected: event.document.selected, field: event.document.field});
@@ -1229,6 +1246,7 @@
     }
 
     function gridEvent(event) {
+      if (event.type === "copy" || event.type === "export") return selectedRows(event);
       rowEvent(grid, event);
       if (event.type === "status") {
         showStatus({shown: event.matched, total: event.total, selected: event.selected});
@@ -1299,7 +1317,10 @@
         const view = win.CCGrid.mount(section, {documentId: snapshot.documentId, table: key,
           schemaVersion: 1, rowKey: keyed ? field : "#", fields, revision: snapshot.revision,
           label: words(key), density: doc.body.dataset.density, post: localTable(rows),
-          emit: event => { if (linked && event.type === "select") rowEvent(view, event); }});
+          emit: event => {
+            if (linked && event.type === "select") rowEvent(view, event);
+            else return selectedRows(event);
+          }});
         resultViews.push(view);
         if (linked) resultGrid = view;
       }
