@@ -10,6 +10,7 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
   const life = new AbortController();
   let revision = 0, version = 1, timer, run, grid, busy = false, blocked = "";
   let rows = [], total = 0;
+  let notice = "", destination = "";
 
   function add(parent, tag, text) {
     const node = doc.createElement(tag);
@@ -49,7 +50,7 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
   const consent = add(panel, "label");
   const ack = add(consent, "input");
   ack.type = "checkbox";
-  consent.append(" I am authorized to record this interface. Receive-only capture may save other people’s data.");
+  const warning = add(consent, "span", " I am authorized to record this interface.");
   const controls = line();
   const record = button(controls, "Start capture", () => act(start));
   const halt = button(controls, "Stop capture", () => act(stop));
@@ -101,7 +102,7 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     context.requests[list] = {};
     context.requests[follow] = {expression: display.value};
     context.requests[stop] = {runId: active ? run.runId : ""};
-    context.requests[start] = {interface: adapter.value,
+    context.requests[start] = {interface: adapter.value, notice, destination,
       label: adapter.selectedOptions[0]?.dataset.label || "", filter: filter.value,
       acknowledged: ack.checked && !active && !blocked};
   }
@@ -140,6 +141,9 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
       }
       if (result.interfaces.some(item => item.id === previous)) adapter.value = previous;
       blocked = result.reason;
+      notice = result.notice;
+      destination = result.destination;
+      warning.textContent = " I am authorized to record this interface. " + notice;
       sync();
       return;
     }
@@ -187,7 +191,8 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     sync();
     const result = await context.invoke(follow, context.requests[follow]);
     if (!result && revision === current && !busy) {
-      status.textContent = "Could not refresh. Capture state unknown. Refresh frames or use STOP ALL.";
+      status.textContent = "Capture state unknown. Refresh frames and check whether recording has stopped.";
+      if (running()) timer = setTimeout(read, 2000);
     }
   }
 
@@ -203,7 +208,8 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     sync();
     if (outcome.state !== "done") {
       status.textContent = outcome.state === "unknown" ?
-        "Capture state unknown. Refresh frames or use STOP ALL." : "Request refused or cancelled.";
+        "Capture state unknown. Checking recording status." : "Request refused or cancelled.";
+      await read();
     } else if (display.value) {
       await read();
     }

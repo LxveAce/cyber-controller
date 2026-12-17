@@ -3,7 +3,7 @@
   "bindings": [
     {"scope": "capture-packets", "id": "capture-packets.interfaces", "handler": "capture-packets.interfaces", "classes": ["READ"]},
     {"scope": "capture-packets", "id": "capture-packets.record", "handler": "capture-packets.record",
-     "classes": ["WRITES"], "freeText": ["interface", "label", "filter"]},
+     "classes": ["WRITES"], "freeText": ["interface", "label", "filter", "notice", "destination"]},
     {"scope": "capture-packets", "id": "capture-packets.halt", "handler": "capture-packets.halt",
      "classes": ["STOP"], "freeText": ["runId"]},
     {"scope": "capture-packets", "id": "capture-packets.follow", "handler": "capture-packets.follow",

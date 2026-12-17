@@ -355,6 +355,10 @@ class Captures:
             run.stop.set()
         return run.status()
 
+    def running(self):
+        with self.lock:
+            return self.latest is not None and self.latest.thread.is_alive()
+
     def cancel_all(self):
         with self.lock:
             if self.latest:

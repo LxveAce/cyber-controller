@@ -13,6 +13,9 @@ from src.core.toolkit.packet_session import _registry
 from ..kit.query import compile_query
 from . import wire_frames
 
+NOTICE = "Receive-only capture records network traffic, which may include other people's data."
+DESTINATION = "PCAP files stay in the app's captures/live folder until removed."
+
 COLUMNS = (
     ("frame.number", "Frame", "number"), ("frame.time", "Time (s)", "string"),
     ("source", "Source", "string"), ("destination", "Destination", "string"),
@@ -82,10 +85,12 @@ def bind(services):
             reason = notice() if choices else "No local capture interface is available."
         except live_capture.Unavailable as error:
             choices, reason = [], str(error)
-        return dict(kind="captureInterfaces", interfaces=choices, reason=reason)
+        return dict(kind="captureInterfaces", interfaces=choices, reason=reason,
+                    notice=NOTICE, destination=DESTINATION)
 
     def plan(call):
-        if call.request["acknowledged"] is not True or notice():
+        if (call.request["acknowledged"] is not True or call.request["notice"] != NOTICE
+                or call.request["destination"] != DESTINATION or notice()):
             abort(403, description="Acknowledge authorized use and the recording notice first.")
         try:
             expression = live_capture.capture_filter(call.request["filter"])

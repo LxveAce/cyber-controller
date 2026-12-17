@@ -27,7 +27,8 @@
       ],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "capture-packets.record",
-      "requestSchema": {"interface": "string", "label": "string", "filter": "string", "acknowledged": "boolean"},
+      "requestSchema": {"interface": "string", "label": "string", "filter": "string",
+        "notice": "string", "destination": "string", "acknowledged": "boolean"},
       "confirmation": "required", "outputs": [{"type": "run", "redact": []}]
     },
     {
