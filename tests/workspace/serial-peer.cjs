@@ -55,45 +55,51 @@ async function open(t, start) {
 
   // Engine.IO long polling, held in this process. Each event the app emits to the test peer
   // is queued for the page's next poll.
-  const queue = [];
-  let wake = null;
-  const push = (...packets) => {
-    queue.push(...packets);
-    wake?.();
-  };
-  const deliver = reply => {
-    for (const event of reply.events || []) push("42" + JSON.stringify(event));
+  let next = 0, active;
+  function push(peer, packet) {
+    peer.queue.push(packet);
+    peer.wake?.();
+  }
+  const deliver = (reply, peer = active) => {
+    for (const event of reply.events || []) push(peer, "42" + JSON.stringify(event));
     return reply;
   };
-  async function poll(route) {
-    while (!queue.length) await new Promise(resolve => { wake = resolve; });
-    wake = null;
+  async function poll(route, peer) {
+    if (!peer.queue.length) await new Promise(resolve => { peer.wake = resolve; });
+    peer.wake = null;
     await route.fulfill({status: 200, contentType: "text/plain; charset=UTF-8",
-      body: queue.splice(0).join("\x1e")}).catch(() => {});
+      body: peer === active ? peer.queue.splice(0).join("\x1e") : "1"}).catch(() => {});
   }
   async function socket(route, request, url) {
     const text = body => route.fulfill({status: 200, contentType: "text/plain; charset=UTF-8", body});
-    if (request.method() === "GET" && !url.searchParams.get("sid")) {
-      return text('0{"sid":"peer","upgrades":[],"pingInterval":600000,"pingTimeout":600000,' +
-        '"maxPayload":1000000}');
+    const sid = url.searchParams.get("sid");
+    if (request.method() === "GET" && !sid) {
+      active?.wake?.();
+      active = {sid: String(++next), queue: [], wake: null};
+      return text("0" + JSON.stringify({sid: active.sid, upgrades: [], pingInterval: 600000,
+        pingTimeout: 600000, maxPayload: 1000000}));
     }
-    if (request.method() === "GET") return poll(route);
+    if (request.postData() === "1") await page.beforeClose?.();
+    const peer = active;
+    if (sid !== peer.sid) return text("1");
+    if (request.method() === "GET") return poll(route, peer);
     for (const packet of (request.postData() || "").split("\x1e")) {
       if (packet === "1") {
         // The page closed its transport: the app's socket goes with it.
         await ask({socket: "disconnect"});
       } else if (packet.startsWith("40")) {
         const reply = await ask({socket: "connect", auth: JSON.parse(packet.slice(2) || "{}")});
-        push(reply.connected ? '40{"sid":"page"}' : '44{"message":"refused"}');
-        deliver(reply);
+        page.onConnected?.();
+        push(peer, reply.connected ? '40{"sid":"page"}' : '44{"message":"refused"}');
+        deliver(reply, peer);
       } else if (packet.startsWith("42")) {
         // An event that asks for an acknowledgement carries its number before the array.
         const [, id, json] = packet.match(/^42(\d*)(\[[\s\S]*)$/);
         const [name, data] = JSON.parse(json);
-        const reply = deliver(await ask({socket: "emit", name, data, ack: id !== ""}));
+        const reply = deliver(await ask({socket: "emit", name, data, ack: id !== ""}), peer);
         if (id !== "") {
           await page.beforeAck?.(name, reply.ack);
-          push("43" + id + JSON.stringify([reply.ack ?? null]));
+          push(peer, "43" + id + JSON.stringify([reply.ack ?? null]));
         }
       }
     }

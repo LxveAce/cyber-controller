@@ -39,8 +39,18 @@ for (const path of ["/terminal/COM7", consolePath]) {
           await rig.link("COM7", true);
         }
       };
-      if (older) await page.evaluate(() => { socket.disconnect(); socket.connect(); });
-      else await choose(page, "COM7");
+      if (older) {
+        // The old transport can finish closing after the next one has connected.
+        const connected = Promise.withResolvers();
+        page.beforeClose = () => connected.promise;
+        page.onConnected = connected.resolve;
+        await page.evaluate(() => new Promise(resolve => {
+          socket.disconnect();
+          socket.once("connect", () => resolve());
+          socket.connect();
+        }));
+      } else await choose(page, "COM7");
+      t.diagnostic(when);
       await refused.nth(before).waitFor();
       if (when === "after another link") await rig.link("COM8", true);
       if (when !== "before acknowledgement") await rig.link("COM7", true);
