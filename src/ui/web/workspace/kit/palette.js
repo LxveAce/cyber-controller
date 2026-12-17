@@ -34,7 +34,7 @@
         if (command.menuPath[0] !== "Go" || command.page !== page || command.dangerClass[0] !== "READ") continue;
       } else if (!words.every(word => names.some(name => name.includes(word)))) continue;
       matches.push({
-        command, reason: registry.reason(command.id, current),
+        command, reason: registry.reason(command.id, current) || current.inputHint?.(command.id) || null,
         risk: [...command.dangerClass, ...command.qualifiers].join(" · "),
         exact: !!text && names.includes(text)
       });

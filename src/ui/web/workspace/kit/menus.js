@@ -166,7 +166,8 @@
           item = button(panel, title, () => choose(item, command));
           if (risks.length) detail(item, risks.join(" · "), "ws-danger");
           if (command.shortcut) detail(item, command.shortcut, "ws-menu-key");
-          if (reason) disable(item, reason);
+          const blocked = reason || snapshot.inputHint?.(command.id);
+          if (blocked) disable(item, blocked);
           else if (!emit) disable(item, "Command handler unavailable.");
         } else {
           item = button(panel, label, () => {

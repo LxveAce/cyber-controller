@@ -91,6 +91,38 @@ test("toolbar Save on Appearance submits the theme and density", async t => {
   assert.deepEqual(result.layouts, {});
 });
 
+test("empty send entries point to the controls that supply their inputs", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  const posted = [];
+  page.on("request", request => {
+    if (request.url().endsWith("/api/work/invoke")) posted.push(request.postDataJSON().id);
+  });
+  for (const [path, entry, id, hint] of [
+    ["operate/broadcast", ["Operate", "Broadcast"], "broadcast.transmit", /Plan.*Broadcast/],
+    ["operate/console", ["Operate", "Console"], "console.send", /board.*Console/],
+    ["devices/inventory?pane=terminal", ["Terminal"], "terminal.line", /board.*Terminal/]
+  ]) {
+    await page.goto("/work/" + path);
+    await page.locator(".palette-trigger").click();
+    await page.locator(".ws-palette input").fill(id);
+    const choice = page.locator(".palette-option[aria-selected=true]");
+    assert.match(await choice.innerText(), hint);
+    assert.ok(await choice.isDisabled());
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("F10");
+    for (const label of ["Tools", ...entry]) {
+      await page.getByRole("menuitem", {name: label, exact: true}).focus();
+      await page.keyboard.press("Enter");
+    }
+    const send = page.getByRole("menuitem", {name: id === "broadcast.transmit"
+      ? /^Send intent TX/ : /^Send line · READ/}).first();
+    assert.match(await send.getAttribute("aria-description") || "", hint);
+    assert.ok(await send.isDisabled());
+    assert.ok(!posted.includes(id));
+  }
+});
+
 test("Broadcast points to the individual receipts after a send result", async t => {
   const page = await workspace(t);
   if (!page) return;
