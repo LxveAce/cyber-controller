@@ -2,6 +2,11 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+
+from src.core.deadman_auth import GateWatch
+from src.core.device_manager import PortState
+from src.core.handshake import HandshakeResult
 from tests.workspace.test_wire_ports import desktop
 
 
@@ -24,6 +29,33 @@ def test_loss_while_listening_is_not_a_live_web_connection():
         desk.manager.identify.assert_not_called()
 
 
+@pytest.mark.parametrize("sent", [1, None, 0])
+def test_lost_connect_reports_the_probe_in_the_legacy_error(sent):
+    with desktop() as desk:
+        def identify(port, **kwargs):
+            desk.manager.close_connection(port)
+            if sent is None:
+                raise RuntimeError("write outcome unavailable")
+            return HandshakeResult(health="stale", sent=sent, gated=True, stale=True)
+
+        desk.manager.listen = MagicMock(return_value=PortState.UNKNOWN)
+        desk.manager.identify.side_effect = identify
+        response = change(desk, "connect")
+        assert response.status_code == 409
+        assert response.json["ownership"] == "lost" and not response.json["connected"]
+        assert response.json["probe"]["sent"] == sent
+        assert response.json["gate"] is None
+        error = response.json["error"]
+        if sent is None:
+            assert "unknown whether an identification command was sent" in error
+        elif sent:
+            assert "An identification command was sent" in error
+            assert "may count as a failed password attempt" in error
+        else:
+            assert "No identification command was sent" in error
+            assert "failed password attempt" not in error
+
+
 def test_disconnect_without_web_ownership_leaves_terminal_alone():
     with desktop() as desk:
         link = desk.manager.open_connection("COM9", baud=115200, owner="terminal")
@@ -40,16 +72,23 @@ def test_disconnect_without_web_ownership_leaves_terminal_alone():
 
 def test_web_ownership_can_end_during_listening_while_terminal_stays_connected():
     with desktop() as desk:
+        gate = GateWatch("COM9")
+        gate.feed("suicide-gate: locked for 30s.")
+
         def release(port):
             assert desk.manager.add_connection_owner(port, "terminal")
             desk.manager.close_connection(port, owner="web")
+            return PortState.GATED
 
         desk.manager.listen = release
+        desk.manager.gate = MagicMock(return_value=gate)
         response = change(desk, "connect")
         assert response.status_code == 409 and response.json["error"]
         assert response.json["ownership"] == "lost"
         assert response.json["status"] == "connected"
         assert response.json["connected"] and not response.json["web_owned"]
+        assert response.json["gate"]["notice"] == gate.notice
+        assert response.json["state"] == "gated"
 
 
 def test_releasing_web_can_leave_the_connection_open():

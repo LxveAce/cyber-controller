@@ -68,8 +68,12 @@
       };
       return messages[reply.not_read] || 'Could not read the chip. Check the selected port.';
     }
-    if (reply.unknown) return (action === 'connect' ? 'Connect ' : 'Disconnect ') + port +
-      ' reply lost. The ownership change is unknown.';
+    if (reply.unknown) {
+      const warning = action === 'connect' ? ' If automatic identification was enabled, ' +
+        'an identification command may have been sent. It could count as a failed password attempt.' : '';
+      return (action === 'connect' ? 'Connect ' : 'Disconnect ') + port +
+        ' reply lost. The ownership change is unknown.' + warning;
+    }
     const link = reply.connected ? ' The port is connected.' : ' The port is disconnected.';
     if (action === 'disconnect' && reply.ownership) {
       return (reply.ownership === 'released' ? 'Web released ' : 'Web had no ownership to release on ') +
@@ -86,11 +90,14 @@
     const owner = reply.ownership === 'acquired' ? 'Web acquired ' :
       reply.ownership === 'retained' ? 'Web retained ' : 'Web could not keep ';
     const lines = [reply.ownership ? owner + port + '.' + link : 'Connected ' + port + '.'];
-    if (reply.gate || reply.state === 'gated') {
+    const gated = reply.gate || reply.state === 'gated' || probe?.gated;
+    if (gated) {
       lines.push("Dead Man's Switch gate reported.");
-      if (probe?.sent > 0) lines.push('The probe may count as a failed attempt.');
     } else {
       lines.push(reply.identified ? 'Identified as ' + reply.firmware + '.' : 'Not identified yet.');
+    }
+    if (probe?.sent > 0 && (reply.ownership === 'lost' || gated)) {
+      lines.push('An identification command was sent. It may count as a failed password attempt.');
     }
     if (probe === null || probe?.sent === 0) lines.push('No identification command sent.');
     else if (!Number.isSafeInteger(probe?.sent)) lines.push('Whether a command was sent is unknown.');

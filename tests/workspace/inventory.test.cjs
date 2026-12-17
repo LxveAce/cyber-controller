@@ -61,11 +61,21 @@ test('default needs an eligible, idle connection and never substitutes another d
   assert.ok(inventory.passiveReason({ ...receiver, busy: true }));
 });
 
+test('a lost Web connection keeps the warning about a probe that met a gate', () => {
+  const receipt = inventory.result('connect', receiver.port, {
+    port: receiver.port, ownership: 'lost', connected: false, gate: null,
+    probe: { sent: 1, gated: true, stale: true },
+  });
+  assert.match(receipt, /identification command was sent/i);
+  assert.match(receipt, /failed password attempt/i);
+  assert.match(receipt, /disconnected/i);
+});
+
 test('connection and board results distinguish uncertainty, wrong port, cancellation and capacity', () => {
   const reply = { port: receiver.port, status: 'connected', probe: { sent: null } };
   assert.match(inventory.result('connect', receiver.port, reply), /unknown/i);
   assert.match(inventory.result('connect', receiver.port, { ...reply, gate: {}, probe: { sent: 1 } }),
-    /failed attempt/i);
+    /failed password attempt/i);
   assert.match(inventory.result('board', busy.port, reply), /match/i);
   assert.match(inventory.result('board', receiver.port, { ...reply, not_read: 'cancelled', said: true }), /reset/i);
   assert.match(inventory.result('board', receiver.port, { ...reply, chip: 'Example', flash_mb: 4 }), /4 MB/);

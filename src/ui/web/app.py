@@ -3224,10 +3224,21 @@ def create_app(
         # Listening and the optional probe can outlast the connection.
         connected, web_owned = device_manager.connection_ownership(port, "web")
         if not connected or (owned_at_open and not web_owned):
+            # Dashboard and Devices display only the error text on a failed Connect.
+            error = "The Web connection ended while opening the port."
+            if probe is not None:
+                if probe["sent"] is None:
+                    error += " It is unknown whether an identification command was sent."
+                elif probe["sent"] > 0:
+                    error += (" An identification command was sent."
+                              " It may count as a failed password attempt.")
+                else:
+                    error += " No identification command was sent."
+            gate = _gate_body(port) if connected else None
             return jsonify(status="connected" if connected else "disconnected", port=port,
                            connected=connected, web_owned=web_owned, ownership="lost",
-                           error="The Web connection ended while opening the port.",
-                           firmware="", identified=False, state=None, gate=None, probe=probe), 409
+                           error=error, firmware="", identified=False,
+                           state=PortState.GATED.value if gate else None, gate=gate, probe=probe), 409
         identified = state is PortState.IDENTIFIED
         ownership = "retained" if already_owned else "acquired"
         return jsonify(status="connected", port=port, connected=True, web_owned=web_owned,

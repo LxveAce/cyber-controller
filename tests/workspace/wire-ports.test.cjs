@@ -65,6 +65,7 @@ async function inventoryPage(t, scenario) {
     const response = JSON.parse(reply.value);
     if (path === "/api/work/invoke" && response.status === 200) {
       const id = JSON.parse(body).id;
+      if (id === "inventory.connectPort" && scenario === "lost") return route.abort();
       if (id === "inventory.connectPort" && ["stop", "newer"].includes(scenario)) {
         completed();
         await held;
@@ -156,7 +157,16 @@ async function inventoryPage(t, scenario) {
   await port.getByText("Disconnected", {exact: true}).waitFor();
   await main.getByText("false", {exact: true}).waitFor();
   await page.getByText(/Disconnect.*reply lost/i).first().waitFor();
-  assert.match(await page.locator("body").textContent(), /No identification command sent/);
+  const receipts = page.locator(".inv-receipts");
+  if (scenario === "lost") {
+    const receipt = await receipts.getByText(/Connect COM9 reply lost/).textContent();
+    assert.match(receipt, /identification command may have been sent/i);
+    assert.match(receipt, /failed password attempt/i);
+    assert.doesNotMatch(receipt, /No identification command sent/);
+  } else {
+    assert.match(await receipts.textContent(), /No identification command sent/);
+  }
+  assert.doesNotMatch(await receipts.getByText(/Disconnect.*reply lost/).textContent(), /identification/i);
   assert.ok(await close.isDisabled());
   assert.notEqual(posts[1].revision, posts[3].revision);
   assert.deepEqual(posts.map(p => [p.id, p.request]), [
@@ -175,5 +185,7 @@ test("Refresh the Inventory grid, picker and panels together after changing a sa
   {timeout: 45000}, t => inventoryPage(t, "saved"));
 test("Keep a late Connect receipt after a newer request updates the document",
   {timeout: 45000}, t => inventoryPage(t, "newer"));
+test("Warn about possible identification after a lost Connect even after refreshing owners",
+  {timeout: 45000}, t => inventoryPage(t, "lost"));
 test("Only offer Web release and retain other owners and reservations after refresh",
   {timeout: 45000}, t => inventoryPage(t, "owners"));
