@@ -84,8 +84,11 @@ async function open(t, start) {
         push(reply.connected ? '40{"sid":"page"}' : '44{"message":"refused"}');
         deliver(reply);
       } else if (packet.startsWith("42")) {
-        const [name, data] = JSON.parse(packet.slice(2));
-        deliver(await ask({socket: "emit", name, data}));
+        // An event that asks for an acknowledgement carries its number before the array.
+        const [, id, json] = packet.match(/^42(\d*)(\[[\s\S]*)$/);
+        const [name, data] = JSON.parse(json);
+        const reply = deliver(await ask({socket: "emit", name, data, ack: id !== ""}));
+        if (id !== "") push("43" + id + JSON.stringify([reply.ack ?? null]));
       }
     }
     return text("ok");
@@ -110,6 +113,8 @@ async function open(t, start) {
     const event = url.pathname === "/api/work/invoke" && body ? JSON.parse(body) : null;
     if (event) posts.push(event);
     const reply = await ask({path, body, headers: request.headers()});
+    // A test can hold a reply after the app has acted on the request.
+    if (event && page.hold) await page.hold(event);
     if (event && page.lose?.(event)) return route.fulfill({status: 502, body: ""});
     return route.fulfill(reply);
   });
@@ -121,6 +126,13 @@ async function open(t, start) {
     },
     async wire(port) {
       return (await ask({wire: port})).wire;
+    },
+    // Spend the app's command budget, then move its rate-limit clock past the window.
+    async exhaust() {
+      deliver(await ask({exhaust: true}));
+    },
+    async later(seconds) {
+      deliver(await ask({later: seconds}));
     },
   };
 }

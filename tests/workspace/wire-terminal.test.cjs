@@ -74,6 +74,10 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
     await message.getByText(/^Outcome unknown\. The line may have reached COM7/).waitFor();
     page.lose = null;
     assert.deepEqual(await rig.wire("COM7"), ["scanall\n", "attack -t deauth\n", "stopscan\n"]);
+    // The scrollback, which Copy takes, keeps "Sent" for a line the app confirms written.
+    const badgeOf = text => log.locator(".dock-frame").filter({hasText: text}).locator(".dock-badge");
+    assert.equal(await badgeOf("scanall").textContent(), "Sent");
+    assert.equal(await badgeOf("stopscan").textContent(), "Outcome unknown");
 
     // Pause holds lines, resume draws them; timestamps, find, copy and clear.
     await button("Pause").click();
@@ -93,11 +97,26 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
     await input.press("ArrowUp");
     assert.equal(await input.inputValue(), "stopscan");
 
-    // The device picker chooses the board the terminal follows.
+    // The device picker chooses the board the terminal follows. A send still in flight when
+    // it moves on is told in the message, which names its port, and is not drawn among the
+    // next board's lines.
     const com8 = await page.locator("#device option").filter({hasText: "COM8"}).getAttribute("value");
+    let release, asked;
+    const sending = new Promise(resolve => { asked = resolve; });
+    const held = new Promise(resolve => { release = resolve; });
+    page.hold = event => event.id === "terminal.line" ? (asked(), held) : null;
+    await input.fill("scanall");
+    await input.press("Enter");
+    await sending;
     await page.locator("#device").selectOption(com8);
     await head.getByText(/COM8 · marauder/).waitFor();
     await log.getByText("[Subscribed to COM8]", {exact: true}).waitFor();
+    release();
+    page.hold = null;
+    await message.getByText("Sent to COM7.").waitFor();
+    assert.equal(await log.getByText("scanall").count(), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["scanall\n", "attack -t deauth\n", "stopscan\n", "scanall\n"]);
+    assert.deepEqual(await rig.wire("COM8"), []);
 
     // Back to COM7 from the Ports panel.
     await terminalOn("COM7");
@@ -115,6 +134,8 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
       ["terminal.lineLab", {port: "COM7", command: "attack -t deauth"}],
       ["terminal.reading", {port: "COM7", command: "stopscan"}],
       ["terminal.line", {port: "COM7", command: "stopscan"}],
+      ["terminal.reading", {port: "COM7", command: "scanall"}],
+      ["terminal.line", {port: "COM7", command: "scanall"}],
       ["inventory.terminalPort", {port: "COM7"}],
     ]);
     assert.deepEqual(errors, []);

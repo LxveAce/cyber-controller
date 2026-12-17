@@ -397,12 +397,16 @@
     let shown = 0;
     let match = null;
 
+    // A row the app adds is badged: "Sent" only for a line the app confirms written, and
+    // "Outcome unknown" for one whose reply was lost.
+    const BADGES = { sent: "Sent", unknown: "Outcome unknown", notice: "Notice" };
+
     function row(entry) {
       const node = add(view, "div", "", "dock-frame" + (entry.kind === "line" ? "" :
         entry.kind === "sent" ? " dock-sent" : " ws-warning"));
       const time = add(node, "span", entry.time.toLocaleTimeString(), "ws-secondary dock-time");
       time.hidden = !stamps;
-      if (entry.kind !== "line") add(node, "span", entry.kind === "sent" ? "Sent" : "Notice", "dock-badge");
+      if (entry.kind !== "line") add(node, "span", BADGES[entry.kind] || "Notice", "dock-badge");
       add(node, "span", entry.text, "ws-data");
       return node;
     }
@@ -624,6 +628,10 @@
         }
         history.push(command);
         back = history.length;
+        if (board?.port !== port) {
+          message.textContent = "Not sent. The board changed while the line was read.";
+          return;
+        }
         if (reading.send.qualifiers.length) {
           held = reading;
           words.textContent = reading.words || "This line is labelled " + door.label(reading) + ".";
@@ -658,7 +666,11 @@
     async function deliver(context, reading) {
       const outcome = await door.send(context, reading);
       message.textContent = door.outcome(outcome, reading.port);
-      if (outcome.state !== "refused") lines.push("sent", reading.command);
+      // The scrollback is one board's. A send that finished after the picker moved on is
+      // told in the message, which names its port.
+      if (outcome.state !== "refused" && board?.port === reading.port) {
+        lines.push(outcome.state === "done" ? "sent" : "unknown", reading.command);
+      }
       if (outcome.state === "done" && input.value === reading.command) input.value = "";
     }
 

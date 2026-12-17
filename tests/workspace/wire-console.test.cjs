@@ -23,6 +23,11 @@ test("Operate / Console lists the board's commands, sends lines through the door
     await panel.getByText(/Stream connected/).waitFor();
     const transcript = panel.getByRole("log", {name: "Console transcript"});
     await transcript.getByText("[Subscribed to COM7]", {exact: true}).waitFor();
+    // Lines before any command are filed under no command, and nothing claims a send.
+    const before = transcript.locator(".console-entry").first();
+    assert.equal(await before.textContent(), "Before the first command[Subscribed to COM7]");
+    assert.equal(await before.locator(".dock-badge").count(), 0);
+    const badge = entry => entry.locator(".dock-line .dock-badge").first();
 
     // The catalog shows how the app reads each command before it is sent.
     await panel.getByRole("button", {name: "Load the board's commands"}).click();
@@ -41,20 +46,31 @@ test("Operate / Console lists the board's commands, sends lines through the door
     await rig.say("COM7", "AP: Lab ch 6");
     const first = transcript.locator(".console-entry").filter({hasText: "scanall"}).last();
     await first.getByText("AP: Lab ch 6", {exact: true}).waitFor();
-    assert.match(await first.textContent(), /scanallREADSent to COM7\./);
+    assert.match(await first.textContent(), /^SentscanallREADSent to COM7\./);
     assert.deepEqual(await rig.wire("COM7"), ["scanall\n"]);
 
-    // A labelled command shows the route's words and goes only after the review.
+    // A labelled command shows the route's words and goes only after the review. Until it
+    // is sent its entry says so, and a cancelled one is "Not sent".
     await input.fill("attack -t deauth");
     await input.press("Enter");
     const proceed = panel.getByRole("button", {name: "Review and send · TX · lab-only"});
+    await proceed.waitFor();
+    const lab = () => transcript.locator(".console-entry").filter({hasText: "attack -t deauth"}).last();
+    assert.equal(await badge(lab()).textContent(), "Typed");
+    assert.match(await lab().textContent(), /Waiting for your review\.$/);
+    await panel.locator(".dock-review").getByRole("button", {name: "Cancel"}).click();
+    await lab().getByText("Not sent. Cancelled.").waitFor();
+    assert.equal(await badge(lab()).textContent(), "Not sent");
+    assert.deepEqual(await rig.wire("COM7"), ["scanall\n"]);
+    await input.press("Enter");
     await proceed.waitFor();
     assert.match(await panel.locator(".dock-review pre").textContent(), /CONTROLLED-LAB-ONLY WARNING/);
     await proceed.click();
     await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
     await status.getByText("Sent to COM7.").waitFor();
+    assert.equal(await badge(lab()).textContent(), "Sent");
     await rig.say("COM7", "Starting deauth");
-    const second = transcript.locator(".console-entry").filter({hasText: "attack -t deauth"});
+    const second = lab();
     await second.getByText("Starting deauth", {exact: true}).waitFor();
     assert.equal(await first.getByText("Starting deauth").count(), 0);
     assert.deepEqual(await rig.wire("COM7"), ["scanall\n", "attack -t deauth\n"]);
@@ -65,6 +81,8 @@ test("Operate / Console lists the board's commands, sends lines through the door
     await input.press("Enter");
     await status.getByText(/^Outcome unknown\. The line may have reached COM7/).waitFor();
     page.lose = null;
+    const lostEntry = transcript.locator(".console-entry").filter({hasText: "stopscan"});
+    assert.equal(await badge(lostEntry).textContent(), "Outcome unknown");
 
     // A refusal is "Not sent" with the reason, and nothing is written.
     await input.fill("x".repeat(300));
@@ -79,6 +97,39 @@ test("Operate / Console lists the board's commands, sends lines through the door
     await input.press("ArrowUp");
     assert.equal(await input.inputValue(), "attack -t deauth");
 
+    // A send still in flight when the picker moves on is filed under its own board, and the
+    // next board's lines are not filed under it.
+    const com8 = await page.locator("#device option").filter({hasText: "COM8"}).getAttribute("value");
+    let release, asked;
+    const sending = new Promise(resolve => { asked = resolve; });
+    const held = new Promise(resolve => { release = resolve; });
+    page.hold = event => event.id === "console.send" ? (asked(), held) : null;
+    await input.fill("scanall");
+    await input.press("Enter");
+    await sending;
+    await page.locator("#device").selectOption(com8);
+    await transcript.getByText("[Subscribed to COM8]", {exact: true}).waitFor();
+    release();
+    page.hold = null;
+    await status.getByText("Sent to COM7.").waitFor();
+    const late = transcript.locator(".console-entry").filter({hasText: "scanall"}).last();
+    assert.match(await late.textContent(), /^SentscanallREADSent to COM7\.$/);
+    await rig.say("COM8", "LINE FROM COM8");
+    await transcript.getByText("LINE FROM COM8", {exact: true}).waitFor();
+    assert.equal(await late.getByText("LINE FROM COM8").count(), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["scanall\n", "attack -t deauth\n", "stopscan\n", "scanall\n"]);
+    assert.deepEqual(await rig.wire("COM8"), []);
+
+    // A review held for one board is never sent once the picker moves to another.
+    await input.fill("attack -t deauth");
+    await input.press("Enter");
+    await proceed.waitFor();
+    await page.locator("#device").selectOption(com7);
+    await lab().getByText("Not sent. The board changed.").waitFor();
+    assert.equal(await badge(lab()).textContent(), "Not sent");
+    assert.equal(await proceed.isHidden(), true);
+    assert.deepEqual(await rig.wire("COM8"), []);
+
     const sent = posts.filter(event => event.id.startsWith("console."))
       .map(event => [event.id, event.request]);
     assert.deepEqual(sent, [
@@ -86,11 +137,15 @@ test("Operate / Console lists the board's commands, sends lines through the door
       ["console.reading", {port: "COM7", command: "scanall"}],
       ["console.send", {port: "COM7", command: "scanall"}],
       ["console.reading", {port: "COM7", command: "attack -t deauth"}],
+      ["console.reading", {port: "COM7", command: "attack -t deauth"}],
       ["console.sendLab", {port: "COM7", command: "attack -t deauth"}],
       ["console.sendLab", {port: "COM7", command: "attack -t deauth"}],
       ["console.reading", {port: "COM7", command: "stopscan"}],
       ["console.send", {port: "COM7", command: "stopscan"}],
       ["console.reading", {port: "COM7", command: "x".repeat(300)}],
+      ["console.reading", {port: "COM7", command: "scanall"}],
+      ["console.send", {port: "COM7", command: "scanall"}],
+      ["console.reading", {port: "COM8", command: "attack -t deauth"}],
     ]);
     assert.deepEqual(errors, []);
   });

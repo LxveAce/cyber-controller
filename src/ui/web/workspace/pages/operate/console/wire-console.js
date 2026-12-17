@@ -88,7 +88,7 @@
     const words = add(review, "pre", "", "ws-warning");
     const proceed = button(review, "", () => go());
     button(review, "Cancel", () => {
-      if (held) held.entry.outcome.textContent = "Not sent. Cancelled.";
+      if (held) settle(held.entry, "Not sent", "Not sent. Cancelled.");
       held = null;
       review.hidden = true;
       status.textContent = "Not sent. Cancelled.";
@@ -113,14 +113,17 @@
       trimmed.textContent = removed + " older commands removed from the transcript.";
     }
 
-    // A group for each command sent. The board's lines that arrive after it are filed under it.
+    // A group for each command typed. Its badge says what became of it, and only a line the
+    // app confirms written is "Sent". The board's lines that arrive after a send are filed
+    // under it.
     function group(command, label) {
       const node = add(transcript, "article", null, "console-entry");
       const top = add(node, "div", null, "dock-line");
-      add(top, "span", "Sent", "dock-badge");
-      add(top, "code", command, "ws-data");
-      add(top, "span", label, "ws-secondary");
-      const outcome = add(top, "span", "Reading…");
+      const badge = command == null ? null : add(top, "span", "Typed", "dock-badge");
+      if (command == null) add(top, "span", "Before the first command", "ws-secondary");
+      else add(top, "code", command, "ws-data");
+      if (label) add(top, "span", label, "ws-secondary");
+      const outcome = add(top, "span", "");
       outcome.setAttribute("role", "status");
       const replies = add(node, "div", null, "console-replies");
       const lost = add(node, "p", "", "ws-warning");
@@ -130,11 +133,17 @@
         removed++;
       }
       node.scrollIntoView?.({block: "nearest"});
-      return {node, outcome, replies, lost, dropped: 0};
+      return {node, badge, outcome, replies, lost, dropped: 0};
+    }
+
+    function settle(target, badge, said, warn = true) {
+      target.badge.textContent = badge;
+      target.outcome.textContent = said;
+      target.outcome.className = warn ? "ws-warning" : "";
     }
 
     function reply({kind, text}) {
-      const target = entry || (entry = group("(before the first command)", ""));
+      const target = entry || (entry = group(null, ""));
       if (target.replies.childElementCount >= REPLIES) {
         target.dropped++;
         target.lost.hidden = false;
@@ -154,6 +163,8 @@
         detach?.();
         detach = board ? adapter.subscribe(board.port, reply) : null;
         entry = null;
+        // A review held for the board left behind is never sent.
+        if (held) settle(held.entry, "Not sent", "Not sent. The board changed.");
         held = null;
         review.hidden = true;
         catalog = [];
@@ -235,6 +246,11 @@
         back = history.length;
         const label = door.label(reading);
         const target = group(command, label);
+        if (board?.port !== port) {
+          settle(target, "Not sent", "Not sent. The board changed while the line was read.");
+          status.textContent = target.outcome.textContent;
+          return;
+        }
         if (reading.send.qualifiers.length) {
           held = {reading, entry: target};
           target.outcome.textContent = "Waiting for your review.";
@@ -276,11 +292,12 @@
       const outcome = await door.send(current, reading);
       if (closed) return;
       const said = door.outcome(outcome, reading.port);
-      target.outcome.textContent = said;
-      target.outcome.className = outcome.state === "done" ? "" : "ws-warning";
+      settle(target, outcome.state === "done" ? "Sent" : outcome.state === "refused" ? "Not sent"
+        : "Outcome unknown", said, outcome.state !== "done");
       status.textContent = said;
-      // Lines after a send that may have reached the board are its replies.
-      if (outcome.state !== "refused") entry = target;
+      // Lines after a send that may have reached the board are its replies, while the
+      // transcript still follows that board.
+      if (outcome.state !== "refused" && board?.port === reading.port) entry = target;
       if (outcome.state === "done" && input.value === reading.command) input.value = "";
     }
 
