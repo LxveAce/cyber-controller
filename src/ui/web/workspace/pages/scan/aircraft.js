@@ -433,11 +433,13 @@
       page.replaceChildren();
       const fixture = next.fixture;
       current = { ...current, ...next, context: 'aircraft' };
-      const denied = current.denied || !current.registry || !descriptor('open')?.roles.includes(current.role) ||
-        !descriptor('open').hosts.includes(current.host);
-      if (denied || fixture?.synthetic !== true || !Array.isArray(fixture.rows) || !fixture.state) {
+      const open = current.registry && descriptor('open');
+      const denied = current.denied || current.status === 'denied' ||
+        (open && (!open.roles.includes(current.role) || !open.hosts.includes(current.host)));
+      if (denied || !open || fixture?.synthetic !== true || !Array.isArray(fixture.rows) || !fixture.state) {
         selected = null;
         return add(page, 'p', denied ? 'Access denied. Check your role.' :
+          !open ? 'Aircraft is not connected in this build.' :
           'Aircraft unavailable. Select a synthetic fixture.', 'ws-warning');
       }
       current.capabilities = { ...current.capabilities, fixture: true };

@@ -393,7 +393,9 @@
       const denied = state === 'denied' || registry.reason('survey.preview', {
         ...current, context: 'survey', capabilities: { fixture: true },
       });
-      const message = denied ? 'Access denied.' : state === 'loading' ? 'Loading survey…'
+      const message = state !== 'denied' && !current.denied && !find('preview')
+        ? 'Survey is not connected in this build.'
+        : denied ? 'Access denied.' : state === 'loading' ? 'Loading survey…'
         : state === 'failed' ? 'Survey unavailable. Reload the fixture.'
         : state === 'unavailable' || current.fixture?.synthetic !== true || !current.fixture.state
           ? 'Load a marked survey fixture.' : '';

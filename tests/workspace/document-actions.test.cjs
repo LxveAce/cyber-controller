@@ -110,6 +110,21 @@ test("live rows and Raw share a resizable view and switch to tabs on small scree
   assert.equal(await page.locator("#layout-tab-1").getAttribute("aria-selected"), "true");
 });
 
+test("an operator sees missing support instead of an access warning on disconnected pages", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  const messages = {};
+  for (const path of ["devices/protection", "scan/aircraft", "scan/targets?pane=actions", "operate/survey"]) {
+    await page.goto("/work/" + path);
+    await page.locator("body[data-component=mounted]").waitFor();
+    const text = await page.locator("#document").innerText();
+    messages[path] = text.split("\n").find(line => /Access denied|not connected|No installed handler/i.test(line));
+  }
+  for (const [path, message] of Object.entries(messages)) {
+    assert.match(message || "", /not connected|No installed handler/i, path + " " + JSON.stringify(messages));
+  }
+});
+
 async function openCapture(page) {
   await page.goto("/work/analyze/packets");
   const header = "d4c3b2a1020004000000000000000000ffff000001000000";

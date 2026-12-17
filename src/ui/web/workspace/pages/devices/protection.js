@@ -413,7 +413,8 @@
       const denied = current.denied || current.registry.reason('protection.steps', current);
       content.hidden = !!denied;
       access.hidden = !denied;
-      access.textContent = denied ? 'Access denied. Check operator access to Protection.' : '';
+      access.textContent = !denied ? '' : current.denied || current.role !== 'operator'
+        ? 'Access denied. Check operator access to Protection.' : denied;
       auth.hidden = !!denied || current.authenticationRequired !== true;
       target.textContent = denied ? '' : 'Selected firmware · ' + (current.firmware || 'Unknown');
       render(denied ? '' : pending ? unknown : 'Choose ordinary flash, setup preparation, or cancel.',

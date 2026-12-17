@@ -338,9 +338,10 @@
       fixture = null;
       pool = null;
       const { registry, role, host, status, denied, connected } = current;
-      if (denied || status === 'denied' || !registry?.commands.some(c =>
-        c.id === 'target-actions.refresh' && c.roles.includes(role) && c.hosts.includes(host))) {
-        notice.textContent = 'Access denied. Check your permissions.';
+      const refresh = registry?.commands.find(c => c.id === 'target-actions.refresh');
+      if (denied || status === 'denied' || !refresh || !refresh.roles.includes(role) || !refresh.hosts.includes(host)) {
+        notice.textContent = !denied && status !== 'denied' && !refresh
+          ? 'Target actions are not connected in this build.' : 'Access denied. Check your permissions.';
         return;
       }
       if (status === 'loading' || status === 'failed' || status === 'unavailable' || data?.synthetic !== true ||
