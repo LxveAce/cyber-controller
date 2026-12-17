@@ -104,6 +104,7 @@ async function inventoryPage(t, scenario) {
   assert.equal(await jobs.count(), 0);
   await page.keyboard.press("ArrowUp");
   await ports.locator('[aria-selected="true"]').filter({hasText: "COM7"}).waitFor();
+  assert.match(await open.getAttribute("title"), /Open serial port COM7/);
   const confirm = page.getByRole("dialog").getByRole("button", {name: "Confirm"});
   const change = async button => {
     await button.click();
@@ -152,6 +153,7 @@ async function inventoryPage(t, scenario) {
   assert.ok(await open.isDisabled());
   assert.ok(await page.locator(".work-results pre").isHidden());
   await page.locator(".ws-raw-toggle").click();
+  assert.match(await close.getAttribute("title"), new RegExp("Release serial port " + target));
   await change(close);
   await row.getByText("Disconnected", {exact: true}).waitFor();
   await port.getByText("Disconnected", {exact: true}).waitFor();

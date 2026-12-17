@@ -59,7 +59,8 @@ WorkspaceRoutes.registerExtension("inventory", "wire-ports", (root, initial) => 
           id === terminal ? (selected.connected ? "" : "Connect the port first.") :
           selected.busy ? "Port busy." : selected.connected ? "Already connected." : "");
       button.disabled = !!why;
-      button.title = why;
+      button.title = why || (id === connect ? "Open serial port " + selected.port + ". The board may restart." :
+        id === disconnect ? "Release serial port " + selected.port + " for this app. Other owners may remain." : "");
       if (why) delete context.requests[id];
       else context.requests[id] = id === scan ? {} : {port: selected.port};
     }
