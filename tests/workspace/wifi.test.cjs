@@ -113,6 +113,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   assert.equal(await grid.getByText("not recorded", {exact: true}).count(), 0);
   assert.match(await panel.locator(".wifi-channels").textContent(), /6\D+1/);
   assert.equal(await stop.textContent(), "Stop survey on COM7");
+  assert.match(await panel.locator(".wifi-state").textContent(), /Use Stop survey on COM7/);
   assert.equal(await start.getAttribute("title"), "This board is already scanning.");
   assert.equal(await toolbarStart.getAttribute("aria-disabled"), "true");
   assert.doesNotMatch(await panel.textContent(), /Refresh failed/);
@@ -122,6 +123,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   assert.equal(await stop.isEnabled(), true);
   await stop.click();
   await panel.locator(".wifi-state").filter({hasText: /done|cancelled/i}).waitFor();
+  assert.doesNotMatch(await panel.locator(".wifi-state").textContent(), /Use Stop survey/);
   assert.deepEqual(calls.filter(c => c.id === "wifi.stop").map(c => c.request), [{runId: current}]);
   await history.selectOption(previous);
   await grid.getByText("COM8", {exact: true}).first().waitFor();

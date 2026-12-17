@@ -167,7 +167,8 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     select.prepend(new Option(detail.port, followed));
     select.value = followed;
     running = [{runId: followed, port: detail.port, board: detail.port}, ...(running || [])];
-    result.textContent = "Survey requested on " + detail.port + ".";
+    result.textContent = "Survey requested on " + detail.port +
+      ". Watch reports here. Use Stop survey to request a stop.";
     controls();
     if (!pending) updateReports();
   }

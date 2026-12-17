@@ -88,6 +88,8 @@ globalThis.CCWifi = (() => {
         (!board.value && (board.length > 1 ? "Choose a board." : "Connect a Marauder board in Inventory.")) ||
         (busy && "This board is already scanning."));
       stop.textContent = active(run) ? "Stop survey on " + run.port : "Stop survey";
+      state.textContent = run ? run.state + (run.saved === false ? " · not saved" : "") : "";
+      if (active(run) && stopping !== selected) state.textContent += ". Use " + stop.textContent + " to finish.";
       control(stop, "wifi.stop", {runId: selected}, waiting || (!active(run) && "Select a running survey."));
       control(refresh, "wifi.refresh", {runId: selected}, waiting);
       hint.textContent = why || "A passive survey saves access points and stations to disk until you stop it.";
@@ -121,7 +123,6 @@ globalThis.CCWifi = (() => {
       warnings.textContent = "";
       stale.textContent = "";
       message.textContent = "";
-      state.textContent = "";
       controls();
       read();
     }
@@ -150,10 +151,7 @@ globalThis.CCWifi = (() => {
         options(survey, runs.length ? runs.map(item => [item.runId,
           [item.port, item.startedAt, item.state].join(" · ")]) : [["", "No surveys yet"]], run?.runId || "");
         if (run && run.runId !== selected) return select(run.runId);
-        if (run) {
-          state.textContent = run.state + (run.saved === false ? " · not saved" : "");
-          showRows(detail);
-        }
+        if (run) showRows(detail);
         if (!active(run) && stopping === selected) {
           message.textContent = "";
           stopping = null;

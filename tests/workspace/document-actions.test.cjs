@@ -215,6 +215,20 @@ test("toolbar Start explains the same missing selection as the page", async t =>
   }
 });
 
+test("BLE start receipt explains where reports arrive and how to stop", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/scan/ble");
+  await page.locator("#document [data-start-command]").waitFor();
+  await page.locator("#document").evaluate(node => {
+    node.dispatchEvent(new CustomEvent("result", {
+      detail: {kind: "bleStart", port: "COM7", runId: "example"}
+    }));
+  });
+  const receipt = page.locator("#document [role=status]").filter({hasText: "Survey requested"});
+  assert.match(await receipt.innerText(), /COM7.*reports here.*Stop survey/);
+});
+
 test("Quiet explains when alerts are unavailable", async t => {
   const page = await workspace(t);
   if (!page) return;
