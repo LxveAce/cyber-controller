@@ -668,6 +668,10 @@
     const resultViews = [];
     let grid, resultGrid;
     const status = get("command-announcement");
+    if (route.slug === "packets" && win.location.hash === "#choose-capture") {
+      identity.notice = "This link is unavailable. Choose the local capture again.";
+      win.history.replaceState(win.history.state, "", route.href);
+    }
     const host = get("document");
     const stage = catalog.stages.find(item => item.id === route.stage);
     const page = stage.pages.find(item => item.slug === route.slug);

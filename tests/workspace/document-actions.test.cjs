@@ -87,3 +87,24 @@ test("export includes the selected decoded frame", async t => {
   const csv = await require("node:fs/promises").readFile(await download.path(), "utf8");
   assert.match(csv, /\r\n1,[^,]+,14,eth$/);
 });
+
+test("an expired capture in Files offers a new local selection", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await openCapture(page);
+  for (const name of ["help", "preferences", "notifications"]) {
+    await page.goto("/work/settings/" + name);
+    await page.locator("#session-tabs").waitFor();
+  }
+  await page.locator('[data-list="files"]').click();
+  const link = page.locator("#file-list a");
+  assert.equal(await link.innerText(), "sample.pcap");
+  const expired = await link.getAttribute("href");
+  assert.equal((await page.request.get(expired)).status(), 404);
+  await link.click();
+  await page.waitForLoadState();
+  assert.equal(new URL(page.url()).search, "");
+  await page.getByText(/Choose the local capture again/).waitFor();
+  assert.equal(await page.getByLabel("Local capture").isEnabled(), true);
+  assert.equal(await page.locator(".cc-grid [role=gridcell]").count(), 0);
+});

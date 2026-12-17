@@ -5,7 +5,7 @@ from pathlib import Path, PureWindowsPath
 from urllib.parse import urlencode
 
 from flask import Blueprint, abort, make_response, redirect, request, send_file
-from werkzeug.exceptions import MethodNotAllowed
+from werkzeug.exceptions import Forbidden, MethodNotAllowed, NotFound
 
 from .registry import read_manifest, validate_command
 
@@ -359,7 +359,13 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
     @bp.get("/work/<stage>/<slug>")
     @requires_auth
     def workspace(stage, slug):
-        return show(resolve(slug, stage=stage))
+        try:
+            return show(resolve(slug, stage=stage))
+        except (NotFound, Forbidden):
+            if (stage == "analyze" and slug == "packets" and set(request.args) == {"file"}
+                    and request.headers.get("Sec-Fetch-Mode") == "navigate"):
+                return private(redirect("/work/analyze/packets#choose-capture"))
+            raise
 
     @requires_auth
     def open_entry(rule):
