@@ -85,7 +85,11 @@ def test_local_request_hands_backup_choice_to_engine(rig):
     answer = post(client)
     assert answer.status_code == 200
     assert engine.finished.wait(5)
-    assert engine.calls == [("COM9", {"work_id": answer.get_json()["flash"], "pre_backup": True})]
+    [(port, options)] = engine.calls
+    same_board = options.pop("same_board")
+    assert (port, options) == ("COM9", {"work_id": answer.get_json()["flash"], "pre_backup": True})
+    # The engine is handed the check of the board the flash was asked for: it is still on COM9.
+    assert same_board() is True
 
 
 def test_page_offers_backup_only_for_esptool_with_a_port(rig):

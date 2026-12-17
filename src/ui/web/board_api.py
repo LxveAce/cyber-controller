@@ -37,13 +37,26 @@ from src.ui.web.gate_api import asked_here, refusals, sent
 CONFIRM = "confirm"
 
 
+def board_changed(port: str) -> dict:
+    """The refusal of work for a board that is no longer the one on *port*. Nothing started."""
+    return {"error": "board_changed", "message": (
+        f"The board on {port} changed after it was reviewed, so nothing was started. "
+        "Choose it again and review the work.")}
+
+
 def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, requires_csrf,
              body: Callable[[], dict], audit: Callable[..., None],
              load_settings: Callable[[], dict], limited: Callable[[], bool],
              known_port: Callable[[str], bool], release_port: Callable[[str], Any],
+             hand_over: Callable[[str, int | None], Callable[[], bool] | None],
              dispatch: Callable[[Callable[[], None], str], Any],
              local_only: bool, behind_proxy: bool) -> None:
-    """See gate_api.asked_here for local_only and behind_proxy."""
+    """See gate_api.asked_here for local_only and behind_proxy.
+
+    *hand_over* lets go of the app's connection to the board on a port for work that is to hold
+    the port, and gives the check that the work makes once it holds it: that the board there is
+    still the one handed over. It gives None, and lets go of nothing, when the port no longer
+    has the board of the generation a request names (see ``DeviceManager.hand_over``)."""
     # A failed window can leave this engine closed to new work. The next window reuses it.
     engine.let_work_in()
 
@@ -65,6 +78,19 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if engine.is_port_busy(port):
             return None, busy(port)
         return port, None
+
+    def handed(port: str, data: dict):
+        """The check of the board on *port* that the work asked for holds the port for, once the
+        app's connection to the board was let go of; or the answer that refuses the work. A
+        request may name the board a person reviewed by its ``board``, the generation the review
+        was of. Without one the work is for the board on the port now."""
+        board = data.get("board")
+        if board is not None and type(board) is not int:
+            return None, (jsonify({"error": "board must be the number its review gave."}), 400)
+        same = hand_over(port, board)
+        if same is None:
+            return None, (jsonify(board_changed(port)), 409)
+        return same, None
 
     def busy(port: str):
         """The answer for a port that is busy, in the words of what holds it."""
@@ -207,8 +233,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                          "not_read": outcome.not_read, "chip": outcome.chip,
                          "stopped": outcome.stopped, **final(outcome)})
 
-        # A connection the app holds on the port would keep esptool from opening it.
-        release_port(port)
+        # The route let go of the app's connection on the port as it handed the board over: it
+        # would keep esptool from opening the port.
         dispatch(run, f"{label} on {port}", kind=label, target=port)
         return jsonify({"status": label, **which})
 
@@ -305,12 +331,15 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return wrong
         label = data.get("label")
         label = label[:80] if isinstance(label, str) else ""
+        same, wrong = handed(port, data)
+        if wrong:
+            return wrong
         audit("backup", user=session.get("user"), port=port)
         speed = baud()
         return started(
             "backup_progress", port, "backup",
             lambda progress, work: engine.backup_outcome(port, progress, label=label, baud=speed,
-                                                         work_id=work),
+                                                         work_id=work, same_board=same),
             lambda outcome: {"name": outcome.name, "size": outcome.size, "sha256": outcome.sha256,
                              "size_detected": outcome.size_detected})
 
@@ -382,12 +411,15 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             f"This writes {name} over everything that is on the board on {port}."))
         if wrong:
             return wrong
+        same, wrong = handed(port, data)
+        if wrong:
+            return wrong
         audit("restore", user=session.get("user"), port=port, name=name)
         speed = baud()
         return started(
             "restore_progress", port, "restore",
             lambda progress, work: engine.restore_outcome(port, name, progress, baud=speed,
-                                                          work_id=work),
+                                                          work_id=work, same_board=same),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     @app.route("/api/erase", methods=["POST"])
@@ -405,10 +437,14 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             f"This erases everything that is on the board on {port}. It cannot be taken back."))
         if wrong:
             return wrong
+        same, wrong = handed(port, data)
+        if wrong:
+            return wrong
         audit("erase", user=session.get("user"), port=port)
         return started(
             "erase_progress", port, "erase",
-            lambda progress, work: engine.erase_outcome(port, progress, work_id=work),
+            lambda progress, work: engine.erase_outcome(port, progress, work_id=work,
+                                                        same_board=same),
             lambda outcome: {"started": outcome.started})
 
     @app.route("/api/flash-file", methods=["POST"])
@@ -441,13 +477,17 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                 f"This writes {name} to the board on {port} as it is, from {hex(at)} on."))
             if wrong:
                 return wrong
+        same, wrong = handed(port, data)
+        if wrong:
+            return wrong
         audit("flash_file", user=session.get("user"), port=port, name=name,
               place="" if at is None else hex(at))
         speed = baud()
         return started(
             "flash_file_progress", port, "flash-file",
             lambda progress, work: engine.flash_file_outcome(port, name, progress, baud=speed,
-                                                             place=at, work_id=work),
+                                                             place=at, work_id=work,
+                                                             same_board=same),
             lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
 
     def cancel_requested(port: str, work: str):

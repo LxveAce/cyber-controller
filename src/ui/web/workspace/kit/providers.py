@@ -29,6 +29,12 @@ def port_status(manager, device):
     return dict(connected=connected, web_owned=owned, reserved=manager.port_arbiter.is_reserved(port))
 
 
+def board_id(port, generation):
+    """The workspace's name for the board of *generation* on *port*. A board put on the port in
+    its place, or a firmware chosen for it, has another generation and so another name."""
+    return _digest([port, generation])
+
+
 def _table(columns, rows):
     fields = [dict(id=key, label=label, type=kind, unit=None, cardinality="one", nullable=False)
               for key, label, kind in columns]
@@ -101,7 +107,7 @@ class FieldDocuments:
             choice = manager.stop_selection(device.port)
             if choice is None or manager.get_device(device.port) is not device:
                 continue
-            yield dict(id=_digest([device.port, choice.generation]), port=device.port,
+            yield dict(id=board_id(device.port, choice.generation), port=device.port,
                        firmware=choice.firmware, connected=device.connected)
 
     def boards(self):

@@ -78,7 +78,7 @@ def test_flash_applies_saved_flash_baud_to_profile(monkeypatch, tmp_path):
     monkeypatch.setattr(engine, "flash_outcome", fake_flash)
 
     dm = DeviceManager()
-    monkeypatch.setattr(dm, "get_device", lambda p: Device(port=p, connected=True))
+    dm.add_device(Device(port="COM9", connected=True))
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM9", connected=True)])
     monkeypatch.setattr(dm, "close_connection", lambda *a, **k: None)
 
@@ -117,7 +117,7 @@ def test_auto_flash_baud_leaves_the_profile_baud_alone(monkeypatch, tmp_path):
     monkeypatch.setattr(engine, "flash_outcome", fake_flash)
 
     dm = DeviceManager()
-    monkeypatch.setattr(dm, "get_device", lambda p: Device(port=p, connected=True))
+    dm.add_device(Device(port="COM9", connected=True))
     monkeypatch.setattr(dm, "scan_ports", lambda: [Device(port="COM9", connected=True)])
     monkeypatch.setattr(dm, "close_connection", lambda *a, **k: None)
 

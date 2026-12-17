@@ -622,6 +622,7 @@ def create_app(
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port),
         release_port=lambda port: device_manager.close_connection(port),
+        hand_over=lambda port, board: _hand_over(port, board),
         dispatch=_dispatch_board,
         local_only=bool(host_shell_loopback), behind_proxy=bool(trusted_proxy_ips))
 
@@ -2999,16 +3000,23 @@ def create_app(
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with another operation")
                 if port else flash_backends.another_flash(row.backend)}), 409
+        # Release the monitor before esptool opens the port. Windows holds an exclusive
+        # handle. On POSIX the monitor could consume replies and corrupt the flash.
+        # The connect and command routes also refuse busy ports. The flash is for the board
+        # handed over here, the one a review named by its ``board`` where one did, and the
+        # engine checks once it holds the port that it is still that board.
+        same = None
+        if port:
+            board = data.get("board")
+            if board is not None and type(board) is not int:
+                return jsonify({"error": "board must be the number its review gave."}), 400
+            same = _hand_over(port, board)
+            if same is None:
+                return jsonify(board_api.board_changed(port)), 409
         # A row with a reason can only reach this point with explicit consent.
         _audit("flash", user=session.get("user"), port=port, profile=profile_name,
                **({"mode": mode} if mode else {}),
                **({"unproven": True} if row.reason else {}))
-
-        # Release the monitor before esptool opens the port. Windows holds an exclusive
-        # handle. On POSIX the monitor could consume replies and corrupt the flash.
-        # The connect and command routes also refuse busy ports.
-        if port:
-            device_manager.close_connection(port)
 
         # Use the engine's final verdict for a failed flash. A refusal before writing
         # carries its reason in the outcome.
@@ -3028,6 +3036,8 @@ def create_app(
             if left_alone:
                 progress_cb(0, flash_backends.left_alone(row.backend, left_alone))
             options = {"pre_backup": True} if pre_backup else {}
+            if same is not None:
+                options["same_board"] = same
             outcome = flash_engine.flash_outcome(port, profile, progress_callback=progress_cb,
                                                  work_id=flash_id, **options)
             if outcome.busy:
@@ -3495,6 +3505,16 @@ def create_app(
         return (isinstance(reading, str) and held is not None
                 and secrets.compare_digest(held[0], reading)
                 and device_manager.bind(port) == held[1] and _firmware_of(port) == "marauder")
+
+    def _hand_over(port: str, board: int | None = None, **reading):
+        """Let go of the app's connection to the board on *port* for work that is to hold the
+        port, and give the check the work makes once it holds it: that the board there is still
+        the one handed over. None, with nothing let go of, when the board is not the one of the
+        generation *board* or of the *reading* (see ``DeviceManager.hand_over``)."""
+        generation = device_manager.hand_over(port, generation=board, **reading)
+        if generation is None:
+            return None
+        return lambda: device_manager.selection_is_current(port, generation)
 
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""

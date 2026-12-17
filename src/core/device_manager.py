@@ -1206,12 +1206,15 @@ class DeviceManager:
             return bool(conn and conn.is_connected), owner in self._conn_owners.get(port, ())
 
     def close_connection(self, port: str, owner: str | None = None,
-                         *, clear_gate: bool = False) -> bool:
+                         *, clear_gate: bool = False, only: Any = None) -> bool:
         """Only the last tagged owner closes the connection so other panels keep their
         link. An untagged release forces it closed on shutdown or unplug.
         Return whether this call released an owner or closed an untagged connection.
+        With only set, a different connection stays open.
         """
         with self._lock:
+            if only is not None and self._connections.get(port) is not only:
+                return False
             owners = self._conn_owners.get(port)
             if owner and (not owners or owner not in owners):
                 return False
@@ -1254,6 +1257,41 @@ class DeviceManager:
             dev.connected = False
             dev.connection_ended()
         return conn is not None or bool(owner)
+
+    def hand_over(self, port: str, *, generation: int | None = None,
+                  bound: ConnectionBinding | None = None,
+                  firmware: str | None = None) -> int | None:
+        """Hand the board on *port* from the app's connection to work that holds the port, such
+        as a flash: close the connection and give the board's generation, which the work
+        compares with :meth:`selection_is_current` once it holds the port.
+
+        The work is for the board a person reviewed: its *generation*, the connection *bound*
+        that a reading of it was made on, and the *firmware* the app knows it as, where given.
+        When any of them is not so any more, nothing is closed and the answer is None. The
+        connection closed is the one these were checked on, never one that took its place."""
+        from src.protocols import resolve_protocol_name
+
+        with self._lock:
+            dev = self._devices.get(port)
+            now = self._firmware_generation.get(port, 0)
+            conn = self._connections.get(port)
+            wire = self._wire_for(port)
+            known = (dev.firmware or resolve_protocol_name(dev.name) or "") if dev else ""
+        if dev is None or generation not in (None, now):
+            return None
+        if firmware is not None and known != firmware:
+            return None
+        if bound is not None and not (
+                conn is bound.conn and wire is bound.wire and getattr(conn, "is_connected", False)
+                and (wire is None or wire.epoch == bound.epoch)):
+            return None
+        # With no connection open there is none to tell from another: one opened since is to
+        # the same board, as the generation says once it is read again below.
+        if conn is None:
+            self.close_connection(port)
+        elif self.close_connection(port, only=conn) is False:
+            return None
+        return now if self.selection_is_current(port, now) else None
 
     def get_connection(self, port: str) -> SerialConnection | None:
         """Return the active SerialConnection for *port*, if any."""

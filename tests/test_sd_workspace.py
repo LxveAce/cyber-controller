@@ -63,7 +63,7 @@ def workspace(monkeypatch):
         body=lambda: request.get_json(silent=True) or {},
         audit=lambda *args, **kwargs: calls["audit"].append((args, kwargs)),
         load_settings=lambda: {}, limited=lambda: False, known_port=lambda _port: False,
-        release_port=lambda _port: None,
+        release_port=lambda _port: None, hand_over=lambda _port, _board: lambda: True,
         dispatch=lambda run, _label, **_kwargs: run(), local_only=True, behind_proxy=False,
     )
     return app.test_client(), cards, images, engine, calls

@@ -10,6 +10,7 @@ import json
 import sys
 import threading
 from contextlib import ExitStack, contextmanager, redirect_stderr
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,6 +27,8 @@ from src.core.flash_engine import (
     FlashEngine,
     FlashOutcome,
     RestoreOutcome,
+    _AnotherBoard,
+    another_board,
 )
 from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
@@ -48,10 +51,15 @@ class Engine(FlashEngine):
         super().__init__(**kwargs)
         self.asked = []
         self.hold = None
+        # Set by a test: runs on the work's thread before the work holds its port.
+        self.before = None
 
-    def _note(self, work_id, *asked):
-        # The port is held for the work as the engine holds it, so its Stop finds it.
-        with self._port_guard(asked[1], asked[0], work_id):
+    def _note(self, work_id, same_board, *asked):
+        if self.before is not None:
+            self.before()
+        # The port is held for the work as the engine holds it, so its Stop finds it, and the
+        # board on it is checked as the engine checks it.
+        with self._port_guard(asked[1], asked[0], work_id, same_board):
             self.asked.append(asked)
             if self.hold is not None:
                 self.hold.wait(5)
@@ -60,28 +68,44 @@ class Engine(FlashEngine):
         self.asked.append(("board", port))
         return flash_core.Board("esp32", 4)
 
+    def _answer(self, progress, refused, done, work_id, same_board, *asked):
+        try:
+            self._note(work_id, same_board, *asked)
+        except _AnotherBoard:
+            progress(0, another_board(asked[1]))
+            return replace(refused, message=another_board(asked[1]))
+        return done
+
     def flash_outcome(self, port, profile, progress_callback=None, *, work_id="",
-                      pre_backup=False):
-        self._note(work_id, "flash", port, profile.name, profile.variant, profile.flash_mode, pre_backup)
-        return FlashOutcome(ok=True, wrote=True, verified=True)
+                      pre_backup=False, same_board=None):
+        return self._answer(progress_callback, FlashOutcome(False, wrote=False),
+                            FlashOutcome(ok=True, wrote=True, verified=True), work_id, same_board,
+                            "flash", port, profile.name, profile.variant, profile.flash_mode,
+                            pre_backup)
 
     def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600,
-                       work_id=""):
-        self._note(work_id, "backup", port)
-        return BackupOutcome(ok=True, name="new.bin", size=64)
+                       work_id="", same_board=None):
+        return self._answer(progress_callback, BackupOutcome(False),
+                            BackupOutcome(ok=True, name="new.bin", size=64), work_id, same_board,
+                            "backup", port)
 
-    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id=""):
-        self._note(work_id, "restore", port, name)
-        return RestoreOutcome(ok=True, wrote=True, verified=True)
+    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id="",
+                        same_board=None):
+        return self._answer(progress_callback, RestoreOutcome(False, wrote=False),
+                            RestoreOutcome(ok=True, wrote=True, verified=True), work_id,
+                            same_board, "restore", port, name)
 
-    def erase_outcome(self, port, progress_callback=None, *, chip="auto", work_id=""):
-        self._note(work_id, "erase", port)
-        return EraseOutcome(ok=True, started=True)
+    def erase_outcome(self, port, progress_callback=None, *, chip="auto", work_id="",
+                      same_board=None):
+        return self._answer(progress_callback, EraseOutcome(False, started=False),
+                            EraseOutcome(ok=True, started=True), work_id, same_board, "erase",
+                            port)
 
     def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None,
-                           work_id=""):
-        self._note(work_id, "flash-file", port, name, place)
-        return FlashOutcome(ok=True, wrote=True, verified=True)
+                           work_id="", same_board=None):
+        return self._answer(progress_callback, FlashOutcome(False, wrote=False),
+                            FlashOutcome(ok=True, wrote=True, verified=True), work_id, same_board,
+                            "flash-file", port, name, place)
 
 
 def kept_backup(name="kept.bin", content=b"\x5a" * 64):
@@ -440,6 +464,82 @@ def test_detect_chip_closes_the_connection_and_the_next_start_is_not_stale():
         sent = post(review.json["decision"])
         assert sent.status_code == 200, sent.json
         assert finished(desk) == [("board", "USB-A"), ("erase", "USB-A")]
+
+
+ROUTES = {run.BACKUP: "api_backup", run.ERASE: "api_erase", run.FLASH: "api_flash",
+          run.FILE: "api_flash_file", run.RESTORE: "api_restore"}
+
+
+def another_board_on(desk, port="USB-A"):
+    """Another board of the same firmware is registered on *port*, as a swap of cables does."""
+    desk.manager.add_device(Device(port, serial_number="another-number", firmware="marauder"))
+
+
+@pytest.mark.parametrize("command", list(ROUTES))
+def test_a_board_put_on_the_port_after_the_review_gets_nothing(command):
+    """The review was of one board. Another one registered on its port as the start reaches the
+    app's route inherits nothing of it."""
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        post = ask(desk, command, **requests()[command])
+        review = post()
+        assert review.status_code == 428, review.json
+        route = desk.app.view_functions[ROUTES[command]]
+
+        def swapped():
+            another_board_on(desk)
+            return route()
+        desk.app.view_functions[ROUTES[command]] = swapped
+        refused = post(review.json["decision"])
+        assert refused.status_code == 409 and refused.json["refused"] is True, refused.json
+        assert "changed" in refused.json["error"]
+        assert finished(desk) == []
+
+
+@pytest.mark.parametrize("command", list(ROUTES))
+def test_a_board_put_on_the_port_before_the_work_holds_it_gets_nothing(command):
+    """The route accepted the reviewed board. Another one registered on its port before the work
+    holds the port is refused there, before anything is read from or written to it."""
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        desk.engine.before = lambda: another_board_on(desk)
+        _, _, sent = reviewed(desk, command, **requests()[command])
+        assert sent.status_code == 200, sent.json
+        assert finished(desk) == []
+        last = [payload for _name, payload in desk.events
+                if isinstance(payload, dict) and payload.get("done")]
+        assert len(last) == 1 and last[0]["success"] is False and not last[0].get("busy")
+        assert "changed" in last[0]["message"]
+
+
+@pytest.mark.parametrize("path, body, event", [
+    ("/api/erase", {"confirm": True}, "erase_progress"),
+    ("/api/backup", {}, "backup_progress"),
+    ("/api/restore", {"name": "kept.bin", "confirm": True}, "restore_progress"),
+    ("/api/flash-file", {"name": "mine.bin"}, "flash_file_progress"),
+    ("/api/flash", {"profile_id": MARAUDER, "mode": "app"}, "flash_progress"),
+])
+def test_the_older_pages_starts_hold_to_the_board_their_route_accepted(path, body, event):
+    """The older Firmware card, Backups and Board pages post a port alone. The board the route
+    accepted is the one the work holds the port for; another one put there meanwhile gets
+    nothing, and an unchanged board is worked on."""
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        desk.engine.before = lambda: another_board_on(desk)
+        answer = desk.client.post(path, json={"port": "USB-A", **body}, headers=desk.headers)
+        assert answer.status_code == 200, answer.json
+        assert finished(desk) == []
+        last = [payload for name, payload in desk.events if name == event and payload.get("done")]
+        assert len(last) == 1 and last[0]["success"] is False and "changed" in last[0]["message"]
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        answer = desk.client.post(path, json={"port": "USB-A", **body}, headers=desk.headers)
+        assert answer.status_code == 200, answer.json
+        assert len(finished(desk)) == 1
 
 
 def test_the_board_list_still_says_whether_a_board_is_connected():

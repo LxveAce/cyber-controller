@@ -21,6 +21,7 @@ from src.core import firmware_files, flash_backends, flash_badges
 from src.protocols import resolve_protocol_name
 
 from ..kit.dispatch import fixed_view
+from ..kit.providers import board_id
 
 LOOK = "firmware-jobs.look"
 BUILDS = "firmware-jobs.builds"
@@ -152,6 +153,15 @@ def bind(services):
                 replace(call, request={"port": port})):
             _refuse(CHOOSE_BOARD, 403)
         return port, devices().get_device(port)
+
+    def reviewed(call):
+        """The port and the generation of the board the review was of. The route is handed that
+        generation, and the work it starts holds the port for that board alone."""
+        port, _ = board(call)
+        choice = devices().stop_selection(port)
+        if choice is None or board_id(port, choice.generation) not in call.subjects:
+            _refuse(CHANGED, 409)
+        return port, choice.generation
 
     def rows():
         status, data = _read("api_firmware_list", "/api/firmware-list")
@@ -321,19 +331,21 @@ def bind(services):
     # Starts.
 
     def backup(call):
-        port, _ = board(call)
-        return _started("backup", port, _post("api_backup", "/api/backup", {"port": port}))
+        port, generation = reviewed(call)
+        return _started("backup", port, _post("api_backup", "/api/backup",
+                                              {"port": port, "board": generation}))
 
     def erase(call):
-        port, _ = board(call)
+        port, generation = reviewed(call)
         # The confirmed review is the word the route asks for before erasing.
         return _started("erase", port, _post("api_erase", "/api/erase",
-                                             {"port": port, "confirm": True}))
+                                             {"port": port, "board": generation,
+                                              "confirm": True}))
 
     def flash(call):
-        port, _ = board(call)
+        port, generation = reviewed(call)
         unchanged(call, build(call))
-        body = {"port": port, "profile_id": call.request["profile"],
+        body = {"port": port, "board": generation, "profile_id": call.request["profile"],
                 "variant": call.request["variant"], "pre_backup": call.request["preBackup"],
                 "unproven": call.request["unproven"]}
         if call.request["mode"]:
@@ -341,25 +353,26 @@ def bind(services):
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def update(call):
-        port, _ = board(call)
+        port, generation = reviewed(call)
         target = update_target(call)
         unchanged(call, target)
-        body = {"port": port, "profile_id": json.loads(target[7:])["profile"],
+        body = {"port": port, "board": generation,
+                "profile_id": json.loads(target[7:])["profile"],
                 "variant": call.request["variant"], "mode": "app"}
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def flash_file(call):
-        port, _ = board(call)
+        port, generation = reviewed(call)
         unchanged(call, file_target(call))
-        return _started("flash-file", port, _post("api_flash_file", "/api/flash-file",
-                                                  {"port": port, "name": call.request["name"]}))
+        return _started("flash-file", port, _post("api_flash_file", "/api/flash-file", {
+            "port": port, "board": generation, "name": call.request["name"]}))
 
     def restore(call):
-        port, _ = board(call)
+        port, generation = reviewed(call)
         unchanged(call, backup_target(call))
         # The route checks the backup's hash, the board's chip and its capacity before writing.
         return _started("restore", port, _post("api_restore", "/api/restore", {
-            "port": port, "name": call.request["name"], "confirm": True}))
+            "port": port, "board": generation, "name": call.request["name"], "confirm": True}))
 
     # Reviews.
 

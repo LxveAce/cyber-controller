@@ -72,7 +72,7 @@ class Engine(FlashEngine):
         return self._answer("board", None, port)
 
     def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600,
-                       work_id=""):
+                       work_id="", same_board=None):
         self.ids.append(work_id)
         if self.hold is not None:
             self.let_go = self.hold.wait(5)
@@ -80,16 +80,18 @@ class Engine(FlashEngine):
             progress_callback(37, "Reading from 0x00060000 [==>   ] 37.0% 393216/1048576 bytes...")
         return self._answer("backup", progress_callback, port, label, baud)
 
-    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id=""):
+    def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id="",
+                        same_board=None):
         self.ids.append(work_id)
         return self._answer("restore", progress_callback, port, name, baud)
 
-    def erase_outcome(self, port, progress_callback=None, *, chip="auto", work_id=""):
+    def erase_outcome(self, port, progress_callback=None, *, chip="auto", work_id="",
+                      same_board=None):
         self.ids.append(work_id)
         return self._answer("erase", progress_callback, port, chip)
 
     def flash_file_outcome(self, port, name, progress_callback=None, *, baud=921600, place=None,
-                           work_id=""):
+                           work_id="", same_board=None):
         self.ids.append(work_id)
         return self._answer("flash-file", progress_callback, port, name, baud, place)
 

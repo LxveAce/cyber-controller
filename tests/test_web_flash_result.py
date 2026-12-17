@@ -478,9 +478,11 @@ def test_a_flash_that_was_cancelled_says_so_in_its_last_event():
 class _NotesItsId(_EndsWith):
     """Notes the id each flash reaches the engine with."""
 
-    def flash_outcome(self, port, profile, progress_callback=None, *, work_id=""):
+    def flash_outcome(self, port, profile, progress_callback=None, *, work_id="",
+                      same_board=None):
         self.work_id = work_id
-        return super().flash_outcome(port, profile, progress_callback, work_id=work_id)
+        return super().flash_outcome(port, profile, progress_callback, work_id=work_id,
+                                     same_board=same_board)
 
 
 def test_a_flash_reaches_the_engine_with_the_id_its_events_carry():
