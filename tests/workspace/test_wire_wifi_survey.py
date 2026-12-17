@@ -28,9 +28,31 @@ AIR = (AccessPoint("02:00:00:aa:bb:01", "Bench AP", 6, -52),
        Station("02:00:00:cc:dd:01", ap="02:00:00:aa:bb:01"))
 
 
+class ObservedSurveys(ReconService):
+    def __init__(self, store, start_thread):
+        super().__init__(store, start_thread=start_thread)
+        self.heard = {}
+        self.ended = {}
+
+    def _launch(self, live, engine):
+        self.heard[live.scan.id] = Event()
+        self.ended[live.scan.id] = Event()
+        return super()._launch(live, engine)
+
+    def _take(self, live, event_type, data):
+        kept = super()._take(live, event_type, data)
+        if kept and event_type in {"client_found", "ble_observation"}:
+            self.heard[live.scan.id].set()
+        return kept
+
+    def _finish(self, live, result, message):
+        super()._finish(live, result, message)
+        self.ended[live.scan.id].set()
+
+
 class SurveyPage:
-    def __init__(self, app, boards, heard, ended, page_path):
-        self.app, self.boards, self.heard, self.ended = app, boards, heard, ended
+    def __init__(self, app, boards, page_path):
+        self.app, self.boards = app, boards
         self.service = app.extensions["cc_recon"]
         self.client, self.headers = sign_in(app)
         self.boot = bootstrap(self.client, page_path)[1]
@@ -48,21 +70,25 @@ class SurveyPage:
         assert reply.status_code == 428, reply.json
         return reply.json["decision"]
 
+    def wait_for_row(self, run_id):
+        assert self.service.heard[run_id].wait(60), f"No sighting for survey {run_id}"
+
+    def wait_for_end(self, run_id):
+        assert self.service.ended[run_id].wait(60), f"Survey {run_id} did not finish"
+
     def start(self, port="COM7"):
-        self.heard.clear()
-        self.ended.clear()
         reply = self.invoke("wifi.start", self.review(port), port=port)
         assert reply.status_code == 200, reply.json
         result = reply.json["result"]
         assert result["kind"] == "wifiStart" and result["port"] == port
-        assert self.heard.wait(60)
+        self.wait_for_row(result["runId"])
         return result["runId"]
 
     def stop(self, run_id):
         reply = self.invoke("wifi.stop", runId=run_id)
         assert reply.status_code == 200, reply.json
         assert reply.json["result"] == {"kind": "wifiStop", "runId": run_id}
-        assert self.ended.wait(60)
+        self.wait_for_end(run_id)
 
     def refresh(self, run_id=""):
         reply = self.invoke("wifi.refresh", runId=run_id)
@@ -73,26 +99,8 @@ class SurveyPage:
 
 @contextmanager
 def desktop(tmp_path, *, page_path=PAGE, history_mode=None):
-    heard, ended = Event(), Event()
-
     def recon(start_thread):
-        def launch(run, label):
-            def work():
-                run()
-                ended.set()
-            start_thread(work, label)
-
-        service = ReconService(ScanStore(tmp_path / "scans"), start_thread=launch)
-        take = service._take
-
-        def take_row(live, event, data):
-            kept = take(live, event, data)
-            if kept and event in {"client_found", "ble_observation"}:
-                heard.set()
-            return kept
-
-        service._take = take_row
-        return service
+        return ObservedSurveys(ScanStore(tmp_path / "scans"), start_thread)
 
     with pytest.MonkeyPatch.context() as changes:
         changes.setenv("CC_WEB_USER", "admin")
@@ -120,7 +128,7 @@ def desktop(tmp_path, *, page_path=PAGE, history_mode=None):
                                     host_shell_loopback=True, ble_history=history)
             app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
             try:
-                yield SurveyPage(app, boards, heard, ended, page_path)
+                yield SurveyPage(app, boards, page_path)
             finally:
                 app.extensions["cc_begin_close"]()
                 app.extensions["cc_finish_close"]()
@@ -171,7 +179,6 @@ def test_simultaneous_wifi_surveys_keep_their_board_in_history(page):
     runs = {page.start(port): port for port in page.boards}
     live = page.refresh()
     for run_id, port in runs.items():
-        page.ended.clear()
         page.stop(run_id)
         assert not page.boards[port].board.scanning
     assert {run["runId"]: run["port"] for run in live["runs"]} == runs
@@ -185,7 +192,7 @@ def test_workspace_stop_all_ends_the_survey_on_its_board(page):
     run_id = page.start()
     reply = page.invoke("stop-all")
     assert reply.status_code == 200, reply.json
-    assert page.ended.wait(60)
+    page.wait_for_end(run_id)
     assert page.boards["COM7"].written == ["scanall\n", "stopscan\n"]
     assert not page.boards["COM7"].board.scanning
     assert page.refresh(run_id)["runs"][0]["state"] == "done"

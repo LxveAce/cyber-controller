@@ -31,9 +31,9 @@ if __name__ == "__main__":
         for line in sys.stdin:
             reply = respond(page.client, json.loads(line))
             if ble and reply["status"] == 200 and reply["contentType"] == "application/json":
-                command = json.loads(reply["body"]).get("id")
-                if command == "ble.startSurvey":
-                    assert page.heard.wait(60)
-                if command == "ble.stopSurvey":
-                    assert page.ended.wait(60)
+                response = json.loads(reply["body"])
+                if response.get("id") == "ble.startSurvey":
+                    page.wait_for_row(response["result"]["runId"])
+                if response.get("id") == "ble.stopSurvey":
+                    page.wait_for_end(response["result"]["runId"])
             print(json.dumps(reply), flush=True)

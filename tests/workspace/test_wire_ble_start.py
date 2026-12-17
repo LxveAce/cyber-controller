@@ -36,7 +36,7 @@ def test_reviewed_ble_survey_and_stop_on_simulated_boards(page, port, stop):
     assert reply.status_code == 200, reply.json
     run_id = reply.json["result"]["runId"]
     assert reply.json["result"] == {"kind": "bleStart", "port": port, "runId": run_id}
-    assert page.heard.wait(60)
+    page.wait_for_row(run_id)
     live = page.invoke(READ).json["result"]
     assert [run["runId"] for run in live["running"]] == [run_id]
     assert port in live["running"][0]["board"]
@@ -49,7 +49,7 @@ def test_reviewed_ble_survey_and_stop_on_simulated_boards(page, port, stop):
     assert busy.status_code == 409 and "already has" in busy.json["error"]
     stopped = page.invoke(stop, runId=run_id) if stop == STOP else page.invoke(stop)
     assert stopped.status_code == 200, stopped.json
-    assert page.ended.wait(60)
+    page.wait_for_end(run_id)
     assert page.boards[port].written == ["sniffbt\n", "stopscan\n"]
     assert not page.boards[port].board.scanning
     assert page.invoke(READ).json["result"]["running"] == []
@@ -80,15 +80,15 @@ def test_ble_rechecks_disk_availability_after_confirmation(page):
 def test_ble_surveys_on_two_boards_keep_both_outcomes(page):
     runs = {}
     for port in page.boards:
-        page.heard.clear()
         reply = page.invoke(START, review(page, port), port=port)
-        runs[reply.json["result"]["runId"]] = port
-        assert page.heard.wait(60)
+        assert reply.status_code == 200, reply.json
+        run_id = reply.json["result"]["runId"]
+        runs[run_id] = port
+        page.wait_for_row(run_id)
     live = page.invoke(READ).json["result"]
     for run_id, port in runs.items():
-        page.ended.clear()
         assert page.invoke(STOP, runId=run_id).status_code == 200
-        assert page.ended.wait(60)
+        page.wait_for_end(run_id)
         assert not page.boards[port].board.scanning
     latest = page.invoke(READ).json["result"]["latest"]
     assert {run["runId"] for run in latest} == set(runs)
@@ -139,7 +139,7 @@ def test_ble_reports_the_board_gate_refusal_after_start(page):
     page.boards["COM7"]._hand(PROMPT)
     reply = page.invoke(START, decision, port="COM7")
     assert reply.status_code == 200, reply.json
-    assert page.ended.wait(60)
+    page.wait_for_end(reply.json["result"]["runId"])
     reports = page.invoke(READ).json["result"]
     assert not reports["running"]
     latest, = reports["latest"]
