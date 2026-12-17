@@ -64,6 +64,30 @@ async function openPage(t, simulated) {
   return {page, panel, errors, posts, command, get reads() { return reads; }};
 }
 
+test("BLE grids copy and export only the selected report or device", async t => {
+  const app = await openPage(t, false);
+  if (!app) return;
+  const {page, panel} = app;
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    value: {writeText: async text => { window.copied = text; }}
+  }));
+  for (const [label, value] of [["BLE devices", "<img src=x>"], ["BLE scan reports", "USB-1"]]) {
+    const section = panel.locator('section.cc-grid[aria-label="' + label + '"]');
+    const row = section.getByText(value, {exact: true}).first();
+    await row.waitFor();
+    const save = section.getByRole("button", {name: "Export", exact: true});
+    assert.ok(await save.isVisible());
+    assert.ok(await save.isDisabled());
+    await row.click();
+    await section.getByRole("button", {name: "Copy", exact: true}).click();
+    assert.ok((await page.evaluate(() => window.copied)).includes(value));
+    const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
+    const csv = await require("node:fs/promises").readFile(await file.path(), "utf8");
+    assert.equal(csv.split("\r\n").length, 2);
+    assert.ok(csv.includes(value));
+  }
+});
+
 test("BLE reads the analyzer and stops only the selected survey", async t => {
   const app = await openPage(t, false);
   if (!app) return;

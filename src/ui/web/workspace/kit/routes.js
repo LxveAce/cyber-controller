@@ -681,7 +681,7 @@
     let snapshot = {...identity, connected: true, safety: null, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
-      router, requests, invoke, attempt, emit, get: readReport, document: model,
+      router, requests, invoke, attempt, emit, get: readReport, document: model, selectedRows,
       request: command => requests[command.id] || {}};
     let serial = 0;
     let pending;

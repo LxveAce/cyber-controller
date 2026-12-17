@@ -279,6 +279,9 @@
         const byValue = button(bar, 'Filter by this value', () => grid.filter(fieldId, false));
         const add = button(bar, 'Add to filter', () => grid.filter(fieldId, true));
         const form = element(bar, 'form');
+        if (options.outputOnly) {
+            for (const control of [columns, byValue, add, form]) control.hidden = true;
+        }
         const rowLabel = element(form, 'label', '', 'Row ');
         const input = element(rowLabel, 'input');
         input.type = 'number';

@@ -42,7 +42,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     const host = add(root, "div", "", "ble-grid");
     const grid = CCGrid.mount(host, {
       documentId: initial.documentId, revision: initial.revision, table: name,
-      schemaVersion: 1, label, rowKey, emit() {},
+      schemaVersion: 1, label, rowKey, outputOnly: true, emit: initial.selectedRows,
       fields: columns.map(([id, label, type = "string", width = 150]) => ({id, label, type, width})),
       post(_, {revision, cursor, limit, sort}) {
         const order = sort[0];
@@ -58,7 +58,6 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
           page: values.slice(offset, offset + limit)};
       }
     });
-    host.querySelector(".cg-bar").hidden = true;
     return {show(next) { rows = next; grid.load(); }, destroy: () => grid.destroy()};
   }
 

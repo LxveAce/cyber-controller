@@ -81,6 +81,21 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   await grid.getByText("Bench AP", {exact: true}).waitFor();
   const previous = await history.inputValue();
   assert.ok(previous);
+  const copy = panel.getByRole("button", {name: "Copy", exact: true});
+  const save = panel.getByRole("button", {name: "Export", exact: true});
+  assert.ok(await save.isVisible());
+  assert.ok(await save.isDisabled());
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    value: {writeText: async text => { window.copied = text; }}
+  }));
+  await grid.getByText("Bench AP", {exact: true}).click();
+  await copy.click();
+  assert.match(await page.evaluate(() => window.copied), /Bench AP/);
+  const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
+  const csv = await require("node:fs/promises").readFile(await download.path(), "utf8");
+  assert.match(csv, /^Type,SSID,/);
+  assert.match(csv, /Access point,Bench AP,/);
+  assert.equal(csv.split("\r\n").length, 2);
   assert.equal(await stop.isDisabled(), true);
   assert.equal(await start.isDisabled(), true);
   assert.equal(await start.getAttribute("title"), "Choose a board.");

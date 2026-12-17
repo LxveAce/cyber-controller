@@ -117,8 +117,8 @@ globalThis.CCWifi = (() => {
       rows = [];
       grid = CCGrid.mount(table, {documentId: context.documentId, revision: context.revision,
         table: "wifi", schemaVersion: 1, rowKey: "id", fields, density: context.density,
-        label: "Access points and stations", post: (_, query) => page(rows, query), emit() {}});
-      table.querySelector(".cg-bar").hidden = true;
+        label: "Access points and stations", post: (_, query) => page(rows, query),
+        outputOnly: true, emit: initial.selectedRows});
       counts.textContent = runId ? "Loading sightings…" : "No survey selected.";
       warnings.textContent = "";
       stale.textContent = "";
