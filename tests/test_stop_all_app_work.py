@@ -606,3 +606,99 @@ def test_each_playback_keeps_its_own_stop(tmp_path):
     assert first.stop_asked and not second.stop_asked
     recorder.stop_playback()
     assert second.stop_asked
+
+
+class Provider:
+    """An upload service that answers each file with *answer* and keeps what it was sent. Its
+    eligibility check calls *during*, as a STOP ALL that comes while a file is queued."""
+
+    label = "Fake"
+
+    def __init__(self, answer="done", during=None):
+        self.answer, self.during, self.sent = answer, during, []
+
+    def describe(self):
+        return {"label": self.label, "configured": True, "key": ""}
+
+    def eligible(self, file):
+        if self.during is not None:
+            self.during(file)
+        return {"eligible": True, "reason": ""}
+
+    def send(self, file, *, progress=None):
+        self.sent.append(file.name)
+        return {"state": self.answer, "detail": "", "ref": ""}
+
+    def test_key(self):
+        return {"ok": True}
+
+
+def fake_queue(tmp_path, provider, *, automatic=False):
+    from src.core.uploads.ledger import Ledger
+    from src.core.uploads.queue import UploadQueue
+    load = lambda: {"uploads": {"auto_upload": automatic}}  # noqa: E731
+    return UploadQueue(Ledger(tmp_path / "ledger.json"), load, None, {"fake": provider})
+
+
+def stop_field_once(queue, *, at):
+    """STOP ALL through the field services, completed while the file named *at* is checked."""
+    told = []
+
+    def during(file):
+        if file.name == at and not told:
+            ctx = context(uploads=queue)
+            told.append(ctx.ask_to_stop())
+            settle(ctx)
+    return during
+
+
+@pytest.mark.parametrize("names, at", [
+    (["a.wigle.csv"], "a.wigle.csv"),
+    (["a.wigle.csv", "b.wigle.csv"], "b.wigle.csv"),
+], ids=["as the file is checked", "between two files of a batch"])
+@pytest.mark.parametrize("automatic", [False, True], ids=["queued", "offered"])
+def test_an_upload_being_queued_when_stop_all_comes_does_not_leave(tmp_path, names, at, automatic):
+    provider = Provider()
+    queue = fake_queue(tmp_path, provider, automatic=automatic)
+    provider.during = stop_field_once(queue, at=at)
+    files = [survey(tmp_path, name, CSV + name.encode() + b"\n") for name in names]
+    try:
+        if automatic:
+            answer = queue.offer(files)
+        else:
+            answer = queue.enqueue(files, ["fake"], user="ace", confirmed=True)
+        assert queue.wait_idle(WAIT)
+
+        assert provider.sent == []
+        assert answer["queued"] == 0 and answer["stopped"] is True
+        assert at in {row["file"] for row in answer["skipped"]}
+        assert not queue.state()["running"]
+        # A key check after the stop sends nothing either.
+        queue.test("fake")
+        assert queue.wait_idle(WAIT) and provider.sent == []
+        # Queued again and confirmed after STOP ALL, the files go.
+        provider.during = None
+        queue.enqueue(files, ["fake"], user="ace", confirmed=True)
+        assert queue.wait_idle(WAIT)
+        assert sorted(provider.sent) == names
+    finally:
+        queue.close()
+
+
+def test_an_upload_whose_bytes_are_hashed_as_stop_all_comes_does_not_leave(tmp_path, monkeypatch):
+    from src.core.uploads import queue as Q
+    provider = Provider()
+    queue = fake_queue(tmp_path, provider)
+    digest = Q._digest
+
+    def hashing(path):
+        queue.cancel_all()  # STOP ALL, as the file's bytes are hashed
+        return digest(path)
+    monkeypatch.setattr(Q, "_digest", hashing)
+    try:
+        answer = queue.enqueue([survey(tmp_path, "a.wigle.csv", CSV)], ["fake"], user="ace",
+                               confirmed=True)
+        assert queue.wait_idle(WAIT)
+        assert answer["queued"] == 0 and provider.sent == []
+    finally:
+        queue.close()

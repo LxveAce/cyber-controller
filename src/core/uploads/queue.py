@@ -46,6 +46,7 @@ _COUNTED = {
     DONE: "sent", DUPLICATE: "sent", REJECTED: "refused", NOTHING: "nothing",
     PENDING: "waiting", RETRY: "waiting", AUTH: "waiting",
 }
+STOPPED_WHILE_QUEUED = "STOP ALL came while this was being queued. Queue it again to send it"
 _SHARING_NOTES = (
     "These files hold the places you surveyed and what was heard there.",
     "A service keeps what it receives. This app cannot take an upload back.",
@@ -169,6 +170,9 @@ class UploadQueue:
         self._current: dict | None = None
         self._thread: threading.Thread | None = None
         self._stopping = False
+        # Each STOP ALL counts up. Work asked for before a stop registers no job and wakes
+        # nothing after it.
+        self._stops = 0
         self._closed = False
         self._failures = 0
 
@@ -194,6 +198,7 @@ class UploadQueue:
     def enqueue(self, files, services, *, user, confirmed) -> dict:
         """Queue the files for the services. Without ``confirmed=True`` nothing is queued and the
         answer says what would leave this computer, for the person to confirm."""
+        asked_at = self._stop_count()
         files = [upload_file(item) for item in files]
         chosen = self._chosen(services)
         if confirmed is not True:
@@ -203,31 +208,33 @@ class UploadQueue:
                 "reasons": [f"{len(files)} files would be sent to {labels}"],
                 "notes": list(_SHARING_NOTES),
             }
-        answer = self._queue(files, chosen)
+        answer = self._queue(files, chosen, asked_at)
         known = [name for name in chosen if name in self._providers]
         self._note("uploads_queue", user=user, files=len(files), services=known, queued=answer["queued"])
         if answer["queued"]:
-            self._wake()
+            self._wake(asked_at)
         return answer
 
     def offer(self, files, *, imported: bool = False) -> dict:
         """Tell the queue that files were finished. They are queued for every service with a key
         only when ``uploads.auto_upload`` is on, and never when they came from an import."""
+        asked_at = self._stop_count()
         section = (self._settings() or {}).get("uploads")
         automatic = isinstance(section, dict) and section.get("auto_upload") is True
         if imported or not automatic:
             return {"queued": 0, "skipped": [], "mode": "auto" if automatic else "manual"}
         files = [upload_file(item) for item in files]
         ready = [name for name in self._providers if self._describe(name)["configured"]]
-        answer = self._queue(files, ready, automatic=True)
+        answer = self._queue(files, ready, asked_at, automatic=True)
         self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
         if answer["queued"]:
-            self._wake()
+            self._wake(asked_at)
         return {**answer, "mode": "auto"}
 
     def retry(self, file_key=None) -> dict:
         """Retry refusals and temporary failures only for the bytes originally queued."""
         with self._lock:
+            asked_at = self._stops
             jobs = [(job, file) for job, file in self._jobs.items()
                     if file_key is None or file_key in (job[0], file.key)]
         reopened = 0
@@ -240,7 +247,7 @@ class UploadQueue:
             if self._mark(key, service, PENDING, "Waiting to send again"):
                 reopened += entry["state"] == REJECTED
         self._note("uploads_retry", files=reopened)
-        self._wake()
+        self._wake(asked_at)
         return {"reopened": reopened, "waiting": len(self._waiting_files(self._ledger.entries()))}
 
     def outcomes(self, sha256: str) -> dict[str, dict]:
@@ -251,6 +258,7 @@ class UploadQueue:
     def test(self, service=None) -> dict:
         """Ask one service, or each of them, whether it accepts the saved key. A service that
         refused a key takes files again once its test passes."""
+        asked_at = self._stop_count()
         results = {}
         for name in ([service] if service is not None else list(self._providers)):
             provider = self._providers.get(name)
@@ -274,7 +282,7 @@ class UploadQueue:
         known = sorted(name for name in results if name in self._providers)
         self._note("uploads_key_test", services=known, passed=passed)
         if passed:
-            self._wake()
+            self._wake(asked_at)
         return results
 
     def state(self) -> dict:
@@ -328,6 +336,7 @@ class UploadQueue:
         files queued later do not send it."""
         with self._lock:
             self._stopping = True
+            self._stops += 1
             self._jobs.clear()
 
     def close(self) -> None:
@@ -335,6 +344,10 @@ class UploadQueue:
             self._closed = True
             self._stopping = True
         self.wait_idle(5.0)
+
+    def _stop_count(self) -> int:
+        with self._lock:
+            return self._stops
 
     def _chosen(self, services) -> list[str]:
         names = [services] if isinstance(services, str) else list(services or self._providers)
@@ -356,11 +369,15 @@ class UploadQueue:
         answer = provider.eligible(file)
         return {"eligible": answer.get("eligible") is True, "reason": str(answer.get("reason") or "")}
 
-    def _queue_one(self, file: UploadFile, name: str, digest: str, automatic: bool) -> str:
-        """Register a job only after saving its identity, or return the reason it was skipped."""
+    def _queue_one(self, file: UploadFile, name: str, digest: str, asked_at: int,
+                   automatic: bool) -> str:
+        """Register a job only after saving its identity, or return the reason it was skipped. A
+        file asked for before the last STOP ALL is not registered."""
         if not digest:
             return "The file could not be read"
         with self._lock:
+            if self._stops != asked_at:
+                return STOPPED_WHILE_QUEUED
             key, state = self._ledger.match(file.key, name, digest)
             if state == "conflict":
                 return "This ledger key belongs to another file"
@@ -377,7 +394,13 @@ class UploadQueue:
             self._jobs[(key, name)] = file
             return ""
 
-    def _queue(self, files: list[UploadFile], services: list[str], *, automatic=False) -> dict:
+    def _queue(self, files: list[UploadFile], services: list[str], asked_at: int | None = None,
+               *, automatic=False) -> dict:
+        """Queue each file for each service, as asked for at stop count *asked_at* (now when not
+        given). When STOP ALL came meanwhile, the jobs it let go of and the ones not yet
+        registered stay unqueued: ``queued`` is 0 and ``stopped`` is said."""
+        if asked_at is None:
+            asked_at = self._stop_count()
         queued, skipped = 0, []
         for file in files:
             digest = None
@@ -386,11 +409,13 @@ class UploadQueue:
                 reason = answer["reason"]
                 if answer["eligible"]:
                     digest = _digest(file.path) if digest is None else digest
-                    reason = self._queue_one(file, name, digest, automatic)
+                    reason = self._queue_one(file, name, digest, asked_at, automatic)
                     if not reason:
                         queued += 1
                         continue
                 skipped.append({"file": file.name, "service": name, "reason": reason})
+        if self._stop_count() != asked_at:
+            return {"queued": 0, "skipped": skipped, "stopped": True}
         return {"queued": queued, "skipped": skipped}
 
     def _mark(self, file_key: str, service: str, state: str, detail: str, ref: str = "",
@@ -433,9 +458,11 @@ class UploadQueue:
             rows.append({"key": file_key, "name": named, "ready": None not in located, "services": services})
         return rows
 
-    def _wake(self) -> None:
+    def _wake(self, asked_at: int) -> None:
+        """Start sending, for work asked for at stop count *asked_at*. A wake asked for before
+        the last STOP ALL leaves the queue as STOP ALL left it."""
         with self._lock:
-            if self._closed:
+            if self._closed or self._stops != asked_at:
                 return
             self._stopping = False
             if self._thread is None:
