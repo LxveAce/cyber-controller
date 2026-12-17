@@ -30,6 +30,7 @@ class Table:
     row_key: str
     fields: Sequence[dict]
     rows: Sequence[Row]
+    filter_limit_message: str | None = None
 
 
 _TOKEN = re.compile(r'"(?:[^"\\]|\\.)*+"?|==|!=|<=|>=|[^\s"(),{}\[\]<>!=]+|\S|\Z')
@@ -327,6 +328,8 @@ def _matching_rows(table, parser, test):
             cost = 1 + len(values) + sum(len(v) for v in values if isinstance(v, str))
             budget -= cost * (1 + parser.uses[name])
             if budget < 0:
+                if parser.uses and table.filter_limit_message:
+                    raise QueryError(table.filter_limit_message, 0, parser.token.start())
                 abort(413)
             if value is None and field["nullable"]:
                 continue
@@ -410,8 +413,8 @@ def evaluate(body, table):
     try:
         parser = _Parser(body["expression"], table.fields)
         test = parser.parse()
+        return _page(body, table, parser, test)
     except QueryError as error:
         diagnostic = dict(message=str(error), start=error.start, end=error.end)
         return jsonify(revision=body["revision"], valid=False, diagnostic=diagnostic,
                        matched=None, total=None, page=[], nextCursor=None)
-    return _page(body, table, parser, test)

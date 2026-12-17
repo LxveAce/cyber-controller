@@ -136,7 +136,8 @@ class Capture:
             self._typed = fields, [{k: v for k, v in row.items() if k in kept} for row in rows]
         fields, rows = self._typed
         revision = int(hashlib.sha256(json.dumps([ref, self.digest]).encode()).hexdigest()[:13], 16)
-        return Table(1, revision, "frame.number", fields, rows)
+        return Table(1, revision, "frame.number", fields, rows, filter_limit_message=(
+            "This filter exceeds the limit for this capture. Simplify it or clear it."))
 
     def select(self, ref, row, byte_offset):
         if not 1 <= row <= max(1, len(self.frames)):
