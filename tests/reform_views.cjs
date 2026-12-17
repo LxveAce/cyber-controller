@@ -83,7 +83,11 @@ if (require.main === module) {
         events.push("socket");
         return {
           on(type, fn) { events.push("on " + type); listeners[type] = fn; },
-          emit(type, data, ack) { events.push(type + " " + data.port); if (ack) acks.push(ack); },
+          timeout() { return this; },
+          emit(type, data, ack) {
+            events.push(type + " " + data.port);
+            if (ack) acks.push(reply => ack(null, reply));
+          },
         };
       },
       CCUpdatesTransport: {create() {}}, CCUpdatesCard: {create: () => ({ start() {} })},
@@ -135,6 +139,9 @@ if (require.main === module) {
   shared.bindTerminal("limited", pane);
   acks.at(-1)({ port: "limited", following: false, reason: "limited" });
   assert.equal(events.at(-1), 2000);
+  listeners.serial_open({ port: "limited" });
+  shared.resubscribeSubscription("limited");
+  assert.equal(asked("limited"), 1);
   timers.at(-1)();
   assert.equal(asked("limited"), 2);
   acks.at(-1)({ port: "limited", following: true });
@@ -148,6 +155,24 @@ if (require.main === module) {
   shared.bindTerminal("absent", pane);
   acks.at(-1)({ port: "absent", following: false, reason: "not-connected" });
   assert.equal(events.at(-1), "subscribe_serial absent");
+  shared.unbindTerminalEl(pane);
+  for (const reply of [null, { reason: "signed-out" }, { reason: "stale" }, { reason: "other" }]) {
+    const port = reply?.reason || "empty";
+    shared.bindTerminal(port, pane);
+    acks.at(-1)(reply);
+    assert.equal(asked(port), 1);
+    listeners.serial_open({ port });
+    assert.equal(asked(port), 2);
+    acks.at(-1)({ port, following: true });
+    shared.resubscribeSubscription(port);
+    assert.equal(asked(port), 2);
+    shared.unbindTerminalEl(pane);
+  }
+  shared.bindTerminal("early", pane);
+  shared.resubscribeSubscription("early");
+  assert.equal(asked("early"), 1);
+  acks.at(-1)(null);
+  assert.equal(asked("early"), 2);
   shared.unbindTerminalEl(pane);
   document.hidden = true;
   listeners.visibilitychange();

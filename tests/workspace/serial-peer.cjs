@@ -99,7 +99,7 @@ async function open(t, start) {
         const reply = deliver(await ask({socket: "emit", name, data, ack: id !== ""}), peer);
         if (id !== "") {
           await page.beforeAck?.(name, reply.ack);
-          push(peer, "43" + id + JSON.stringify([reply.ack ?? null]));
+          if (!page.loseAck?.(name, reply.ack)) push(peer, "43" + id + JSON.stringify([reply.ack ?? null]));
         }
       }
     }

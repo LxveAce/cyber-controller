@@ -4,10 +4,11 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {open} = require("./serial-peer.cjs");
 
-async function landing(t) {
+async function landing(t, clock = false) {
   const rig = await open(t, "/reform");
   if (!rig) return null;
   const {page} = rig;
+  if (clock) await page.clock.install();
   await page.goto(rig.origin + "/reform");
   assert.deepEqual(rig.errors, []);
   const terminals = ["#dash-term", "#op-term"].map(id => page.locator(id));
@@ -41,6 +42,28 @@ test("Dashboard and Operate resume a wanted link after the socket reconnects", a
       assert.equal(await log.getByText(when, {exact: true}).count(), 1);
       assert.equal(await log.getByText("[Subscribed to COM7]", {exact: true}).count(), i + 2);
     }
+  }
+  assert.deepEqual(rig.errors, []);
+});
+
+test("A lost acknowledgement does not silence a reopened link", async t => {
+  const rig = await landing(t, true);
+  if (!rig) return;
+  const {page, shown} = rig;
+  page.loseAck = (name, ack) => name === "subscribe_serial" && ack?.reason === "not-connected";
+  for (const [i, when] of ["with refusal", "before timeout", "after timeout"].entries()) {
+    await rig.link("COM7", false);
+    page.beforeAck = async (name, ack) => {
+      if (when === "with refusal" && page.loseAck(name, ack)) await rig.link("COM7", true);
+    };
+    rig.closeTransport();
+    await shown("[Not connected to COM7]", i);
+    if (when === "before timeout") await rig.link("COM7", true);
+    await page.clock.fastForward(6000);
+    if (when === "after timeout") await rig.link("COM7", true);
+    await shown("[Subscribed to COM7]", i + 1);
+    await rig.say("COM7", when);
+    await shown(when);
   }
   assert.deepEqual(rig.errors, []);
 });

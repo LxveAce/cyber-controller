@@ -371,9 +371,7 @@
       (serialSinks[msg.port] || []).forEach(function (el) { appendLine(el, "wa", msg.message); });
     });
     socket.on("serial_open", function (msg) {
-      var attempt = subscribedPorts[msg.port];
-      if (attempt && attempt.state === "joining") attempt.opened = true;
-      else if (!attempt || attempt.state === "waiting") resubscribeSubscription(msg.port);
+      resubscribeSubscription(msg.port);
     });
     socket.on("connect", function () {
       // Serial subscriptions belong to a socket session. After a reconnect
@@ -418,21 +416,22 @@
     if (!socket || socket.disconnected || subscribedPorts[port]) return;
     var attempt = {state: "joining", opened: false};
     subscribedPorts[port] = attempt;
-    socket.emit("subscribe_serial", {
+    socket.timeout(5000).emit("subscribe_serial", {
       port: port, ask: ++serialAsk, csrf: window.CSRF_TOKEN || ""
-    }, function (ack) {
-      if (subscribedPorts[port] !== attempt || !ack) return;
-      if (ack.following) {
+    }, function (error, ack) {
+      if (subscribedPorts[port] !== attempt) return;
+      if (!error && ack && ack.port === port && ack.following === true) {
         attempt.state = "following";
-      } else if (ack.reason === "not-connected" || ack.reason === "unknown") {
-        attempt.state = "waiting";
-        // The link can open while the refusal is still on its way.
-        if (attempt.opened) resubscribeSubscription(port);
-      } else if (ack.reason === "limited") {
+      } else if (!error && ack && ack.reason === "limited") {
         attempt.state = "limited";
         setTimeout(function () {
-          if (subscribedPorts[port] === attempt) resubscribeSubscription(port);
+          if (subscribedPorts[port] !== attempt) return;
+          attempt.state = "waiting";
+          resubscribeSubscription(port);
         }, 2000);
+      } else {
+        attempt.state = "waiting";
+        if (attempt.opened) resubscribeSubscription(port);
       }
     });
   }
@@ -462,7 +461,9 @@
   }
   function resubscribeSubscription(port) {
     var attempt = subscribedPorts[port];
-    if (attempt && (attempt.state === "following" || attempt.state === "joining")) return;
+    // Either the inventory or the socket can see the link return before the reply.
+    if (attempt && attempt.state === "joining") attempt.opened = true;
+    if (attempt && attempt.state !== "waiting") return;
     delete subscribedPorts[port];
     if (serialSinks[port] && serialSinks[port].length) subscribePort(port);
   }
