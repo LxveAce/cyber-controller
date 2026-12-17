@@ -619,6 +619,7 @@ class Provider:
     def __init__(self, answer="done", during=None):
         self.answer, self.during, self.sent = answer, during, []
         self.checks = 0
+        self.checking = None
 
     def describe(self):
         return {"label": self.label, "configured": True, "key": ""}
@@ -634,6 +635,8 @@ class Provider:
 
     def test_key(self):
         self.checks += 1
+        if self.checking is not None:
+            self.checking()
         return {"ok": True}
 
 
@@ -797,6 +800,7 @@ def test_stop_all_prevents_an_earlier_upload_key_check_from_calling_the_service(
     with during_call(target, lambda: stop_uploads(ws, ctx), "return" if point == "parsed" else "call"):
         response = ws.post(url, {"service": "wigle"})
     assert provider.checks == 0
+    assert response.status_code == 409 and "STOP ALL" in response.json["error"]
     result = response.json["wigle"]
     assert result["stopped"] and not result["ok"]
     assert ws.post(url, {"service": "wigle"}).json["wigle"]["ok"]
@@ -811,6 +815,38 @@ def test_stop_all_between_upload_key_checks_skips_remaining_services(ws, sharing
         results = queue.test()
     assert (first.checks, second.checks) == (1, 0)
     assert results["wdgwars"]["stopped"] and not results["wdgwars"]["ok"]
+
+
+@pytest.mark.parametrize("point", ["start", "checking", "reply"])
+def test_upload_key_check_overtaken_by_stop_all_reports_no_success(
+        ws, sharing, point):  # noqa: F811
+    ctx, queue, provider, selection = sharing
+    provider.answer = "auth"
+    assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+    assert queue.wait_idle(WAIT)
+    assert queue.state()["services"]["wigle"]["blocked"]
+    url = "/api/uploads/test"
+    data = {"service": "wigle"}
+
+    def interrupt():
+        stop_uploads(ws, ctx)
+
+    if point == "checking":
+        provider.checking = interrupt
+        response = ws.post(url, data)
+        provider.checking = None
+    else:
+        with during_call(provider.test_key, interrupt, "call" if point == "start" else "return"):
+            response = ws.post(url, data)
+    assert provider.checks == 1
+    answer = response.json["wigle"]
+    assert not answer["ok"] and answer["stopped"]
+    assert response.status_code == 409 and "STOP ALL" in response.json["error"]
+    state = queue.state()["services"]["wigle"]
+    assert state["blocked"] and not state["test"]
+    assert ws.post(url, data).json["wigle"]["ok"]
+    assert not queue.state()["services"]["wigle"]["blocked"]
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 1
 
 
 @pytest.mark.parametrize("point", ["selected", "hashing", "hashed", "prepared", "reselected"])
@@ -989,11 +1025,11 @@ def test_old_upload_request_cannot_restart_a_new_selection(
     event = "return" if point in ("parsed", "result") else "call"
     with during_call(target, select_after_stop, event):
         response = ws.post(url, data)
-    assert response.status_code == 200
     assert queue.wait_idle(WAIT) and len(provider.sent) == 1
     if endpoint == "retry":
-        assert response.json["reopened"] == 0
+        assert response.status_code == 200 and response.json["reopened"] == 0
     else:
+        assert response.status_code == 409 and response.json["wigle"]["stopped"]
         assert queue.state()["services"]["wigle"]["blocked"]
     provider.answer = "done"
     assert ws.post(url, data).status_code == 200

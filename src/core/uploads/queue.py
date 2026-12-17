@@ -66,6 +66,11 @@ class UploadFile:
     sent: int = 0
 
 
+def _stopped_key_check() -> dict:
+    return {"ok": False, "stopped": True, "state": "stopped",
+            "detail": "STOP ALL interrupted the key check. Check the key again."}
+
+
 def _head(path: Path) -> bytes:
     try:
         with path.open("rb") as stream:
@@ -284,8 +289,7 @@ class UploadQueue:
                 results[name] = {"ok": False, "state": REJECTED, "detail": "Unknown upload service"}
                 continue
             if self._stops != asked_at:
-                results[name] = {"ok": False, "stopped": True, "state": "stopped",
-                                 "detail": "STOP ALL interrupted the key check. Check the key again."}
+                results[name] = _stopped_key_check()
                 continue
             try:
                 answer = dict(provider.test_key())
@@ -296,10 +300,12 @@ class UploadQueue:
                 "detail": str(answer.get("detail") or "")[:DETAIL_LIMIT], "time": int(time.time()),
             }
             with self._lock:
-                if self._stops == asked_at:
-                    self._tests[name] = result
-                    if result["ok"]:
-                        self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
+                if self._stops != asked_at:
+                    results[name] = _stopped_key_check()
+                    continue
+                self._tests[name] = result
+                if result["ok"]:
+                    self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
             results[name] = result
         passed = sum(1 for result in results.values() if result["ok"])
         known = sorted(name for name in results if name in self._providers)

@@ -120,7 +120,10 @@ def register(app, ctx):
         service = body().get("service")
         if service_name(service) is None:
             return {"error": "invalid_service"}, 400
-        return safe(work.test(service, asked_at=upload_stop_count(ctx, work, upload_admission)))
+        results = work.test(service, asked_at=upload_stop_count(ctx, work, upload_admission))
+        if results.get(service, {}).get("stopped"):
+            return safe({**results, "error": results[service]["detail"]}), 409
+        return safe(results)
 
     @app.route("/api/uploads/preview")
     @ctx.requires_auth
