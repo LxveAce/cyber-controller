@@ -195,10 +195,11 @@ class UploadQueue:
             rows.append({"key": file.key, "name": file.name, "kind": file.kind, "services": per_service})
         return {"files": rows, "services": {name: self._describe(name) for name in chosen}}
 
-    def enqueue(self, files, services, *, user, confirmed) -> dict:
+    def enqueue(self, files, services, *, user, confirmed, asked_at: int | None = None) -> dict:
         """Queue the files for the services. Without ``confirmed=True`` nothing is queued and the
         answer says what would leave this computer, for the person to confirm."""
-        asked_at = self._stop_count()
+        if asked_at is None:
+            asked_at = self.admit()
         files = [upload_file(item) for item in files]
         chosen = self._chosen(services)
         if confirmed is not True:
@@ -235,12 +236,15 @@ class UploadQueue:
             self._wake(asked_at)
         return {**answer, "mode": "auto"}
 
-    def retry(self, file_key=None) -> dict:
+    def retry(self, file_key=None, *, asked_at: int | None = None) -> dict:
         """Retry refusals and temporary failures only for the bytes originally queued."""
+        if asked_at is None:
+            asked_at = self.admit()
         with self._lock:
-            asked_at = self._stops
-            jobs = [(job, file) for job, file in self._jobs.items()
-                    if file_key is None or file_key in (job[0], file.key)]
+            jobs = []
+            if self._stops == asked_at:
+                jobs = [(job, file) for job, file in self._jobs.items()
+                        if file_key is None or file_key in (job[0], file.key)]
         reopened = 0
         for (key, service), file in jobs:
             entry = self._ledger.get(key).get(service, {})
@@ -259,10 +263,11 @@ class UploadQueue:
         ``state``, ``detail``, ``ref`` and ``time``. Empty when that file was never queued."""
         return self._ledger.outcomes(sha256)
 
-    def test(self, service=None) -> dict:
+    def test(self, service=None, *, asked_at: int | None = None) -> dict:
         """Ask one service, or each of them, whether it accepts the saved key. A service that
         refused a key takes files again once its test passes."""
-        asked_at = self._stop_count()
+        if asked_at is None:
+            asked_at = self.admit()
         results = {}
         for name in ([service] if service is not None else list(self._providers)):
             provider = self._providers.get(name)
@@ -278,9 +283,10 @@ class UploadQueue:
                 "detail": str(answer.get("detail") or "")[:DETAIL_LIMIT], "time": int(time.time()),
             }
             with self._lock:
-                self._tests[name] = result
-                if result["ok"]:
-                    self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
+                if self._stops == asked_at:
+                    self._tests[name] = result
+                    if result["ok"]:
+                        self._blocked = {held: stamp for held, stamp in self._blocked.items() if held != name}
             results[name] = result
         passed = sum(1 for result in results.values() if result["ok"])
         known = sorted(name for name in results if name in self._providers)

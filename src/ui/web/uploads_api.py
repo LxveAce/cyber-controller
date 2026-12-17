@@ -3,6 +3,7 @@
 from flask import request, session
 
 from src.ui.web import gate_api
+from src.ui.web.field_wiring import admit_upload, upload_stop_count
 
 SERVICES = ("wigle", "wdgwars", "wardrift")
 KEY_FIELDS = {"wigle": "wigle_token", "wdgwars": "wdgwars_token", "wardrift": "wardrift_key"}
@@ -107,10 +108,11 @@ def register(app, ctx):
         return {"ok": True, "service": service, "configured": False}
 
     @app.route("/api/uploads/test", methods=["POST"])
+    @admit_upload(app, ctx)
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def uploads_test():
+    def uploads_test(*, upload_admission):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "account check")
         work = queue()
         if work is None:
@@ -118,7 +120,7 @@ def register(app, ctx):
         service = body().get("service")
         if service_name(service) is None:
             return {"error": "invalid_service"}, 400
-        return safe(work.test(service))
+        return safe(work.test(service, asked_at=upload_stop_count(ctx, work, upload_admission)))
 
     @app.route("/api/uploads/preview")
     @ctx.requires_auth
@@ -135,10 +137,11 @@ def register(app, ctx):
         return safe(work.preview(files, services))
 
     @app.route("/api/uploads/queue", methods=["POST"])
+    @admit_upload(app, ctx)
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def uploads_enqueue():
+    def uploads_enqueue(*, upload_admission):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
         work = queue()
         if work is None:
@@ -148,14 +151,16 @@ def register(app, ctx):
         if not files or services is None:
             return {"error": "invalid_selection"}, 400
         result = safe(work.enqueue(files, services, user=session.get("user", ""),
-                                   confirmed=data.get("confirm") is True))
+                                   confirmed=data.get("confirm") is True,
+                                   asked_at=upload_stop_count(ctx, work, upload_admission)))
         return (result, 409) if isinstance(result, dict) and result.get("error") == "confirm_required" else result
 
     @app.route("/api/uploads/retry", methods=["POST"])
+    @admit_upload(app, ctx)
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def uploads_retry():
+    def uploads_retry(*, upload_admission):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Uploads are retried")
         work = queue()
         if work is None:
@@ -163,7 +168,7 @@ def register(app, ctx):
         file_key = body().get("file_key")
         if file_key is not None and (not isinstance(file_key, str) or len(file_key) > 512):
             return {"error": "invalid_file"}, 400
-        result = work.retry(file_key)
+        result = work.retry(file_key, asked_at=upload_stop_count(ctx, work, upload_admission))
         return safe(result if result is not None else {"ok": True})
 
     @app.route("/api/uploads/ledger")

@@ -770,6 +770,109 @@ def stop_uploads(ws, ctx):
         assert not thread.is_alive()
 
 
+@pytest.fixture
+def sharing(ws, mine, tmp_path):  # noqa: F811
+    from src.core.uploads.ledger import Ledger
+    from src.core.uploads.queue import UploadQueue
+
+    ws.board()
+    ws.start(host_shell_loopback=True)
+    provider = Provider()
+    queue = UploadQueue(Ledger(tmp_path / "ledger.json"), {}, None, {"wigle": provider})
+    ctx = mine(uploads=queue)
+    ctx._attempted.add("uploads")
+    selection = {"files": [str(survey(tmp_path))], "services": ["wigle"], "confirm": True}
+    yield ctx, queue, provider, selection
+    queue.close()
+
+
+@pytest.mark.parametrize("point", ["csrf", "parsed", "selected", "eligible"])
+def test_manual_upload_stopped_during_request_stays_local(ws, sharing, point):  # noqa: F811
+    ctx, queue, provider, selection = sharing
+    parse = ws.app.request_class.get_json
+    target = {"csrf": parse, "parsed": parse, "selected": queue.enqueue,
+              "eligible": provider.eligible}[point]
+    url = "/api/uploads/queue"
+    event = "return" if point == "parsed" else "call"
+    with during_call(target, lambda: stop_uploads(ws, ctx), event):
+        if point == "csrf":
+            response = ws.client.post(url, json={**selection, "_csrf": "tok"})
+        else:
+            response = ws.post(url, selection)
+    assert response.status_code == 200
+    assert queue.wait_idle(WAIT) and provider.sent == []
+    assert response.json["queued"] == 0 and response.json["stopped"]
+    assert ws.post(url, {**selection, "confirm": False}).status_code == 409
+    assert ws.post(url, selection).json["queued"] == 1
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+
+
+@pytest.mark.parametrize("endpoint, point", [
+    ("retry", "before"), ("retry", "parsed"), ("retry", "handler"),
+    ("test", "before"), ("test", "parsed"), ("test", "handler"), ("test", "result"),
+])
+def test_old_upload_request_cannot_restart_a_new_selection(
+        ws, sharing, endpoint, point):  # noqa: F811
+    ctx, queue, provider, selection = sharing
+    provider.answer = "rejected" if endpoint == "retry" else "auth"
+
+    def select_after_stop():
+        stop_uploads(ws, ctx)
+        result = ws.post("/api/uploads/queue", selection)
+        assert result.json["queued"] == (0 if endpoint == "retry" else 1)
+        assert queue.wait_idle(WAIT)
+
+    if endpoint == "retry":
+        assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+        assert queue.wait_idle(WAIT)
+    target = getattr(queue, endpoint) if point == "handler" else ws.app.request_class.get_json
+    if point == "result":
+        target = provider.test_key
+    url = f"/api/uploads/{endpoint}"
+    data = {} if endpoint == "retry" else {"service": "wigle"}
+    event = "return" if point in ("parsed", "result") else "call"
+    with during_call(target, select_after_stop, event):
+        response = ws.post(url, data)
+    assert response.status_code == 200
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+    if endpoint == "retry":
+        assert response.json["reopened"] == 0
+    else:
+        assert queue.state()["services"]["wigle"]["blocked"]
+    provider.answer = "done"
+    assert ws.post(url, data).status_code == 200
+    assert queue.wait_idle(WAIT) and len(provider.sent) == 2
+
+
+def test_stop_all_before_the_first_upload_queue_exists(ws, mine, tmp_path):  # noqa: F811
+    from src.core.uploads.ledger import Ledger
+    from src.core.uploads.queue import UploadQueue
+    from src.ui.web import gate_api
+
+    ws.board()
+    ws.start(host_shell_loopback=True)
+    provider = Provider()
+    queue = UploadQueue(Ledger(tmp_path / "ledger.json"), {}, None, {"wigle": provider})
+    ctx = ws.app.extensions["cc_field"]
+
+    def first_use():
+        assert "uploads" not in ctx._services
+        assert stop_all(ws).status_code == 200
+        mine(uploads=queue)
+        ctx._attempted.add("uploads")
+
+    selection = {"files": [str(survey(tmp_path))], "services": ["wigle"], "confirm": True}
+    try:
+        with during_call(gate_api.asked_here, first_use):
+            response = ws.post("/api/uploads/queue", selection)
+        assert queue.wait_idle(WAIT) and provider.sent == []
+        assert response.json["stopped"]
+        assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
+        assert queue.wait_idle(WAIT) and len(provider.sent) == 1
+    finally:
+        queue.close()
+
+
 @pytest.mark.parametrize("point", ["body", "admission", "finish", "offer"])
 def test_drive_stop_request_keeps_its_export_after_stop_all(
         ws, mine, field, tmp_path, point):  # noqa: F811

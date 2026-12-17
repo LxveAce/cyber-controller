@@ -77,6 +77,7 @@ class FieldContext:
     _lock: threading.RLock = field(init=False, default_factory=threading.RLock)
     _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
     _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
+    _before_uploads: object = field(init=False, default_factory=object)
 
     def service(self, name: str) -> object | None:
         module = SERVICE_MODULES.get(name)
@@ -100,6 +101,7 @@ class FieldContext:
             return instance
 
     def stop_all(self) -> None:
+        self._before_uploads = object()
         with self._lock:
             services = list(self._services.values())
         self._call_all(services, "cancel_all")
@@ -121,6 +123,7 @@ class FieldContext:
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
+        self._before_uploads = object()
         services = self._services.copy()
         named, told = [], True
         for name, service in services.items():
@@ -185,12 +188,24 @@ def admit_upload(app, ctx):
             if endpoint != view.__name__:
                 return
             # Don't build a service or wait for a builder before authentication.
-            queue = (ctx._services.get("uploads") if isinstance(ctx, FieldContext)
-                     else ctx.service("uploads"))
-            values["upload_admission"] = (queue, queue.admit() if queue is not None else 0)
+            if isinstance(ctx, FieldContext):
+                before = ctx._before_uploads
+                queue = ctx._services.get("uploads")
+            else:
+                before = None
+                queue = ctx.service("uploads")
+            values["upload_admission"] = (queue, queue.admit()) if queue is not None else (before, 0)
 
         return view
     return decorate
+
+
+def upload_stop_count(ctx, queue, admission):
+    """A first request can precede construction of the queue. STOP ALL invalidates it too."""
+    origin, count = admission
+    if origin is queue or origin is getattr(ctx, "_before_uploads", None):
+        return count
+    return -1
 
 
 def register_field_routes(app, ctx: FieldContext) -> None:

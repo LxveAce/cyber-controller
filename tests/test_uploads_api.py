@@ -20,15 +20,18 @@ class Queue:
     def preview(self, files, services):
         return {"files": files, "services": services}
 
-    def enqueue(self, files, services, *, user, confirmed):
+    def admit(self):
+        return 0
+
+    def enqueue(self, files, services, *, user, confirmed, asked_at):
         self.calls.append((files, services, confirmed))
         return {"queued": 1} if confirmed else {"error": "confirm_required", "queued": 0}
 
-    def retry(self, file_key=None):
+    def retry(self, file_key=None, *, asked_at):
         self.calls.append(file_key)
         return {"retried": file_key}
 
-    def test(self, service):
+    def test(self, service, *, asked_at):
         return {"detail": "secret-value", "service": service}
 
 
@@ -88,7 +91,7 @@ def test_test_result_masks_key_and_invalid_service_is_refused():
 
 def test_retry_without_result_still_answers():
     client, queue, _ = app_client()
-    queue.retry = lambda file_key=None: None
+    queue.retry = lambda file_key=None, *, asked_at: None
     assert client.post("/api/uploads/retry", json={}).json == {"ok": True}
 
 
