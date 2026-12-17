@@ -4756,18 +4756,20 @@ def create_app(
         for the same connection does nothing.
         """
         with _serial_subs_lock:
-            prev = _serial_subs.get(port)
-            if prev is None:
-                return
-            cb, prev_conn = prev
             current = device_manager.get_connection(port)
-            if current is None or current is prev_conn:
+            if current is None or not current.is_connected:
                 return
-            if prev_conn is not None:
-                prev_conn.remove_line_callback(cb)
-            current.remove_line_callback(cb)  # Avoid registering the callback twice.
-            _serial_subs[port] = (cb, current)
-            getattr(current, "on_terminal_line", current.on_line)(cb)
+            prev = _serial_subs.get(port)
+            if prev is not None and current is not prev[1]:
+                cb, prev_conn = prev
+                if prev_conn is not None:
+                    prev_conn.remove_line_callback(cb)
+                current.remove_line_callback(cb)
+                _serial_subs[port] = (cb, current)
+                getattr(current, "on_terminal_line", current.on_line)(cb)
+        # A socket refused while the link was down is outside the serial room.
+        if current is _conn:
+            socketio.emit("serial_open", {"port": port})
 
     callbacks.register(device_manager.on_connection_opened,
                        device_manager.remove_connection_opened_callback, _reconcile_serial_on_open)

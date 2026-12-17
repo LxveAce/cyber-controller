@@ -120,14 +120,22 @@
         'signed-out': 'you are signed out',
     };
     let retry = null;
+    let attempt = 0;
+    let opened = 0;
+    let waitingForLink = false;
     function notFollowing(why) {
         onSerialOutput({port: currentPort, line: '[Not following ' + currentPort + ': ' + why + ']'});
     }
     function subscribe() {
         clearTimeout(retry);
         retry = null;
-        socket.emit('subscribe_serial', {port: currentPort}, function (ack) {
-            if (!ack || ack.following !== false) return;
+        waitingForLink = false;
+        const ask = ++attempt;
+        const link = opened;
+        socket.emit('subscribe_serial', {port: currentPort, ask}, function (ack) {
+            if (ask !== attempt || !ack || ack.following !== false) return;
+            waitingForLink = ack.reason === 'not-connected' || ack.reason === 'unknown';
+            if (waitingForLink && link !== opened) return subscribe();
             if (ack.reason === 'limited') {
                 notFollowing('the app is limiting requests. Trying again in 2 s.');
                 retry = setTimeout(function () {
@@ -140,7 +148,14 @@
         });
     }
     socket.on('connect', subscribe);
+    socket.on('serial_open', function (data) {
+        if (data.port !== currentPort) return;
+        opened++;
+        if (waitingForLink && socket.connected) subscribe();
+    });
     socket.on('disconnect', function (reason) {
+        attempt++;
+        waitingForLink = false;
         clearTimeout(retry);
         retry = null;
         // Only a connection the app itself closed is not taken up again on its own.

@@ -91,7 +91,10 @@ async function open(t, start) {
         const [, id, json] = packet.match(/^42(\d*)(\[[\s\S]*)$/);
         const [name, data] = JSON.parse(json);
         const reply = deliver(await ask({socket: "emit", name, data, ack: id !== ""}));
-        if (id !== "") push("43" + id + JSON.stringify([reply.ack ?? null]));
+        if (id !== "") {
+          await page.beforeAck?.(name, reply.ack);
+          push("43" + id + JSON.stringify([reply.ack ?? null]));
+        }
       }
     }
     return text("ok");
@@ -129,6 +132,9 @@ async function open(t, start) {
     page, errors, posts, origin,
     async say(port, text) {
       deliver(await ask({say: [port, text]}));
+    },
+    async link(port, connected) {
+      deliver(await ask({link: [port, connected]}));
     },
     async wire(port) {
       return (await ask({wire: port})).wire;

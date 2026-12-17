@@ -471,6 +471,10 @@
         const held = follow.held;
         follow.held = [];
         if (reason === "following") for (const [kind, data] of held) deliver(kind, data);
+        if (follow.opened && (reason === "not-connected" || reason === "unknown")) {
+          join(port);
+          return;
+        }
         if (reason === "limited" || reason === "lost") {
           follow.retry = Math.min(RETRY_MAX, RETRY_FIRST * 2 ** follow.tries);
           follow.tries++;
@@ -527,9 +531,12 @@
       socket.on("connect_error", () => said("Stream refused. Reopen the page to sign in again."));
       socket.on("serial_output", data => deliver("line", data));
       socket.on("serial_notice", data => deliver("notice", data));
-      socket.on("device_connected", data => {
+      socket.on("device_connected", () => refresh());
+      socket.on("serial_open", ({port}) => {
         refresh();
-        if (listeners.has(data?.port)) join(data.port);
+        const follow = follows.get(port);
+        if (follow?.state === "joining") follow.opened = true;
+        if (follow?.state === "not-connected" || follow?.state === "unknown") join(port);
       });
       socket.on("device_disconnected", () => refresh());
       said("Stream connecting");

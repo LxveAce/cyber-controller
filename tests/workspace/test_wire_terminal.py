@@ -519,6 +519,12 @@ def browser_request(desk, socket, data):
     if "say" in data:
         port, line = data["say"]
         desk.conns[port].emit(line)
+    elif "link" in data:
+        port, connected = data["link"]
+        if connected:
+            desk.conns[port] = desk.relink(port)
+        else:
+            desk.dm.close_connection(port)
     elif "wire" in data:
         return {"wire": list(desk.conns[data["wire"]].wire)}
     elif data.get("socket") == "disconnect":
@@ -586,6 +592,7 @@ if __name__ == "__main__":
         mp.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
         apps = []
         rig = Desk(mp, apps)
+        mp.setattr(rig.dm, "scan_ports", lambda: [])
         rig.board("COM7")
         rig.board("COM8")
         # The rate limits read this clock, so the page can wait out a window at once.
