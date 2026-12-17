@@ -50,7 +50,7 @@ test('the Scan route resolves and the registry separates saved reads from local 
   const current = { host: 'browser', role: 'viewer', context: 'document', capabilities: { fixture: true } };
   for (const item of registry.commands) {
     assert.match(registry.reason(item.id, { ...current, role: 'operator', capabilities: {} }), /fixture/);
-    assert.equal(!registry.reason(item.id, current), item.id === 'spectrum.open');
+    assert.equal(!registry.reason(item.id, current), ['spectrum.open', 'spectrum.stop'].includes(item.id));
     assert.deepEqual(item.dangerClass, [item.id === 'spectrum.stop' ? 'STOP' : 'READ']);
   }
 });

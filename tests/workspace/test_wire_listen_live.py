@@ -3,16 +3,23 @@
 import json
 import re
 import sys
+import time
 from contextlib import contextmanager, redirect_stderr
 from dataclasses import replace
 from io import StringIO
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
+from src.core import install, tool_process
 from src.core.field.codec import Page
 from src.core.field.sdr import DecoderJob, Receiver
-from src.core.sdr import discovery
+from src.core.sdr import calibration, discovery, programs, runner
+from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
+from src.core.sdr.service import SdrService
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 HOME = "/work/capture/listen"
@@ -75,6 +82,45 @@ def desktop():
             return client.post(INVOKE, json=event | changes, headers=headers | extra)
 
         yield SimpleNamespace(**locals())
+
+
+@contextmanager
+def receivers(desk, tmp_path, *, stuck=False):
+    ready = Event()
+
+    def simulate(argv, *, on_line, should_cancel, on_bytes=None):
+        if on_bytes is None:
+            assert argv[0] == "rtl_433"
+            on_line(json.dumps({"model": "Weather", "id": "private-id", "temperature_C": 24}))
+        else:
+            assert argv[0] == "rtl_fm"
+        deadline = time.monotonic() + 30
+        while not should_cancel():
+            if time.monotonic() >= deadline:
+                return runner.EndInfo(1, False, False, "Receiver was never stopped.", 0)
+            if on_bytes:
+                on_bytes(bytes(960))
+            ready.set()
+            time.sleep(0.02)
+        return runner.EndInfo(tool_process.CANCELLED, not stuck, False, "Stopped.", 0)
+
+    def find(name):
+        return SimpleNamespace(name=name, path=name, version="1")
+
+    with (
+        patch.object(install, "sdr_dir", return_value=tmp_path),
+        patch.object(discovery, "_other_rtl_user", return_value=False),
+        patch.object(calibration, "applied_ppm", return_value=0),
+        patch.object(programs, "find", find),
+        patch.object(runner, "run_program", simulate),
+    ):
+        desk.audio = desk.field._services["listen"] = ListenService(desk.owner, desk.field)
+        desk.decoder = desk.field._services["sdr"] = SdrService(desk.owner, desk.field)
+        try:
+            yield ready
+        finally:
+            desk.audio.close()
+            desk.decoder.close()
 
 
 def start(desk, mode="wfm", hz=99500000):
@@ -159,6 +205,53 @@ def test_decoder_has_bounded_redacted_rows_and_stops():
         desk.decoder.records.assert_called_once_with(run, 0, 100)
         assert desk.send("listen.halt", target).status_code == 200
         desk.decoder.stop.assert_called_once_with(run)
+
+
+@pytest.mark.parametrize("mode", ["wfm", "rtl_433"])
+@pytest.mark.parametrize("stop", ["proxy", "nonlocal", "cancel_all"])
+def test_can_stop_running_receiver_after_access_changes(tmp_path, mode, stop):
+    with desktop() as desk, receivers(desk, tmp_path) as ready:
+        decoder = mode == "rtl_433"
+        run = start(desk, mode, 433920000 if decoder else 99500000)
+        assert ready.wait(5)
+        assert desk.owner.owner_of(RTL.id) == run
+        target = {"runId": run, "decoder": decoder}
+        live = desk.send("listen.follow", target)
+        assert live.status_code == 200 and b"private-" not in live.data
+        if decoder:
+            assert live.json["result"]["rows"][0]["readings"] == "temperature_C 24"
+        else:
+            assert live.json["result"]["freq_hz"] == 99500000
+        if stop == "cancel_all":
+            (desk.decoder if decoder else desk.audio).cancel_all()
+        else:
+            if stop == "proxy":
+                desk.headers["X-Forwarded-For"] = "192.0.2.1"
+            else:
+                desk.field.local_only = False
+            for command in ("listen.discover", "listen.start", "listen.retune"):
+                assert desk.send(command).status_code == 403
+            reply = desk.send("listen.halt", target)
+            assert reply.status_code == 200, reply.json
+            assert reply.json["result"]["halted"]
+        deadline = time.monotonic() + 5
+        while desk.owner.owner_of(RTL.id) and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert desk.owner.owner_of(RTL.id) is None
+        if decoder:
+            assert desk.decoder.job(run).state == "ended"
+        else:
+            assert desk.audio.status(run)["progress"] == "Stopped."
+
+
+def test_stuck_audio_reports_the_stop_failure_and_keeps_its_claim(tmp_path):
+    with desktop() as desk, receivers(desk, tmp_path, stuck=True) as ready:
+        run = start(desk)
+        assert ready.wait(5)
+        reply = desk.send("listen.halt", {"runId": run, "decoder": False})
+        assert reply.status_code == 409, reply.json
+        assert reply.json["error"] == "The receiver did not stop."
+        assert desk.owner.owner_of(RTL.id) == run
 
 
 def browser_session():

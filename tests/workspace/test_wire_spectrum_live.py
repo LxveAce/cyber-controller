@@ -70,7 +70,7 @@ def sample(on_bytes, should_cancel):
     return runner.EndInfo(0, True, not should_cancel(), "", 0)
 
 
-@pytest.mark.parametrize("stop", [True, False])
+@pytest.mark.parametrize("stop", ["local", "remote", "all", None])
 def test_sweep_uses_shared_receiver_and_saves_a_snapshot(tmp_path, stop):
     with patch.object(spectrum.install, "sdr_dir", return_value=tmp_path), desktop() as desk:
         other = desk.owner.claim("rtlsdr:else", "audio")
@@ -83,11 +83,17 @@ def test_sweep_uses_shared_receiver_and_saves_a_snapshot(tmp_path, stop):
             job, = active.json["result"]["operations"]
             assert job["id"] == desk.owner.owner_of(STICK.id)
             assert desk.post("halt", {"job": "audio"}).status_code == 409
-            if stop:
+            if stop == "all":
+                desk.client.application.extensions["cc_field"].stop_all()
+            elif stop:
+                if stop == "remote":
+                    desk.headers["X-Forwarded-For"] = "192.0.2.1"
+                    assert desk.post("measure", data).status_code == 403
                 reply = desk.post("halt", {"job": job["id"]}, revision=-1)
                 assert reply.status_code == 200, reply.json
                 assert reply.json["result"]["state"] == "stopping"
-            assert should_cancel() == stop and not other.cancel.is_set()
+            assert should_cancel() == bool(stop)
+            assert other.cancel.is_set() == (stop == "all")
             return sample(on_bytes, should_cancel)
 
         desk.run.side_effect = running

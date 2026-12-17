@@ -23,12 +23,19 @@ test('Listen owns its capture route and the original radio tab', () => {
   assert.equal(router.resolve('/reform#subtab-radio-listen').slug, 'listen');
 });
 
-test('only local operators in preview can invoke controls and review changes', () => {
+test('remote viewers in preview can stop a receiver but cannot start or tune it', () => {
   const registry = createRegistry(snapshot, catalog);
   const ctx = { role: 'operator', host: 'browser', context: 'document', capabilities,
     documentId: 'example', revision: 1 };
   for (const command of commands) {
     assert.equal(registry.reason(command.id, ctx), null);
+    if (command.id === 'listen.stop') {
+      assert.deepEqual(command.dangerClass, ['STOP']);
+      assert.equal(registry.reason(command.id, { ...ctx, role: 'viewer',
+        capabilities: { fixture: true, localOnly: false, madeHere: false } }), null);
+      assert.ok(registry.reason(command.id, { ...ctx, capabilities: { ...capabilities, fixture: false } }));
+      continue;
+    }
     assert.ok(registry.reason(command.id, { ...ctx, role: 'viewer' }));
     for (const cap of Object.keys(capabilities)) {
       assert.ok(registry.reason(command.id, { ...ctx, capabilities: { ...capabilities, [cap]: false } }));

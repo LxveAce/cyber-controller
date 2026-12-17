@@ -65,7 +65,7 @@ test('Drive route and registry restrict every action to a marked fixture and its
     assert.equal(item.dangerClass.join(' '), classes[key]);
     assert.equal(registry.reason(item.id, current), null);
     assert.match(registry.reason(item.id, { ...current, capabilities: {} }), /synthetic/);
-    assert.equal(!registry.reason(item.id, { ...current, role: 'viewer' }), ['map', 'inputs'].includes(key));
+    assert.equal(!registry.reason(item.id, { ...current, role: 'viewer' }), ['map', 'inputs', 'save'].includes(key));
   }
 });
 

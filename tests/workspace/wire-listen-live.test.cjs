@@ -64,8 +64,8 @@ test("Listen plays audio, retunes, shows decoder rows and handles STOP ALL", asy
   const panel = page.getByRole("region", { name: "Live listening" });
   const click = name => panel.getByRole("button", { name, exact: true }).click();
   const confirm = () => page.getByRole("dialog").getByText("Confirm", { exact: true }).click();
-  await click("Refresh receivers");
-  await panel.getByLabel("Receiver", { exact: true }).selectOption({ label: "RTL-SDR #2" });
+  await panel.getByRole("status").filter({ hasText: "Receiver available." }).waitFor();
+  await panel.getByRole("combobox", { name: "Receiver", exact: true }).selectOption({ label: "RTL-SDR #2" });
   await panel.getByLabel("I understand", { exact: false }).check();
   await click("Start receiver · WRITES");
   await confirm();
@@ -75,8 +75,9 @@ test("Listen plays audio, retunes, shows decoder rows and handles STOP ALL", asy
   await confirm();
   await panel.getByRole("status").filter({ hasText: "99600000" }).waitFor();
   await page.reload();
-  await click("Refresh receivers");
-  await click("Stop audio on RTL-SDR #2");
+  await panel.getByRole("button", { name: "Stop audio on RTL-SDR #2" }).waitFor();
+  assert.equal(commands.filter(c => c.id === "listen.discover").length, 2);
+  await page.locator("#stop-all").click();
   await panel.getByRole("status").filter({ hasText: "Stopped." }).waitFor();
   await panel.getByRole("combobox", { name: "Mode" }).selectOption("rtl_433");
   await click("Refresh receivers");

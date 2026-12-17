@@ -267,6 +267,10 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   }, { signal: life.signal });
   publish();
   if (refresh.disabled) status.textContent = refresh.title;
+  else {
+    status.textContent = "Checking receivers…";
+    submit("listen.discover");
+  }
   return {
     update(next) {
       context = next;

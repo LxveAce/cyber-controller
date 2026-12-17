@@ -61,11 +61,8 @@
       "id": "listen.halt", "label": "Stop receiver", "page": "listen",
       "menuPath": ["Run", "Capture", "Listen", "Stop receiver"], "shortcut": null,
       "dangerClass": ["STOP"], "qualifiers": [],
-      "prerequisites": [
-        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
-        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
-      ],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "listen.halt",
       "requestSchema": {"runId":"string","decoder":"boolean"},
       "confirmation": "none", "outputs": [{"type": "status", "redact": []}]

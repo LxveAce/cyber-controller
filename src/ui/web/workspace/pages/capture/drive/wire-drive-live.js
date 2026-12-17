@@ -96,6 +96,10 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     if (outcome.state !== "done") {
       notice.textContent = outcome.state === "unknown" ? "Result unknown. Refresh drive status." :
         doc.getElementById("command-announcement").textContent || "Request cancelled.";
+      if (follows && outcome.state === "refused") {
+        halt.hidden = !!context.registry.reason("drive.halt", context);
+        return;
+      }
       if (recording || outcome.state === "unknown") poll(2000);
     }
   }
@@ -143,6 +147,14 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
       }});
   }
 
+  function clearSources() {
+    grid?.destroy();
+    grid = null;
+    live.replaceChildren();
+    stop.hidden = true;
+    delete requests["drive.finish"];
+  }
+
   function showStatus(data) {
     const last = recording;
     recording = data.record;
@@ -154,10 +166,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     cursor = data.next_cursor ?? 0;
     requests["drive.monitor"] = {record: recording, cursor};
     if (!recording) {
-      grid?.destroy();
-      grid = null;
-      live.replaceChildren();
-      delete requests["drive.finish"];
+      clearSources();
       const pick = last || records.value;
       records.replaceChildren();
       for (const row of data.saved) add(records, "option", row.id + " " + row.name).value = row.id;
@@ -200,7 +209,9 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
         break;
       case "driveEnded":
       case "driveHalted":
-        poll(0);
+        clearSources();
+        status.textContent = "Drive stopped.";
+        if (!context.registry.reason("drive.monitor", context)) poll(0);
         break;
       case "driveReport": {
         const info = detail.overview;
@@ -225,15 +236,15 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     requests["drive.monitor"] = {record: recording, cursor};
     const why = context.registry.reason("drive.monitor", context);
     if (why) {
-      grid?.destroy();
-      grid = null;
-      live.replaceChildren();
+      clearSources();
       records.replaceChildren();
       board.replaceChildren();
       summary.textContent = notice.textContent = "";
-      saved.hidden = halt.hidden = stop.hidden = true;
+      saved.hidden = true;
+      halt.hidden = !!context.registry.reason("drive.halt", context);
       inputs.disabled = refresh.disabled = true;
-      status.textContent = why;
+      status.textContent = halt.hidden ? why :
+        "Live status unavailable. End drive locally stops recording and keeps the files without uploading.";
     } else run("drive.monitor");
   }
 

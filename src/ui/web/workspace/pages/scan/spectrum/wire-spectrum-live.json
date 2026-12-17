@@ -70,7 +70,7 @@
       "dangerClass": ["STOP"],
       "qualifiers": [],
       "prerequisites": [],
-      "roles": ["operator"],
+      "roles": ["operator","viewer"],
       "hosts": ["browser","webview","qtwebengine"],
       "context": ["document"],
       "handler": "spectrum.halt",

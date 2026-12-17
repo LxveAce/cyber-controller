@@ -23,6 +23,7 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   const page = await browser.newPage({serviceWorkers: "block"});
   const posts = [];
   const errors = [];
+  let forwarded = false;
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
     const request = route.request();
@@ -32,6 +33,7 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
       ["x-workspace-document", "x-csrf-token", "x-workspace-decision", "x-workspace-confirm",
         "content-type"].includes(key)));
     const message = {path: url.pathname, data: request.postData(), headers, method: request.method()};
+    if (forwarded) headers.Forwarded = "for=192.0.2.1";
     if (message.path === "/api/work/invoke") {
       const {id} = JSON.parse(message.data);
       if (id.startsWith("drive.")) posts.push(id);
@@ -66,5 +68,21 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   await page.locator("#stop-all").click();
   await page.getByText(/1 saved row/).waitFor();
   assert.equal(posts.filter(id => id === "drive.halt").length, 1);
+  await begin();
+  forwarded = true;
+  const halt = page.getByRole("button", {name: "End drive locally", exact: true});
+  await page.getByRole("button", {name: "Refresh drive", exact: true}).click();
+  await halt.click({timeout: 5000});
+  await page.getByText("Drive stopped.", {exact: true}).waitFor({timeout: 5000});
+  assert.ok(await page.getByRole("grid", {name: "Drive sources"}).isHidden());
+  forwarded = false;
+  await begin();
+  forwarded = true;
+  await page.reload();
+  await halt.waitFor({timeout: 5000});
+  assert.ok(await page.getByRole("button", {name: /^Start drive/}).isDisabled());
+  await halt.click();
+  await page.getByText("Drive stopped.", {exact: true}).waitFor({timeout: 5000});
+  assert.equal(posts.filter(id => id === "drive.halt").length, 3);
   assert.deepEqual(errors, []);
 });

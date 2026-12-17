@@ -161,6 +161,8 @@ def bind(services):
             result = reader.stop(run)
         except (KeyError, ValueError):
             abort(404, description="Unknown receiver run.")
+        except RuntimeError as error:
+            abort(409, description=redact(str(error), Known()).text)
         return dict(runId=run, halted=True, progress=result.state if decoder else "Stopped.")
 
     start.subjects = subjects

@@ -53,12 +53,14 @@ def workspace(tmp_path):
     with opened(tmp_path) as (client, headers, field, ingestor):
         boot = bootstrap(client, PAGE)[1]
 
-        def send(command, data=None, decision=None, **changes):
+        def send(command, data=None, decision=None, *, forwarded=False, **changes):
+            origin = {"Forwarded": "for=192.0.2.1"} if forwarded else {}
             event = dict(id=command, documentId=boot["documentId"], revision=boot["revision"],
-                         registryRevision=client.get(COMMANDS).json["revision"], request=data or {})
+                         registryRevision=client.get(COMMANDS, headers=origin).json["revision"],
+                         request=data or {})
             extra = {"X-Workspace-Decision": decision,
                      "X-Workspace-Confirm": "true"} if decision else {}
-            return client.post(INVOKE, headers=headers | extra, json=event | changes)
+            return client.post(INVOKE, headers=headers | extra | origin, json=event | changes)
 
         yield send, field, ingestor, boot
 
@@ -137,6 +139,33 @@ def test_emergency_stop_keeps_drive_local(workspace):
     assert send("drive.halt").status_code == 200
     assert not field.service("drive").state()["active"]
     assert field.service("drive_store").load(record).state == "stopped"
+
+
+@pytest.mark.parametrize("forwarded", [True, False])
+@pytest.mark.parametrize("command", ["drive.finish", "drive.halt"])
+def test_stops_remain_available_after_access_changes(workspace, forwarded, command):
+    send, field, ingestor, _ = workspace
+    uploads = field._services["uploads"] = Mock()
+    uploads.offer.return_value = {}
+    record = start(send)
+    observe(ingestor)
+    if not forwarded:
+        field.local_only = False
+    assert send("drive.preflight", {"board": "USB-A"}, forwarded=forwarded).status_code == 403
+    denied = send("drive.begin", {"board": "USB-A", "check": ""}, forwarded=forwarded)
+    assert denied.status_code == 403
+    request = {"record": record}
+    if command == "drive.halt":
+        field.load_settings = lambda: {"uploads": {"auto_upload": True}}
+        assert send("drive.finish", request, forwarded=forwarded).status_code == 409
+        request = {}
+    stopped = send(command, request, forwarded=forwarded)
+    assert stopped.status_code == 200, stopped.json
+    assert not field.service("drive").state()["active"]
+    assert field.service("drive_store").load(record).state == "stopped"
+    ingestor.remove_event_observer.assert_called_once()
+    if command == "drive.halt":
+        uploads.offer.assert_not_called()
 
 
 def test_only_a_local_unfiltered_document_can_start(tmp_path):

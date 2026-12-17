@@ -89,7 +89,7 @@
       "prerequisites": [
         {"capability": "fixture", "equals": true, "reason": "Load a current synthetic drive."}
       ],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["drive"], "handler": "drive.save", "requestSchema": {"record":"string"},
       "confirmation": "none", "outputs": [{"type": "fixture", "redact": []}]
     },
