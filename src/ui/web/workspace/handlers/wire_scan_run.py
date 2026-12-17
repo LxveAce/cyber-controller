@@ -226,7 +226,7 @@ def bind(services):
 
     def run(call):
         service = recon()
-        # Taken when the door admitted this confirmed run: a STOP ALL since keeps it from starting.
+        # Taken before the door admitted this confirmed run: a STOP ALL since keeps it from starting.
         stops = call.admitted
         if type(stops) is not int:
             _refuse("This scan was not admitted. Nothing was sent.", 409)

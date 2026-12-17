@@ -70,7 +70,7 @@ class Invocation:
     command: dict
     request: dict
     subjects: tuple[str, ...] = ()
-    # What the handler's ``admit`` gave when the door admitted this confirmed call, or None.
+    # What the handler's ``admit`` gave before the door admitted this confirmed call, or None.
     admitted: object = None
 
     def decision_key(self, revision):
@@ -322,13 +322,16 @@ def register(app, bp, book, services, requires_auth, authorize):
         elif token is not None:
             return refused(call, "Unexpected decision.")
 
+        admission = None
+        if review:
+            # Taken before the confirmed call can wait to be admitted: a stop while it waits, or
+            # once it is let in, reaches the handler's start.
+            admit = getattr(handler, "admit", None)
+            admission = admit() if callable(admit) else None
         with services.field.starting() if review else nullcontext(True) as admitted:
             if not admitted:
                 return refused(call, "The application is closing.", 503)
             if review:
-                # Taken as the call is admitted, so a stop from now on reaches the handler's start.
-                admit = getattr(handler, "admit", None)
-                admission = admit() if callable(admit) else None
                 try:
                     fresh = resolve(event)
                 except ValueError:

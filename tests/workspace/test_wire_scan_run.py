@@ -393,6 +393,47 @@ def test_stop_all_as_the_door_admits_the_scan_keeps_it_from_starting(hosts, monk
     assert hosts.trail.of("recon_start") == []
 
 
+@pytest.mark.parametrize("side", ["as it waits", "once it is let in"])
+def test_stop_all_at_the_door_of_a_confirmed_scan_keeps_it_from_starting(hosts, side):
+    field, asked, entries = hosts.app.extensions["cc_field"], [], []
+    starting = field.starting
+
+    @contextmanager
+    def stop_all_at_the_first_admission():
+        entries.append(side)
+        first = len(entries) == 1
+        if first and side == "as it waits":
+            asked.append(hosts.service.cancel_network())
+        with starting() as admitted:
+            if first and side == "once it is let in":
+                asked.append(hosts.service.cancel_network())
+            yield admitted
+
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    decision = post().json["decision"]
+    field.starting = stop_all_at_the_first_admission
+    try:
+        started = post(decision)
+    finally:
+        field.starting = starting
+    assert asked == [[]]
+    assert started.status_code == 409, started.json
+    assert "STOP ALL was pressed" in started.json["error"] and started.json["refused"] is True
+    assert hosts.service.list() == [] and hosts.service._live == {} and hosts.wire.sent == []
+    assert hosts.trail.of("recon_start") == []
+
+
+def test_stop_all_before_the_confirmation_leaves_the_confirmed_scan_to_start(hosts):
+    post = hosts.send("hosts.run", scope="127.0.0.1", line=f"netscan 127.0.0.1 --ports 9 {QUIET}")
+    decision = post().json["decision"]
+    assert hosts.service.cancel_network() == []
+    started = post(decision)
+    assert started.status_code == 200, started.json
+    assert started.json["result"]["started"] is True
+    hosts.service.cancel_network()
+    hosts.follow(started.json["result"]["runId"])
+
+
 def test_a_stop_of_checked_boards_leaves_the_network_scans_and_stop_all_ends_them(hosts):
     hosts.wire.held.add("127.0.0.2")
     with listener() as port:
