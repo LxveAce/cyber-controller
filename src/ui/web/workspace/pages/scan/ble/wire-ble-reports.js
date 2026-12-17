@@ -160,7 +160,19 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     if (data) timer = setTimeout(updateReports, 3000);
   }
 
-  function started({detail}) {
+  function stopRequested(runId) {
+    followed = runId;
+    result.textContent = "Stop requested. Check the board for confirmation.";
+  }
+
+  function surveyResult({detail}) {
+    if (!pending && detail?.state === "stopping" && running?.some(run => run.runId === detail.runId)) {
+      stopRequested(detail.runId);
+      waiting = null;
+      controls();
+      updateReports();
+      return;
+    }
     if (detail?.kind !== "bleStart") return;
     followed = detail.runId;
     select.prepend(new Option(detail.port, followed));
@@ -188,8 +200,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
       result.textContent = root.ownerDocument.getElementById("command-announcement").textContent ||
         "Command cancelled.";
     } else if (id === stop) {
-      followed = request.runId;
-      result.textContent = "Stop requested. Check the board for confirmation.";
+      stopRequested(request.runId);
     }
     pending = null;
     controls();
@@ -216,7 +227,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     updateReports();
   }
 
-  root.closest("#document").addEventListener("result", started, options);
+  root.closest("#document").addEventListener("result", surveyResult, options);
   board.addEventListener("change", () => {
     select.value = running?.find(run => run.port === board.value)?.runId || "";
     controls();

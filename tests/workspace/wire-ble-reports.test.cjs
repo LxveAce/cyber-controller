@@ -88,6 +88,25 @@ test("BLE grids copy and export only the selected report or device", async t => 
   }
 });
 
+test("BLE palette stop follows the selected survey and refreshes reports", async t => {
+  const app = await openPage(t, false);
+  if (!app) return;
+  const {page, panel, posts} = app;
+  await panel.getByLabel("Running survey").selectOption({label: "USB-2"});
+  await page.locator(".palette-trigger").click();
+  const search = page.locator(".ws-palette input");
+  await search.fill("ble.stopSurvey");
+  const stopped = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
+    r.request().postDataJSON().id === "ble.stopSurvey");
+  await search.press("Enter");
+  assert.equal((await stopped).status(), 200);
+  await panel.getByText(/Stop requested/).waitFor({timeout: 3000});
+  await panel.getByText("Bench", {exact: true}).waitFor();
+  assert.equal(app.reads, 2);
+  assert.deepEqual(posts.filter(event => event.id === "ble.stopSurvey").map(event => event.request),
+    [{runId: "20250101-102030-1234"}]);
+});
+
 test("BLE reads the analyzer and stops only the selected survey", async t => {
   const app = await openPage(t, false);
   if (!app) return;
