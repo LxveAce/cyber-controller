@@ -120,8 +120,13 @@ test("toolbar Start explains the same missing selection as the page", async t =>
     const start = page.locator('[data-verb="start"]');
     assert.equal(await button.isDisabled(), true);
     assert.equal(await start.getAttribute("aria-disabled"), "true", path);
-    assert.ok(await button.getAttribute("title"));
-    assert.equal(await start.getAttribute("title"), await button.getAttribute("title"));
+    if (path === "scan/ble") {
+      await page.locator('#document [data-start-command][title*="disk storage"]').waitFor();
+    }
+    const [title, toolbarTitle] = await button.evaluate(node =>
+      [node.title, document.querySelector('[data-verb="start"]').title]);
+    assert.ok(title);
+    assert.equal(toolbarTitle, title, path);
   }
 });
 
