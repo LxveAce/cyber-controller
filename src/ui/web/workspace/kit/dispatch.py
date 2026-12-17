@@ -297,7 +297,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         if not stop and services.field.limited():
             return jsonify(error="Rate limited.", refused=True), 429
         if not _classified(book, handler, call):
-            return refused(call, "Command classification missing or inconsistent.")
+            return refused(call, getattr(handler, "classification_error",
+                                         "Command classification missing or inconsistent."))
         review = call.command["confirmation"] == "required"
         if review:
             decisions = services.decisions

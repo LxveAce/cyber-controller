@@ -100,6 +100,9 @@ def test_exact_work_only_and_no_forced_interruption(command):
         target = dict(port="USB-A", work="ab123456")
         with desk.engine._port_guard("USB-A", "flash", target["work"]):
             stop = desk.engine._here.work.stop
+            missing = post(desk, event, request=target | dict(work=""))
+            assert missing.status_code == 403
+            assert "job ID" in missing.json["error"]
             for bad in [dict(work=""), dict(port="unknown"), dict(work="other"),
                         dict(confirm=True)]:
                 assert post(desk, event, request=target | bad).status_code in (403, 409)

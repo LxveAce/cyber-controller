@@ -57,6 +57,7 @@ def bind(services):
         return dict(target, status=response.status_code, receipt=response.get_json())
 
     cancel.classify = classify
+    cancel.classification_error = "Refresh Jobs and choose the exact port and job ID on this computer."
     return {
         "firmware-jobs.refresh": review,
         "firmware-jobs.stop": cancel,
