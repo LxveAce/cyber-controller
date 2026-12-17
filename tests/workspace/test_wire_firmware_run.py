@@ -1105,3 +1105,20 @@ def test_a_staged_image_changed_while_the_chip_is_read_never_reaches_the_writer(
         assert staged and not writer.called
         assert any(p.get("wrote") is False and "SHA-256" in p.get("message", "")
                    for _, p in desk.events if isinstance(p, dict) and p.get("done"))
+
+
+def test_reload_tells_the_page_whether_its_reading_still_holds_without_giving_it_out():
+    with desktop() as desk:
+        def listed():
+            return ask(desk, run.LOOK)().json["result"]["boards"][0]
+
+        assert not listed().get("readingId")
+        reading = read_version(desk)
+        live = listed()
+        assert live.get("readingId") and reading not in json.dumps(live)
+        connect(desk)
+        assert not listed().get("readingId")
+        read_version(desk)
+        assert listed()["readingId"] != live["readingId"]
+        ask(desk, run.CHIP, port="USB-A")()
+        assert not listed().get("readingId")

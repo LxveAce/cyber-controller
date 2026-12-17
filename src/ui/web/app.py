@@ -60,9 +60,9 @@ from src.core.device_manager import (
     BeforeWrite,
     ConnectionBinding,
     DeviceManager,
-    usb_identity,
     UnlockMayHaveCounted,
     UnlockNotKnown,
+    usb_identity,
 )
 from src.core.device_readiness import DeviceStatusFacts, explain_readiness
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER, FlashEngine
@@ -3540,6 +3540,14 @@ def create_app(
         """Whether *reading* is the last version read on *port*, as :func:`_reading_of` says."""
         return _reading_of(port, reading) is not None
 
+    def _reading_id(port: str, reading: str | None = None) -> str | None:
+        """Let a page recognize its live reading without handing out the update permission."""
+        held = _version_reads.get(port)
+        if held is None or _reading_of(port, held[0] if reading is None else reading) is not held:
+            return None
+        return hashlib.sha256(held[0].encode()).hexdigest()
+
+    app.extensions["cc_version_reading_id"] = _reading_id
     app.extensions["cc_version_reading_holds"] = _reading_holds
 
     def _use_reading(port: str, held: tuple[str, ConnectionBinding, int]) -> bool:

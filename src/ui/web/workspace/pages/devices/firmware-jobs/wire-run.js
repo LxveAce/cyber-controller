@@ -163,7 +163,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       [FLASH]: {port, profile: firmware.value, variant: build.value, mode: mode.value,
         preBackup: preBackup.checked, unproven: row?.why === "not shown" && unproven.checked},
       [UPDATE]: {port, variant: builds?.profile === choices?.update ? build.value : "",
-        reading: readings.get(port)?.reading || ""},
+        reading: readings.get(chosenBoard()?.id)?.reading || ""},
       [FILE]: {port, name: file.value},
       [RESTORE]: {port, name: backup.value}
     }[id];
@@ -191,7 +191,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     }
     if (id === UPDATE) {
       if (!choices.update) return "The app lists no Marauder firmware.";
-      return versionOffer(readings.get(item.port), builds?.release).update ? "" :
+      return versionOffer(readings.get(item.id), builds?.release).update ? "" :
         "Read the running version first. An update is offered only to a board that answered.";
     }
     if (id === FLASH) {
@@ -230,14 +230,14 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     modeNote.textContent = choices?.notes.modes[mode.value] || "";
     warnings.textContent = choices?.notes.warnings || "";
     const item = chosenBoard();
-    const reading = item && readings.get(item.port);
+    const reading = item && readings.get(item.id);
     const chip = !reading ? "" : reading.chip ? "Chip " + reading.chip :
       reading.notRead ? "Chip not read: " + (reading.message || reading.notRead) : "";
     const size = !reading?.chip ? "" : Number.isFinite(reading.flashMb) ?
       reading.flashMb + " MB flash" : "Flash size not reported, so a full write is refused";
     facts.textContent = !item ? "" : [item.firmware ? "Known as " + item.firmware :
       "Firmware not known", item.connected ? "Connected" : "Not connected", chip, size,
-    reading?.running ? "Running " + reading.running : ""].filter(Boolean).join(" · ");
+    reading?.running && reading.reading ? "Running " + reading.running : ""].filter(Boolean).join(" · ");
     const release = builds && builds.profile === choices?.update ? builds.release : "";
     const update = versionOffer(reading, release);
     offer.textContent = update.text + (update.update ? " Update: " + choices.notes.update : "");
@@ -285,11 +285,12 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     choices = detail;
     // What was read of a board stays while the board is in the document. A version reading
     // offers an update only while the board is the one read and still connected.
-    for (const [port, reading] of readings) {
-      const item = detail.boards.find(entry => entry.port === port);
-      if (!item) readings.delete(port);
-      else if (reading.reading && (item.id !== reading.board || !item.connected)) {
-        readings.set(port, {...reading, reading: ""});
+    for (const [id, reading] of readings) {
+      const item = detail.boards.find(entry => entry.id === id);
+      if (!item) readings.delete(id);
+      else if (reading.reading && (!item.connected || !item.readingId ||
+        item.readingId !== reading.readingId)) {
+        readings.set(id, {...reading, reading: ""});
       }
     }
     fill(board, detail.boards, boardText, item => item.port, "Choose a board");
@@ -331,6 +332,12 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     buildNote.textContent = notes.join(" ");
   }
 
+  function connection(item, connected) {
+    item.connected = connected;
+    const option = [...board.options].find(entry => entry.value === item.port);
+    if (option) option.textContent = boardText(item);
+  }
+
   function result({detail}) {
     if (waiting && Array.isArray(detail?.ports) && "observed_at" in detail) {
       // The job list has its reply. A read sent while it waited would have replaced it.
@@ -341,30 +348,31 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     }
     if (detail?.kind === "firmware-look") showChoices(detail);
     else if (detail?.kind === "firmware-builds" && detail.profile === firmware.value) showBuilds(detail);
-    else if (detail?.kind === "firmware-board") {
-      // Reading the chip closed the connection a version was read on: the chip is kept, and the
-      // update offered from that reading is not.
-      readings.set(detail.port, {...readings.get(detail.port), chip: detail.chip,
-        flashMb: detail.flashMb, notRead: detail.notRead, message: detail.message, reading: ""});
-      // The app let go of its connection to read the chip, as the existing card does.
-      const item = choices?.boards.find(entry => entry.port === detail.port);
-      if (item?.connected) {
-        item.connected = false;
-        const option = [...board.options].find(entry => entry.value === item.port);
-        if (option) option.textContent = boardText(item);
+    else if (detail?.kind === "firmware-board" || detail?.kind === "firmware-version") {
+      const item = choices?.boards.find(entry => entry.id === detail.board);
+      if (!item) return;
+      const previous = readings.get(item.id);
+      if (detail.kind === "firmware-board") {
+        connection(item, false);
+        readings.set(item.id, {...previous, chip: detail.chip, flashMb: detail.flashMb,
+          notRead: detail.notRead, message: detail.message, reading: ""});
+      } else {
+        if (detail.reading) connection(item, true);
+        readings.set(item.id, {...previous, running: detail.running, refused: detail.refused,
+          message: detail.message, reading: detail.reading || "", readingId: detail.readingId});
       }
-    } else if (detail?.kind === "firmware-version") {
-      const item = choices?.boards.find(entry => entry.port === detail.port);
-      readings.set(detail.port, {...readings.get(detail.port), running: detail.running,
-        refused: detail.refused, message: detail.message, reading: detail.reading || "",
-        board: item?.id});
     } else return;
     controls();
   }
 
   function started(detail, id) {
-    // Any start that can write leaves what was read of the board stale.
-    if (id !== BACKUP) readings.delete(detail.port);
+    const item = choices?.boards.find(entry => entry.port === detail.port);
+    if (item) {
+      connection(item, false);
+      const previous = readings.get(item.id);
+      if (id === BACKUP && previous) readings.set(item.id, {...previous, reading: ""});
+      else readings.delete(item.id);
+    }
     notice.textContent = "Started " + detail.job + " on " + detail.port + " · job " +
       detail.work + ". Progress and Stop are in the job list. " + (id === BACKUP ? "" :
         "Read the board again after the job ends.");

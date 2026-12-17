@@ -150,20 +150,29 @@ def bind(services):
     def devices():
         return services.field.device_manager
 
+    def reading_id(port, reading=None):
+        return current_app.extensions["cc_version_reading_id"](port, reading)
+
     def boards(call):
         found = []
         for device in devices().list_devices():
             ids = services.subjects(replace(call, request={"port": device.port}))
             if ids:
                 found.append(dict(id=ids[0], port=device.port, firmware=_firmware(device),
-                                  connected=bool(device.connected)))
+                                  connected=bool(device.connected),
+                                  readingId=reading_id(device.port)))
         return found
 
-    def board(call):
+    def read_board_id(call):
         port = call.request.get("port")
-        if not isinstance(port, str) or not services.subjects(
-                replace(call, request={"port": port})):
+        ids = services.subjects(replace(call, request={"port": port})) if isinstance(
+            port, str) else ()
+        if not ids:
             _refuse(CHOOSE_BOARD, 403)
+        return port, ids[0]
+
+    def board(call):
+        port, _ = read_board_id(call)
         return port, devices().get_device(port)
 
     def reviewed(call):
@@ -322,21 +331,25 @@ def bind(services):
                     requirements=needs if status == 200 else None)
 
     def chip(call):
-        port, _ = board(call)
+        port, identity = read_board_id(call)
         response = fixed_view(current_app, "api_board", "/api/board",
                               body=json.dumps({"port": port}).encode())
         data = response.get_json(silent=True)
         if response.status_code != 200 or not isinstance(data, dict):
             _refuse(_said(data, "The board could not be read."), max(response.status_code, 400))
-        return dict(kind="firmware-board", port=port, chip=data.get("chip") or None,
+        if read_board_id(call)[1] != identity:
+            _refuse(CHANGED, 409)
+        return dict(kind="firmware-board", port=port, board=identity, chip=data.get("chip") or None,
                     flashMb=data.get("flash_mb"), notRead=data.get("not_read") or None,
                     message=data.get("message") or "")
 
     def version(call):
-        port, _ = board(call)
+        port, identity = read_board_id(call)
         response = fixed_view(current_app, "api_command", "/api/command", body=json.dumps(
             {"port": port, "command": "protocolinfo", "read_version": True}).encode())
         data = response.get_json(silent=True)
+        if read_board_id(call)[1] != identity:
+            _refuse(CHANGED, 409)
         if response.status_code == 429:
             _refuse("Rate limited.", 429)
         if response.status_code == 200 and isinstance(data, dict):
@@ -344,12 +357,13 @@ def bind(services):
             # The app's name for the reading: an update is offered from it, and only while the
             # board and the connection it was read on are the port's.
             reading = data.get("reading") if running else None
-            return dict(kind="firmware-version", port=port, running=running, refused=None,
-                        reading=reading if isinstance(reading, str) else None,
+            live = reading_id(port, reading) if isinstance(reading, str) else None
+            return dict(kind="firmware-version", port=port, board=identity, running=running,
+                        refused=None, reading=reading if live else None, readingId=live,
                         message="" if running else "No matching reply.")
         known = isinstance(data, dict) and data.get("error") == "not_marauder"
         # Only a read the board answered offers an update. A refused read offers none.
-        return dict(kind="firmware-version", port=port, running=None,
+        return dict(kind="firmware-version", port=port, board=identity, running=None,
                     refused="not_marauder" if known else "read",
                     message=_said(data, "Check the connection."))
 

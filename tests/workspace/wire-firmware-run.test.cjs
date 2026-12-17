@@ -40,7 +40,7 @@ function flask() {
   };
 }
 
-test("choose a board and a build, read the board, and start a reviewed flash that shows in the job list", async t => {
+async function jobs(t) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = flask();
@@ -92,6 +92,11 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   assert.deepEqual(look.boards.map(item => item.port), ["USB-A", "USB-B"]);
   assert.doesNotMatch(JSON.stringify(look), /private-number/);
 
+  return {app, page, posts, errors, board, panel};
+}
+
+test("choose a board and a build, read the board, and start a reviewed flash that shows in the job list", async t => {
+  const {app, page, posts, errors, board, panel} = await jobs(t);
   // Nothing can start before a board and a firmware are chosen, and each start says why.
   const flash = page.getByRole("button", {name: /^Flash build/});
   assert.equal(await flash.isDisabled(), true);
@@ -228,3 +233,57 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   await app.request({release: true});
   assert.deepEqual(errors, []);
 });
+
+for (const change of ["backup", "reconnect", "replacement"]) {
+  test("the board facts and update offer after a " + change, async t => {
+    const {app, page, board, errors} = await jobs(t);
+    page.setDefaultTimeout(5000);
+    const facts = page.getByRole("status", {name: "On the board"});
+    const update = page.getByRole("button", {name: /^Update Marauder/});
+    const offer = page.getByLabel("Marauder update");
+    const read = page.getByRole("button", {name: "Read running version"});
+    async function refresh() {
+      const old = await board.locator("option", {hasText: "USB-A"}).elementHandle();
+      await page.getByRole("button", {name: "Reload boards and firmware"}).click();
+      await page.waitForFunction(option => !option.isConnected, old);
+    }
+
+    await board.selectOption("USB-A");
+    await page.getByRole("button", {name: "Detect chip"}).click();
+    await facts.filter({hasText: "Chip esp32 · 4 MB flash"}).waitFor();
+    await app.request({connect: "USB-A"});
+    await page.getByRole("combobox", {name: "Firmware", exact: true}).selectOption("ESP32 Marauder");
+    await page.getByRole("button", {name: "Look up builds"}).click();
+    await page.getByLabel("Build", {exact: true}).locator("option", {hasText: "Old hardware"})
+      .waitFor({state: "attached"});
+    await read.click();
+    await update.waitFor();
+    await refresh();
+    assert.equal(await update.isVisible(), true);
+    assert.match(await facts.textContent(), /Chip esp32 · 4 MB flash/);
+
+    if (change === "backup") {
+      await page.getByRole("button", {name: /^Backup/}).click();
+      await page.getByRole("dialog").getByRole("button", {name: "Confirm"}).click();
+      await page.getByRole("status", {name: "Firmware work"}).filter({hasText: "Started backup"}).waitFor();
+      assert.equal(await update.isHidden(), true);
+      assert.match(await facts.textContent(), /Not connected · Chip esp32/);
+      await app.request({release: true});
+    } else if (change === "reconnect") {
+      await app.request({connect: "USB-A"});
+      await refresh();
+      assert.equal(await update.isHidden(), true);
+      assert.match(await facts.textContent(), /Connected · Chip esp32/);
+      assert.match(await offer.textContent(), /when last read/);
+      await read.click();
+      await update.waitFor();
+    } else {
+      await app.request({plug: "USB-A"});
+      await refresh();
+      assert.doesNotMatch(await facts.textContent(), /esp32|4 MB|v1\.0\.0/);
+      assert.equal(await offer.textContent(), "");
+      assert.equal(await update.isHidden(), true);
+    }
+    assert.deepEqual(errors, []);
+  });
+}
