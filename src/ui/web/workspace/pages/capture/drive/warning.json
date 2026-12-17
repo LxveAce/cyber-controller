@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "drive",
+  "name": "warning",
+  "title": "Recording warnings",
+  "commands": [
+    {
+      "id": "drive.acknowledge", "label": "Acknowledge warning", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Acknowledge warning · WRITES"],
+      "shortcut": null, "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.acknowledge",
+      "requestSchema": {"record":"string","occurrence":"string"},
+      "confirmation": "required", "outputs": [{"type":"drive","redact":[]}]
+    }
+  ]
+}

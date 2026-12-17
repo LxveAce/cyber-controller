@@ -8,9 +8,10 @@ import re
 import shutil
 import time
 import weakref
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from threading import Event, Lock, Thread
+from uuid import uuid4
 
 from src.core.alerts.evidence_log import EvidenceLog
 from src.core.field import files
@@ -283,6 +284,13 @@ def _snapshot(limit):
     return files.BoundedTable(limit, lambda row: (row["last_seen"],))
 
 
+@dataclass(frozen=True)
+class _Occurrence:
+    warning: DriveWarning
+    id: str = field(default_factory=lambda: uuid4().hex)
+    notified_at: float | None = None
+
+
 class DriveRecorder:
     # The drive service starts the watch separately, passing only the session id.
     _active = weakref.WeakValueDictionary()
@@ -312,8 +320,10 @@ class DriveRecorder:
         self._counts = dict.fromkeys(("wifi", "ble", "bt", "aircraft", "mesh", "alerts",
                                       "rows", "placed", "unplaced", "ignored", "dropped"), 0)
         self._counts.update(session.counts)
-        self._warnings = {w.text: w for w in session.warnings if w.lasting}
+        self._warnings = {w.text: _Occurrence(w) for w in session.warnings if w.lasting}
+        self._missed_evidence = 0
         self._lost = self._restored = None
+        self._recovery = None
         self._had_fix = False
         self._last_fix = None
         self._dirty = False
@@ -383,7 +393,9 @@ class DriveRecorder:
             self._pending["observations"].append(obs)
             self._recent.add(obs.to_json())
             self._track(fix)
-            self._position_status(obs.lat is not None)
+            # A delayed observation can be unplaced even while the current fix is good.
+            if not hasattr(self.position, "current"):
+                self._position_status(obs.lat is not None)
 
     def _room(self, stream):
         self._dirty = True
@@ -468,15 +480,49 @@ class DriveRecorder:
         rows = page.rows[:min(500, integer(limit, 1))]
         return Page(rows, page.next_cursor - len(page.rows) + len(rows), page.dropped)
 
+    def _check_evidence(self):
+        missed = self.evidence.dropped + self.evidence.errors
+        if missed > self._missed_evidence:
+            self._missed_evidence = missed
+            self._warn("storage", "Some alert evidence could not be saved.", lasting=True)
+
+    def warning_snapshot(self) -> dict:
+        with self._lock:
+            self._check_evidence()
+            rows = [dict(item.warning.to_json(), occurrence=item.id, notified_at=item.notified_at)
+                    for item in self._warnings.values()]
+            return dict(warnings=rows, recovery=self._recovery)
+
     def warnings(self) -> list[DriveWarning]:
         with self._lock:
-            if self.evidence.dropped or self.evidence.errors:
-                self._warn("storage", "Some alert evidence could not be saved.", lasting=True)
-            return list(self._warnings.values())
+            self._check_evidence()
+            return [item.warning for item in self._warnings.values()]
 
-    def _warn(self, code, text, lasting=False):
-        if text not in self._warnings:
-            self._warnings[text] = DriveWarning(code, text, time.time(), False, lasting)
+    def acknowledge_warning(self, occurrence: str) -> bool:
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._check_evidence()
+            for text, item in self._warnings.items():
+                if item.id != occurrence:
+                    continue
+                if not item.warning.acknowledged:
+                    acknowledged = replace(item.warning, acknowledged=True)
+                    self._warnings[text] = replace(item, warning=acknowledged)
+                    self._dirty = True
+                return True
+            return False
+
+    def _warn(self, code, text, lasting=False, *, since=None):
+        current = self._warnings.get(text)
+        if current is None or (lasting and current.warning.acknowledged):
+            now = time.time()
+            warning = DriveWarning(code, text, now if since is None else since, False, lasting)
+            self._warnings[text] = _Occurrence(warning, notified_at=now)
+            self._dirty = True
+
+    def _resolve(self, text):
+        if self._warnings.pop(text, None) is not None:
             self._dirty = True
 
     def _position_status(self, usable):
@@ -485,14 +531,20 @@ class DriveRecorder:
         if usable:
             self._had_fix = True
             self._lost = None
-            self._restored = self._restored or now
-            if now - self._restored >= 3:
-                self._warnings.pop(lost, None)
-        elif self._had_fix:
+            if lost not in self._warnings:
+                return
+            self._restored = self._restored or (now, time.time())
+            if now - self._restored[0] >= 3:
+                self._recovery = dict(since=self._restored[1], notified_at=time.time())
+                self._resolve(lost)
+        else:
             self._restored = None
-            self._lost = self._lost or now
-            if now - self._lost >= 15:
-                self._warn("position", lost)
+            if not self._had_fix or lost in self._warnings:
+                return
+            self._lost = self._lost or (now, time.time())
+            if now - self._lost[0] >= 15:
+                self._recovery = None
+                self._warn("position", lost, since=self._lost[1])
 
     def _check_health(self):
         try:
@@ -514,13 +566,13 @@ class DriveRecorder:
             if free is not None and free < 128 * 1024**2:
                 self._warn("storage", low)
             elif free is not None and free >= 160 * 1024**2:
-                self._warnings.pop(low, None)
+                self._resolve(low)
             if battery is not None and battery <= 5 and not reading.get("charging"):
                 self._battery_due = _BATTERY not in self._warnings
             elif battery is not None and (battery >= 10 or reading.get("charging")):
                 self._battery_due = False
-                self._warnings.pop(_BATTERY, None)
-                self._warnings.pop(_BATTERY_ERROR, None)
+                self._resolve(_BATTERY)
+                self._resolve(_BATTERY_ERROR)
 
     def _prepare(self, state):
         with self._lock:
@@ -603,7 +655,7 @@ class DriveRecorder:
             self._stored = counts["rows"] - active
             if self._battery_due:
                 self._battery_due = False
-                self._warnings[_BATTERY] = saved
+                self._warnings[_BATTERY] = _Occurrence(saved)
             self._warnings.pop(_BATTERY_ERROR, None)
             self._warnings.pop(_WRITE_ERROR, None)
 
@@ -619,8 +671,9 @@ class DriveRecorder:
             with self._lock:
                 if self._battery_due:
                     self._warn("source", _BATTERY_ERROR)
-                self._warn("storage", _WRITE_ERROR)
-                self._warn("storage", "Recording may be incomplete.", lasting=True)
+                if _WRITE_ERROR not in self._warnings:
+                    self._warn("storage", _WRITE_ERROR)
+                    self._warn("storage", "Recording may be incomplete.", lasting=True)
             if state != "running":
                 self.session = replace(self.session, state="incomplete", stopped_at=time.time(),
                                        warnings=tuple(self.warnings()))

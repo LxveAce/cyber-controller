@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "drive", "id": "drive.acknowledge", "handler": "drive.acknowledge",
+      "classes": ["WRITES"], "freeText": ["occurrence"]
+    }
+  ]
+}

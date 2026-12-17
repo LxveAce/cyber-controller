@@ -12,7 +12,7 @@ from flask import Response, request
 from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
 from src.core.drive.board_feed import BoardsUnavailable, session_ports
-from src.core.drive.recorder import IgnoreList
+from src.core.drive.recorder import DriveRecorder, IgnoreList
 from src.core.drive.service import SOURCE_NAMES, saved_boards
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.lora.files import write_mesh_files
@@ -135,6 +135,19 @@ def _status(name, service):
     return "not available"
 
 
+def warning_recorder(ctx):
+    drive = ctx.service("drive")
+    if drive is None:
+        raise RuntimeError
+    state = drive.state()
+    if not state["active"]:
+        return None, False
+    current = DriveRecorder.active(ctx.service("drive_store"), state["session"]["id"])
+    if current is None:
+        raise RuntimeError
+    return current, state["state"] == "stopping"
+
+
 def _snapshot(store, session_id, stream):
     cursor = 0
     while True:
@@ -188,6 +201,19 @@ def register(app, ctx):
         elif not state["active"]:
             state["can_select_boards"] = ctx.local_only and gate_api.made_here(ctx.behind_proxy)
         return state
+
+    @app.route("/api/drive/warnings")
+    @ctx.requires_auth
+    @_respond
+    def drive_warnings():
+        with session_lifecycle_lock:
+            current, stopping = warning_recorder(ctx)
+            if current is None:
+                return dict(session_id=None, stopping=False, warnings=[], recovery=None, quiet=None)
+            watch = _status("alert_watch", ctx.service("alert_watch"))
+            return dict(session_id=current.session.id, stopping=stopping,
+                        quiet=watch.get("quiet") if isinstance(watch, dict) else None,
+                        **current.warning_snapshot())
 
     @app.route("/api/drive/preflight")
     @ctx.requires_auth
