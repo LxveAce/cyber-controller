@@ -214,11 +214,18 @@ def register(app, bp, book, services, requires_auth, authorize):
         session["workspace_closed"] = closed
         session["workspace_last"] = key
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
-        return dict(**describe(*current(key)), readOnly="file" in route["refs"],
+        opened = current(key)
+        return dict(**describe(*opened), readOnly="file" in route["refs"],
                     names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
                     display=persistence.display(user(), route["slug"], authorize,
                                                 services.storage),
-                    devices=services.boards())
+                    devices=picker(opened[1]))
+
+    def picker(document):
+        """The registered boards this document holds. A page opened on one board offers only
+        that board, so the picker never names a board the page's commands refuse."""
+        held = set(document.objects)
+        return [board for board in services.boards() if board.get("id") in held]
 
     def describe(key, document, scope, access):
         return dict(documentId=key, revision=document.revision, scope=scope,
@@ -238,8 +245,11 @@ def register(app, bp, book, services, requires_auth, authorize):
     @bp.get("/api/work/boards")
     @requires_auth
     def boards():
-        """The boards of the device picker, as the page opened with them. Changes nothing."""
-        response = jsonify(devices=services.boards())
+        """The boards of the device picker for the page's document. Changes nothing."""
+        key = request.headers.get("X-Workspace-Document")
+        if not isinstance(key, str) or not key:
+            abort(400, description="Name the page's document.")
+        response = jsonify(devices=picker(current(key)[1]))
         response.cache_control.no_store = True
         return response
 

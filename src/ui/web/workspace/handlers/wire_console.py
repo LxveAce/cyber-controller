@@ -22,9 +22,15 @@ CONSOLE = {"read": "console.reading", (): "console.send", ("lab-only",): "consol
 def bind(services):
     def commands(call):
         port = call.request["port"]
-        device = services.field.device_manager.get_device(port) if isinstance(port, str) else None
-        if device is None or not services.subjects(replace(call, request={"port": port})):
-            abort(400, description="Choose a registered board in the device picker.")
+        if not isinstance(port, str) or not port:
+            abort(400, description="Choose a board in the device picker.")
+        device = services.field.device_manager.get_device(port)
+        if device is None:
+            abort(400, description=f"{port} is not registered. Scan Ports in Inventory, then "
+                                   "Connect.")
+        if not services.subjects(replace(call, request={"port": port})):
+            abort(400, description=f"This page is not open on {port}. Choose one of its boards "
+                                   "in the device picker.")
         firmware = device.firmware or resolve_protocol_name(device.name) or ""
         rows = []
         for info in get_protocol(firmware).get_commands():

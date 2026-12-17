@@ -36,3 +36,34 @@ test("A subscription the app turns away is asked again, and the page says it is 
     assert.deepEqual(await rig.wire("COM8"), []);
     assert.deepEqual(errors, []);
   });
+
+test("A page opened on one board offers only that board in the picker, whatever this tab chose before",
+  {timeout: 90000}, async t => {
+    const rig = await open(t, "/work/devices/inventory");
+    if (!rig) return;
+    const {page, errors, posts} = rig;
+    await page.goto(rig.origin + "/work/devices/inventory");
+    const option = port => page.locator("#device option").filter({hasText: port}).getAttribute("value");
+    const com7 = await option("COM7");
+    await page.locator("#device").selectOption(await option("COM8"));
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("workspace.device")), "COM8");
+
+    await page.goto(rig.origin + "/work/devices/inventory?pane=terminal&device=" + com7);
+    const values = await page.locator("#device option").evaluateAll(nodes =>
+      nodes.map(node => node.value).filter(Boolean));
+    assert.deepEqual(values, [com7]);
+    assert.equal(await page.locator("#device").inputValue(), com7);
+    const pane = page.locator(".ws-dock").getByRole("tabpanel", {name: "Terminal"});
+    const head = pane.locator(".dock-line").first();
+    await head.getByText(/^COM7 · marauderConnected/).waitFor();
+
+    const input = pane.getByRole("textbox", {name: "Line for the board"});
+    await input.fill("scanap");
+    await input.press("Enter");
+    await pane.locator(".ws-status [role=status]").getByText("Sent to COM7.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), ["scanap\n"]);
+    assert.deepEqual(await rig.wire("COM8"), []);
+    assert.deepEqual(posts.filter(event => event.id.startsWith("terminal.")).map(event => event.request),
+      [{port: "COM7", command: "scanap"}, {port: "COM7", command: "scanap"}]);
+    assert.deepEqual(errors, []);
+  });

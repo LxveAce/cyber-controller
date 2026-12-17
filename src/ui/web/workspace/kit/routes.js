@@ -599,7 +599,8 @@
     let storage = null;
     try { storage = win.sessionStorage; } catch { storage = null; }
     const live = createLive(win, {csrf, devices: boards, storage,
-      fetch: path => win.fetch(path, {credentials: "same-origin", cache: "no-store", signal})});
+      fetch: path => win.fetch(path,
+        {credentials: "same-origin", cache: "no-store", headers, signal})});
     snapshot.live = live;
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});

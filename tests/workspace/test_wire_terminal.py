@@ -321,7 +321,39 @@ def test_a_document_of_one_board_opens_no_sibling(desk):
     assert desk.ask("inventory.terminal", port="COM7")().status_code == 200
     sibling = desk.ask("inventory.terminal", port="COM8")()
     assert sibling.status_code == 400
-    assert desk.ask("terminal.line", port="COM8", command=SAFE)().status_code == 400
+    refused = desk.ask("terminal.line", port="COM8", command=SAFE)()
+    assert refused.status_code == 400
+    assert refused.json["error"] == ("This page is not open on COM8. Choose one of its boards "
+                                     "in the device picker.")
+    assert desk.conns["COM8"].wire == []
+
+
+def test_the_picker_of_a_document_of_one_board_offers_only_that_board(desk):
+    desk.board("COM7")
+    desk.board("COM8")
+    desk.start("/work/devices/inventory")
+    every = desk.client.get("/api/work/boards",
+                            headers={"X-Workspace-Document": desk.boot["documentId"]})
+    assert [row["port"] for row in every.json["devices"]] == ["COM7", "COM8"]
+    assert [row["port"] for row in desk.boot["devices"]] == ["COM7", "COM8"]
+    com7 = FieldDocuments(desk.field).resolve_port("COM7")
+    desk.open_page(f"/work/devices/inventory?pane=terminal&device={com7}")
+    assert [row["port"] for row in desk.boot["devices"]] == ["COM7"]
+    one = desk.client.get("/api/work/boards",
+                          headers={"X-Workspace-Document": desk.boot["documentId"]})
+    assert [row["port"] for row in one.json["devices"]] == ["COM7"]
+    # The list belongs to a page's document: without one it is refused.
+    assert desk.client.get("/api/work/boards").status_code == 400
+    assert desk.client.get("/api/work/boards",
+                           headers={"X-Workspace-Document": "closed"}).status_code == 409
+
+
+def test_an_unregistered_port_is_refused_with_its_own_reason(desk):
+    desk.board("COM7")
+    desk.start()
+    refused = desk.ask("terminal.reading", port="COM5", command=SAFE)()
+    assert refused.status_code == 400
+    assert refused.json["error"] == "COM5 is not registered. Scan Ports in Inventory, then Connect."
 
 
 def test_the_stream_carries_every_board_line_as_data(desk):
@@ -391,7 +423,9 @@ def test_the_device_picker_lists_each_registered_board_with_what_the_app_knows_o
     com8 = desk.board("COM8")
     desk.start()
     com8.emit(PROMPT_LINE)
-    rows = {row["port"]: row for row in desk.client.get("/api/work/boards").json["devices"]}
+    rows = {row["port"]: row for row in desk.client.get(
+        "/api/work/boards", headers={"X-Workspace-Document": desk.boot["documentId"]}).json[
+        "devices"]}
     assert (rows["COM7"]["link"], rows["COM7"]["gated"], rows["COM7"]["connected"]) == (
         "Connected", False, True)
     assert (rows["COM8"]["link"], rows["COM8"]["gated"]) == ("At its gate", True)

@@ -52,8 +52,12 @@ def lines(services, ids):
         if not isinstance(port, str) or not port:
             abort(400, description="Choose a board in the device picker.")
         device = manager().get_device(port)
-        if device is None or not services.subjects(replace(call, request={"port": port})):
-            abort(400, description="Choose a registered board in the device picker.")
+        if device is None:
+            abort(400, description=f"{port} is not registered. Scan Ports in Inventory, then "
+                                   "Connect.")
+        if not services.subjects(replace(call, request={"port": port})):
+            abort(400, description=f"This page is not open on {port}. Choose one of its boards "
+                                   "in the device picker.")
         return device
 
     def typed(call):
