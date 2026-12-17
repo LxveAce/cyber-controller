@@ -460,13 +460,14 @@
       body.replaceChildren();
       startKey = stopKey = null;
       const { host, registry, role, connected, status, denied } = current;
-      const allowed = registry?.commands.some(c => c.id === 'drive.inputs' &&
-        c.roles.includes(role) && c.hosts.includes(host));
+      const inputs = registry?.commands.find(c => c.id === 'drive.inputs');
+      const allowed = inputs?.roles.includes(role) && inputs.hosts.includes(host);
       if (!allowed || denied || status === 'denied' || next?.synthetic !== true ||
           !next.drive || ['loading', 'failed'].includes(status)) {
         fixture = draft = submitted = null;
         history.clear();
-        notice.textContent = denied || status === 'denied' || !allowed ? 'Access denied. Sign in again.' :
+        notice.textContent = denied || status === 'denied' || (inputs && !allowed) ? 'Access denied. Sign in again.' :
+          !inputs ? 'Drive controls are not connected in this build.' :
           status === 'loading' ? 'Loading Drive.' : status === 'failed' ? 'Drive failed. Reload the fixture.' :
             'Drive unavailable. Load a synthetic fixture.';
         return;

@@ -153,7 +153,7 @@
     }
     if (reason("load")) {
       deny();
-      status.textContent += " " + reason("load");
+      status.textContent = reason("load");
       return { ready: Promise.resolve(), destroy };
     }
     doc.addEventListener("cancelConfirmation", dismiss, { signal });

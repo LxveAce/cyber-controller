@@ -159,3 +159,15 @@ test("unavailable commands explain missing handlers before focus", async t => {
   assert.match(notice, /not connected/);
   assert.doesNotMatch(notice, /in the menus/);
 });
+
+test("missing Drive and Preferences support does not suggest signing in again", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  for (const path of ["capture/drive", "settings/preferences"]) {
+    await page.goto("/work/" + path);
+    const panel = page.locator("#document");
+    await page.locator("body[data-component=mounted]").waitFor();
+    assert.match(await panel.innerText(), /not connected|No installed handler/, path);
+    assert.doesNotMatch(await panel.innerText(), /Access denied|Sign in/i, path);
+  }
+});
