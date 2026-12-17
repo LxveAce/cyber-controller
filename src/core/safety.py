@@ -249,6 +249,21 @@ _TRANSMIT_PREFIXES: tuple[str, ...] = (
     "tag_disrupt",
 )
 
+#: Flags that make a command that only listens transmit, by the command's first word. A firmware
+#: looks for such a flag among all the words of the line, so its place does not matter. The app
+#: sends none of these forms itself. This floor covers a line a person types.
+_TRANSMIT_FLAGS: dict[str, frozenset[str]] = {
+    # marauder: -d starts the PMKID sniff that deauthenticates stations (CommandLine.cpp:1153-1159)
+    "sniffpmkid": frozenset({"-d"}),
+}
+
+
+def _has_transmit_flag(typed: str) -> bool:
+    """True when *typed* (normalized) is a listening command with a flag that makes it transmit."""
+    verb, *rest = typed.split() or [""]
+    return not _TRANSMIT_FLAGS.get(verb, frozenset()).isdisjoint(rest)
+
+
 
 def command_danger(command: str, firmware: str = "", relayed: str = "") -> str:
     """Danger class of the exact text about to be sent to a device running *firmware*. Every
@@ -323,11 +338,13 @@ def _line_reading(command: str, protocol: BaseProtocol) -> str:
 
 
 def _reading(command: str, info: CommandInfo | None) -> str:
-    """Danger class of *command* by its catalog entry *info*, with the transmit floor."""
+    """Danger class of *command* by its catalog entry *info*, with the transmit floors."""
     typed = _normalized(command)
     danger = classify(command, info)
     is_catalog_name = info is not None and _normalized(info.name) == typed
     if not danger and not is_catalog_name and typed.startswith(_TRANSMIT_PREFIXES):
+        return LAB_ONLY
+    if not danger and _has_transmit_flag(typed):
         return LAB_ONLY
     return danger
 

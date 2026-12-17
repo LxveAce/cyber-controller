@@ -288,6 +288,22 @@ def test_a_filled_in_template_is_gated_like_its_catalog_entry(rig):
     assert conn.wire == []
 
 
+def test_a_listener_typed_with_the_flag_that_makes_it_transmit_is_gated(rig):
+    conn = rig.open()
+    rig.start()
+
+    refused = rig.post("/api/command", {"port": "COM7", "command": "sniffpmkid -c 6 -d"})
+    assert refused.status_code == 403
+    assert refused.get_json()["needs_confirm"] is True
+    assert refused.get_json()["danger"] == "lab-only"
+    assert conn.wire == []
+
+    sent = rig.post(
+        "/api/command", {"port": "COM7", "command": "sniffpmkid -c 6 -d", "confirm": True})
+    assert sent.status_code == 200
+    assert conn.wire == ["sniffpmkid -c 6 -d\n"]
+
+
 def test_danger_follows_the_firmware_of_the_port(rig):
     marauder = rig.open("COM7", "marauder")
     stress = rig.open("COM8", "bluestress")

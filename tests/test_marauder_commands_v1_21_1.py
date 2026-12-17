@@ -112,6 +112,37 @@ def test_the_disruptive_commands_are_as_they_were_and_none_is_new():
     assert not any(name.startswith(("attack", "blespam")) for name in others)
 
 
+def test_a_disruptive_form_the_app_does_not_send_still_asks_when_it_is_typed():
+    filled = {"<src mac>": "02:00:00:aa:bb:01", "<dst mac>": "02:00:00:aa:bb:02",
+              "<html>": "index.html"}
+    for form in NOT_ADDED:
+        line = form
+        for placeholder, value in filled.items():
+            line = line.replace(placeholder, value)
+        assert safety.command_danger(line, "marauder") == safety.LAB_ONLY, line
+
+
+@pytest.mark.parametrize("line", [
+    "sniffpmkid -d", "sniffpmkid -d -c 6", "sniffpmkid -c 6 -d", "sniffpmkid -c 6 -d -l",
+    "sniffpmkid -l -d", "SNIFFPMKID  -D", "  sniffpmkid\t-c 6   -d ", "help; sniffpmkid -d",
+])
+def test_the_pmkid_sniff_asks_first_wherever_its_deauth_flag_stands(line):
+    """argSearch looks for -d among all the words (:1132), so its place does not matter."""
+    assert safety.command_danger(line, "marauder") == safety.LAB_ONLY
+    # A board whose firmware is not known, or that an LxveNode passes lines on to, may be one.
+    assert safety.command_danger(line) == safety.LAB_ONLY
+    assert safety.command_danger(line, "lxvenode", "marauder") == safety.LAB_ONLY
+    assert safety.command_danger(line, "lxvenode") == safety.LAB_ONLY
+
+
+@pytest.mark.parametrize("line", [
+    "sniffpmkid", "sniffpmkid -c 6", "sniffpmkid -l", "sniffpmkid -c 6 -l", "sniffpmkid -dl",
+])
+def test_the_pmkid_sniff_that_only_listens_reads_as_it_did(line):
+    """Without a word that is -d the scan is WIFI_SCAN_EAPOL, which sends nothing (:1141-1151)."""
+    assert safety.command_danger(line, "marauder") == safety.SAFE
+
+
 def test_the_station_warning_names_the_affected_devices():
     from src.core.op_spec import op_help_spec
 
