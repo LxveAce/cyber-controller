@@ -1695,14 +1695,16 @@ def test_a_removal_needs_the_page_s_token_and_a_session(ws, waits):
     assert [d.port for d in ws.dm.list_gone()] == ["COM7"]
 
 
-def test_a_port_back_by_a_flash_s_chip_reading_is_given_what_ran(ws, waits):
+def test_a_port_back_by_a_flash_s_chip_reading_is_given_what_ran(ws, waits, monkeypatch):
     portal_up_on_a_board_known_by_its_usb(ws)
     unplugged(ws)
+    monkeypatch.setattr(ws.dm, "scan_ports", lambda: [Device(port="COM7", **USB)])
 
     ws.dm.set_detected_chip("COM7", "esp32s3")
 
     assert ws.dm.list_gone() == []
     assert ws.dm.get_device("COM7").running_when_ended == ("the evil portal",)
+    assert not ws.dm.get_device("COM7").may_be_another
 
 
 # lxveos_cli.c:2947-2948, as ESP-IDF logs it at info.

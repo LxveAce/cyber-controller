@@ -1199,3 +1199,54 @@ def test_engine_refuses_unbound_images_before_reserving_a_port(action, how):
         assert not reserve.called and not reads
         assert outcome.wrote is False and not outcome.ok
         assert progress == [outcome.message] and "SHA-256" in outcome.message
+
+
+@pytest.mark.parametrize("when", ["before first poll", "after removal", "USB details delayed"])
+def test_chip_detection_survives_the_next_usb_poll(when):
+    with desktop() as desk:
+        dm = desk.manager
+        monitor = HotPlugMonitor(dm)
+        port = "USB-C"
+        board = Device(port, name="adapter", vid="10C4", pid="EA60", serial_number="AAAA")
+        others = dm.list_devices()
+        visible = list(others)
+        dm.scan_ports = lambda: [replace(device) for device in visible]
+        if when != "before first poll":
+            visible.append(board)
+        monitor._poll(initial=True)
+        if when == "before first poll":
+            visible.append(board)
+        else:
+            dm.remove_device(port)
+        assert dm.get_device(port) is None
+
+        if when == "USB details delayed":
+            with patch.object(dm, "scan_ports", return_value=others):
+                record = dm.set_detected_chip(port, "esp32s3")
+        else:
+            record = dm.set_detected_chip(port, "esp32s3")
+        detected = record.name, record.serial_number
+        generation = dm.generation(port)
+        link = connect(desk, port)
+        events = []
+        dm.on_device_disconnected(lambda d: events.append(("left", d.port)))
+        dm.on_device_connected(lambda d: events.append(("connected", d.port)))
+        dm.on_device_arrived(lambda d: events.append(("arrived", d.port)))
+
+        monitor._poll()
+        assert events == []
+        assert dm.get_device(port) is record and record.detected_chip == "esp32s3"
+        assert dm.generation(port) == generation
+        assert dm.get_connection(port) is link and link.is_connected
+        if when != "USB details delayed":
+            assert detected == (board.name, "AAAA")
+        rows = desk.client.get("/api/devices", headers=desk.headers).json
+        row = next(item for item in rows if item["port"] == port)
+        assert (row["vid"], row["pid"], row["serial_number"]) == ("10C4", "EA60", "AAAA")
+        assert row["connected"] and row["detected_chip"] == "esp32s3"
+
+        board.serial_number = "BBBB"
+        monitor._poll()
+        assert dm.get_device(port).serial_number == "BBBB"
+        assert dm.generation(port) != generation and not link.is_connected
+        assert events == [("left", port), ("connected", port), ("arrived", port)]

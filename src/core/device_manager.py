@@ -1056,12 +1056,22 @@ class DeviceManager:
         it.
         """
         chip = chip or ""
+        scanned = None
+        if self.get_device(port) is None:
+            # USB enumeration can block. A concurrent registration wins when we lock again.
+            try:
+                scanned = next((d for d in self.scan_ports() if d.port == port), None)
+            except OSError:
+                # A board resetting after the chip read may be absent until the next poll.
+                pass
         with self._lock:
             dev = self._devices.get(port)
             if dev is None:
-                dev = Device(port=port)
+                dev = scanned or Device(port=port)
                 self._devices[port] = dev
                 self._give_back(dev)
+            elif scanned is not None and usb_identity(dev) != usb_identity(scanned):
+                return dev
             changed = dev.detected_chip != chip
             dev.detected_chip = chip
         if changed:
@@ -2306,6 +2316,17 @@ class DeviceManager:
             self._hotplug = None
             log.info("HotPlug monitor stopped")
 
+    def _reconcile_usb(self, registered: Device, scanned: Device) -> bool:
+        """Learn a missing USB identity in place. Return True for a known identity change."""
+        with self._lock:
+            if self._devices.get(scanned.port) is not registered:
+                return False
+            before = usb_identity(registered)
+            if any(before):
+                return before != usb_identity(scanned)
+            registered.vid, registered.pid, registered.serial_number = usb_identity(scanned)
+            return False
+
     @staticmethod
     def scan_ports() -> list[Device]:
         """Return unregistered Device objects for visible USB serial ports."""
@@ -2428,7 +2449,7 @@ class HotPlugMonitor(threading.Thread):
         # follows immediately and also checks any board registered before startup.
         changed = set() if initial else {
             port for port in current.keys() & registered.keys()
-            if usb_identity(current[port]) != usb_identity(registered[port])
+            if self._manager._reconcile_usb(registered[port], current[port])
         }
         for port in (self._known_ports - current.keys()) | changed:
             if port in registered:
@@ -2443,8 +2464,8 @@ class HotPlugMonitor(threading.Thread):
                 if dev is None:
                     dev = current[port]
                     self._manager.add_device(dev)
-                elif initial or port in changed:
-                    # Another path already registered it, possibly while the scan ran.
+                elif initial or port in changed or dev.detected_chip:
+                    # Detect chip already announced the record. Do not open the link again.
                     continue
             self._manager._fire_connected(dev)
             if not initial:
