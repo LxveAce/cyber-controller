@@ -37,7 +37,8 @@ LEGACY_WARNING = (
 )
 _REMOVED_STEP = re.compile(r"(?<![A-Za-z0-9])" + re.escape(REMOVED) + r"(?![A-Za-z0-9])")
 REMOVED_STEP_MESSAGE = "A recorded step is missing its secret. Record that step again before playback."
-STOPPED_BEFORE_START = ("STOP ALL came before this macro started, so nothing was sent. "
+# A macro's own Stop and STOP ALL both stop it.
+STOPPED_BEFORE_START = ("A stop came before this macro started, so nothing was sent. "
                         "Play it again to run it.")
 
 # resource_path locates the same starter macros in a checkout and a PyInstaller build. The
@@ -678,7 +679,7 @@ class MacroRecorder:
                         complete_callback(False, "Playback already in progress")
                     return False
                 if run_stop.admitted_at != self._stops or run_stop.stop_asked:
-                    log.info("Macro %r not played: STOP ALL came before it started",
+                    log.info("Macro %r not played: a stop came before it started",
                              resolved.name)
                     if complete_callback:
                         complete_callback(False, STOPPED_BEFORE_START)

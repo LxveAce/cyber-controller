@@ -556,7 +556,7 @@ def test_a_macro_being_prepared_when_stop_all_comes_is_not_played(
 
     assert stops[0].status_code == 200
     assert answer.status_code == 409
-    assert "STOP ALL" in answer.get_json()["error"]
+    assert answer.get_json() == {"error": recorder_module.STOPPED_BEFORE_START}
     assert marauder.wire == ["stopscan\n"] and not recorder.is_playing
     # The next run, asked for after STOP ALL, plays.
     monkeypatch.setattr(recorder_module, "resolve_macro", resolve)
