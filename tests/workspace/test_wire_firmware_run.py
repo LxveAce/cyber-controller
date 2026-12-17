@@ -21,6 +21,7 @@ import pytest
 
 from src.core import backup, firmware_files, flash_core
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.cyd_detect import CydResult
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import (
     BackupOutcome,
@@ -107,6 +108,17 @@ class Engine(FlashEngine):
         return self._answer(progress_callback, FlashOutcome(False, wrote=False),
                             FlashOutcome(ok=True, wrote=True, verified=True), work_id, same_board,
                             "flash-file", port, name, place)
+
+    def detect_cyd(self, port, **how):
+        """The engine's own detection, with the probe's write and read noted, not made."""
+        if self.before is not None:
+            self.before()
+
+        def probe(port, **_how):
+            self.asked.append(("detect", port))
+            return CydResult(responded=True)
+        with patch("src.core.cyd_detect.detect_cyd", probe):
+            return super().detect_cyd(port, **how)
 
 
 # Marauder's answer to a version read, as v1.21.1 gives it, here saying v1.0.0.
@@ -733,17 +745,21 @@ def test_a_board_put_on_the_port_before_the_work_holds_it_gets_nothing(command):
         assert "changed" in last[0]["message"]
 
 
-@pytest.mark.parametrize("path, body, event", [
+OLDER_STARTS = [
     ("/api/erase", {"confirm": True}, "erase_progress"),
     ("/api/backup", {}, "backup_progress"),
     ("/api/restore", {"name": "kept.bin", "confirm": True}, "restore_progress"),
     ("/api/flash-file", {"name": "mine.bin"}, "flash_file_progress"),
     ("/api/flash", {"profile_id": MARAUDER, "mode": "app"}, "flash_progress"),
-])
+    ("/api/board/cyd", {"confirm": True}, "cyd_progress"),
+]
+
+
+@pytest.mark.parametrize("path, body, event", OLDER_STARTS)
 def test_the_older_pages_starts_hold_to_the_board_their_route_accepted(path, body, event):
-    """The older Firmware card, Backups and Board pages post a port alone. The board the route
-    accepted is the one the work holds the port for; another one put there meanwhile gets
-    nothing, and an unchanged board is worked on."""
+    """A start that names no board is for the board the route accepted, and the work holds the
+    port for that one: another one put there meanwhile gets nothing, and an unchanged board is
+    worked on. The CYD detection probe overwrites the firmware, and is held so too."""
     with desktop() as desk:
         kept_backup()
         kept_file()
@@ -752,11 +768,61 @@ def test_the_older_pages_starts_hold_to_the_board_their_route_accepted(path, bod
         assert answer.status_code == 200, answer.json
         assert finished(desk) == []
         last = [payload for name, payload in desk.events if name == event and payload.get("done")]
-        assert len(last) == 1 and last[0]["success"] is False and "changed" in last[0]["message"]
+        assert len(last) == 1 and last[0].get("success") is not True, last
+        assert last[0].get("firmware_changed") is not True and "changed" in last[0]["message"]
     with desktop() as desk:
         kept_backup()
         kept_file()
         answer = desk.client.post(path, json={"port": "USB-A", **body}, headers=desk.headers)
+        assert answer.status_code == 200, answer.json
+        assert len(finished(desk)) == 1
+
+
+def shown(desk):
+    """The board the app's device list names on each port, as an older page shows it."""
+    with patch.object(desk.manager, "scan_ports", return_value=[]):
+        listed = desk.client.get("/api/devices", headers=desk.headers)
+    assert listed.status_code == 200, listed.json
+    return {row["port"]: row.get("board") for row in listed.json}
+
+
+def test_the_device_list_names_each_board_as_the_workspace_does():
+    """An older page and the workspace name a board alike, and the name changes with the board
+    on the port."""
+    with desktop() as desk:
+        boards = {b["port"]: b["id"] for b in ask(desk, run.LOOK)().json["result"]["boards"]}
+        assert shown(desk) == boards and all(isinstance(name, str) for name in boards.values())
+        another_board_on(desk)
+        assert shown(desk)["USB-A"] != boards["USB-A"]
+
+
+@pytest.mark.parametrize("path, body, event", OLDER_STARTS)
+def test_an_older_pages_start_is_for_the_board_it_showed(path, body, event):
+    """A page names the board it showed when the person reviewed the work. Another board put on
+    the port before the start reaches the route gets nothing, and the shown board is worked on.
+    A name that is not of the board there is refused, and one that is no name at all."""
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        board = shown(desk)["USB-A"]
+        another_board_on(desk)
+        refused = desk.client.post(path, json={"port": "USB-A", "board": board, **body},
+                                   headers=desk.headers)
+        assert refused.status_code == 409 and refused.json["error"] == "board_changed", \
+            refused.json
+        forged = desk.client.post(path, json={"port": "USB-A", "board": "f" * 64, **body},
+                                  headers=desk.headers)
+        assert forged.status_code == 409 and forged.json["error"] == "board_changed"
+        garbled = desk.client.post(path, json={"port": "USB-A", "board": "board-a", **body},
+                                   headers=desk.headers)
+        assert garbled.status_code == 400, garbled.json
+        assert finished(desk) == []
+        assert not [payload for name, payload in desk.events if name == event]
+    with desktop() as desk:
+        kept_backup()
+        kept_file()
+        answer = desk.client.post(path, json={"port": "USB-A", "board": shown(desk)["USB-A"],
+                                              **body}, headers=desk.headers)
         assert answer.status_code == 200, answer.json
         assert len(finished(desk)) == 1
 

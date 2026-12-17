@@ -3013,8 +3013,12 @@ def create_app(
         # meanwhile is refused and left as it is.
         same = None
         board = data.get("board")
-        if board is not None and type(board) is not int:
-            return jsonify({"error": "board must be the number its review gave."}), 400
+        if not board_api.board_named(board):
+            return jsonify({"error": "board must name the board that was reviewed."}), 400
+        if isinstance(board, str) and port:
+            board = _generation_named(port, board)
+            if board is None:
+                return jsonify(board_api.board_changed(port)), 409
         if read is not None:
             if not port or board not in (None, read[2]) or not _use_reading(port, read):
                 return jsonify(_stale_read(port)), 409
@@ -3548,11 +3552,36 @@ def create_app(
             del _version_reads[port]
             return True
 
-    def _hand_over(port: str, board: int | None = None, **reading):
+    def _board_name(port: str) -> str | None:
+        """The name the device list gives the board registered on *port*, which changes with the
+        board there, as the workspace names it; None for a port with no board registered."""
+        from src.ui.web.workspace.kit.providers import board_id
+
+        if device_manager.get_device(port) is None:
+            return None
+        return board_id(port, device_manager.generation(port))
+
+    def _generation_named(port: str, name: str) -> int | None:
+        """The generation of the board on *port* that the device list's *name* is of, or None
+        when the board there now has another name. The hand-over compares the generation again,
+        so a board put there after this answer is refused there."""
+        from src.ui.web.workspace.kit.providers import board_id
+
+        generation = device_manager.generation(port)
+        if device_manager.get_device(port) is None or board_id(port, generation) != name:
+            return None
+        return generation
+
+    def _hand_over(port: str, board: int | str | None = None, **reading):
         """Let go of the app's connection to the board on *port* for work that is to hold the
         port, and give the check the work makes once it holds it: that the board there is still
         the one handed over. None, with nothing let go of, when the board is not the one of the
-        generation *board* or of the *reading* (see ``DeviceManager.hand_over``)."""
+        generation *board*, or of the device list's name *board*, or of the *reading* (see
+        ``DeviceManager.hand_over``)."""
+        if isinstance(board, str):
+            board = _generation_named(port, board)
+            if board is None:
+                return None
         generation = device_manager.hand_over(port, generation=board, **reading)
         if generation is None:
             return None
@@ -4165,8 +4194,12 @@ def create_app(
         for d in _devices_for_display():
             state = device_manager.port_state(d.port)
             # unknown, gated or identified for an open port. None when it is not connected.
+            # A page names the board it showed with ``board`` when it starts work on it; a port
+            # with no board registered has no name.
+            name = _board_name(d.port) if device_manager.get_device(d.port) is d else None
             rows.append({
                 **d.to_dict(),
+                **({"board": name} if name else {}),
                 "port_state": state.value if state else None,
                 "arrival_note": device_manager.arrival_note(d.port),
                 "readiness": _device_readiness(d),

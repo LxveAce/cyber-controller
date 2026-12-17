@@ -37,6 +37,14 @@ from src.ui.web.gate_api import asked_here, refusals, sent
 CONFIRM = "confirm"
 
 
+def board_named(board: Any) -> bool:
+    """Whether *board* can name the board a person reviewed: none, the generation a workspace
+    review gave, or the name the device list gives the board (``providers.board_id``)."""
+    return board is None or type(board) is int or (
+        isinstance(board, str) and len(board) == 64
+        and all(char in "0123456789abcdef" for char in board))
+
+
 def board_changed(port: str) -> dict:
     """The refusal of work for a board that is no longer the one on *port*. Nothing started."""
     return {"error": "board_changed", "message": (
@@ -48,7 +56,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
              body: Callable[[], dict], audit: Callable[..., None],
              load_settings: Callable[[], dict], limited: Callable[[], bool],
              known_port: Callable[[str], bool], release_port: Callable[[str], Any],
-             hand_over: Callable[[str, int | None], Callable[[], bool] | None],
+             hand_over: Callable[[str, int | str | None], Callable[[], bool] | None],
              dispatch: Callable[[Callable[[], None], str], Any],
              local_only: bool, behind_proxy: bool) -> None:
     """See gate_api.asked_here for local_only and behind_proxy.
@@ -82,11 +90,12 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
     def handed(port: str, data: dict):
         """The check of the board on *port* that the work asked for holds the port for, once the
         app's connection to the board was let go of; or the answer that refuses the work. A
-        request may name the board a person reviewed by its ``board``, the generation the review
-        was of. Without one the work is for the board on the port now."""
+        request may name the board a person reviewed by its ``board``: the generation a workspace
+        review was of, or the name the device list gave the board a page showed. Without one the
+        work is for the board on the port now."""
         board = data.get("board")
-        if board is not None and type(board) is not int:
-            return None, (jsonify({"error": "board must be the number its review gave."}), 400)
+        if not board_named(board):
+            return None, (jsonify({"error": "board must name the board that was reviewed."}), 400)
         same = hand_over(port, board)
         if same is None:
             return None, (jsonify(board_changed(port)), 409)
@@ -284,6 +293,11 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return word_asked("cyd-detect", (
                 "Detection overwrites the board's current firmware with a panel probe. "
                 "After detection, flash working firmware again."))
+        # The probe overwrites the firmware: it is for the board accepted here, and the work
+        # checks once it holds the port that it is still that one.
+        same, wrong = handed(port, data)
+        if wrong:
+            return wrong
 
         audit("cyd_detect", user=session.get("user"), port=port)
         which = {"port": port, "work": secrets.token_hex(4)}
@@ -293,7 +307,12 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                 emit("cyd_progress", {**which, "done": False, "message": "Detecting panel…"})
 
             try:
-                found = engine.detect_cyd(port, progress=progress)
+                found = engine.detect_cyd(port, progress=progress, same_board=same)
+            except flash_engine._AnotherBoard:
+                emit("cyd_progress", {**which, "done": True, "status": "unknown",
+                                      "message": flash_engine.another_board(port),
+                                      "firmware_changed": False})
+                return
             except flash_engine._PortBusy:
                 emit("cyd_progress", {**which, "done": True, "status": "unknown",
                                       "message": "Port busy. Detection did not start."})
@@ -322,7 +341,6 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                                               "Panel identification is inconclusive. Choose the panel manually."),
                                   "firmware_changed": True})
 
-        release_port(port)
         dispatch(run, f"detect panel on {port}", kind="cyd-detect", target=port)
         return jsonify({"status": "cyd-detect", **which})
 
