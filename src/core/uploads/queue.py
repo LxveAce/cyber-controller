@@ -154,7 +154,8 @@ class UploadQueue:
     ``providers`` maps a service name to an object with ``eligible(file) -> dict``,
     ``send(file, *, progress) -> dict`` and ``test_key() -> dict``; ``describe()`` and
     ``key_stamp()`` are used when it has them. A file's path is remembered only while the app
-    runs, so a file still waiting after a restart is queued again by the person."""
+    runs and until STOP ALL, so a file still waiting after a restart or STOP ALL is queued again
+    by the person."""
 
     def __init__(self, ledger: Ledger, settings, audit, providers: Mapping[str, object]):
         self._ledger = ledger
@@ -321,9 +322,13 @@ class UploadQueue:
         return self._thread is not None
 
     def cancel_all(self) -> None:
-        """Stop after the file being sent now. What is waiting stays waiting."""
+        """Stop after the file being sent now. What is waiting stays waiting in the ledger, and
+        the queue lets go of it as of a file queued before the app started: it leaves this
+        computer only when a person queues it again and confirms. A key check, a retry and
+        files queued later do not send it."""
         with self._lock:
             self._stopping = True
+            self._jobs.clear()
 
     def close(self) -> None:
         with self._lock:

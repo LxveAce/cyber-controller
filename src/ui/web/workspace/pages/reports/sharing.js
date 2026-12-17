@@ -325,7 +325,7 @@
         add(line, "span", file.name, "ws-data");
         add(line, "span", services.filter(id => file.services[id])
           .map(id => names[id] + " · " + receipt({ state: file.services[id] })).join(", "));
-        if (!file.ready) add(line, "strong", "Queue again to locate this file.", "ws-warning");
+        if (!file.ready) add(line, "strong", "Queue again to send this file.", "ws-warning");
       }
       if (!backlog.childElementCount) backlog.textContent = state?.waiting === 0
         ? "No waiting files." : "Waiting files unavailable.";

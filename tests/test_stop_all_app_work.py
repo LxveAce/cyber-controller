@@ -279,9 +279,12 @@ def test_listen_starts_again_after_stop_all(radio):  # noqa: F811
 
 
 def test_the_upload_queue_sends_again_after_stop_all(tmp_path):
-    gate, asked = threading.Event(), []
+    gate, asked, checks = threading.Event(), [], []
 
     def network(method, url, headers, body, timeout):
+        if not body:
+            checks.append(url)
+            return 200, '{"success": true}'
         asked.append(body)
         if len(asked) == 1:
             gate.wait(WAIT)
@@ -301,11 +304,27 @@ def test_the_upload_queue_sends_again_after_stop_all(tmp_path):
         settle(ctx)
         gate.set()
         assert queue.wait_idle(WAIT)
-        # The file being sent was finished; the one waiting stayed waiting.
-        assert len(asked) == 1 and queue.state()["waiting"] == 1
+        # The file being sent was finished; the one waiting stayed waiting, to be queued again.
+        assert len(asked) == 1
+        state = queue.state()
+        assert state["waiting"] == 1 and state["waiting_files"][0]["ready"] is False
 
+        # A passing key check does not send it.
+        assert queue.test("wigle")["wigle"]["ok"] and checks
+        assert queue.wait_idle(WAIT) and len(asked) == 1
+
+        # A new file goes, as confirmed for that file alone. The held one stays.
         third = survey(tmp_path, "c.wigle.csv", CSV + b"66:77:88:99:aa:cc,third\n")
+        assert queue.enqueue([third], ["wigle"], user="ace", confirmed=False)["reasons"] == [
+            "1 files would be sent to WiGLE"]
         queue.enqueue([third], ["wigle"], user="ace", confirmed=True)
+        assert queue.wait_idle(WAIT)
+        assert len(asked) == 2 and queue.state()["waiting"] == 1
+        queue.retry()
+        assert queue.wait_idle(WAIT) and len(asked) == 2
+
+        # Queued again and confirmed by the person, it goes.
+        queue.enqueue([second], ["wigle"], user="ace", confirmed=True)
         assert queue.wait_idle(WAIT)
         assert len(asked) == 3 and queue.state()["waiting"] == 0
     finally:
