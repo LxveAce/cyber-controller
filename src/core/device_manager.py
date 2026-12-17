@@ -518,7 +518,8 @@ class BoardTarget:
     port: str
     generation: int
     usb: tuple[str, str, str]
-    bound: ConnectionBinding | None = None
+    bound: ConnectionBinding
+    firmware: str | None = None
 
     def __call__(self) -> bool:
         try:
@@ -1235,14 +1236,17 @@ class DeviceManager:
             return bool(conn and conn.is_connected), owner in self._conn_owners.get(port, ())
 
     def close_connection(self, port: str, owner: str | None = None,
-                         *, clear_gate: bool = False, only: Any = None) -> bool:
+                         *, clear_gate: bool = False, only: BoardTarget | None = None) -> bool:
         """Only the last tagged owner closes the connection so other panels keep their
         link. An untagged release forces it closed on shutdown or unplug.
-        Return whether this call released an owner or closed an untagged connection.
-        With only set, a different connection stays open.
+        Return whether an owner was released, a connection closed or a handoff matched.
+
+        A handoff compares the expected link, including absence, in the same critical
+        section that detaches it. Lifecycle callbacks change epochs under the wire lock.
         """
-        with self._lock:
-            if only is not None and self._connections.get(port) is not only:
+        wire = only.bound.wire if only else None
+        with (wire.lock if wire else nullcontext()), self._lock:
+            if only is not None and not self._matches_target(only):
                 return False
             owners = self._conn_owners.get(port)
             if owner and (not owners or owner not in owners):
@@ -1276,56 +1280,57 @@ class DeviceManager:
                 memory = wire.watch.remember_relay_gate()
                 if memory is not None:
                     self._held_relay_gates[port] = dev, memory
+            if dev:
+                dev.connected = False
+                dev.connection_ended()
         if ended is not None:
             ended["_announced"].wait()
             self._owed_event(ended)
         if conn:
             self._retire(wire)
             conn.disconnect()
-        if dev:
-            dev.connected = False
-            dev.connection_ended()
-        return conn is not None or bool(owner)
+        return only is not None or conn is not None or bool(owner)
 
-    def hand_over(self, port: str, *, generation: int | None = None,
-                  bound: ConnectionBinding | None = None,
-                  firmware: str | None = None) -> int | None:
-        """Hand the board on *port* from the app's connection to work that holds the port, such
-        as a flash: close the connection and give the board's generation, which the work
-        compares with :meth:`selection_is_current` once it holds the port.
-
-        The work is for the board a person reviewed: its *generation*, the connection *bound*
-        that a reading of it was made on, and the *firmware* the app knows it as, where given.
-        When any of them is not so any more, nothing is closed and the answer is None. The
-        connection closed is the one these were checked on, never one that took its place.
-
-        A port a scan lists and no board is registered on has a generation too: work asked for
-        it with none of these is for whatever is on it until a board is registered there."""
+    def _matches_target(self, target: BoardTarget) -> bool:
+        """Called under the registry lock and the expected wire's lock."""
         from src.protocols import resolve_protocol_name
 
+        port, bound = target.port, target.bound
+        if (self._firmware_generation.get(port, 0) != target.generation
+                or self._connections.get(port) is not bound.conn
+                or self._wire_for(port) is not bound.wire
+                or (bound.wire is not None and bound.wire.epoch != bound.epoch)):
+            return False
+        device = self._devices.get(port)
+        if device is not None and usb_identity(device) != target.usb:
+            return False
+        if target.firmware is None:
+            return True
+        return (device is not None and bound.conn is not None and bound.conn.is_connected
+                and (device.firmware or resolve_protocol_name(device.name)) == target.firmware)
+
+    def board_target(self, port: str, *, bound: ConnectionBinding | None = None,
+                     firmware: str | None = None) -> BoardTarget | None:
         with self._lock:
-            dev = self._devices.get(port)
-            now = self._firmware_generation.get(port, 0)
-            conn = self._connections.get(port)
-            wire = self._wire_for(port)
-            known = (dev.firmware or resolve_protocol_name(dev.name) or "") if dev else ""
-        if dev is None and (generation, bound, firmware) != (None, None, None):
+            device = self._devices.get(port)
+            generation = self._firmware_generation.get(port, 0)
+            if bound is None:
+                wire = self._wire_for(port)
+                bound = ConnectionBinding(self._connections.get(port), wire,
+                                          wire.epoch if wire else 0)
+        if device is None:
+            device = next((d for d in self.scan_ports() if d.port == port), None)
+        if device is None:
             return None
-        if generation not in (None, now):
-            return None
-        if firmware is not None and known != firmware:
-            return None
-        if bound is not None and not (
-                conn is bound.conn and wire is bound.wire and getattr(conn, "is_connected", False)
-                and (wire is None or wire.epoch == bound.epoch)):
-            return None
-        # With no connection open there is none to tell from another: one opened since is to
-        # the same board, as the generation says once it is read again below.
-        if conn is None:
-            self.close_connection(port)
-        elif self.close_connection(port, only=conn) is False:
-            return None
-        return now if self.selection_is_current(port, now) else None
+        return BoardTarget(self, port, generation, usb_identity(device), bound, firmware)
+
+    def hand_over(self, target: BoardTarget) -> bool:
+        """Detach just the selected link. A new connection belongs to its opener."""
+        if self.close_connection(target.port, only=target) is False:
+            return False
+        with self._lock:
+            return (target.port not in self._connections
+                    and self._firmware_generation.get(target.port, 0) == target.generation)
 
     def get_connection(self, port: str) -> SerialConnection | None:
         """Return the active SerialConnection for *port*, if any."""

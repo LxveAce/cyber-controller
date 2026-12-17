@@ -196,3 +196,51 @@ def test_a_read_with_no_matching_reply_gives_no_reading_to_offer_an_update_from(
     refused = rig.post("/api/flash", {**UPDATE, "reading": TOKEN})
     assert (refused.status_code, refused.get_json()["error"]) == (409, "stale_read")
     assert rig.finished() == []
+
+
+@pytest.mark.parametrize("at", ["handoff", "close", "detached"])
+def test_an_update_does_not_follow_a_reused_link(rig, at):
+    reading = rig.read().get_json()["reading"]
+    before = rig.dm.bind("COM7")
+    receiver, method = ((rig.conn, "disconnect") if at == "detached" else
+                        (rig.dm, "close_connection" if at == "close" else "hand_over"))
+    original = getattr(receiver, method)
+
+    def reconnect(*args, **kwargs):
+        if at == "detached":
+            original()
+            rig.other = rig.dm.open_connection("COM7", owner="web")
+            return
+        rig.conn.disconnect()
+        rig.conn.connect()
+        assert rig.dm.bind("COM7").epoch != before.epoch
+        return original(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(receiver, method, reconnect)
+        response = rig.post("/api/flash", {**UPDATE, "reading": reading})
+    live = rig.other if at == "detached" else rig.conn
+    assert rig.dm.get_connection("COM7") is live and live.is_connected
+    assert rig.dm.get_device("COM7").connected
+    assert response.status_code == 409
+    assert rig.finished() == []
+
+
+@pytest.mark.parametrize("at", ["handoff", "close", "after close"])
+def test_a_connection_that_appears_during_handoff_is_left_open(rig, at):
+    rig.dm.close_connection("COM7")
+    name = "hand_over" if at == "handoff" else "close_connection"
+    operation = getattr(rig.dm, name)
+
+    def opened(*args, **kwargs):
+        if at == "after close":
+            result = operation(*args, **kwargs)
+        rig.other = rig.dm.open_connection("COM7", owner="web")
+        return result if at == "after close" else operation(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(rig.dm, name, opened)
+        response = rig.post("/api/flash", {**UPDATE, "mode": "full"})
+    assert rig.other.is_connected and rig.dm.get_connection("COM7") is rig.other
+    assert response.status_code == 409
+    assert rig.finished() == []

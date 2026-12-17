@@ -58,7 +58,6 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.deadman_auth import MOST_WRONG
 from src.core.device_manager import (
     BeforeWrite,
-    BoardTarget,
     ConnectionBinding,
     DeviceManager,
     usb_identity,
@@ -3560,23 +3559,13 @@ def create_app(
     def _hand_over(port: str, board: int | str | None = None, *, reading=None):
         from src.ui.web.workspace.kit.providers import board_id
 
-        generation = device_manager.generation(port)
-        registered = device_manager.get_device(port)
-        device = registered
-        if device is None:
-            device = next((d for d in device_manager.scan_ports() if d.port == port), None)
-        if device is None:
+        target = device_manager.board_target(
+            port, bound=reading[1] if reading else None, firmware="marauder" if reading else None)
+        if target is None or (reading and target.generation != reading[2]):
             return None
-        target = BoardTarget(device_manager, port, generation, usb_identity(device),
-                             reading[1] if reading else None)
-        if board not in (None, generation, board_id(port, generation, target.usb)):
+        if board not in (None, target.generation, board_id(port, target.generation, target.usb)):
             return None
-        if reading and generation != reading[2]:
-            return None
-        held = device_manager.hand_over(
-            port, generation=generation if registered else None, bound=target.bound,
-            firmware="marauder" if reading else None)
-        return target if held == generation else None
+        return target if device_manager.hand_over(target) else None
 
     def _relayed_of(port: str) -> str:
         """What a person said runs on the board the LxveNode on *port* relays, or ""."""
