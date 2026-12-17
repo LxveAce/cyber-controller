@@ -281,6 +281,10 @@ class UploadQueue:
             if provider is None:
                 results[name] = {"ok": False, "state": REJECTED, "detail": "Unknown upload service"}
                 continue
+            if self._stop_count() != asked_at:
+                results[name] = {"ok": False, "stopped": True, "state": "stopped",
+                                 "detail": "STOP ALL interrupted the key check. Check the key again."}
+                continue
             try:
                 answer = dict(provider.test_key())
             except Exception:

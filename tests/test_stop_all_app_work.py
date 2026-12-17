@@ -618,6 +618,7 @@ class Provider:
 
     def __init__(self, answer="done", during=None):
         self.answer, self.during, self.sent = answer, during, []
+        self.checks = 0
 
     def describe(self):
         return {"label": self.label, "configured": True, "key": ""}
@@ -632,6 +633,7 @@ class Provider:
         return {"state": self.answer, "detail": "", "ref": ""}
 
     def test_key(self):
+        self.checks += 1
         return {"ok": True}
 
 
@@ -784,6 +786,31 @@ def sharing(ws, mine, tmp_path):  # noqa: F811
     selection = {"files": [str(survey(tmp_path))], "services": ["wigle"], "confirm": True}
     yield ctx, queue, provider, selection
     queue.close()
+
+
+@pytest.mark.parametrize("point", ["before", "parsed", "handler"])
+def test_stop_all_prevents_an_earlier_upload_key_check_from_calling_the_service(
+        ws, sharing, point):  # noqa: F811
+    ctx, queue, provider, _ = sharing
+    url = "/api/uploads/test"
+    target = queue.test if point == "handler" else ws.app.request_class.get_json
+    with during_call(target, lambda: stop_uploads(ws, ctx), "return" if point == "parsed" else "call"):
+        response = ws.post(url, {"service": "wigle"})
+    assert provider.checks == 0
+    result = response.json["wigle"]
+    assert result["stopped"] and not result["ok"]
+    assert ws.post(url, {"service": "wigle"}).json["wigle"]["ok"]
+    assert provider.checks == 1
+
+
+def test_stop_all_between_upload_key_checks_skips_remaining_services(ws, sharing):  # noqa: F811
+    ctx, queue, first, _ = sharing
+    second = Provider()
+    queue._providers["wdgwars"] = second
+    with during_call(first.test_key, lambda: stop_uploads(ws, ctx), "return"):
+        results = queue.test()
+    assert (first.checks, second.checks) == (1, 0)
+    assert results["wdgwars"]["stopped"] and not results["wdgwars"]["ok"]
 
 
 @pytest.mark.parametrize("point", ["csrf", "parsed", "selected", "eligible"])
