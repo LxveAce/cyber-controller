@@ -40,6 +40,16 @@ async function workspace(t) {
   return page;
 }
 
+test("recording tables say read only in the rail while Inventory has actions", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/settings/help");
+  const rail = page.locator("#navigation a");
+  await rail.first().waitFor({state: "attached"});
+  const paths = await rail.filter({hasText: /read only/}).evaluateAll(nodes => nodes.map(a => a.pathname));
+  assert.deepEqual(paths.sort(), ["/work/capture/drive", "/work/capture/library"]);
+});
+
 test("Help lists the same disconnected destinations marked in the rail", async t => {
   const page = await workspace(t);
   if (!page) return;

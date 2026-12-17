@@ -637,7 +637,7 @@
     const life = new AbortController();
     const {signal} = life;
     // The picker's boards stay out of the page snapshot. Pages read their own device lists.
-    const {csrf, names, route, devices: boards, disconnected = [], ...identity} = initial;
+    const {csrf, names, route, devices: boards, disconnected = [], readOnlyTables = [], ...identity} = initial;
     function capabilities(server) {
       return {...server, detach: server.detach !== false && !!win.CCDetach &&
         typeof win.open === "function" && !win.opener};
@@ -1476,7 +1476,7 @@
     doc.querySelector(".stage").hidden = true;
     if (route.refs.pane) get("breadcrumb").textContent += " / " + route.refs.pane;
     const opened = restoreFiles();
-    const composed = frame.compose({catalog, router, disconnected, files: opened,
+    const composed = frame.compose({catalog, router, disconnected, readOnlyTables, files: opened,
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
     views.push(composed);

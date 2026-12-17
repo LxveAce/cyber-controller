@@ -812,7 +812,7 @@
   }
 
   // The served frame: the stage tree, the session list and the toolbar bound to the open page.
-  function compose(doc, { catalog, route, router, trigger, symbol, files = [], disconnected = [] }, fetch) {
+  function compose(doc, { catalog, route, router, trigger, symbol, files = [], disconnected = [], readOnlyTables = [] }, fetch) {
     const get = id => doc.getElementById(id);
     const life = new AbortController();
     const current = stageOf(catalog, route.slug);
@@ -892,6 +892,7 @@
       for (const page of stage.pages) {
         const link = make(make(list, "li"), "a", page.label);
         if (disconnected.includes(page.slug)) make(link, "span", " · not connected", "ws-secondary");
+        else if (readOnlyTables.includes(page.slug)) make(link, "span", " · read only", "ws-secondary");
         try {
           const target = router.resolve("/work/" + stage.id + "/" + page.slug);
           link.href = target.fallback || target.href;

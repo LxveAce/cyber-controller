@@ -153,6 +153,9 @@ def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
     connected = {book.owners[name] for name in bound}.union(services.table_pages)
     disconnected = sorted(PAGES.keys() - connected)
+    # Indexing only previews local files. READ also covers actions such as connecting a board.
+    actions = {book.owners[name] for name in bound if name != "library.index"}
+    read_only_tables = sorted(set(services.table_pages) - actions)
     csrf = services.field.requires_csrf_header
     if "api_broadcast_intent" in app.view_functions:
         bound["stop-all"] = lambda: _stop_all(app)
@@ -231,7 +234,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
         opened = current(key)
         return dict(**describe(*opened), readOnly="file" in route["refs"],
-                    disconnected=disconnected,
+                    disconnected=disconnected, readOnlyTables=read_only_tables,
                     names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
                     display=persistence.display(user(), route["slug"], authorize,
                                                 services.storage),
