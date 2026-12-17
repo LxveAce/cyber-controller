@@ -146,3 +146,16 @@ test("Raw explains an empty result and identifies the pane it opens", async t =>
   assert.match(await raw.textContent({timeout: 1500}), /No reply yet/);
   assert.ok(await raw.isVisible());
 });
+
+test("unavailable commands explain missing handlers before focus", async t => {
+  const page = await workspace(t);
+  if (!page) return;
+  await page.goto("/work/devices/inventory");
+  await page.locator(".palette-trigger").click();
+  await page.locator(".ws-palette input").fill("preferences.save");
+  assert.match(await page.locator(".palette-option").first().innerText(), /No installed handler/);
+  await page.goto("/work/analyze/map");
+  const notice = await page.locator(".ws-unconnected-notice").innerText();
+  assert.match(notice, /not connected/);
+  assert.doesNotMatch(notice, /in the menus/);
+});

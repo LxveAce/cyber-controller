@@ -134,10 +134,10 @@
       if (!item || !item.roles.includes(current.role) || !item.hosts.includes(current.host)) {
         return 'Command unavailable.';
       }
+      if (Object.hasOwn(disabled, id)) return disabled[id];
       if (!item.context.includes('global') && !item.context.includes(current.context)) {
         return 'Move focus to the command area.';
       }
-      if (Object.hasOwn(disabled, id)) return disabled[id];
       for (const rule of item.prerequisites) {
         if (!Object.hasOwn(current.capabilities, rule.capability)
           || current.capabilities[rule.capability] !== rule.equals) return rule.reason;

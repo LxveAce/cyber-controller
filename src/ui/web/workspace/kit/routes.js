@@ -1348,11 +1348,10 @@
 
     // Some page views were made against test recordings and have no live source in the app.
     // When such a view can only ask for a recording, the shell says plainly that the page is
-    // not connected yet, and its commands stay in the menus with their reasons.
+    // not connected yet.
     const notice = doc.createElement("p");
     notice.className = "ws-unconnected-notice";
-    notice.textContent = page.label + " is not connected in this build yet. Nothing on it is " +
-      "simulated. Its commands are in the menus, each with the reason it is off.";
+    notice.textContent = page.label + " is not connected in this build yet. Nothing on it is simulated.";
     function unconnected() {
       const own = Array.from(pageHost.children).filter(node => node !== notice);
       const usable = ":is(button, input, select, textarea):enabled, a[href]";
@@ -1376,8 +1375,7 @@
         onEvent: pageEvent, stopAll: () => invoke("stop-all", {}),
         openTerminal: event => settle(event)};
       if (!owner) {
-        notice.textContent = page.label + " has no page in this build yet. Its commands are in " +
-          "the menus, each with the reason it is off.";
+        notice.textContent = page.label + " has no page in this build yet.";
         pageHost.append(notice);
         doc.body.dataset.component = "none";
         return;
