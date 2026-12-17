@@ -4214,6 +4214,7 @@ def create_app(
         # as individual commands, including consent when required by the Safety settings.
         from src.core.macro_recorder import (
             REMOVED_STEP_MESSAGE,
+            STOPPED_BEFORE_START,
             Macro,
             ReplyReader,
             has_removed_step,
@@ -4222,6 +4223,9 @@ def create_app(
             resolve_macro,
         )
 
+        # The run is admitted now: a STOP ALL that comes while it is checked and prepared
+        # keeps it from starting, and once it plays only its own stop is read before a step.
+        playback = macro_recorder.admit()
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -4305,6 +4309,7 @@ def create_app(
         request_thread = threading.get_ident()
         # Report steps sent while the board's command line was closed once, after playback.
         line_low: list[str] = []
+        refused: list[str] = []
 
         def _complete(ok: bool, msg: str) -> None:
             # Playback reports from its own thread. A synchronous refusal is already in
@@ -4312,6 +4317,8 @@ def create_app(
             if threading.get_ident() != request_thread:
                 said = f"{msg.rstrip('.')}. {line_low[0]}" if line_low else msg
                 socketio.emit("macro_done", {"macro": name, "success": bool(ok), "message": said})
+            else:
+                refused.append(msg)
 
         # Listen only on the run's connection and only during playback. Without a line
         # stream, playback must report that the reply check couldn't run.
@@ -4326,7 +4333,7 @@ def create_app(
             if replies is not None:
                 replies.clear()
             if not device_manager.send_text(port, text, origin=Origin.STEP, bound=bound,
-                                            unless=lambda: macro_recorder.stop_asked):
+                                            unless=lambda: playback.stop_asked):
                 line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
         with _start_lock:
@@ -4352,10 +4359,13 @@ def create_app(
                     complete_callback=_complete,
                     read_response=replies.read if replies is not None else None,
                     on_exit=_leave,
+                    playback=playback,
                 )
             except Exception:
                 log.exception("macro playback failed to start on %s", port)
                 return jsonify({"error": "internal error starting playback"}), 500
+        if not started and STOPPED_BEFORE_START in refused:
+            return jsonify({"error": STOPPED_BEFORE_START}), 409
         if not started:
             return jsonify({"error": "Another macro is still playing. Stop it or wait for it to "
                                      "finish."}), 409

@@ -237,8 +237,9 @@ def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_
              MacroStep("list -a", delay_ms=1 if where.startswith("the delay") else 0,
                        expected_response="."),
              MacroStep("stopscan")]
+    run = player.recorder.admit()
     if where.startswith("the delay"):
-        player.recorder._stop_playback = HeldStop(raised)
+        run.stopped = HeldStop(raised)
 
     def progress(index, total, message):
         if ((where == "the progress of step 2" and index == 1)
@@ -251,7 +252,8 @@ def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_
         return "ok"
 
     with pytest.raises(Cut) as caught:
-        player.play(steps, progress_callback=progress, read_response=read_response)
+        player.play(steps, progress_callback=progress, read_response=read_response,
+                    playback=run)
 
     assert caught.value is raised
     assert player.sent == commands[:sent]

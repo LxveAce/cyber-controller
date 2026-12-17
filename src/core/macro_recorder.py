@@ -37,10 +37,26 @@ LEGACY_WARNING = (
 )
 _REMOVED_STEP = re.compile(r"(?<![A-Za-z0-9])" + re.escape(REMOVED) + r"(?![A-Za-z0-9])")
 REMOVED_STEP_MESSAGE = "A recorded step is missing its secret. Record that step again before playback."
+STOPPED_BEFORE_START = ("STOP ALL came before this macro started, so nothing was sent. "
+                        "Play it again to run it.")
 
 # resource_path locates the same starter macros in a checkout and a PyInstaller build. The
 # ledger keeps deleted starters from reappearing.
 _SEEDED_LEDGER = ".seeded.json"
+
+
+class Playback:
+    """One playback's own stop. It is admitted at the stop count of its recorder, and starts only
+    if no stop came since; once started, a stop sets its own ``stopped`` and no later playback
+    clears it."""
+
+    def __init__(self, admitted_at: int) -> None:
+        self.admitted_at = admitted_at
+        self.stopped = threading.Event()
+
+    @property
+    def stop_asked(self) -> bool:
+        return self.stopped.is_set()
 
 
 def _builtin_macros_dir() -> Path:
@@ -411,7 +427,9 @@ class MacroRecorder:
         self._lock = threading.Lock()
         self._recording = False
         self._playing = False
-        self._stop_playback = threading.Event()
+        # Each stop counts up. A playback asked for before a stop does not start after it.
+        self._stops = 0
+        self._playback = Playback(0)
 
         self._record_steps: list[MacroStep] = []
         # The log's record of a step is masked by the passwords of the steps recorded before it.
@@ -583,6 +601,7 @@ class MacroRecorder:
         read_response: Callable[[float], str] | None = None,
         async_: bool = True,
         on_exit: Callable[[], None] | None = None,
+        playback: Playback | None = None,
     ) -> bool:
         """Replay a macro's commands. Returns True when playback started, False when it was
         declined (a placeholder has no value, the macro is not armed, or another is playing).
@@ -605,10 +624,14 @@ class MacroRecorder:
             async_: If True (default), run playback in a background thread.
             on_exit: Optional cleanup called after playback exits or is declined, independently of
                    outcome reporting. A dispatched worker retains it even if thread startup raises.
+            playback: This run's own stop, from :meth:`admit` when the caller's request came in.
+                   Without it the run is admitted now. Either way a stop that comes before the
+                   run starts declines it with :data:`STOPPED_BEFORE_START`.
         """
         from src.core.lifecycle import dispatch_owned
 
         transferred = False
+        run_stop = playback if playback is not None else self.admit()
 
         def prepare_and_play() -> bool:
             nonlocal transferred
@@ -654,8 +677,14 @@ class MacroRecorder:
                     if complete_callback:
                         complete_callback(False, "Playback already in progress")
                     return False
+                if run_stop.admitted_at != self._stops or run_stop.stop_asked:
+                    log.info("Macro %r not played: STOP ALL came before it started",
+                             resolved.name)
+                    if complete_callback:
+                        complete_callback(False, STOPPED_BEFORE_START)
+                    return False
                 self._playing = True
-                self._stop_playback.clear()
+                self._playback = run_stop
 
             if async_:
                 transferred = True
@@ -665,7 +694,8 @@ class MacroRecorder:
                     nonlocal entered
                     entered = True
                     self._playback_loop(resolved, masked, send_command, speed_multiplier,
-                                        progress_callback, complete_callback, read_response)
+                                        progress_callback, complete_callback, read_response,
+                                        run_stop.stopped)
 
                 def finalize():
                     if not entered:
@@ -681,7 +711,7 @@ class MacroRecorder:
             else:
                 self._playback_loop(
                     resolved, masked, send_command, speed_multiplier,
-                    progress_callback, complete_callback, read_response,
+                    progress_callback, complete_callback, read_response, run_stop.stopped,
                 )
             return True
 
@@ -699,15 +729,26 @@ class MacroRecorder:
                 on_exit()
             return started
 
+    def admit(self) -> Playback:
+        """A stop of its own for a playback asked for now. Take it when the request comes in
+        and pass it to :meth:`play`: a stop that comes while the request is checked and the
+        macro prepared then keeps the run from starting."""
+        with self._lock:
+            return Playback(self._stops)
+
     def stop_playback(self) -> None:
-        """Request playback to stop after the current step."""
-        self._stop_playback.set()
+        """Request playback to stop after the current step, and keep every playback asked for
+        before now from starting."""
+        with self._lock:
+            self._stops += 1
+            self._playback.stopped.set()
 
     @property
     def stop_asked(self) -> bool:
         """Whether the playback now running, or the last one, was asked to stop. A sender asks
-        it under the port's write lock right before a step's line (``send_text``'s *unless*)."""
-        return self._stop_playback.is_set()
+        its own :class:`Playback` under the port's write lock right before a step's line
+        (``send_text``'s *unless*)."""
+        return self._playback.stop_asked
 
     def _playback_loop(
         self,
@@ -718,9 +759,12 @@ class MacroRecorder:
         progress: PlaybackProgress | None,
         complete: PlaybackComplete | None,
         read_response: Callable[[float], str] | None = None,
+        stopped: threading.Event | None = None,
     ) -> None:
         """Internal playback loop. *macro* is the already variable-resolved snapshot from
-        :func:`resolve_macro`, so each ``step.command`` is transmitted verbatim (no re-substitution)."""
+        :func:`resolve_macro`, so each ``step.command`` is transmitted verbatim (no re-substitution).
+        *stopped* is this playback's own stop."""
+        stopped = stopped if stopped is not None else self._playback.stopped
         total = len(macro.steps)
         log.info("Macro playback: %s (%d steps, speed=%.1fx)", macro.name, total, speed)
         unverified = 0  # steps that declared expected_response but had no response channel to check
@@ -748,7 +792,7 @@ class MacroRecorder:
             for index in masked:
                 shown[index] = REMOVED
             for i, step in enumerate(macro.steps):
-                if self._stop_playback.is_set():
+                if stopped.is_set():
                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
                     end(False, f"Stopped at step {i + 1}/{total}")
                     return
@@ -757,7 +801,7 @@ class MacroRecorder:
                     delay = step.delay_ms / 1000.0
                     if speed > 0:
                         delay /= speed
-                    if self._stop_playback.wait(timeout=delay):
+                    if stopped.wait(timeout=delay):
                         end(False, f"Stopped during delay at step {i + 1}/{total}")
                         return
 
@@ -768,7 +812,7 @@ class MacroRecorder:
                 if progress:
                     progress(i, total, f"Sending: {shown[i]}")
                 # Showing the step takes time, and STOP ALL may come meanwhile.
-                if self._stop_playback.is_set():
+                if stopped.is_set():
                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
                     end(False, f"Stopped at step {i + 1}/{total}")
                     return
@@ -782,7 +826,7 @@ class MacroRecorder:
 
                     # A sender that refused the line because playback was stopped while it
                     # waited for the port: nothing was sent, and the run was stopped.
-                    if isinstance(exc, SendRefused) and self._stop_playback.is_set():
+                    if isinstance(exc, SendRefused) and stopped.is_set():
                         end(False, f"Stopped at step {i + 1}/{total}")
                     # A refusal's words are the app's own and name a port. Any other error's
                     # text may repeat the step, password and all.

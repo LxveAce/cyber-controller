@@ -94,7 +94,8 @@ def test_macro_start_failure_finalizes_only_when_work_stops(monkeypatch, tmp_pat
                 assert entered.wait(5)
             raise original
 
-    monkeypatch.setattr(macro_recorder, "threading", types.SimpleNamespace(Thread=FailingStart))
+    monkeypatch.setattr(macro_recorder, "threading",
+                        types.SimpleNamespace(Thread=FailingStart, Event=threading.Event))
     try:
         with pytest.raises(RuntimeError) as caught:
             recorder.play(Macro("inert", steps=[MacroStep("status")]), send,

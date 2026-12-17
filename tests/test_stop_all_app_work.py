@@ -527,3 +527,82 @@ def test_a_macro_step_waiting_for_the_port_is_not_written_after_stop_all(
     assert answers[0].get_json()["macro_stopped"] is True
     assert marauder.wire == ["scanap\n", "stopscan\n"]
     assert ended[0]["success"] is False and "Stopped at step 2/2" in ended[0]["message"]
+
+
+# Work asked for before STOP ALL that had not started yet does not start after it.
+
+@pytest.mark.parametrize("calls", [1, 2], ids=["as the route resolves the macro",
+                                               "as the recorder resolves the macro"])
+def test_a_macro_being_prepared_when_stop_all_comes_is_not_played(
+        ws, monkeypatch, tmp_path, calls):  # noqa: F811
+    from src.core import macro_recorder as recorder_module
+    marauder = ws.board("COM7", "marauder")
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    recorder.save_macro(Macro("one", steps=[MacroStep("scanap")]))
+    ws.start(macro_recorder=recorder)
+    resolve, stops, seen = recorder_module.resolve_macro, [], []
+
+    def resolving(macro, variables):
+        # The route resolves the macro first, then the recorder again as it prepares to play.
+        seen.append(macro.name)
+        if len(seen) == calls:
+            stop = threading.Thread(target=lambda: stops.append(stop_all(ws)))
+            stop.start()
+            stop.join(WAIT)
+        return resolve(macro, variables)
+    monkeypatch.setattr(recorder_module, "resolve_macro", resolving)
+
+    answer = ws.post("/api/macros/run", {"name": "one", "port": "COM7"})
+
+    assert stops[0].status_code == 200
+    assert answer.status_code == 409
+    assert "STOP ALL" in answer.get_json()["error"]
+    assert marauder.wire == ["stopscan\n"] and not recorder.is_playing
+    # The next run, asked for after STOP ALL, plays.
+    monkeypatch.setattr(recorder_module, "resolve_macro", resolve)
+    assert ws.post("/api/macros/run", {"name": "one", "port": "COM7"}).status_code == 202
+    deadline = time.monotonic() + WAIT
+    while marauder.wire != ["stopscan\n", "scanap\n"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_a_macro_stopped_as_it_is_prepared_is_not_played_by_any_caller(tmp_path, monkeypatch):
+    from src.core import macro_recorder as recorder_module
+    recorder, sent, ends = MacroRecorder(macros_dir=tmp_path), [], []
+    resolve = recorder_module.resolve_macro
+
+    def resolving(macro, variables):
+        recorder.stop_playback()  # STOP ALL, as the recorder resolves the macro's values
+        return resolve(macro, variables)
+    monkeypatch.setattr(recorder_module, "resolve_macro", resolving)
+
+    started = recorder.play(Macro("one", steps=[MacroStep("scanap")]), sent.append,
+                            complete_callback=lambda ok, said: ends.append((ok, said)))
+
+    assert started is False and sent == [] and not recorder.is_playing
+    assert ends == [(False, recorder_module.STOPPED_BEFORE_START)]
+
+
+def test_each_playback_keeps_its_own_stop(tmp_path):
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    first = recorder.admit()
+    ended = threading.Event()
+    assert recorder.play(Macro("waits", steps=[MacroStep("help"), MacroStep("info", delay_ms=60_000)]),
+                         lambda _line: None, complete_callback=lambda ok, said: ended.set(),
+                         playback=first)
+    recorder.stop_playback()
+    assert ended.wait(WAIT)
+    deadline = time.monotonic() + WAIT
+    while recorder.is_playing:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+    second, sent = recorder.admit(), []
+    assert recorder.play(Macro("next", steps=[MacroStep("scanap"), MacroStep("info", delay_ms=60_000)]),
+                         sent.append, playback=second)
+
+    # The run that was stopped stays stopped; the one asked for later is not.
+    assert first.stop_asked and not second.stop_asked
+    recorder.stop_playback()
+    assert second.stop_asked
