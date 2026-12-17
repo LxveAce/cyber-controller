@@ -3389,11 +3389,18 @@ def create_app(
     _version_reads: dict[str, tuple[str, ConnectionBinding]] = {}
 
     def _stale_read(port: str) -> dict:
-        """The refusal of a version read, or of an update offered from one, when the connection
-        on *port* or the board the app knows there changed since the read began."""
+        """The refusal of an update offered from a version read, when the connection on *port*
+        or the board the app knows there changed since the read. Nothing reached the board."""
         return {"error": "stale_read", "message": (
             f"The connection or the board on {port} changed after its version was read, so "
             "that reading is not the board's now. Nothing was written. Read the version again.")}
+
+    def _stale_version_read(port: str) -> dict:
+        """The refusal of a version read whose connection or board changed while the reply was
+        awaited. The read line was sent, so these words do not say nothing was written."""
+        return {"error": "stale_read", "message": (
+            f"The connection or the board on {port} changed while its version was read, so no "
+            "version is given. Read the version again.")}
 
     def _reading_holds(port: str, reading: object) -> bool:
         """Whether *reading* is the last version read on *port*, and the port still has the
@@ -3605,7 +3612,7 @@ def create_app(
             _audit_command("serial_command", [], user=session.get("user"), port=port,
                            not_known=[command])
         if stale:
-            return jsonify(_stale_read(port)), 409
+            return jsonify(_stale_version_read(port)), 409
         return jsonify(body), status
 
     def _unlock_words(port: str, how: UnlockNotKnown) -> str:

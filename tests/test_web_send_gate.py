@@ -443,6 +443,12 @@ STALE_READ = {"error": "stale_read", "message": (
     "The connection or the board on COM7 changed after its version was read, so that reading is "
     "not the board's now. Nothing was written. Read the version again.")}
 
+# The read line has gone to the board by the time this refusal is given, so it does not say
+# that nothing was written.
+STALE_VERSION_READ = {"error": "stale_read", "message": (
+    "The connection or the board on COM7 changed while its version was read, so no version is "
+    "given. Read the version again.")}
+
 
 def _while_the_version_is_awaited(monkeypatch, change):
     from src.protocols.marauder import VersionReply
@@ -481,7 +487,7 @@ def test_a_version_read_across_a_board_change_is_refused_as_stale(rig, monkeypat
     response = _read_version(rig)
 
     assert response.status_code == 409
-    assert response.get_json() == STALE_READ
+    assert response.get_json() == STALE_VERSION_READ
     assert len(conn.wire) == 1 and conn.wire[0].startswith("protocolinfo --machine ")
     assert "serial_command" in rig.audit.actions()
 
