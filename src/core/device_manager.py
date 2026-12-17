@@ -1268,7 +1268,10 @@ class DeviceManager:
         The work is for the board a person reviewed: its *generation*, the connection *bound*
         that a reading of it was made on, and the *firmware* the app knows it as, where given.
         When any of them is not so any more, nothing is closed and the answer is None. The
-        connection closed is the one these were checked on, never one that took its place."""
+        connection closed is the one these were checked on, never one that took its place.
+
+        A port a scan lists and no board is registered on has a generation too: work asked for
+        it with none of these is for whatever is on it until a board is registered there."""
         from src.protocols import resolve_protocol_name
 
         with self._lock:
@@ -1277,7 +1280,9 @@ class DeviceManager:
             conn = self._connections.get(port)
             wire = self._wire_for(port)
             known = (dev.firmware or resolve_protocol_name(dev.name) or "") if dev else ""
-        if dev is None or generation not in (None, now):
+        if dev is None and (generation, bound, firmware) != (None, None, None):
+            return None
+        if generation not in (None, now):
             return None
         if firmware is not None and known != firmware:
             return None

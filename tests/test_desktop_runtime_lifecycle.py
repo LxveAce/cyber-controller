@@ -314,7 +314,7 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
     readable = webapp.flash_badges.PROFILES_DIR / "bruce.json"
     monkeypatch.setattr(webapp, "_load_profiles", lambda: {"synthetic": readable})
     monkeypatch.setattr(engine, "load_profile", lambda _path: types.SimpleNamespace())
-    monkeypatch.setattr(dm, "close_connection", lambda _port: None)
+    monkeypatch.setattr(dm, "close_connection", lambda _port, **_only: None)
 
     def flash(*args, **kwargs):
         started.set()
