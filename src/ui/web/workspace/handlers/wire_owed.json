@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "broadcast", "id": "withdraw", "handler": "withdraw", "classes": ["WRITES"]}
+  ]
+}

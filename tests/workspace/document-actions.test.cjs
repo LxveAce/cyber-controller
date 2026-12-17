@@ -6,7 +6,7 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 
-async function workspace(t) {
+async function workspace(t, held = false) {
   let chromium;
   try {
     ({chromium} = require("playwright-core"));
@@ -14,7 +14,7 @@ async function workspace(t) {
     t.skip("Playwright unavailable");
     return;
   }
-  const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server"], {
+  const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server", ...(held ? ["held"] : [])], {
     windowsHide: true, env: {...process.env, CC_WEB_USER: "admin", CC_WEB_PASS: "offline-test-only"}, stdio: ["pipe", "pipe", "inherit"]
   });
   const done = once(server, "exit");
@@ -39,6 +39,39 @@ async function workspace(t) {
   });
   return page;
 }
+
+test("withdrawing a waiting stop needs confirmation and updates the receipt", async t => {
+  const page = await workspace(t, true);
+  if (!page) return;
+  await page.route("**/api/broadcast/intent", route => {
+    assert.equal(route.request().postDataJSON().verb, "stop_all");
+    return route.continue();
+  });
+  const replies = [];
+  page.on("response", response => {
+    if (response.url().endsWith("/api/work/invoke") && response.request().postDataJSON().id === "withdraw") {
+      replies.push(response.status());
+    }
+  });
+  await page.goto("/work/devices/inventory");
+  await page.locator("#stop-all").click();
+  const owed = page.locator("#owed [data-owed]");
+  await owed.waitFor();
+  const id = await owed.getAttribute("data-owed");
+  assert.ok(await owed.isEnabled());
+  await owed.click();
+  await page.locator("#withdraw").waitFor();
+  assert.match(await page.locator("#evidence").innerText(), /COM7.*may keep transmitting/s);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "cancel");
+  await page.locator("#cancel").click();
+  assert.equal(await owed.getAttribute("data-owed"), id);
+  await owed.click();
+  await page.locator("#withdraw").click();
+  await page.locator("#withdrawal").filter({hasText: "Withdrawn for COM7"}).waitFor();
+  assert.equal(await owed.count(), 0);
+  assert.match(await page.locator("#presses").innerText(), /COM7.*Withdrawn.*Unconfirmed/s);
+  assert.deepEqual(replies, [428, 428, 200]);
+});
 
 test("toolbar Save on Appearance submits the theme and density", async t => {
   const page = await workspace(t);

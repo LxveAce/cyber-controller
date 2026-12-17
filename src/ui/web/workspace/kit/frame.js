@@ -144,7 +144,7 @@
     };
   }
 
-  function stopLog({ fetch, csrf = () => "", now = () => new Date() }, changed = () => {}) {
+  function stopLog({ fetch, requestWithdrawal, csrf = () => "", now = () => new Date() }, changed = () => {}) {
     const presses = [];
     const pending = new Set();
     const latest = new Map();
@@ -207,7 +207,9 @@
       pending.add(owed_id);
       withdrawal = "Withdrawal pending for " + port + ".";
       changed();
-      const { status, body } = await post("/api/broadcast/owed/withdraw", { port, owed_id });
+      const data = { port, owed_id };
+      const { status, body } = requestWithdrawal ? await requestWithdrawal(data)
+        : await post("/api/broadcast/owed/withdraw", data);
       pending.delete(owed_id);
       const ended = body?.stop;
       const withdrawn = status === 200 && ended?.port === port && ended.owed_id === owed_id
@@ -310,7 +312,19 @@
       }
     }
 
+    let decideWithdrawal;
+    function confirmWithdrawal(data, consequences) {
+      const stop = log.latest.get(data.port);
+      if (dialog.open || stop?.state !== "owed" || stop.owed_id !== data.owed_id) return false;
+      openDialog(stop);
+      get("evidence").textContent = "Withdraw stop " + stop.owed_id + " for " + stop.port
+        + "? " + consequences;
+      return new Promise(resolve => { decideWithdrawal = resolve; });
+    }
+
     function closeDialog() {
+      decideWithdrawal?.(false);
+      decideWithdrawal = null;
       review = null;
       dialog.close();
       (returnTo?.isConnected ? returnTo : emergency).focus();
@@ -371,12 +385,12 @@
         const line = make("div", stop.port + " · Waiting for the port", "owed-line");
         const button = make("button", "Withdraw · WRITES");
         button.dataset.owed = stop.owed_id;
-        const reason = adapters.invoke && (snapshot.registry
+        const reason = adapters.invoke && !adapters.requestWithdrawal && (snapshot.registry
           ? snapshot.registry.reason("withdraw", snapshot) : "Command list unavailable.");
         button.disabled = !!reason || log.pending.has(stop.owed_id);
         if (reason) button.title = reason;
         else if (button.disabled) button.textContent = "Withdrawal pending";
-        button.addEventListener("click", () => openDialog(stop));
+        button.addEventListener("click", () => adapters.requestWithdrawal ? log.withdraw(stop) : openDialog(stop));
         line.append(button);
         owed.append(line);
         if (active === button.dataset.owed) button.focus();
@@ -750,6 +764,12 @@
     });
     listen(get("withdraw"), "click", () => {
       const stop = review;
+      if (decideWithdrawal) {
+        decideWithdrawal(true);
+        decideWithdrawal = null;
+        closeDialog();
+        return;
+      }
       closeDialog();
       if (stop && adapters.invoke) adapters.invoke("withdraw", {port: stop.port, owed_id: stop.owed_id});
       else if (stop) log.withdraw(stop);
@@ -772,7 +792,7 @@
         if (!event.defaultPrevented && event.reason?.name !== "AbortError") recover("Rejection");
       });
     }
-    return { update, setDevices, refreshSafety, requestStop, updateOwed: log.updateOwed,
+    return { update, setDevices, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
       compose: options => compose(doc, options, adapters.fetch),
       destroy() {
         life.abort();

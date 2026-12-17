@@ -164,7 +164,7 @@ def register(app, bp, book, services, requires_auth, authorize):
     def user():
         return session.get("user") or abort(401)
 
-    def current(key=None, *, closed=False):
+    def current(key=None, *, closed=False, owed=False):
         """The document *key* names. A closed one only when *closed*: for its stops."""
         if key is None:
             key = request.headers.get("X-Workspace-Document", session.get("workspace_last"))
@@ -193,12 +193,24 @@ def register(app, bp, book, services, requires_auth, authorize):
         # Both desktop shells intercept popups without providing a visible child view.
         if host in {"webview", "qtwebengine"}:
             capabilities["detach"] = False
+        if owed and "withdraw" in bound:
+            # A receipt belongs to the shell. Keep the page's actual board selection
+            # and revision, and require a waiting stop in that selection.
+            ports = {board["port"] for board in picker(document)}
+            if not any(stop["state"] == "owed" and stop["port"] in ports
+                       for stop in services.field.device_manager.owed_stops()):
+                abort(409, description="No waiting stop for a board in this document.")
+            document = replace(document, context="owed")
+            capabilities["owed"] = True
         disabled = {}
         for name, slot in book.owners.items():
             if name in LOCAL:
                 continue
             if name not in bound:
                 disabled[name] = unavailable + "No installed handler."
+            elif name == "withdraw":
+                if not owed:
+                    disabled[name] = "Choose a waiting stop in Stop results."
             elif name == "context.filter" and document.table is None:
                 disabled[name] = "Open a table first."
             elif slot not in {page, scope, "context"} and name != "stop-all" and not (
@@ -276,14 +288,15 @@ def register(app, bp, book, services, requires_auth, authorize):
     @bp.get("/api/work/commands")
     @requires_auth
     def commands():
-        state = current()
+        state = current(owed=request.headers.get("X-Workspace-Owed") == "1")
         snapshot = book.registry.snapshot(state[3])
         if request.headers.get("X-Workspace-Refresh") == "1":
             return jsonify(registry=snapshot, document=describe(*state))
         return jsonify(snapshot)
 
     def resolve(event):
-        key, document, scope, access = current(event.get("documentId"), closed=True)
+        key, document, scope, access = current(event.get("documentId"), closed=True,
+                                               owed=event["id"] == "withdraw")
         item = book.registry.resolve(event, access=access, context=document.context,
                                      document_id=key, revision=document.revision)
         # A page closed by newer pages keeps its stops: nothing else of it runs.

@@ -717,7 +717,7 @@
     doc.addEventListener("visibilitychange", () => {
       if (doc.visibilityState === "hidden") closeMap();
     }, {signal});
-    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit,
+    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit, requestWithdrawal,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
     function drawBoards({boards: listed, board}) {
@@ -743,16 +743,21 @@
       win.fetch(path, {...options, headers, signal}), names);
     if (signal.aborted) return;
 
-    async function refresh(valid) {
+    async function loadContext(extra = {}) {
       let state;
       const registry = await win.CCMenus.load(async (path, options) => {
         const response = await win.fetch(path, {...options, signal,
-          headers: {...headers, "X-Workspace-Refresh": "1"}});
+          headers: {...headers, "X-Workspace-Refresh": "1", ...extra}});
         if (!response.ok) return response;
         const data = await response.json();
         state = data.document;
         return Response.json(data.registry);
       }, names);
+      return {registry, state};
+    }
+
+    async function refresh(valid) {
+      const {registry, state} = await loadContext();
       if (!valid() || state?.documentId !== snapshot.documentId ||
           !Number.isSafeInteger(state.revision)) return;
       // Service revisions are digests. Panel updates need a monotonic sequence.
@@ -769,6 +774,26 @@
       tabs?.recheck();
       for (const view of views) view.update?.(snapshot);
       status.textContent = "Refused. The page changed. Check the updated selection and try again.";
+    }
+
+    async function requestWithdrawal(data) {
+      const ticket = ++serial;
+      pending?.close();
+      const refused = {status: 0, body: {error: "Withdrawal unavailable. Check the board and Stop results."}};
+      try {
+        const {registry, state} = await loadContext({"X-Workspace-Owed": "1"});
+        if (ticket !== serial || signal.aborted || state?.documentId !== snapshot.documentId ||
+            state.revision !== wireRevision || state.context !== "owed") return refused;
+        const access = {...snapshot, ...state, registry, revision: snapshot.revision,
+          prerequisites: state.capabilities};
+        const event = {...addressed("withdraw", data), registryRevision: registry.revision};
+        const outcome = await settle(event, true, false, access);
+        if (outcome.state === "done") return outcome.result;
+        if (outcome === UNKNOWN) return {status: 0};
+        return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}};
+      } catch {
+        return refused;
+      }
     }
 
     function add(parent, tag, text) {
@@ -790,6 +815,7 @@
     }
     function review(command, data, consequences) {
       pending?.close();
+      if (command.id === "withdraw") return frame.confirmWithdrawal(data, consequences);
       const dialog = pending = add(doc.body, "dialog");
       add(dialog, "h2", command.label);
       add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" · "));
@@ -970,7 +996,7 @@
       reopen.onclick = () => emit("reconnect");
     }
 
-    async function settle(event, quiet = false, own = false) {
+    async function settle(event, quiet = false, own = false, access = snapshot) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
         for (const dialog of doc.querySelectorAll("dialog[open]:not(#first-use)")) dialog.close();
@@ -979,10 +1005,10 @@
       const mapCommand = snapshot.capabilities["placeRead." + event.id] === true;
       let command;
       try {
-        command = snapshot.registry.resolve(event, snapshot);
+        command = access.registry.resolve(event, access);
       } catch {
         if (mapCommand) return REFUSED;
-        status.textContent = snapshot.registry.reason(event.id, snapshot) ||
+        status.textContent = access.registry.reason(event.id, access) ||
           "Check the command inputs and reopen the menu.";
         return REFUSED;
       }
