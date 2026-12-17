@@ -3505,6 +3505,14 @@ def create_app(
             f"The connection or the board on {port} changed after its version was read, so "
             "that reading is not the board's now. Nothing was written. Read the version again.")}
 
+    def _unsent_version_read(port: str) -> dict:
+        """The refusal of a version read whose connection or board changed before its line went
+        to the board. Nothing was sent."""
+        return {"error": "stale_read", "message": (
+            f"The connection or the board on {port} changed as its version was to be read, so "
+            "nothing was sent. Read the version again."),
+            "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
+
     def _stale_version_read(port: str) -> dict:
         """The refusal of a version read whose connection or board changed while the reply was
         awaited. The read line was sent, so these words do not say nothing was written."""
@@ -3631,6 +3639,7 @@ def create_app(
 
     def _send(port: str, command: str, confirmed: bool, *, origin: Origin = Origin.PERSON,
               bound: ConnectionBinding | None = None,
+              unless: Callable[[], bool] | None = None,
               before_write: BeforeWrite | None = None) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         Every body says under ``disposition`` how much of the line went to the port, as a
@@ -3638,7 +3647,8 @@ def create_app(
         ``note`` when the board's command line was not open for it: a Flipper whose DTR line is
         low. A survey's line is sent as a step of the run a person started, and a broadcast's as
         a line to several boards (*origin*). A line *bound* to a connection is written on that
-        connection or not at all."""
+        connection or not at all, and not when *unless*, asked under the port's write lock right
+        before the write, says so."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
@@ -3648,6 +3658,8 @@ def create_app(
         try:
             # Every path through here starts at a person's own request.
             check = {"before_write": before_write} if before_write is not None else {}
+            if unless is not None:
+                check["unless"] = unless
             heard = device_manager.send_text(port, command, origin=origin, bound=bound, **check)
         except Exception as failure:
             end = failed_write(failure)
@@ -3732,10 +3744,29 @@ def create_app(
             choice = device_manager.stop_selection(port)
             read_gen = choice.generation if choice is not None else None
             read_on = device_manager.bind(port)
+            if (read_on is None or read_on.conn is not conn or read_gen is None
+                    or bound not in (None, read_on)):
+                return jsonify(_unsent_version_read(port)), 409
             conn.on_line(query.receive)
+        moved = False
+
+        def not_as_read() -> bool:
+            """Whether the board on the port is no longer the one the version read was asked
+            of. Asked under the port's write lock, so it reads the registry's lock alone."""
+            nonlocal moved
+            moved = (device_manager.generation(port) != read_gen
+                     or _firmware_of(port) != "marauder")
+            return moved
+
         stale = False
         try:
-            status, body = _send(port, command, _confirmed(data), bound=bound)
+            # The read goes on the connection it was asked on, to the board read, or nowhere.
+            status, body = _send(port, command, _confirmed(data), bound=read_on or bound,
+                                 unless=not_as_read if query else None)
+            if query and status != 200 and body.get(
+                    "disposition") == WriteDisposition.DEFINITELY_NOT_WRITTEN and (
+                    moved or device_manager.bind(port) != read_on):
+                status, body = 409, _unsent_version_read(port)
             if status == 200 and query:
                 version = query.wait(2.0)
                 # A reply is the board's only while the port kept the connection and the board

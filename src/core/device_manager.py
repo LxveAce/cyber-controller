@@ -986,6 +986,12 @@ class DeviceManager:
                 return FirmwareSelection(dev.firmware, dev.firmware_forced,
                                          self._firmware_generation.get(port, 0), identified)
 
+    def generation(self, port: str) -> int:
+        """The generation of the board on *port* (see :meth:`stop_selection`), read under the
+        registry's lock alone: a check made under a port's write lock can ask it."""
+        with self._lock:
+            return self._firmware_generation.get(port, 0)
+
     def selection_is_current(self, port: str, generation: int) -> bool:
         with self.firmware_choice(port):
             with self._lock:

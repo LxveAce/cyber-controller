@@ -155,3 +155,27 @@ def test_a_board_set_to_other_firmware_after_the_handover_gets_no_update(rig):
     rig.engine.before = lambda: rig.dm.set_firmware("COM7", "ghostesp", forced=True)
     assert rig.post("/api/flash", {**UPDATE, "reading": reading}).status_code == 200
     assert rig.finished() == []
+
+
+@pytest.mark.parametrize("change", ["ghostesp_in_its_place", "another_marauder_in_its_place",
+                                    "set_to_ghostesp"])
+def test_a_version_read_goes_only_to_the_connection_and_board_it_was_asked_of(rig, change):
+    """The connection or the board changes as the read registers for its reply. The read line
+    goes nowhere: not to the replacement, and not to a board the app no longer knows as
+    Marauder."""
+    rig.set_to_ghostesp = lambda: rig.dm.set_firmware("COM7", "ghostesp", forced=True)
+    register = rig.conn.on_line
+
+    def registered(callback):
+        register(callback)
+        getattr(rig, change)()
+    rig.conn.on_line = registered
+    refused = rig.read()
+    assert refused.status_code == 409, refused.get_json()
+    body = refused.get_json()
+    assert body["error"] == "stale_read" and "reading" not in body and "nothing was sent" in (
+        body["message"])
+    assert rig.conn.wire == []
+    if change != "set_to_ghostesp":
+        assert rig.other.wire == []
+    assert "serial_command" not in rig.audit.actions()
