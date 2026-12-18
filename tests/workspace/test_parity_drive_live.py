@@ -68,7 +68,7 @@ class Replay:
         if step == "conflicts":
             self.other = self.store.create("live", "Earlier")
             self.field.device_manager.get_device("USB-A").connected = False
-            self.health.update(disk_free_bytes=1000, battery_percent=4)
+            self.health.update(disk_free_bytes=1000, battery_percent=4, charging=False)
             self.boards.start("busy", {})
             return
         if step == "available":

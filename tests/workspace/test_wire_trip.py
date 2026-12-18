@@ -161,9 +161,9 @@ def serve(root):
                 PAGE, COMMANDS, INVOKE, "/api/work/query", "/api/drive/warnings"}
             command = json.loads(message["data"])["id"] if path == INVOKE else None
             if path == INVOKE:
-                # The battery panel previews power automatically after Drive checks its inputs.
+                # Drive also reads power and recent observations after checking inputs.
                 assert command in {"drive.monitor", "drive.preflight", "drive.power",
-                                   "drive.summary", "drive.positions"}
+                                   "drive.recent", "drive.summary", "drive.positions"}
             before = joins.call_count
             response = client.open(**message)
             if command == "drive.positions":

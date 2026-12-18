@@ -19,6 +19,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   let record = "";
   let board = "";
   let revision = 0;
+  let waitingForPower = false;
   let correction;
   let audio;
   let warnings = new Map();
@@ -249,6 +250,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
 
   function reset(next) {
     ++revision;
+    waitingForPower = false;
     record = next;
     correction = null;
     warnings.clear();
@@ -271,6 +273,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   }
 
   async function read(sample = "") {
+    waitingForPower = false;
     const ticket = ++revision;
     context.requests[command] = options();
     const outcome = await context.attempt(command, {...context.requests[command], preview: sample});
@@ -288,13 +291,24 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     }
   }
 
+  function followDrive() {
+    // The shell supersedes an outstanding READ when another command starts.
+    // Battery protection reads first on the same preflight and monitor events.
+    if (context.requests["drive.power"] && !context.registry.reason("drive.power", context)) {
+      if (waitingForPower) notice.textContent = "Not updated. Review recent observations to retry.";
+      waitingForPower = true;
+    } else read();
+  }
+
   host.addEventListener("result", ({detail}) => {
     if (detail?.kind === "driveCheck" && !record) {
       board = detail.board;
-      read();
+      followDrive();
     } else if (detail?.kind === "driveStatus") {
       if (detail.record !== record) reset(detail.record);
-      if (record) read();
+      if (record) followDrive();
+    } else if (detail?.kind === "powerReview" && waitingForPower) {
+      read();
     } else if (["driveEnded", "driveHalted"].includes(detail?.kind)) {
       reset("");
     } else if (detail?.kind === "recentObservations" && detail.record === record) {
@@ -305,6 +319,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   function update(next) {
     context = next;
     ++revision;
+    waitingForPower = false;
     const why = context.registry.reason(command, context);
     settings.disabled = review.disabled = family.disabled = !!why;
     notice.textContent = why || "";

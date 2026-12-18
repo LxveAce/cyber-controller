@@ -189,6 +189,9 @@ test("Reopening a busy Drive shows live eviction and refuses a stale selection",
 test("Drive shows simultaneous blockers and checks both inputs after rollback", async t => {
   const {page, panel, send, start, dialog, commands} = await workspace(t, true);
   await panel.getByText(/Board feed busy/).waitFor();
+  const power = page.getByRole("region", {name: "Battery protection"});
+  assert.match(await power.innerText(), /4%.*Not charging/);
+  assert.match(await power.innerText(), /Start drive blocked/);
   for (const issue of ["32 MiB", "Battery", "already running", "Connect"]) {
     assert.ok((await panel.innerText()).includes(issue), issue);
   }
@@ -196,6 +199,7 @@ test("Drive shows simultaneous blockers and checks both inputs after rollback", 
   await send({step: "available"});
   await page.getByRole("button", {name: "Check drive inputs", exact: true}).press("Enter");
   await panel.getByText(/Board feed free.*Alert watcher free/).waitFor();
+  assert.doesNotMatch(await power.innerText(), /Start drive blocked|Power reading unavailable/);
   await start.press("Enter");
   await dialog.waitFor();
   await send({step: "reserve"});
