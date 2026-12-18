@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"aircraft","id":"aircraft.reception","handler":"aircraft.reception","classes":["READ"],"freeText":["selected"]},
+    {"scope":"aircraft","id":"aircraft.listen","handler":"aircraft.listen","classes":["READ"],"freeText":["source"]},
+    {"scope":"aircraft","id":"aircraft.share","handler":"aircraft.share","classes":["READ"],"freeText":["drive"]},
+    {"scope":"aircraft","id":"aircraft.detachViewer","handler":"aircraft.detachViewer","classes":["STOP"],"freeText":["viewer"]},
+    {"scope":"aircraft","id":"aircraft.endDrive","handler":"aircraft.endDrive","classes":["STOP"],"freeText":["drive"]}
+  ]
+}
