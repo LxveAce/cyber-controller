@@ -53,7 +53,7 @@ def limited_install():
     from src.ui.web.workspace.kit.bindings import Catalogue
 
     bind = Catalogue.bind
-    missing = {"drive", "library", "map", "capture-packets", "preferences"}
+    missing = {"aircraft", "drive", "library", "map", "capture-packets", "preferences"}
 
     def readers_only(book, services):
         handlers = bind(book, services)

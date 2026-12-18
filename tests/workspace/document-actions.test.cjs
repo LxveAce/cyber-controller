@@ -258,7 +258,7 @@ test("live rows and Raw share a resizable view and switch to tabs on small scree
 });
 
 test("an operator sees missing support instead of an access warning on disconnected pages", async t => {
-  const page = await workspace(t);
+  const page = await workspace(t, "limited");
   if (!page) return;
   const messages = {};
   for (const path of ["devices/protection", "scan/aircraft", "scan/targets?pane=actions", "operate/survey"]) {
