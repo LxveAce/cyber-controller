@@ -1,0 +1,24 @@
+{
+  "version": 1, "extends": "help", "name": "launch", "title": "Launch on this computer",
+  "commands": [
+    {
+      "id": "launch.check", "label": "Check launch modes", "page": "help",
+      "menuPath": ["Help", "Startup", "Check launch modes"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Check launch modes on this computer in local-only mode."}],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "launch.check", "requestSchema": {},
+      "confirmation": "none", "outputs": [{"type": "settings", "redact": []}]
+    },
+    {
+      "id": "launch.save", "label": "Save launch mode", "page": "help",
+      "menuPath": ["Help", "Startup", "Save launch mode · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Save launch mode on this computer in local-only mode."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "launch.save",
+      "requestSchema": {"mode": "string", "previous": "string"},
+      "confirmation": "required", "outputs": [{"type": "settings", "redact": []}]
+    }
+  ]
+}

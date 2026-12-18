@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import atexit
 import contextlib
+import importlib.util
 import logging
 import multiprocessing
 import os
@@ -22,6 +23,13 @@ from src.core.display import can_show_windows, has_display
 log = logging.getLogger("cyber-controller")
 
 _UI_CHOICES = ("desktop", "web", "terminal")
+LAUNCH_MODES = {
+    "ask": "Ask each time",
+    "desktop": "Desktop",
+    "web": "Browser",
+    "server": "Server only",
+    "terminal": "Serial console",
+}
 # Older --ui values still work so existing shortcuts and docs don't break.
 _UI_LEGACY = {"qt": "desktop", "qtweb": "desktop", "webview": "desktop", "gui": "desktop",
               "tk": "web", "tui": "terminal"}
@@ -42,7 +50,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Interface to launch: 'desktop' (a native window), 'web' (served for a browser), "
              "or 'terminal' (an interactive console). "
-             "If omitted, a launcher dialog asks which one.",
+             "With no launch options, use the choice saved in Settings / Help or ask at startup.",
     )
     parser.add_argument(
         "--log-level",
@@ -334,9 +342,6 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
     webview is unavailable. Set CC_DESKTOP_SHELL to pywebview or qtweb to force a
     choice.
     """
-    import importlib.util
-    import os
-
     from src.ui.web.server_lifecycle import DesktopCleanupError
     shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
     if shell == "qtweb":
@@ -612,6 +617,62 @@ _PACKAGED_WINDOW_NOTE = ("the packaged window requires X11 or XWayland (xcb); no
                          "support is claimed")
 
 
+def _interactive_console() -> bool:
+    try:
+        return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _desktop_engine_available() -> bool:
+    shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
+    try:
+        if shell != "qtweb" and importlib.util.find_spec("webview") is not None:
+            return True
+        return shell != "pywebview" and importlib.util.find_spec("PyQt5.QtWebEngineWidgets") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def launch_limit(mode: str) -> str:
+    """Explain why a mode cannot be saved or reused on this computer."""
+    if mode not in LAUNCH_MODES:
+        return "Choose a listed launch mode."
+    if mode in ("server", "terminal") and getattr(sys, "frozen", False):
+        return "The windowed package cannot start this way by default. Use Desktop or Browser."
+    if mode == "terminal" and not _interactive_console():
+        return "Start the app from an interactive console with input and output."
+    if mode == "web" and not has_display():
+        return "Opening a browser needs a display."
+    if mode == "desktop":
+        if not can_show_windows():
+            return "Desktop needs a compatible display."
+        if not _desktop_engine_available():
+            return "No compatible desktop engine was found. Try Browser."
+    return ""
+
+
+def saved_launch(settings: dict) -> str:
+    choice = settings["interface"].get("launch")
+    return choice if isinstance(choice, str) and choice in LAUNCH_MODES else "ask"
+
+
+def _apply_saved_launch(args: argparse.Namespace) -> None:
+    if args.ui is not None or args.no_browser or args.host != "127.0.0.1" or args.port != 5000:
+        return
+    from src.config.settings import load_settings
+
+    mode = saved_launch(load_settings())
+    if mode == "ask":
+        return
+    reason = launch_limit(mode)
+    if reason:
+        log.warning("Saved launch mode unavailable. %s Using normal startup.", reason)
+        return
+    args.ui = "web" if mode == "server" else mode
+    args.no_browser = mode == "server"
+
+
 def _default_ui(*, platform=None, frozen=None, environ=None):
     """Choose from the environment before importing Qt. Return (ui, message) with "web"
     if a window must be avoided or None for the chooser. Explain an override in message,
@@ -620,8 +681,7 @@ def _default_ui(*, platform=None, frozen=None, environ=None):
     Don't probe displays, sockets or plugins. An installed plugin may fail to load or
     connect. Source installs keep the chooser on any display. The frozen bundle needs
     X11 or XWayland for xcb, so Wayland alone gets the browser. QT_QPA_PLATFORM can be
-    inherited and cannot supply a missing display or plugin. Only --ui requests a
-    specific interface.
+    inherited and cannot supply a missing display or plugin.
     """
     platform = sys.platform if platform is None else platform
     frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
@@ -951,6 +1011,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     from src.core.splash import close_splash
     close_splash()
 
+    _apply_saved_launch(args)
     # Qt aborts the process (not a catchable Python exception) when no display is usable, so the
     # default UI is decided from the environment alone, before the chooser is imported.
     if args.ui is None:
@@ -976,8 +1037,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         mapped = _UI_LEGACY[args.ui]
         log.warning("--ui %s is retired; launching '%s' instead", args.ui, mapped)
         args.ui = mapped
-    if args.ui == "terminal" and not (sys.stdin and sys.stdin.isatty()
-                                       and sys.stdout and sys.stdout.isatty()):
+    if args.ui == "terminal" and not _interactive_console():
         print("The terminal interface needs an interactive console.", file=sys.stderr)
         return 1
     if args.ui == "desktop":

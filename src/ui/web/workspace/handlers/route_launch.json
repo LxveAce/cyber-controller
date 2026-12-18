@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "help", "id": "help.launch", "handler": "help.launch", "classes": ["READ"]},
+    {"scope": "help", "id": "launch.check", "handler": "launch.check", "classes": ["READ"]},
+    {"scope": "help", "id": "launch.save", "handler": "launch.save", "classes": ["WRITES"],
+     "freeText": ["mode", "previous"]}
+  ]
+}
