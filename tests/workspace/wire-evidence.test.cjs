@@ -12,6 +12,7 @@ const origin = "https://workspace.invalid";
 const path = "/work/analyze/evidence";
 const invoke = "/api/work/invoke";
 const commands = "/api/work/commands";
+const exportId = "evidence.exportHistory";
 
 test("Evidence reads the selected history once, clears refusals and unmounts", {timeout: 60000}, async t => {
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -41,11 +42,12 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
-      ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
+      ["x-workspace-document", "x-csrf-token", "x-workspace-decision",
+        "x-workspace-confirm", "content-type"].includes(key)));
     const event = url.pathname === invoke ? req.postDataJSON() : null;
     if (event) {
       assert.equal(req.method(), "POST");
-      assert.equal(event.id, "evidence.history");
+      assert.ok(["evidence.history", exportId].includes(event.id));
       assert.ok(headers["x-csrf-token"]);
       assert.equal(event.documentId, headers["x-workspace-document"]);
       assert.equal(event.registryRevision, snapshot.revision);
@@ -64,6 +66,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
 
   const panel = page.locator("#document .evidence");
   const button = panel.getByRole("button", {name: "Review evidence", exact: true});
+  const save = panel.getByRole("button", {name: /Export redacted evidence/});
   const source = panel.getByRole("combobox", {name: "History"});
   const filter = panel.getByRole("combobox", {name: "Show"});
   const order = panel.getByRole("combobox", {name: "Sort by"});
@@ -104,6 +107,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
 
   await page.goto(origin + path);
   await button.waitFor();
+  assert.ok(await save.isDisabled());
   assert.equal(await button.count(), 1);
   assert.equal(posts.length, 0);
   const latest = await run(menu);
@@ -147,6 +151,57 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
   assert.match(await panel.innerText(), /1 damaged.*2 withheld.*1 broken reference/);
   const proof = await page.screenshot();
 
+  const dialog = page.getByRole("dialog");
+  const cancel = dialog.getByRole("button", {name: "Cancel"});
+  async function prompt(action) {
+    const count = posts.length;
+    await action();
+    await cancel.waitFor();
+    assert.equal(posts.length, count + 1);
+    assert.equal(posts.at(-1).status, 428);
+    assert.equal(posts.at(-1).event.id, exportId);
+    assert.ok(await cancel.evaluate(node => document.activeElement === node));
+    assert.match(await dialog.innerText(), /SHARES.*WRITES/);
+    assert.match(await dialog.innerText(), /evidence-exports\/evidence-[0-9a-f]+\.json/);
+  }
+  async function confirm(selection) {
+    const count = posts.length;
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+    await panel.getByRole("status").filter({hasText: "Saved " + selection.shown + " redacted entries"}).waitFor();
+    assert.equal(posts.length, count + 1);
+    const last = posts.at(-1);
+    assert.deepEqual(last.event, posts.at(-2).event);
+    assert.equal(last.status, 200);
+    assert.deepEqual(JSON.parse(await raw.textContent()), last.reply.result);
+    assert.ok((await panel.innerText()).includes(last.reply.result.file));
+    return last.reply.result.sha256;
+  }
+  await prompt(() => save.click());
+  const beforeCancel = posts.length;
+  await cancel.click();
+  await dialog.waitFor({state: "detached"});
+  assert.equal(posts.length, beforeCancel);
+  await prompt(() => save.click());
+  await run(() => filter.evaluate(node => {
+    node.value = "flagged";
+    node.dispatchEvent(new Event("change", {bubbles: true}));
+  }));
+  await dialog.waitFor({state: "detached"});
+  await prompt(async () => {
+    await page.keyboard.press("F10");
+    for (const name of ["File", "Analyze", "Evidence", /Export redacted evidence/]) {
+      await page.getByRole("menuitem", {name, exact: true}).focus();
+      await page.keyboard.press("Enter");
+    }
+  });
+  const exported = await confirm(flagged);
+  await run(() => filter.selectOption("all"));
+  const earlier = await run(() => source.selectOption(first));
+  await prompt(() => save.click());
+  assert.notEqual(await confirm(earlier), exported);
+  await run(() => source.selectOption(second));
+  await run(() => save.click(), 403);
+  assert.equal(await dialog.count(), 0);
   const recent = await run(() => source.selectOption("recent"));
   const notices = recent.history.rows;
   assert.ok(notices.some(row => row.count === 2 && row.signal === -28 && row.sources.length === 2));

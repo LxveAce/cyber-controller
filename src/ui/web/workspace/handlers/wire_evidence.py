@@ -2,15 +2,20 @@
 
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
 
-from flask import abort, current_app, request, session
+from flask import abort, current_app, g, request, session
 
+from src.core import local_paths
 from src.core.alerts.categories import load_categories, maker_evidence
 from src.core.alerts.classify import classify_ble, classify_wifi
 from src.core.alerts.evidence_log import read_jsonl
 from src.core.drive.recorder import drive_evidence
+from src.core.field import files
 from src.core.field.alert import Alert
 from src.core.field.observation import Observation
 from src.core.toolkit.event_review import build_event_review
@@ -40,6 +45,10 @@ def _classify(call):
         abort(409, "The command list changed. Reopen Evidence.")
     if not call.request["record"] or call.request["order"] not in ("recent", "signal", "priority"):
         abort(400, "Choose a listed order.")
+    if call.command["id"] == "evidence.exportHistory":
+        if not re.fullmatch("[0-9a-f]{64}", call.request["proof"]):
+            abort(400, "Review the evidence before exporting.")
+        return {"SHARES", "WRITES"}, set()
     return {"READ"}, set()
 
 
@@ -182,7 +191,7 @@ def _alert(alert, categories, networks, kind, event=None):
 
 
 def _review(services, call):
-    criteria = call.request
+    criteria = {key: call.request[key] for key in ("record", "flagged", "order")}
     record = criteria["record"]
     library = services.document(call.user, "library", {})
     if library is None:
@@ -259,12 +268,85 @@ def _review(services, call):
                 history=dict(rows=rows, references=references))
 
 
+def _export_bytes(result):
+    fields = ("kind", "radio", "category", "grade", "signal", "estimated", "sources",
+              "time", "first", "count", "priority", "flagged", "state", "assessment")
+    rows = [{key: row[key] for key in fields if key in row} for row in result["history"]["rows"]]
+    payload = dict(version=1, rows=rows, total=result["total"], gaps=result["gaps"],
+                   flaggedOnly=result["selection"]["flagged"], order=result["selection"]["order"],
+                   withheld=result["withheldFields"] + ["recording IDs", "maker clues", "references"],
+                   uncertainty="Identity, cause and intent are unverified.")
+    return (json.dumps(payload, sort_keys=True, allow_nan=False) + "\n").encode()
+
+
+def _proof(result):
+    selected = {k: v for k, v in result.items() if k != "recordings"}
+    return sha256(json.dumps(selected, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _folder(store):
+    folder = store.root / "evidence-exports"
+    if (not local_paths.is_local_path(str(folder), folder=True)
+            or any(p.is_symlink() or p.is_junction() for p in (store.root, folder))
+            or (folder.exists() and not folder.is_dir())):
+        abort(409, "Choose local Drive storage without links.")
+    return folder
+
+
+@dataclass(frozen=True)
+class _Export:
+    target: Path
+    data: bytes
+    count: int
+    subjects: tuple[str, ...]
+
+
 def bind(services):
     def history(call):
         try:
-            return _review(services, call)
+            result = _review(services, call)
+            result["proof"] = _proof(result) if result["shown"] else None
+            return result
         except (OSError, ValueError, RecursionError):
             abort(409, "Cannot read this history. Reopen Evidence.")
 
-    history.classify = _classify
-    return {"evidence.history": history}
+    def subjects(call):
+        result = history(call)
+        if result["proof"] != call.request["proof"]:
+            abort(409, "The evidence changed. Review the current entries before exporting.")
+        store = services.field.service("drive_store")
+        folder = _folder(store)
+        data = _export_bytes(result)
+        target = folder / ("evidence-" + sha256(data).hexdigest()[:20] + ".json")
+        if target.is_symlink() or target.is_junction() or target.exists():
+            abort(409, "This export already exists. No file was replaced.")
+        identities = (result["recording"], result["proof"], sha256(str(target).encode()).hexdigest(),
+                      sha256(data).hexdigest())
+        g.evidence_export = _Export(target, data, result["shown"], identities)
+        return identities
+
+    def review(call):
+        plan = g.evidence_export
+        return (f"Save {plan.count} entries from {call.subjects[0]} as private JSON in Drive storage, "
+                f"evidence-exports/{plan.target.name}.\n"
+                "Includes times, categories, source types, signal levels, counts and gaps. "
+                "Names, addresses, locations, IDs and report text are omitted. No upload.")
+
+    def save(call):
+        plan = g.evidence_export
+        target = plan.target
+        if call.subjects != plan.subjects or _folder(services.field.service("drive_store")) != target.parent:
+            abort(409, "The export changed. Review the evidence again.")
+        stage = target.with_name(uuid4().hex + ".part")
+        try:
+            files.atomic_write_private(stage, plan.data)
+            files.promote(stage, target)
+        except FileExistsError:
+            abort(409, "The destination is occupied. Review the export again.")
+        return dict(kind="evidenceExport", file=target.name, folder=target.parent.name,
+                    rows=plan.count, bytes=len(plan.data), sha256=sha256(plan.data).hexdigest())
+
+    history.classify = save.classify = _classify
+    save.subjects = subjects
+    save.review = review
+    return {"evidence.history": history, "evidence.exportHistory": save}

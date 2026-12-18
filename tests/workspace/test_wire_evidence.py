@@ -4,6 +4,7 @@ import json
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from tests.workspace.test_wire_drive_live import opened
 
 PAGE = "/work/analyze/evidence"
 COMMAND = "evidence.history"
+EXPORT = "evidence.exportHistory"
 BASE = 1_735_689_600
 BOARD = SourceRef("board", "private-board", "", None, False)
 DRAGON = SourceRef("dragon", "private-port", "", None, False)
@@ -84,9 +86,11 @@ def workspace(root):
 def event(client, record, order="recent", flagged=False):
     boot = bootstrap(client, PAGE)[1]
     snapshot = client.get(COMMANDS).json
-    commands = [item for item in snapshot["commands"] if item["page"] == "evidence"]
-    assert [item["id"] for item in commands] == [COMMAND]
-    assert commands[0]["dangerClass"] == ["READ"]
+    commands = {item["id"]: item for item in snapshot["commands"] if item["page"] == "evidence"}
+    assert commands.keys() == {COMMAND, EXPORT}
+    assert commands[COMMAND]["dangerClass"] == ["READ"]
+    assert commands[EXPORT]["dangerClass"] == ["SHARES", "WRITES"]
+    assert commands[EXPORT]["confirmation"] == "required"
     return dict(id=COMMAND, documentId=boot["documentId"], revision=boot["revision"],
                 registryRevision=snapshot["revision"],
                 request=dict(record=record, order=order, flagged=flagged))
@@ -330,6 +334,60 @@ def test_detector_and_tentative_travel(tmp_path):
         assert "receiver" not in str(history)
 
 
+def check_export(root, receipt):
+    assert receipt["kind"] == "evidenceExport" and receipt["folder"] == "evidence-exports"
+    assert receipt["file"] == "evidence-" + receipt["sha256"][:20] + ".json"
+    data = (root / receipt["folder"] / receipt["file"]).read_bytes()
+    assert sha256(data).hexdigest() == receipt["sha256"] and len(data) == receipt["bytes"]
+    assert b"private" not in data and b"25:DF" not in data and b"example.invalid" not in data
+    saved = json.loads(data)
+    assert len(saved["rows"]) == receipt["rows"]
+    return saved
+
+
+def test_export_review_binds_source_and_bytes(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        folder = tmp_path / "evidence-exports"
+        message = event(client, records[0])
+        view = client.post(INVOKE, headers=headers, json=message).json["result"]
+        message.update(id=EXPORT, request={**message["request"], "proof": view["proof"]})
+
+        def send(token=None, payload=message, **extra):
+            decision = {"X-Workspace-Decision": token, "X-Workspace-Confirm": "true"} if token else {}
+            return client.post(INVOKE, json=payload, headers=headers | decision | extra)
+
+        assert send(Forwarded="for=192.0.2.1").status_code == 403
+        assert send(payload=dict(message, revision=0)).status_code == 409
+        assert engine.call_count == 1
+        review = send()
+        assert review.status_code == 428 and "evidence-exports/" in review.json["consequences"]
+        changed = dict(message, request=dict(message["request"], flagged=True))
+        assert send(review.json["decision"], changed).status_code == 409
+        assert send(review.json["decision"]).status_code == 403
+        token = send().json["decision"]
+        store = field.service("drive_store")
+        log = drive_evidence(store, records[0])
+        assert log.append(replace(detector(BASE + 45, -72, "camera"), session_id=records[0]))
+        assert send(token).status_code == 409
+        assert not folder.exists()
+
+        fresh = event(client, records[1], flagged=True, order="signal")
+        selected = client.post(INVOKE, headers=headers, json=fresh).json["result"]
+        message.update(fresh, id=EXPORT, request={**fresh["request"], "proof": selected["proof"]})
+        token = send().json["decision"]
+        assert not folder.exists()
+        reply = send(token)
+        assert reply.status_code == 200, reply.json
+        saved = check_export(tmp_path, reply.json["result"])
+        assert saved["gaps"] == selected["gaps"]
+        assert [r["signal"] for r in saved["rows"]] == [r["signal"] for r in selected["history"]["rows"]]
+        assert all(r["flagged"] for r in saved["rows"]) and len(saved["rows"]) == 5
+        assert all(record not in str(saved) for record in records)
+        assert send(token).status_code != 200
+        assert send().status_code == 409
+        assert len(list(folder.iterdir())) == 1
+
+
 def serve(root):
     with workspace(root) as (client, headers, field, engine, records):
         measured(field)
@@ -343,9 +401,15 @@ def serve(root):
             assert path.startswith("/work/assets/") or path in {PAGE, COMMANDS, INVOKE}
             before = engine.call_count
             if path == INVOKE:
-                assert json.loads(message["data"])["id"] == COMMAND
+                command = json.loads(message["data"])["id"]
+                assert command in (COMMAND, EXPORT)
             response = client.open(**message)
-            if path == INVOKE:
+            if path == INVOKE and command == EXPORT:
+                if response.status_code == 200:
+                    check_export(root, response.json["result"])
+                elif response.status_code == 403:
+                    assert engine.call_count == before
+            elif path == INVOKE:
                 assert engine.call_count - before == int(response.status_code == 200)
                 if response.status_code == 200:
                     result = response.json["result"]

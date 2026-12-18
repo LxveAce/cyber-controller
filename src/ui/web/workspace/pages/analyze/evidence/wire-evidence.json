@@ -3,7 +3,7 @@
   "extends": "evidence",
   "name": "wire-evidence",
   "title": "Observation history",
-  "replaces": {"evidence.history": "evidence.view"},
+  "replaces": {"evidence.history": "evidence.view", "evidence.exportHistory": "evidence.export"},
   "commands": [{
     "id": "evidence.history", "label": "Review evidence", "page": "evidence",
     "menuPath": ["View", "Analyze", "Evidence", "Review evidence"], "shortcut": null,
@@ -14,5 +14,15 @@
     "requestSchema": {"record": "string", "flagged": "boolean", "order": "string"},
     "confirmation": "none",
     "outputs": [{"type": "evidence", "redact": ["address", "key", "name", "owner", "receiver", "vendor", "session_id"]}]
+  }, {
+    "id": "evidence.exportHistory", "label": "Export redacted evidence", "page": "evidence",
+    "menuPath": ["File", "Analyze", "Evidence", "Export redacted evidence · SHARES · WRITES"], "shortcut": null,
+    "dangerClass": ["SHARES", "WRITES"], "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Export evidence on this computer."}],
+    "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"], "handler": "evidence.exportHistory",
+    "requestSchema": {"record": "string", "flagged": "boolean", "order": "string", "proof": "string"},
+    "confirmation": "required",
+    "outputs": [{"type": "evidenceExport", "redact": ["address", "key", "owner", "receiver", "proof"]}]
   }]
 }

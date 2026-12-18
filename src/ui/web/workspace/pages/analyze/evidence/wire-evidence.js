@@ -2,6 +2,7 @@
 
 WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) => {
   const id = "evidence.history";
+  const exportId = "evidence.exportHistory";
   const doc = root.ownerDocument;
   const host = doc.getElementById("document");
   const raw = doc.getElementById("work-raw");
@@ -33,6 +34,11 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
   const order = select("Sort by", {recent: "Most recent", priority: "Priority", signal: "Peak signal"});
   const button = add(controls, "button", "Review evidence");
   button.addEventListener("click", review, options);
+  const save = add(controls, "button", "Export redacted evidence · SHARES · WRITES");
+  save.addEventListener("click", async () => {
+    const request = context.requests[exportId];
+    if (request) await context.attempt(exportId, request);
+  }, options);
   const status = add(root, "p");
   status.setAttribute("role", "status");
   const output = add(root, "div");
@@ -66,7 +72,9 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
 
   function clear() {
     output.replaceChildren();
-    if (context.document.result?.kind === "evidenceHistory") {
+    delete context.requests[exportId];
+    save.disabled = true;
+    if (["evidenceHistory", "evidenceExport"].includes(context.document.result?.kind)) {
       raw.textContent = "";
       context.document.result = null;
     }
@@ -74,6 +82,9 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
 
   function show(data) {
     const {gaps, history} = data;
+    save.disabled = !data.proof || Boolean(context.registry.reason(exportId, context));
+    if (!save.disabled) context.requests[exportId] = {...data.selection, proof: data.proof};
+    else delete context.requests[exportId];
     const selected = source.value;
     for (const item of Array.from(source.options).slice(3)) item.remove();
     for (const record of data.recordings) add(source, "option", "Drive " + record).value = record;
@@ -131,6 +142,7 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
 
   async function review() {
     const current = ++ticket;
+    context.emit("cancelConfirmation");
     clear();
     status.textContent = "Reading history…";
     const request = inputs();
@@ -140,6 +152,13 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
   }
 
   host.addEventListener("result", ({detail}) => {
+    if (detail?.kind === "evidenceExport") {
+      status.textContent = "Saved " + detail.rows + " redacted entries in Drive storage · " +
+        detail.folder + "/" + detail.file + " · " + detail.bytes + " bytes";
+      save.disabled = true;
+      delete context.requests[exportId];
+      return;
+    }
     if (detail?.kind !== "evidenceHistory") return;
     const expected = inputs();
     if (Object.keys(expected).every(key => expected[key] === detail.selection[key])) show(detail);

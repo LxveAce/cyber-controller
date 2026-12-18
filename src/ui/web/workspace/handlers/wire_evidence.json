@@ -3,5 +3,8 @@
   "bindings": [{
     "scope": "evidence", "id": "evidence.history", "handler": "evidence.history",
     "classes": ["READ"], "freeText": ["record", "order"]
+  }, {
+    "scope": "evidence", "id": "evidence.exportHistory", "handler": "evidence.exportHistory",
+    "classes": ["SHARES", "WRITES"], "freeText": ["record", "order", "proof"]
   }]
 }
