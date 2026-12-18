@@ -1,0 +1,7 @@
+{"version":1,"bindings":[
+  {"scope":"notifications","id":"driveAlerts.load","handler":"driveAlerts.load","classes":["READ"]},
+  {"scope":"notifications","id":"driveAlerts.preview","handler":"driveAlerts.preview","classes":["READ"],"freeText":["versionKey","minimum","notice"]},
+  {"scope":"notifications","id":"driveAlerts.save","handler":"driveAlerts.save","classes":["WRITES"],"freeText":["versionKey","minimum"]},
+  {"scope":"notifications","id":"driveAlerts.reset","handler":"driveAlerts.reset","classes":["WRITES"],"freeText":["versionKey"]},
+  {"scope":"notifications","id":"driveAlerts.silence","handler":"driveAlerts.silence","classes":["WRITES"],"freeText":["versionKey","notice","duration"]}
+]}
