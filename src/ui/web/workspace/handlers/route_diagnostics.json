@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "drive-report", "id": "drive-report.diagnose",
+    "handler": "drive-report.diagnose", "classes": ["READ"],
+    "freeText": ["a", "b", "adapter", "driver", "routing", "uart", "power"]
+  }]
+}

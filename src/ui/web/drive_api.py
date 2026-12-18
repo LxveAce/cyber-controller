@@ -305,6 +305,11 @@ def register(app, ctx):
     def drive_sessions():
         cursor, limit = _page()
         sessions = service("drive_store").list()
+        if request.args.get("view") == "diagnostics":
+            saved = [s for s in sessions if s.state == "stopped"]
+            rows = [dict(id=s.id, rows=s.counts.get("rows", 0))
+                    for s in saved[cursor:cursor + limit]]
+            return Page(rows, cursor + len(rows), 0).to_json()
         uploads = ctx.service("uploads")
         rows = [_details(session, uploads) for session in sessions[cursor:cursor + limit]]
         return Page(rows, cursor + len(rows), 0).to_json()

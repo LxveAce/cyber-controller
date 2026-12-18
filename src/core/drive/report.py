@@ -4,9 +4,10 @@ from collections import Counter
 from copy import deepcopy
 from datetime import UTC, datetime
 from math import asin, cos, radians, sin, sqrt
-from time import monotonic_ns
+from time import monotonic_ns, perf_counter_ns
 
-from src.core import wardrive
+from src.core import wardrive, wardrive_import
+from src.core.field.drive import DriveSession
 from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
@@ -372,3 +373,81 @@ def compare(store: SessionStore, a: str, b: str, *, cancelled=None) -> dict:
         ))
     return dict(state="ok", message="", a=a, b=b, bands=bands,
                 regression=any(row["regression"] for row in bands))
+
+
+class _SourceTiming:
+    def __init__(self):
+        self.count = 0
+        self.first = self.last = None
+
+    def add(self, obs):
+        self.first = min(self.first, obs.heard_at) if self.count else obs.heard_at
+        self.last = max(self.last, obs.heard_at) if self.count else obs.heard_at
+        self.count += 1
+
+    def summary(self):
+        span = self.last - self.first if self.count > 1 else None
+        return dict(rows=self.count, recorded=bool(self.count), span_seconds=span,
+                    mean_interval_ms=span * 1000 / (self.count - 1) if span is not None else None)
+
+
+class _SurveyTiming:
+    limit = 128
+    truncated = False
+
+    def __init__(self, sources):
+        self.times = {(s.family, s.id): _SourceTiming() for s in sources}
+        if len(self.times) > self.limit:
+            raise ValueError("Too many sources.")
+
+    def add(self, obs):
+        key = obs.source.family, obs.source.id
+        if key not in self.times:
+            if len(self.times) >= self.limit:
+                self.truncated = True
+                return
+            self.times[key] = _SourceTiming()
+        self.times[key].add(obs)
+
+
+def _parser_trial(samples):
+    if not samples:
+        return None
+    rows = (f"02:00:00:00:{i // 256:02X}:{i % 256:02X},sample,,2025-01-01 00:00:00,"
+            "1,2412,-60,1,1,0,2,,,WIFI\n" for i in range(samples))
+    fixture = "WigleWifi-1.6\n" + wardrive.WIGLE_HEADER + "\n" + "".join(rows)
+    start = perf_counter_ns()
+    parsed = wardrive_import.read_wigle_file(fixture)
+    elapsed = perf_counter_ns() - start
+    if parsed.bad or len(parsed.rows) != samples or elapsed <= 0:
+        raise ValueError("Incomplete parser trial.")
+    return dict(format="WiGLE 1.6", samples=samples, bytes=len(fixture.encode()),
+                elapsed_ns=elapsed, ns_per_sample=elapsed / samples)
+
+
+def survey_diagnostics(store: SessionStore | None, sessions: list[DriveSession], samples: int) -> dict:
+    """Compare saved observation streams. Source numbers apply only within this pair."""
+    if type(samples) is not int or samples not in (0, 128, 1024):
+        raise ValueError("Unknown sample set.")
+    if not sessions:
+        return dict(saved=dict(rows=[], sources=[]), synthetic=None)
+    if store is None or len(sessions) != 2:
+        raise ValueError("Expected a pair of surveys.")
+    totals = []
+    surveys = []
+    for session in sessions:
+        timing = _SurveyTiming(session.sources)
+        result = _read(store, session.id, None, None, timing)
+        if result["state"] not in ("ok", "empty") or timing.truncated:
+            raise ValueError("Cannot compare these recordings.")
+        totals.append(result["rows"])
+        surveys.append(timing.times)
+
+    sources = []
+    a, b = surveys
+    absent = _SourceTiming()
+    for key in sorted(a.keys() | b.keys()):
+        sources.append(dict(family=key[0], baseline=a.get(key, absent).summary(),
+                            comparison=b.get(key, absent).summary()))
+    return dict(saved=dict(rows=totals, sources=sources),
+                synthetic=_parser_trial(samples) if all(totals) else None)
