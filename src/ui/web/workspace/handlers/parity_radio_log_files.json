@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "library", "id": "library.previewRadio", "handler": "library.previewRadio",
+     "classes": ["READ"], "freeText": ["copies", "recording"]},
+    {"scope": "library", "id": "library.saveRadio", "handler": "library.saveRadio",
+     "classes": ["WRITES"], "freeText": ["copies", "proof"]}
+  ]
+}

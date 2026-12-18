@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "extends": "library",
+  "name": "parity-radio-log-files",
+  "title": "Radio log pairs",
+  "commands": [
+    {
+      "id": "library.previewRadio", "label": "Preview radio logs", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Preview radio logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.previewRadio",
+      "requestSchema": {"copies": "string", "selection": "integer", "recording": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["copies", "path", "public_key"]}]
+    },
+    {
+      "id": "library.saveRadio", "label": "Save radio pair", "page": "library",
+      "menuPath": ["File", "Capture", "Library", "Save radio pair"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "library.saveRadio",
+      "requestSchema": {"copies": "string", "selection": "integer", "proof": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["copies", "path", "public_key"]}]
+    }
+  ]
+}
