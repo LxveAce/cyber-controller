@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "offline", "id": "offline.remoteId", "handler": "offline.remoteId",
+     "classes": ["READ"], "freeText": ["sample"]}
+  ]
+}

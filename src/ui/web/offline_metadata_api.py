@@ -94,36 +94,85 @@ def _display_safe(obj: Any) -> Any:
     return obj
 
 
-def _remote_id(text: str) -> dict | None:
-    from src.core.remote_id import parse_detection_json, parse_mesh_line
+def _reported_fields(text: str) -> dict | None:
+    from src.core.remote_id import detection_from_fields, parse_mesh_line
 
-    detection = parse_detection_json(text)
-    event = asdict(detection) if detection else parse_mesh_line(text)
-    if not event:
-        return None
-
-    fields: dict[str, str | int] = {}
+    if text.startswith("{"):
+        report = json.loads(text)
+        detection = detection_from_fields(report)
+        if not detection:
+            return None
+        event = asdict(detection)
+        for key in ("mac", "basic_id", "operator_id"):
+            if not isinstance(report.get(key, ""), str):
+                raise ValueError
+        for key in ("drone_lat", "drone_long", "pilot_lat", "pilot_long", "speed_mps",
+                    "drone_altitude", "rssi"):
+            if key in report and type(report[key]) not in (float, int):
+                raise ValueError
+        event["operator_id"] = report.get("operator_id")
+        event["speed_mps"] = report.get("speed_mps")
+        message = "Detector JSON"
+    else:
+        event = parse_mesh_line(text)
+        if not event:
+            return None
+        message = "Mesh " + event["kind"] + " report"
+    fields = {"Source": "Reported by sensor", "Message type": message}
     if "mac" in event:
         if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", event["mac"]):
             raise ValueError
         fields["MAC"] = event["mac"]
-        fields["RSSI (dBm)"] = event["rssi"] or "Unavailable"
-    if detection:
-        if not re.fullmatch(r"[A-Za-z0-9 ._-]{0,32}", detection.basic_id):
+        fields["RSSI (dBm)"] = event["rssi"] or None
+    if "drone_altitude" in event:
+        fields["Altitude (m)"] = event["drone_altitude"] or None
+    for key, label in (("basic_id", "Basic ID"), ("operator_id", "Operator ID")):
+        value = event.get(key) or ""
+        if value and not re.fullmatch(r"[A-Za-z0-9 ._-]{1,32}", value):
             raise ValueError
-        fields["Basic ID"] = detection.basic_id or "Not broadcast"
-        fields["Altitude (m)"] = detection.drone_altitude or "Zero or unavailable"
-    for subject in ("drone", "pilot"):
-        if not detection and event["kind"] != subject:
-            continue
+        fields[label] = value.strip() or None
+    speed = event.get("speed_mps")
+    if speed is not None and not 0 <= speed < 255:
+        raise ValueError
+    fields["Horizontal speed (m/s)"] = speed
+    for subject, label in (("drone", "Drone position"), ("pilot", "Operator position")):
         lat = event.get(subject + "_lat", 0)
         lon = event.get(subject + "_long", 0)
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError
-        position = "Unavailable"
-        if lat and lon:
-            position = f"{lat}, {lon}" if subject == "drone" else "Present"
-        fields[subject.title() + " position"] = position
+        fields[label] = (lat, lon) if lat and lon else None
+    return fields
+
+
+def _remote_id(text: str, *, shared: bool = True) -> dict | None:
+    from src.core.remote_id import decode_remote_id
+
+    if text.startswith(("{", "Drone:", "Pilot:")):
+        fields = _reported_fields(text)
+        if not fields:
+            return None
+    else:
+        sample = decode_remote_id(bytes.fromhex(text))
+        if not sample:
+            return None
+        fields = {
+            "Source": "Decoded from raw bytes",
+            "Message type": ", ".join(sample.messages),
+            "Basic ID": sample.basic_id,
+            "Drone position": sample.position,
+            "Horizontal speed (m/s)": sample.speed_mps,
+            "Operator ID": sample.operator_id,
+            "Operator position": sample.operator_position,
+        }
+    fields["Aircraft information"] = "Self-reported and unverified"
+    visible = {"Source", "Message type", "Horizontal speed (m/s)", "Aircraft information"}
+    for name, value in fields.items():
+        if value is None:
+            fields[name] = "Unknown"
+        elif shared and name not in visible:
+            fields[name] = "Masked"
+        elif isinstance(value, tuple):
+            fields[name] = f"{value[0]}, {value[1]}"
     return fields
 
 
@@ -176,8 +225,7 @@ _DECODERS = {
 }
 
 
-def _signal_summary(media: str, data: bytes) -> dict:
-    name, decode = _DECODERS[media]
+def _signal_summary(name: str, decode: Callable[[str], dict | None], data: bytes) -> dict:
     try:
         fields = decode(data.decode("utf-8-sig").strip())
     except (ValueError, OverflowError, RecursionError):
@@ -185,6 +233,11 @@ def _signal_summary(media: str, data: bytes) -> dict:
     if not fields:
         return {"status": "unsupported", "decoder": name, "message": "No matching frame or event found."}
     return {"status": "summarized", "decoder": name, "summary": fields}
+
+
+def remote_id_summary(sample: str, *, shared: bool) -> dict:
+    name, decode = _DECODERS["application/vnd.cc.remote-id"]
+    return _signal_summary(name, lambda text: decode(text, shared=shared), sample.encode("utf-8"))
 
 
 def _replay_summary(data: bytes) -> dict:
@@ -270,5 +323,5 @@ def summarize_response(*, content_type: Optional[str], content_length: Optional[
     elif media == _REPLAY_MEDIA_TYPE:
         result = _replay_summary(data)
     else:
-        result = _signal_summary(media, data)
+        result = _signal_summary(*_DECODERS[media], data)
     return 200, json.dumps(_display_safe(result)).encode("utf-8"), dict(_JSON_NO_STORE)

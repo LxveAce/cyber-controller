@@ -16,7 +16,89 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RemoteIdSample:
+    """One complete raw message or pack. Never associate separate sightings."""
+
+    messages: tuple[str, ...]
+    basic_id: str | None = None
+    position: tuple[float, float] | None = None
+    speed_mps: float | None = None
+    operator_id: str | None = None
+    operator_position: tuple[float, float] | None = None
+
+
+_MESSAGE_NAMES = {0: "Basic ID", 1: "Location/Vector", 4: "System", 5: "Operator ID"}
+
+
+def _identifier(message: bytes) -> str:
+    value = message[2:22].rstrip(b"\0").decode("ascii")
+    if not value.isprintable() or not value.strip():
+        raise ValueError("Invalid identifier")
+    return value.strip()
+
+
+def _position(message: bytes, offset: int) -> tuple[float, float] | None:
+    lat, lon = struct.unpack_from("<ii", message, offset)
+    if abs(lat) > 900_000_000 or abs(lon) > 1_800_000_000:
+        raise ValueError("Invalid coordinates")
+    # Raw messages use the pair (0, 0). A single zero can be a valid fix.
+    return (lat / 1e7, lon / 1e7) if lat or lon else None
+
+
+def decode_remote_id(payload: bytes) -> RemoteIdSample | None:
+    """Read 25-byte Remote ID v1/v2 messages or a length-prefixed message pack.
+
+    Return None for unsupported formats. Reject partial and ambiguous samples
+    as a whole so a damaged pack cannot appear to be a complete detection.
+    """
+    if not payload:
+        raise ValueError("Empty sample")
+    version = payload[0] & 15
+    if payload[0] >> 4 == 15:
+        if (len(payload) < 3 or payload[1] != 25 or not 1 <= payload[2] <= 9
+                or len(payload) != 3 + 25 * payload[2]):
+            raise ValueError("Invalid message pack")
+        payload = payload[3:]
+    elif len(payload) != 25:
+        raise ValueError("Invalid message length")
+    if version not in (1, 2):
+        return None
+
+    names = []
+    basic_id = position = speed = operator_id = operator_position = None
+    for offset in range(0, len(payload), 25):
+        message = payload[offset:offset + 25]
+        kind = message[0] >> 4
+        if kind not in _MESSAGE_NAMES:
+            return None
+        name = _MESSAGE_NAMES[kind]
+        if name in names or message[0] & 15 != version:
+            raise ValueError("Conflicting messages")
+        names.append(name)
+        if kind == 0:
+            if message[1] >> 4 not in (1, 2):
+                return None
+            basic_id = _identifier(message)
+        elif kind == 1:
+            position = _position(message, 5)
+            code = message[3]
+            if message[1] & 1:
+                speed = None if code == 255 else 63.75 + code * 0.75
+            else:
+                speed = code * 0.25
+        elif kind == 4:
+            operator_position = _position(message, 2)
+        elif kind == 5:
+            if message[1] != 0:
+                return None
+            operator_id = _identifier(message)
+    return RemoteIdSample(tuple(names), basic_id, position, speed, operator_id, operator_position)
+
 
 # The firmware emits 0.0 for an unknown coordinate and guards the maps-URL append on both the
 # latitude AND longitude being non-zero (main.cpp: ``lat_d != 0.0 && long_d != 0.0``). We mirror
@@ -76,6 +158,11 @@ def parse_detection_json(line: str) -> "RemoteIdDetection | None":
         obj = json.loads(s)
     except (ValueError, TypeError):
         return None
+    return detection_from_fields(obj)
+
+
+def detection_from_fields(obj: object) -> RemoteIdDetection | None:
+    """Apply the detector's defaults to an already parsed JSON object."""
     if not isinstance(obj, dict) or "mac" not in obj:
         return None
     try:

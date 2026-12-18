@@ -1,0 +1,9 @@
+{
+  "src/core/remote_id.py": {
+    "decode_remote_id": {
+      "reason": "WORKING_STATE",
+      "counts": {"a slice kept": 1},
+      "why": "The decoder skips the validated three-byte message pack header in memory and leaves the original sample unchanged."
+    }
+  }
+}
