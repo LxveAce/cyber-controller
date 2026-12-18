@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"notifications","id":"driveNotices.read","handler":"driveNotices.read","classes":["READ"]},
+    {"scope":"notifications","id":"driveNotices.apply","handler":"driveNotices.apply","classes":["WRITES"],"freeText":["stamp","mode"]}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1, "extends": "notifications", "name": "alert-switch", "title": "Live drive notices",
+  "commands": [
+    {"id":"driveNotices.read","label":"Check live notices","page":"notifications",
+     "menuPath":["Tools","Settings","Notifications","Check live notices"],"shortcut":null,
+     "dangerClass":["READ"],"qualifiers":[],"prerequisites":[],"roles":["operator"],
+     "hosts":["browser","webview","qtwebengine"],"context":["document"],"handler":"driveNotices.read",
+     "requestSchema":{},"confirmation":"none","outputs":[{"type":"settings","redact":["key","name","sources"]}]},
+    {"id":"driveNotices.apply","label":"Change live notices","page":"notifications",
+     "menuPath":["Tools","Settings","Notifications","Change live notices · WRITES"],"shortcut":null,
+     "dangerClass":["WRITES"],"qualifiers":[],"prerequisites":[],"roles":["operator"],
+     "hosts":["browser","webview","qtwebengine"],"context":["document"],"handler":"driveNotices.apply",
+     "requestSchema":{"stamp":"string","mode":"string"},"confirmation":"required",
+     "outputs":[{"type":"settings","redact":["key","name","sources"]}]}
+  ]
+}
