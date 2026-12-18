@@ -32,16 +32,17 @@ def offline():
         patch("subprocess.Popen", blocked),
         patch("serial.Serial.open", blocked),
         patch("serial.tools.list_ports.comports", blocked),
-        patch.object(health_monitor, "psutil") as sensors,
+        # Patch only what the page reads: a running CPU sampler keeps the real cpu_percent,
+        # which blocks; a mocked one returns at once and the sampler spins.
+        patch.object(health_monitor.psutil, "virtual_memory", return_value=usage),
+        patch.object(health_monitor.psutil, "disk_usage", return_value=usage),
+        patch.object(health_monitor.psutil, "sensors_battery", return_value=None),
         patch.object(health_monitor, "_cpu_sample", return_value=(12.5, True)) as samples,
         patch.object(health_monitor, "datetime") as clock,
         factory() as app,
     ):
         app.config["WORKSPACE_ENABLED"] = True
         clock.now.return_value = NOW
-        sensors.virtual_memory.return_value = usage
-        sensors.disk_usage.return_value = usage
-        sensors.sensors_battery.return_value = None
         tracker = app.extensions["cc_field"].gps_tracker
         with patch.object(tracker, "snapshot", return_value={
             "has_fix": False, "stale": True, "age_s": 95, "lat": 1, "lon": 2,
