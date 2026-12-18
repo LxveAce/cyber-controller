@@ -1,0 +1,26 @@
+{
+  "version": 1, "extends": "drive", "name": "parity-battery-guard", "title": "Battery protection",
+  "commands": [
+    {
+      "id": "drive.power", "label": "Preview power policy", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Preview power policy"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Check power on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.power",
+      "requestSchema": {"platform":"string","policy":"string"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.protect", "label": "Apply power policy", "page": "drive",
+      "menuPath": ["Tools", "Capture", "Drive", "Apply power policy · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Protect recordings on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.protect",
+      "requestSchema": {"record":"string","run":"string","platform":"string","policy":"string",
+                        "percent":"number","charging":"string"},
+      "confirmation": "required", "outputs": [{"type":"drive","redact":[]}]
+    }
+  ]
+}

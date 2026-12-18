@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"drive","id":"drive.power","handler":"drive.power","classes":["READ"],
+     "freeText":["platform","policy"]},
+    {"scope":"drive","id":"drive.protect","handler":"drive.protect","classes":["WRITES"],
+     "freeText":["platform","policy","charging","run"]}
+  ]
+}
