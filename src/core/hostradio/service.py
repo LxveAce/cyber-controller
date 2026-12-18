@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 # Deep scan selects from a snapshot. Keep that selection atomic with Wi-Fi claims.
 radio_control = RLock()
 _owners = ReceiverOwner()
+_USB_RETRY_LIMIT = 3
 _OPTIONS = {
     "wifi", "wifi_adapters", "wifi_bands", "wifi_pause", "min_rssi", "direct_scan",
     "log_hidden", "power_guard", "ble", "ble_source", "ble_random", "ble_interval",
@@ -53,6 +54,12 @@ def _select(adapters, preference, reserved=()):
 
 def _identity(adapter):
     return tuple(adapter.get(key) for key in ("guid", "phy", "mac", "driver", "usb_id"))
+
+
+def _same_usb(original, current):
+    return (current.get("external") is True and current["interface"] == original["interface"]
+            and bool(original.get("guid") or original.get("mac") or original.get("phy"))
+            and _identity(current) == _identity(original))
 
 
 def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
@@ -113,16 +120,26 @@ class _Worker:
     hub: str = ""
     sweeping: bool = False
     since: float = 0
+    usb_retries: int = 0
+    reconnecting: bool = False
+    given_up: str = ""
 
     @property
     def stop(self):
         return self.claim.cancel
+
+    def check_limit(self, reason):
+        if self.usb_retries >= _USB_RETRY_LIMIT and not self.given_up:
+            self.given_up = (f"USB recovery stopped after {self.usb_retries} retries this recording. "
+                             f"{reason} Use Sweep now to retry by hand.")
 
     def pause_for_power(self, load, now):
         self.hub = load.hub
         self.power_state = "pausing" if self.sweeping else "paused"
         self.power_reason = load.overload_reason()
         self.since = now
+        if not self.sweeping:
+            self.check_limit(self.power_reason)
 
     def finish_sweep(self, error):
         self.sweeping = False
@@ -132,14 +149,18 @@ class _Worker:
         elif self.power_state == "resuming":
             self.power_state = "paused" if error else "verifying"
             self.since = monotonic()
+        if error or self.power_state == "paused":
+            self.check_limit(error or self.power_reason)
 
     def status(self):
         return dict(
             interface=self.adapter["interface"], label=self.adapter.get("label", ""),
             bands=list(self.adapter.get("bands", [])), method=self.method,
-            sweeps=self.sweeps, sweep_seconds=self.sweep_seconds, error=self.error,
+            sweeps=self.sweeps, sweep_seconds=self.sweep_seconds, error=self.given_up or self.error,
             fallback=self.fallback, stale=self.stale, count=self.count, freshness=self.freshness,
-            power_state=self.power_state, power_reason=self.power_reason, hub=self.hub,
+            power_state="given_up" if self.given_up else self.power_state,
+            power_reason=self.power_reason, hub=self.hub,
+            usb_retries=self.usb_retries, given_up=bool(self.given_up),
         )
 
 
@@ -155,6 +176,8 @@ class HostRadioService:
         self._options = None
         self._session_id = None
         self._workers = {}
+        # A refresh can replace the worker, but only ending the recording resets its budget.
+        self._usb: dict[str, _Worker] = {}
         self._manual = {}
         self._owned = []
         self._reserved = set()
@@ -197,19 +220,20 @@ class HostRadioService:
             primary = self._primary()
             if room is not None and room < 0:
                 self._shed_listeners(load, primary)
-            checking = any(w.hub == load.hub and w.power_state in ("resuming", "verifying")
-                           for w in self._workers.values())
+            checking = self._trial_pending(load.hub)
             for name, worker in self._workers.items():
-                if (worker.hub == load.hub and worker.power_state == "resuming"
+                if (worker.hub == load.hub and worker.power_state in ("resuming", "manual")
                         and not worker.sweeping and not load.confirms(previous, name, now)):
                     worker.power_state = "paused"
-                if (worker.adapter.get("external") is not True or worker.stop.is_set()
+                if (worker.adapter.get("external") is not True or (worker.stop.is_set() and not worker.given_up)
                         or load.observed < worker.since or name not in load.optional
                         or room is None):
                     continue
                 if room < 0:
                     if name != primary:
                         worker.pause_for_power(load, now)
+                        if worker.given_up:
+                            self._ready.notify_all()
                     continue
                 if worker.hub != load.hub:
                     continue
@@ -218,10 +242,14 @@ class HostRadioService:
                     self._ready.notify_all()
                 elif worker.power_state == "paused" and not checking and load.fits(name, now):
                     # One trial at a time. Its draw must be in the next measured total.
-                    checking = True
+                    checking = not worker.given_up
                     if load.confirms(previous, name, now) and previous.observed >= worker.since:
-                        worker.power_state = "resuming"
+                        worker.power_state = "manual" if worker.given_up else "resuming"
                         self._ready.notify_all()
+
+    def _trial_pending(self, hub):
+        return any(w.hub == hub and w.power_state in ("resuming", "verifying")
+                   for w in self._workers.values())
 
     def _power_status(self):
         now = monotonic()
@@ -442,7 +470,16 @@ class HostRadioService:
             self.stop()
             return {"ok": False, "reason": reason}
 
-    def _sync(self) -> None:
+    def _other_usb_name(self, adapter):
+        for name, old in self._usb.items():
+            if name == adapter["interface"]:
+                continue
+            if (_radio(old.adapter) == _radio(adapter)
+                    or adapter.get("mac") and old.adapter.get("mac") == adapter["mac"]):
+                return True
+        return False
+
+    def _sync(self, retried=None) -> None:
         options = self._options
         if options is None or options.get("wifi", True) is not True:
             return
@@ -452,7 +489,8 @@ class HostRadioService:
         self._fallback = reason if selected else ""
         current = {a["interface"]: a for a in selected}
         for name, worker in list(self._workers.items()):
-            if name not in current or _identity(current[name]) != _identity(worker.adapter):
+            if (name not in current or _identity(current[name]) != _identity(worker.adapter)
+                    or (name in self._usb and current[name].get("external") is not True)):
                 worker.stop.set()
                 self._ready.notify_all()
                 self._workers.pop(name)
@@ -461,11 +499,35 @@ class HostRadioService:
         for index, (name, adapter) in enumerate(current.items()):
             if name in self._workers or name in self._manual:
                 continue
+            if self._other_usb_name(adapter):
+                continue
+            previous = self._usb.get(name)
+            if previous:
+                if not _same_usb(previous.adapter, adapter):
+                    self._reason = "USB adapter changed. Check the original adapter."
+                    continue
+                if previous is not retried:
+                    previous.check_limit("Adapter disconnected.")
+                if previous.given_up:
+                    if previous.power_state == "manual":
+                        previous.power_state = "paused"
+                        previous.since = monotonic()
+                    self._workers[name] = previous
+                    continue
             try:
                 claim = _owners.claim(_radio(adapter), "drive")
             except Busy:
                 continue
             worker = self._workers[name] = _Worker(adapter, claim, since=monotonic())
+            if adapter.get("external") is True:
+                if previous:
+                    worker.usb_retries = previous.usb_retries
+                    worker.reconnecting = previous is not retried
+                    if previous.power_state in ("paused", "pausing", "resuming", "verifying"):
+                        worker.hub = previous.hub
+                        worker.power_reason = previous.power_reason
+                        worker.power_state = "verifying" if previous is retried else "paused"
+                self._usb[name] = worker
             guarded = adapter.get("external") is True and options["power_guard"]
             if guarded and name != next(iter(self._workers)):
                 load = max((item for item in self._loads.values() if name in item.optional),
@@ -480,7 +542,7 @@ class HostRadioService:
                 _owners.release(claim)
                 self._reason = "Could not start the Wi-Fi worker."
                 return
-        if selected and not self._workers:
+        if selected and not self._workers and not self._reason:
             self._reason = "Wi-Fi adapter is busy."
 
     def _publish(self, stop, rows):
@@ -511,18 +573,37 @@ class HostRadioService:
         backoff = 0
         while not worker.stop.wait(delay):
             with self._ready:
-                self._ready.wait_for(lambda: worker.stop.is_set()
+                self._ready.wait_for(lambda: worker.stop.is_set() or worker.given_up
                                     or worker.power_state not in ("paused", "verifying"))
-                if worker.stop.is_set():
+                if worker.stop.is_set() or worker.given_up:
                     break
                 if (worker.power_state == "resuming" and not self._loads[worker.hub].fits(
                         worker.adapter["interface"], monotonic())):
                     worker.power_state = "paused"
                     delay = 0
                     continue
+                retry = worker.adapter.get("external") is True and (
+                    worker.reconnecting or bool(worker.error) or worker.power_state == "resuming")
+                if retry:
+                    worker.usb_retries += 1
+                    worker.reconnecting = False
                 worker.sweeping = True
             started = monotonic()
+            attempted = False
             try:
+                if retry:
+                    with tool_process.for_work(worker.stop), self._lookup:
+                        inventory = wifi_inventory.wifi_adapters()
+                    with self._lock:
+                        if worker.stop.is_set():
+                            return
+                        if worker.power_state == "pausing" or (
+                                worker.power_state == "resuming" and not self._loads[worker.hub].fits(
+                                    worker.adapter["interface"], monotonic())):
+                            raise wifi_sweep.ScanError("USB headroom no longer confirmed.")
+                    if not any(_same_usb(worker.adapter, a) and not a.get("reason") for a in inventory):
+                        raise wifi_sweep.ScanError("USB adapter unavailable or changed.")
+                attempted = True
                 rows = scanner.sweep()
                 count = self._publish(worker.stop, (
                     row for row in rows if row.rssi is not None and row.rssi >= minimum
@@ -532,19 +613,22 @@ class HostRadioService:
                 backoff = 0
             except wifi_sweep.ScanError as exc:
                 count = 0
-                error = str(exc)
+                error = str(exc) or "Wi-Fi sweep failed."
                 backoff = min(10, backoff + 0.5)
             elapsed = monotonic() - started
             with self._lock:
                 worker.finish_sweep(error)
-                worker.sweeps += 1
-                worker.sweep_seconds = round(elapsed, 3)
+                if attempted:
+                    worker.sweeps += 1
+                    worker.sweep_seconds = round(elapsed, 3)
                 worker.error = error
                 worker.count = count
                 worker.method = scanner.method
                 worker.fallback = scanner.fallback
                 worker.stale = scanner.stale
                 worker.freshness = scanner.freshness
+                if worker.given_up:
+                    return
             delay = max(1.6 - elapsed, pause, backoff)
 
     def sweep_now(self, adapter) -> dict:
@@ -554,10 +638,12 @@ class HostRadioService:
         with radio_control, self._lock:
             if self._closed:
                 return {"ok": False, "reason": "Host radio service is closed."}
-            if name in self._workers or name in self._manual:
+            retry = self._workers.get(name)
+            if name in self._manual or (retry and not retry.given_up):
                 return {"ok": False, "reason": "Wi-Fi adapter is busy."}
             stop = self._manual[name] = Event()
         claim = None
+        resumed = None
         try:
             # A rejected one-off request must not reconfigure an active drive.
             with tool_process.for_work(stop), self._lookup:
@@ -573,10 +659,23 @@ class HostRadioService:
                     return {"ok": False, "reason": reason}
                 if isinstance(adapter, dict) and not adapter.items() <= selected[0].items():
                     return {"ok": False, "reason": "Choose an adapter from this computer."}
+                if self._other_usb_name(selected[0]) or (name in self._usb and not retry):
+                    return {"ok": False, "reason": "USB adapter changed or busy."}
+                if retry:
+                    if self._workers.get(name) is not retry or not _same_usb(retry.adapter, selected[0]):
+                        return {"ok": False, "reason": "USB adapter changed or busy."}
+                    if retry.power_state not in ("running", "restored") and (
+                            retry.power_state != "manual" or not self._loads[retry.hub].fits(name, monotonic())
+                            or self._trial_pending(retry.hub)):
+                        return {"ok": False, "reason": "Wait for confirmed USB headroom."}
                 try:
                     claim = _owners.claim(_radio(selected[0]), "sweep")
                 except Busy:
                     return {"ok": False, "reason": "Wi-Fi adapter is busy."}
+                if retry:
+                    retry.sweeping = True
+                    if retry.power_state == "manual":
+                        retry.power_state = "resuming"
             if stop.is_set():
                 return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
             scanner = self._backend.scanner(selected[0], stop)
@@ -584,6 +683,7 @@ class HostRadioService:
             count = self._publish(stop, rows)
             if stop.is_set():
                 return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
+            resumed = retry
             return dict(ok=True, reason="", count=count, method=scanner.method,
                         fallback=scanner.fallback, stale=scanner.stale, freshness=scanner.freshness,
                         observations=[row.to_json() for row in rows])
@@ -593,8 +693,14 @@ class HostRadioService:
             with radio_control, self._lock:
                 if claim is not None:
                     _owners.release(claim)
+                    if retry:
+                        if resumed and not stop.is_set():
+                            retry.given_up = ""
+                        retry.finish_sweep(retry.given_up)
+                        if not retry.given_up and self._workers.get(name) is retry:
+                            self._workers.pop(name)
                 self._manual.pop(name)
-                self._sync()
+                self._sync(resumed)
 
     def stop(self) -> dict:
         with radio_control:
@@ -606,6 +712,7 @@ class HostRadioService:
                 for stop in self._manual.values():
                     stop.set()
                 self._workers = {}
+                self._usb = {}
                 self._reserved = set()
                 self._session_id = None
                 self._reason = self._fallback = ""

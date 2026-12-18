@@ -5,6 +5,7 @@ import sys
 from contextlib import contextmanager, redirect_stderr
 from dataclasses import asdict, replace
 from io import StringIO
+from threading import Event, Thread
 from time import monotonic
 from unittest.mock import patch
 
@@ -15,7 +16,9 @@ from src.core.sdr.owner import Busy, ReceiverOwner
 from src.core.toolkit.load_trace import Level, LossCount, align_load
 from src.core.toolkit.radio_input import RadioInput, ReceiveBatch
 from src.ui.web.workspace.handlers import wire_receivers
+from tests.test_stop_all_app_work import settle
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
+from tests.workspace.test_route_power import desktop as power_desktop, event_for
 from tests.workspace.test_wire_input_state import HOME, blocked, desktop
 
 COMMAND = "receivers.load"
@@ -232,6 +235,59 @@ def test_refusals_before_alignment():
         assert desk.client.post(INVOKE, json=body, headers=desk.headers).status_code == 409
         desk.engine.assert_not_called()
         desk.reads.assert_not_called()
+
+
+def test_usb_retry_limit_and_manual_recovery_through_signed_in_routes():
+    with power_desktop() as desk:
+        worker = desk.host._workers["Side reader"]
+        with (patch.object(worker.stop, "wait", lambda delay: worker.sweeps > 4),
+              patch.object(wifi.wifi_sweep.Scanner, "sweep", side_effect=wifi.wifi_sweep.ScanError(
+                  "Reader disconnected")) as sweeps):
+            desk.host._run(worker, desk.host._options, 0)
+        assert sweeps.call_count == 4
+        reply = desk.client.post(INVOKE, headers=desk.headers, json=event_for(desk))
+        assert reply.status_code == 200
+        row = reply.json["result"]["hostradio"]["wifi"]["workers"][1]
+        assert row["given_up"] and row["usb_retries"] == 3 and "Reader disconnected" in row["error"]
+        url = "/api/hostradio/sweep"
+        data = {"adapter": "Side reader"}
+        assert desk.client.post(url, json=data).status_code == 403
+        assert desk.client.post(url, headers=desk.headers, json=data).status_code == 200
+        resumed = desk.host._workers["Side reader"]
+        assert resumed is not worker and not resumed.given_up and resumed.usb_retries == 3
+
+
+def test_stop_all_interrupts_usb_retry_wait():
+    with power_desktop() as desk:
+        worker = desk.host._workers["Side reader"]
+        field = desk.client.application.extensions["cc_field"]
+        waiting = Event()
+        wait = worker.stop.wait
+
+        def delay(seconds):
+            if not worker.sweeps:
+                return False
+            waiting.set()
+            return wait(5)
+
+        with (patch.object(worker.stop, "wait", delay),
+              patch.object(wifi.wifi_sweep.Scanner, "sweep", side_effect=wifi.wifi_sweep.ScanError(
+                  "Reader disconnected")) as sweeps):
+            thread = Thread(target=desk.host._run, args=(worker, desk.host._options, 0), daemon=True)
+            thread.start()
+            try:
+                assert waiting.wait(3)
+                event = dict(event_for(desk), id="stop-all")
+                response = desk.client.post(INVOKE, json=event, headers=desk.headers)
+                assert "hostradio" in response.json["field_stopped"]
+                settle(field)
+                thread.join(3)
+                assert worker.stop.is_set() and not thread.is_alive()
+                assert not desk.host.running() and sweeps.call_count == 1
+                assert wifi._owners.owner_of(worker.claim.receiver_id) is None
+            finally:
+                worker.stop.set()
+                thread.join(3)
 
 
 def browser():

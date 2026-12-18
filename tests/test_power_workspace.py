@@ -217,6 +217,121 @@ def test_recovery_rechecks_queued_work_and_never_combines_two_budgets(drive):
     assert states(drive.report(None))["extra"] == "paused"
 
 
+def test_usb_retry_total_survives_success_disconnect_and_manual_retry(drive, monkeypatch):
+    host = drive.host
+    host.start("trip", {})
+    calls = []
+
+    def sweep(scanner):
+        calls.append(scanner.interface)
+        if len(calls) in (2, 3, 6):
+            return []
+        raise service.wifi_sweep.ScanError("Lost link")
+
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
+    job = drive.threads[1]
+    original = job["args"][0]
+    monkeypatch.setattr(original.stop, "wait", lambda delay: len(calls) >= 2)
+    host._scan(*job["args"])
+    assert original.usb_retries == 1 and not original.error
+    removed = drive.adapters.pop(1)
+    host.adapters(refresh=True)
+    assert original.stop.is_set()
+    service._owners.release(original.claim)
+    drive.adapters.append(removed)
+    host.adapters(refresh=True)
+    reconnected = drive.threads[-1]
+    worker = reconnected["args"][0]
+    assert worker is not original and worker.usb_retries == 1
+    monkeypatch.setattr(worker.stop, "wait", lambda delay: len(calls) >= 3)
+    host._scan(*reconnected["args"])
+    assert worker.usb_retries == 2 and not worker.error and not worker.given_up
+    monkeypatch.setattr(worker.stop, "wait", lambda delay: len(calls) > 5)
+    reconnected["target"](*reconnected["args"])
+    assert calls == ["extra"] * 5
+    rows = {row["interface"]: row for row in host.status()["workers"]}
+    assert rows["extra"]["given_up"] and rows["extra"]["usb_retries"] == 3
+    assert "Lost link" in rows["extra"]["error"] and "Sweep now" in rows["extra"]["error"]
+    assert rows["spare"]["usb_retries"] == 0
+    assert "extra" not in host.status()["owners"]
+
+    removed["guid"] = "swapped"
+    assert not host.sweep_now("extra")["ok"]
+    host.adapters(refresh=True)
+    assert "extra" not in host.status()["selected"]
+    removed["guid"] = "extra-id"
+    host.adapters(refresh=True)
+    busy = service._owners.claim("extra-id", "another")
+    assert not host.sweep_now("extra")["ok"]
+    service._owners.release(busy)
+    assert len(drive.threads) == 4 and len(calls) == 5
+    assert host.sweep_now("extra")["ok"]
+    resumed = drive.threads[-1]
+    assert resumed is not reconnected
+    monkeypatch.setattr(resumed["args"][0].stop, "wait", lambda delay: len(calls) > 7)
+    resumed["target"](*resumed["args"])
+    assert len(calls) == 7 and host._workers["extra"].given_up
+    host.stop()
+    assert host.start("next", {"wifi_adapters": "extra"})["ok"]
+    assert host._workers["extra"].usb_retries == 0
+
+
+def test_recovery_rechecks_usb_identity_before_each_retry(drive, monkeypatch):
+    host = drive.host
+    host.start("trip", {})
+    job = drive.threads[1]
+    worker = job["args"][0]
+    calls = []
+
+    def sweep(scanner):
+        calls.append(scanner.interface)
+        drive.adapters[1]["guid"] = "replacement"
+        raise service.wifi_sweep.ScanError("Reader disconnected")
+
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
+    monkeypatch.setattr(worker.stop, "wait", lambda delay: worker.usb_retries > 3)
+    job["target"](*job["args"])
+    assert calls == ["extra"] and worker.sweeps == 1
+    assert worker.usb_retries == 3 and "changed" in worker.given_up
+    assert not host.sweep_now("extra")["ok"]
+    assert calls == ["extra"]
+
+
+def test_usb_power_trials_stop_and_manual_sweep_still_needs_headroom(drive, monkeypatch):
+    host = drive.host
+    host.start("trip", {"wifi_adapters": ["main", "extra"]})
+    job = drive.threads[1]
+    worker = job["args"][0]
+    calls = []
+
+    def fail(scanner):
+        calls.append(scanner.interface)
+        raise service.wifi_sweep.ScanError("Reader missing")
+
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", fail)
+    drive.report()
+    for attempt in range(1, 4):
+        drive.report(300)
+        assert states(drive.report(300))["extra"] == "resuming"
+        monkeypatch.setattr(worker.stop, "wait", lambda delay: len(calls) >= attempt)
+        host._scan(*job["args"])
+        assert worker.usb_retries == attempt
+    service._owners.release(worker.claim)
+    assert not host.sweep_now("extra")["ok"]
+    for _ in range(5):
+        assert states(drive.report(300))["extra"] == "given_up"
+    drive.clock[0] += 60
+    assert not host.sweep_now("extra")["ok"]
+    assert calls == ["extra"] * 3
+    drive.report(300)
+    drive.report(300)
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", lambda scanner: [])
+    assert host.sweep_now("extra")["ok"]
+    assert states(host.status())["extra"] == "verifying"
+    assert states(drive.report(440))["extra"] == "restored"
+    assert states(drive.report())["extra"] == "given_up"
+
+
 def test_in_flight_sweep_is_not_reported_as_paused_until_it_finishes(drive, monkeypatch):
     drive.host.start("trip", {})
     job = drive.threads[1]
