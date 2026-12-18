@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "extends": "decoders",
+  "name": "wire-receiver-review",
+  "title": "Decoder job from Receivers",
+  "commands": [
+    {
+      "id": "decoders.receiverReview", "label": "Check decoder selection", "page": "decoders",
+      "menuPath": ["Tools", "Capture", "Decoders", "Check decoder selection"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Review the receiver on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.receiverReview",
+      "requestSchema": {"opener": "string", "ref": "string", "receiver": "string", "source": "string", "job": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "receiverSelection", "redact": ["serial", "path", "receiver_id"]}]
+    }
+  ]
+}

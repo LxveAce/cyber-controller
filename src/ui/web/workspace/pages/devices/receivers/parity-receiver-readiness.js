@@ -133,18 +133,14 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-readiness", (roo
     const page = conflict ? lease.page : "aircraft";
     const target = destinations[page];
     if (target) {
-      if (!context.registry.commands.some(command => command.page === page)) {
-        add(details, "p", "The " + target[0] + " page has no connected commands in this workspace. " +
-          "Review the selected input here. Back restores your selection.", "rx-result ws-warning");
-      }
       const go = add(add(details, "div", "", "rx-actions"), "button", "Open " + target[0]);
       go.type = "button";
-      go.onclick = () => load("review", target[1]);
+      go.onclick = () => load("review", page);
     }
     details.focus();
   }
 
-  async function load(mode, path) {
+  async function load(mode, page) {
     if (check.disabled) return;
     if (mode === "review" && stale()) return invalidate("Stale inventory. Check again.");
     const data = request(mode);
@@ -163,7 +159,16 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-readiness", (roo
       return invalidate("Check refused or interrupted. Check aircraft readiness again.");
     }
     show(result);
-    if (path && !review.disabled) win.location.assign(context.router.resolve(path).href);
+    if (!page || review.disabled) return;
+    if (page === "aircraft" || page === "decoders") {
+      if (!result.selection) return invalidate("Selection unavailable. Check readiness again.");
+      try {
+        win.sessionStorage.setItem("workspace.receiverReview", JSON.stringify(result.selection));
+      } catch {
+        return invalidate("This tab cannot carry your selection. Allow session storage and try again.");
+      }
+    }
+    win.location.assign(context.router.resolve(destinations[page][1]).href);
   }
 
   function change() {

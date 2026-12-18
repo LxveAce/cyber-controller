@@ -2,11 +2,13 @@
 
 import json
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from threading import Lock
 from time import time
+from uuid import uuid4
 
-from flask import abort
+from flask import abort, session
 
 from .wire_input_state import _state
 from .wire_spectrum_live import _receiver
@@ -121,8 +123,53 @@ def _reason(result):
     return ""
 
 
+def _snapshot(field, sample, data):
+    ref = data["receiver"]
+    present = any(row["ref"] == ref for row in sample["receivers"])
+    result = dict(sample, kind="receiverReadiness", receiver=ref, source=data["source"],
+                  present=present, lease=_lease(field, ref) if present else None,
+                  air=_aircraft(field.service("aircraft")))
+    result["reason"] = _reason(result)
+    # Counts can advance while reviewing the same job. Only bind its identity and state.
+    lease = result["lease"] or {}
+    air = result["air"] or {}
+    review = None
+    if lease.get("owner") and lease["owner"] != "aircraft":
+        review = "job"
+    elif lease and (not result["reason"] or air.get("viewer") or air.get("drive")
+                    or lease["owner"] == "aircraft"):
+        review = "aircraft"
+    evidence = [sample["observedAt"], ref, data["source"], result["reason"],
+                lease.get("owner"), lease.get("state"), lease.get("stopping"), lease.get("page"),
+                air.get("receiver"), air.get("source"), air.get("state"), air.get("restarts"),
+                air.get("viewer"), air.get("drive")]
+    stamp = sha256(json.dumps(evidence).encode()).hexdigest()
+    stale = not 0 <= time() - sample["observedAt"] < MAX_AGE
+    return dict(result, review=review, stamp=stamp, stale=stale, maxAge=MAX_AGE)
+
+
+@dataclass
+class _Selection:
+    request: dict
+    page: str
+    revision: int
+    stamp: str
+    destination: str | None = None
+
+
+def _classify_selection(call):
+    data = call.request
+    if (data["source"] in DECODERS and re.fullmatch(r"RTL-SDR [0-9a-f]{16}", data["receiver"])
+            and re.fullmatch("[0-9a-f]{32}", data["ref"])
+            and re.fullmatch("[A-Za-z0-9_-]{1,128}", data["opener"])
+            and re.fullmatch("[A-Za-z0-9_.-]{0,128}", data["job"])):
+        return {"READ"}, set()
+    return set(), set()
+
+
 def bind(services):
     inventory = None
+    selections = {}
     lock = Lock()
 
     def read(call):
@@ -130,35 +177,63 @@ def bind(services):
         data = call.request
         mode = data["mode"]
         with lock:
+            selections.pop(call.document_id, None)
             if mode == "refresh":
                 inventory = _inventory()
-            sample = inventory
-        if not sample:
-            abort(409, description="Check aircraft readiness first.")
-        ref = data["receiver"]
-        present = any(row["ref"] == ref for row in sample["receivers"])
-        result = dict(sample, kind="receiverReadiness", receiver=ref, source=data["source"],
-                      present=present, lease=_lease(services.field, ref) if present else None,
-                      air=_aircraft(services.field.service("aircraft")))
-        result["reason"] = _reason(result)
-        # Counts can advance while reviewing the same job. Only bind its identity and state.
-        lease = result["lease"] or {}
-        air = result["air"] or {}
-        review = None
-        if lease.get("owner") and lease["owner"] != "aircraft":
-            review = "job"
-        elif lease and (not result["reason"] or air.get("viewer") or air.get("drive")
-                        or lease["owner"] == "aircraft"):
-            review = "aircraft"
-        evidence = [sample["observedAt"], ref, data["source"], result["reason"],
-                    lease.get("owner"), lease.get("state"), lease.get("stopping"), lease.get("page"),
-                    air.get("receiver"), air.get("source"), air.get("state"), air.get("restarts"),
-                    air.get("viewer"), air.get("drive")]
-        stamp = sha256(json.dumps(evidence).encode()).hexdigest()
-        stale = not 0 <= time() - sample["observedAt"] < MAX_AGE
-        if mode == "review" and (stale or stamp != data["stamp"] or not review):
-            abort(409, description="Receiver state changed or expired. Check again.")
-        return dict(result, mode=mode, review=review, stamp=stamp, stale=stale, maxAge=MAX_AGE)
+                selections.clear()
+            if not inventory:
+                abort(409, description="Check aircraft readiness first.")
+            result = _snapshot(services.field, inventory, data)
+            result["mode"] = mode
+            if mode != "review":
+                return result
+            if result["stale"] or result["stamp"] != data["stamp"] or not result["review"]:
+                abort(409, description="Receiver state changed or expired. Check again.")
+            lease = result["lease"]
+            page = "aircraft" if result["review"] == "aircraft" else lease["page"]
+            if page in ("aircraft", "decoders"):
+                selection = dict(opener=call.document_id, ref=uuid4().hex, receiver=data["receiver"],
+                                 source=data["source"], job=lease["owner"] or "")
+                selections[call.document_id] = _Selection(
+                    selection, page, call.document.revision, result["stamp"])
+                result["selection"] = selection
+            return result
+
+    def preselect(call):
+        data = call.request
+        opener = data["opener"]
+        slot = session.get("workspace", {}).get(opener)
+        if not slot or tuple(slot[:2]) != (call.user, "receivers"):
+            abort(403, description="Open the review from Receivers in this session.")
+        with lock:
+            saved = selections.get(opener)
+            if not saved or saved.request != data or saved.page != call.scope:
+                abort(409, description="The reference does not match this receiver, job or page.")
+            current = services.document(call.user, "receivers", slot[2])
+            if (not current or current.revision != saved.revision
+                    or saved.destination not in (None, call.document_id)):
+                abort(409, description="The original selection is no longer current.")
+            if not 0 <= time() - inventory["observedAt"] < MAX_AGE:
+                abort(409, description="The receiver inventory expired. Check readiness again.")
+            result = _snapshot(services.field, inventory, data)
+            lease = result["lease"]
+            if (result["stale"] or result["stamp"] != saved.stamp or not lease
+                    or lease["closed"] or lease["stopping"]):
+                abort(409, description="Receiver availability or ownership changed. Check again.")
+            if call.scope == "decoders":
+                if (lease["page"] != "decoders" or lease["owner"] != data["job"]
+                        or lease["state"] not in ("starting", "running")):
+                    abort(409, description="That decoder job no longer owns this receiver.")
+            elif (not result["air"] or result["air"]["state"] == "unconfirmed"
+                  or lease["owner"] not in (None, "aircraft")
+                  or not set(DECODERS[data["source"]]).intersection(result["tools"])):
+                abort(409, description="The aircraft source is unavailable. Check readiness again.")
+            saved.destination = call.document_id
+            return dict(kind="receiverSelection", receiver=result["receiver"], source=result["source"],
+                        observedAt=result["observedAt"], maxAge=MAX_AGE, reason=result["reason"],
+                        lease=lease, air=result["air"] if call.scope == "aircraft" else None)
 
     read.classify = _classify
-    return {"receivers.readiness": read}
+    preselect.classify = _classify_selection
+    return {"receivers.readiness": read, "aircraft.receiverReview": preselect,
+            "decoders.receiverReview": preselect}

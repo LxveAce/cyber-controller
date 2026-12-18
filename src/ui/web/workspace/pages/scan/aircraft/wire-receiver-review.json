@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "extends": "aircraft",
+  "name": "wire-receiver-review",
+  "title": "Aircraft input from Receivers",
+  "commands": [
+    {
+      "id": "aircraft.receiverReview", "label": "Check aircraft selection", "page": "aircraft",
+      "menuPath": ["Tools", "Scan", "Aircraft", "Check aircraft selection"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Review the receiver on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.receiverReview",
+      "requestSchema": {"opener": "string", "ref": "string", "receiver": "string", "source": "string", "job": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "receiverSelection", "redact": ["serial", "path", "receiver_id"]}]
+    }
+  ]
+}

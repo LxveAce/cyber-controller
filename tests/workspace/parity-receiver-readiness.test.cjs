@@ -12,6 +12,7 @@ const home = "/work/devices/receivers";
 const aircraft = "/work/scan/aircraft";
 const jobs = "/work/capture/decoders";
 const command = "receivers.readiness";
+const reviews = new Map([[aircraft, "aircraft.receiverReview"], [jobs, "decoders.receiverReview"]]);
 
 async function desktop(t) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -40,7 +41,7 @@ async function desktop(t) {
     }
     const body = req.postData();
     const event = path === "/api/work/invoke" && JSON.parse(body);
-    if (event && event.id !== command) {
+    if (event && event.id !== command && event.id !== reviews.get(new URL(page.url()).pathname)) {
       errors.push(event.id);
       return route.abort();
     }
@@ -51,7 +52,7 @@ async function desktop(t) {
     assert.ok(!line.done, "Desktop closed early");
     const reply = JSON.parse(line.value);
     if (event) {
-      calls.push({...event.request, status: reply.status, result: JSON.parse(reply.body).result});
+      calls.push({id: event.id, ...event.request, status: reply.status, result: JSON.parse(reply.body).result});
       if (change?.hold) await change.hold;
     }
     await route.fulfill(reply);
@@ -71,6 +72,38 @@ async function desktop(t) {
   return {page, panel, calls, changes, receiver, source, button, check, visible};
 }
 
+async function destination(page, calls, path, ref, value) {
+  await page.waitForURL(origin + path);
+  await page.locator('body[data-component="mounted"]').waitFor();
+  const air = path === aircraft;
+  const selected = name => page.getByRole("combobox", {name, exact: true});
+  const check = page.getByRole("button", {name: air ? "Check aircraft selection" : "Check decoder selection"});
+  const details = page.getByText(air ? /Aircraft reception is off.*0 aircraft.*0 frames/ :
+    new RegExp("rtl_433.*running.*" + (30 + Number(value.at(-1))) + " records"));
+  await details.waitFor();
+  assert.equal(await selected("Receiver").inputValue(), ref);
+  assert.equal(await selected(air ? "Aircraft decoder" : "Decoder job").inputValue(), value);
+  assert.equal(calls.at(-1).id, reviews.get(path));
+  assert.equal(calls.at(-1).result.receiver, ref);
+  assert.equal(calls.at(-1).status, 200);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("workspace.receiverReview")), null);
+  const before = calls.length;
+  await check.press("Enter");
+  await details.waitFor();
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).id, reviews.get(path));
+  assert.equal(calls.at(-1).status, 200);
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", {name: "Find a page or command"}).fill(reviews.get(path));
+  const verified = page.waitForResponse(res => res.url().endsWith("/api/work/invoke") &&
+    res.request().postDataJSON().id === reviews.get(path));
+  await page.keyboard.press("Enter");
+  assert.equal((await verified).status(), 200);
+  await details.waitFor();
+  assert.equal(await selected("Receiver").inputValue(), ref);
+  assert.equal(await selected(air ? "Aircraft decoder" : "Decoder job").count(), 1);
+}
+
 test("Receiver tools and a conflicting job follow the selected receiver through navigation", async t => {
   const {page, panel, calls, changes, receiver, source, button, check, visible} = await desktop(t);
   for (const index of [1, 0]) {
@@ -88,14 +121,12 @@ test("Receiver tools and a conflicting job follow the selected receiver through 
     assert.equal(calls.at(-1).result.lease.owner, "decoder-" + index);
     await button("Review job decoder-" + index).press("Enter");
     await visible(new RegExp("running.*" + (30 + index) + " records.*" + index + " dropped"));
-    await visible(/Decoders page has no connected commands/);
     assert.equal(calls.at(-1).mode, "review");
     await page.keyboard.press("Escape");
     assert.equal(await button("Open Decoders").count(), 0);
     await button("Review job decoder-" + index).press("Space");
     await button("Open Decoders").press("Enter");
-    await page.waitForURL(origin + jobs);
-    await page.locator('body[data-component="mounted"]').waitFor();
+    await destination(page, calls, jobs, ref, "decoder-" + index);
     await page.goBack();
     await visible(/Cached inventory.*occupied/);
     assert.equal(await receiver.inputValue(), ref);
@@ -124,11 +155,9 @@ test("Aircraft review retains two selections and explains missing equipment", as
     const ref = await receiver.inputValue();
     await button("Review aircraft").press("Enter");
     await visible(/0 aircraft.*0 frames/);
-    await visible(/Aircraft page has no connected commands/);
     assert.ok((await panel.innerText()).includes(ref + " · " + name));
     await button("Open Aircraft").press("Enter");
-    await page.waitForURL(origin + aircraft);
-    await page.locator('body[data-component="mounted"]').waitFor();
+    await destination(page, calls, aircraft, ref, name);
     await page.goBack();
     await visible(/Cached inventory.*Ready/);
     assert.equal(await receiver.inputValue(), ref);
@@ -148,6 +177,44 @@ test("Aircraft review retains two selections and explains missing equipment", as
   assert.equal(await button("Review aircraft").isDisabled(), true);
 });
 
+for (const [path, label, index] of [[aircraft, "Aircraft", 0], [jobs, "Decoders", 1]]) {
+  test(label + " refuses a substituted selection and clears an expired review", async t => {
+    const {page, calls, changes, receiver, button, visible} = await desktop(t);
+    const other = calls[0].result.receivers[1 - index].ref;
+    await receiver.selectOption({label: "RTL-SDR #" + index});
+    await visible(/Cached inventory/);
+    const ref = await receiver.inputValue();
+    const open = async () => {
+      await button(index ? "Review job decoder-1" : "Review aircraft").press("Enter");
+      await button("Open " + label).press("Enter");
+      await page.waitForURL(origin + path);
+    };
+    await page.addInitScript(({path, other}) => {
+      if (location.pathname !== path || sessionStorage.getItem("changed")) return;
+      const key = "workspace.receiverReview";
+      const selection = JSON.parse(sessionStorage.getItem(key));
+      selection.receiver = other;
+      sessionStorage.setItem(key, JSON.stringify(selection));
+      sessionStorage.setItem("changed", "yes");
+    }, {path, other});
+    await open();
+    const refused = page.getByText(/Selection refused/);
+    await refused.waitFor();
+    assert.equal(calls.at(-1).status, 409);
+    assert.equal(calls.at(-1).receiver, other);
+    assert.equal(await page.getByRole("combobox", {name: "Receiver", exact: true}).count(), 0);
+    await page.goBack();
+    await visible(/Cached inventory/);
+    await open();
+    await destination(page, calls, path, ref, index ? "decoder-1" : "readsb");
+    changes.push("expire");
+    await page.getByRole("button", {name: /Check (aircraft|decoder) selection/}).press("Enter");
+    await refused.waitFor();
+    assert.equal(calls.at(-1).status, 409);
+    assert.equal(await page.getByRole("combobox", {name: "Receiver", exact: true}).count(), 0);
+  });
+}
+
 test("A restart warning opens the selected aircraft review and rechecks the lease", async t => {
   const {page, calls, changes, receiver, source, button, panel, visible} = await desktop(t);
   changes.push("restart");
@@ -160,8 +227,18 @@ test("A restart warning opens the selected aircraft review and rechecks the leas
   assert.equal(calls.at(-1).result.air.restarts, 1);
   await button("Review aircraft").press("Enter");
   await visible(/0 aircraft.*0 frames/);
-  assert.ok((await panel.innerText()).includes(await receiver.inputValue() + " · dump1090"));
+  const ref = await receiver.inputValue();
+  assert.ok((await panel.innerText()).includes(ref + " · dump1090"));
   await page.keyboard.press("Escape");
+  await button("Review aircraft").press("Enter");
+  await button("Open Aircraft").press("Enter");
+  await page.waitForURL(origin + aircraft);
+  await page.getByRole("status").filter({hasText: /Restart required.*Listening for aircraft/}).waitFor();
+  assert.equal(await page.getByRole("combobox", {name: "Receiver", exact: true}).inputValue(), ref);
+  assert.equal(await page.getByRole("combobox", {name: "Aircraft decoder"}).inputValue(), "dump1090");
+  assert.equal(calls.at(-1).job, "aircraft");
+  await page.goBack();
+  await visible(/Restart required/);
   changes.push("switch");
   await button("Review aircraft").press("Enter");
   await visible(/Check refused/);

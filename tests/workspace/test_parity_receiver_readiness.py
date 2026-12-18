@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from src.core.aircraft import service as aircraft
 from src.core.aircraft.captures import CaptureLibrary
 from src.core.field.sdr import DecoderJob, Receiver
@@ -20,6 +22,7 @@ HOME = "/work/devices/receivers"
 AIR = "/work/scan/aircraft"
 JOBS = "/work/capture/decoders"
 COMMAND = "receivers.readiness"
+REVIEWS = {AIR: "aircraft.receiverReview", JOBS: "decoders.receiverReview"}
 NOW = 1_800_000_000
 
 
@@ -69,15 +72,16 @@ def desktop(root):
         assert not air.running()
 
 
-def event(desk):
-    _, boot, _ = bootstrap(desk.client, HOME)
+def event(desk, path=HOME):
+    _, boot, _ = bootstrap(desk.client, path)
+    key = REVIEWS.get(path, COMMAND)
     registry = desk.client.get(COMMANDS).json
-    command, = (c for c in registry["commands"] if c["id"] == COMMAND)
+    command, = (c for c in registry["commands"] if c["id"] == key)
     assert command["dangerClass"] == ["READ"] and command["confirmation"] == "none"
-    assert COMMAND not in registry["disabled"] and "fixture" not in boot["capabilities"]
-    return dict(id=COMMAND, documentId=boot["documentId"], revision=boot["revision"],
+    assert key not in registry["disabled"] and "fixture" not in boot["capabilities"]
+    return dict(id=key, documentId=boot["documentId"], revision=boot["revision"],
                 registryRevision=registry["revision"],
-                request=dict(mode="refresh", receiver="", source="readsb", stamp=""))
+                request=dict(mode="refresh", receiver="", source="readsb", stamp="") if path == HOME else {})
 
 
 def post(desk, command, status=200, **changes):
@@ -152,6 +156,64 @@ def test_classification_access_and_expired_document_precede_discovery(tmp_path):
         desk.scan.assert_not_called()
 
 
+def selection(desk, path):
+    cmd = event(desk)
+    rows = post(desk, cmd)["receivers"]
+    ref = rows[int(path == JOBS)]["ref"]
+    state = post(desk, cmd, receiver=ref, mode="cached")
+    result = post(desk, cmd, receiver=ref, mode="review", stamp=state["stamp"])
+    return result["selection"], rows[int(path == AIR)]["ref"]
+
+
+@pytest.mark.parametrize("path", [AIR, JOBS])
+def test_destination_checks_document_receiver_job_and_owner_without_discovery(tmp_path, path):
+    with desktop(tmp_path) as desk:
+        chosen, other = selection(desk, path)
+        wrong = event(desk, JOBS if path == AIR else AIR)
+        post(desk, wrong, 409, **chosen)
+        cmd = event(desk, path)
+        cmd["request"] = chosen
+        assert desk.client.post(INVOKE, json=cmd).status_code == 403
+        headers = desk.headers | {"Forwarded": "for=192.0.2.1"}
+        assert desk.client.post(INVOKE, json=cmd, headers=headers).status_code == 403
+        post(desk, cmd, 403, opener="foreign")
+        for change in (dict(receiver=other), dict(source="dump1090"), dict(job="decoder-0"),
+                       dict(ref="0" * 32)):
+            post(desk, cmd, 409, **change)
+        result = post(desk, cmd)
+        assert result["receiver"] == chosen["receiver"]
+        assert result["lease"]["owner"] == (chosen["job"] or None)
+        assert result["source"] == "readsb"
+        post(desk, event(desk, path), 409, **chosen)
+        if path == AIR:
+            desk.owner.claim(device(0).id, "other")
+        else:
+            desk.owner.release(desk.claim)
+        post(desk, cmd, 409)
+        assert desk.scan.call_count == 1
+
+
+@pytest.mark.parametrize("path", [AIR, JOBS])
+@pytest.mark.parametrize("change", ["expire", "refresh", "closed", "missing", "cancel"])
+def test_destination_refuses_lost_or_expired_reference(tmp_path, path, change):
+    with desktop(tmp_path) as desk:
+        chosen, _ = selection(desk, path)
+        cmd = event(desk, path)
+        if change == "expire":
+            desk.clock.return_value += 60
+        elif change == "refresh":
+            post(desk, event(desk))
+        elif change == "closed":
+            desk.owner.close()
+        elif change == "missing":
+            desk.devices[:] = []
+            assert desk.client.get("/api/sdr/receivers").status_code == 200
+        else:
+            for _ in range(3):
+                bootstrap(desk.client)
+        post(desk, cmd, 403 if change == "cancel" else 409, **chosen)
+
+
 def browser_session(desk):
     for line in sys.stdin:
         message = json.loads(line)
@@ -159,7 +221,9 @@ def browser_session(desk):
         headers = message["headers"]
         if path == INVOKE:
             body = message["body"]
-            assert json.loads(body)["id"] == COMMAND
+            action = json.loads(body)["id"]
+            assert action == COMMAND or action in REVIEWS.values()
+            scans = desk.scan.call_count
             change = message.get("change")
             if change == "release":
                 desk.owner.release(desk.claim)
@@ -177,6 +241,8 @@ def browser_session(desk):
                 desk.clock.return_value += 61
             response = desk.client.post(path, data=body, headers=headers)
             assert b"private-" not in response.data
+            if action in REVIEWS.values():
+                assert desk.scan.call_count == scans and not desk.air.running()
         else:
             assert path in (HOME, AIR, JOBS, COMMANDS) or path.startswith("/work/assets/")
             response = desk.client.get(path, headers=headers)

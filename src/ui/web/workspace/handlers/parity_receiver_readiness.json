@@ -4,6 +4,14 @@
     {
       "scope": "receivers", "id": "receivers.readiness", "handler": "receivers.readiness",
       "classes": ["READ"], "freeText": ["mode", "receiver", "source", "stamp"]
+    },
+    {
+      "scope": "aircraft", "id": "aircraft.receiverReview", "handler": "aircraft.receiverReview",
+      "classes": ["READ"], "freeText": ["opener", "ref", "receiver", "source", "job"]
+    },
+    {
+      "scope": "decoders", "id": "decoders.receiverReview", "handler": "decoders.receiverReview",
+      "classes": ["READ"], "freeText": ["opener", "ref", "receiver", "source", "job"]
     }
   ]
 }
