@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "lora-packets", "id": "lora.history", "handler": "lora.history", "classes": ["READ"]}
+  ]
+}
