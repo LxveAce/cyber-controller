@@ -1,0 +1,18 @@
+{
+  "version": 1, "extends": "drive", "name": "parity-drive-live", "title": "Recent observations",
+  "commands": [
+    {
+      "id": "drive.recent", "label": "Review recent observations", "page": "drive",
+      "menuPath": ["View", "Capture", "Drive", "Review recent observations"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Review Drive on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.recent",
+      "requestSchema": {
+        "record": "string", "board": "string", "family": "string",
+        "storage": "string", "position": "string", "preview": "string"
+      },
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    }
+  ]
+}

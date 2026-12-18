@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "drive", "id": "drive.recent", "handler": "drive.recent",
+      "classes": ["READ"],
+      "freeText": ["record", "board", "family", "position", "storage", "preview"]
+    }
+  ]
+}
