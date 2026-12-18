@@ -24,20 +24,136 @@
     {"key": "mine", "label": "My alert", "priority": 100, "default": true}
   ],
   "maker_families": [
-    {"contains": "axon enterprise", "category": "axon", "confidence": "medium", "reason": "{maker} IEEE registration; specific product and recording unverified"},
-    {"contains": "ring llc", "category": "ring", "confidence": "medium", "reason": "{maker} IEEE registration; camera model and recording unverified"},
-    {"contains": "hikvision", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "dahua", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "axis communications", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "gopro", "category": "camera", "confidence": "low", "reason": "{maker} IEEE registration; product may be a camera or accessory"},
-    {"contains": "arlo", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "reolink", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "vivotek", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "hanwha vision", "category": "camera", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and recording unverified"},
-    {"contains": "dji", "category": "drone", "confidence": "low", "reason": "{maker} IEEE registration; aircraft identity and flight unverified"},
-    {"contains": "parrot", "category": "drone", "confidence": "low", "reason": "{maker} IEEE registration; aircraft identity and flight unverified"},
-    {"contains": "skydio", "category": "drone", "confidence": "low", "reason": "{maker} IEEE registration; aircraft identity and flight unverified"},
-    {"contains": "sonos", "category": "listener", "confidence": "medium", "reason": "{maker} IEEE registration; speaker model and listening activity unverified"},
-    {"contains": "flock safety", "category": "flock", "confidence": "medium", "reason": "{maker} IEEE registration; camera identity and operation unverified"}
+    {
+      "contains": "axon enterprise", "category": "axon", "confidence": "medium",
+      "registrants": ["Axon Enterprise, Inc."]
+    },
+    {
+      "contains": "ring llc", "category": "ring", "confidence": "medium",
+      "registrants": ["Ring LLC"]
+    },
+    {
+      "contains": "hikvision", "category": "camera", "confidence": "medium",
+      "registrants": [
+        "Hangzhou Hikvision Digital Technology Co.,Ltd.",
+        "Prama Hikvision India Private Limited"
+      ]
+    },
+    {
+      "contains": "dahua", "category": "camera", "confidence": "medium",
+      "registrants": [
+        "Zhejiang Dahua Technology Co., Ltd.",
+        "Zhejiang Dahua Technologyco.,Ltd",
+        "Zhejiang Dahua Zhilian Co.,Ltd"
+      ]
+    },
+    {
+      "contains": "axis communications", "category": "camera", "confidence": "medium",
+      "registrants": ["Axis Communications AB"]
+    },
+    {
+      "contains": "gopro", "category": "camera", "confidence": "low",
+      "registrants": ["GoPro"]
+    },
+    {
+      "contains": "arlo", "category": "camera", "confidence": "medium",
+      "registrants": ["Arlo Technology"]
+    },
+    {
+      "contains": "reolink", "category": "camera", "confidence": "medium",
+      "registrants": ["Reolink Innovation Limited"]
+    },
+    {
+      "contains": "vivotek", "category": "camera", "confidence": "medium",
+      "registrants": ["Vivotek, Inc."]
+    },
+    {
+      "contains": "hanwha vision", "category": "camera", "confidence": "medium",
+      "registrants": [
+        "Hanwha Vision VietNam",
+        "Hanwha Vision Vietnam Company Limited"
+      ]
+    },
+    {
+      "contains": "dji", "category": "drone", "confidence": "low",
+      "registrants": [
+        "Dji Baiwang Technology Co Ltd",
+        "Sz Dji Technology Co.,Ltd"
+      ]
+    },
+    {
+      "contains": "parrot", "category": "drone", "confidence": "low",
+      "registrants": ["Parrot Sa"]
+    },
+    {
+      "contains": "skydio", "category": "drone", "confidence": "low",
+      "registrants": ["Skydio Inc."]
+    },
+    {
+      "contains": "sonos", "category": "listener", "confidence": "medium",
+      "registrants": [
+        "Sonos Inc.",
+        "Sonos, Inc."
+      ]
+    },
+    {
+      "contains": "flock safety", "category": "flock", "confidence": "medium",
+      "registrants": ["Flock Safety"]
+    },
+    {
+      "category": "camera", "confidence": "low",
+      "registrants": [
+        "70mai Co.,Ltd.",
+        "Amcrest Technologies",
+        "Avigilon Alta",
+        "Blink by Amazon",
+        "Bosch Security Systems",
+        "Bosch Security Systems, Inc.",
+        "DriveCam Inc",
+        "FLIR Systems",
+        "FLIR Systems Inc",
+        "GeoVision Inc.",
+        "Hangzhou Ezviz Software Co.,Ltd.",
+        "Lorex Technology Inc.",
+        "Lytx",
+        "Mobotix AG",
+        "Pittasoft",
+        "Samsung Techwin Co.,Ltd",
+        "Shanghai Imilab Technology Co.Ltd",
+        "Shanghai Xiaoyi Technology Co., Ltd.",
+        "Swann communications Pty Ltd",
+        "Thinkware Co. Ltd.",
+        "Tiandy Technologies CO.,LTD",
+        "Verkada Inc",
+        "Wyze Labs Inc",
+        "Zhejiang Uniview Technologies Co., Ltd.",
+        "Zhejiang Uniview Technologies Co.,Ltd.",
+        "i-PRO Co., Ltd."
+      ]
+    }
+  ],
+  "shared_makers": [
+    "Amazon Technologies Inc.",
+    "Atheros Communications, Inc.",
+    "Genetec Inc.",
+    "Hanwha NxMD (Thailand) Co., Ltd.",
+    "Liteon Technology Corporation",
+    "Luxottica Group S.P.A.",
+    "Luxottica Tristar (Dongguan) Optical Co.,Ltd",
+    "Motorola Solutions Inc.",
+    "Motorola Solutions Malaysia Sdn. Bhd.",
+    "Murata Manufacturing Co., Ltd.",
+    "Nest Labs Inc.",
+    "Realtek Semiconductor Corp.",
+    "Samsara Networks Inc",
+    "Shenzhen Bolutek Technology Co.,Ltd.",
+    "Silicon Laboratories",
+    "SimpliSafe",
+    "Telink Semiconductor (Taipei) Co. Ltd.",
+    "Universal Global Scientific Industrial., Ltd",
+    "Vuzix / Lenovo",
+    "Vuzix Corporation",
+    "WNC Corporation",
+    "cyber-blue(HK)Ltd"
   ]
 }
