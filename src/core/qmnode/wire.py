@@ -294,19 +294,34 @@ def _node(kind: str, fields: tuple[str, ...]) -> NodeRecord:
     raise ValueError("invalid node record")
 
 
-def decode(frame: Frame) -> WireRecord:
-    """Raise ValueError if a marked line cannot be used as board state."""
-    if not frame.sum_ok:
-        raise ValueError("invalid frame or checksum")
-    if frame.type in _NODE_TYPES:
-        return _node(frame.type, frame.fields)
-    match frame.type, frame.fields:
+def _report(kind: str, fields: tuple[str, ...]) -> NodeRecord | Relayed:
+    match kind, fields:
         case "R", (ident, marker, *payload) if marker.startswith("@"):
             origin = _node_id(ident)
             record = _node(marker[1:], tuple(payload))
             if isinstance(record, Hello) and record.node_id != origin:
                 raise ValueError("relayed identity mismatch")
             return Relayed(origin, record)
+    return _node(kind, fields)
+
+
+def decode_report(body: str) -> NodeRecord | Relayed:
+    """Read a stored node report without a serial checksum or line ending."""
+    if len(body) > (250 if body.startswith("@R,") else 206):
+        raise ValueError("report too long")
+    if not body.startswith("@") or not body.isascii() or not body.isprintable() or "*" in body:
+        raise ValueError("invalid report body")
+    marker, *fields = body.split(",")
+    return _report(marker[1:], tuple(fields))
+
+
+def decode(frame: Frame) -> WireRecord:
+    """Raise ValueError if a marked line cannot be used as board state."""
+    if not frame.sum_ok:
+        raise ValueError("invalid frame or checksum")
+    if frame.type in _NODE_TYPES or frame.type == "R":
+        return _report(frame.type, frame.fields)
+    match frame.type, frame.fields:
         case "C", (seq, channel, seconds, admitted, state, relayed, dropped):
             return Cluster(
                 _uint(seq), _uint(channel), _uint(seconds), _uint(admitted),
