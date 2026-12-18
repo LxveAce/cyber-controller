@@ -2,5 +2,27 @@
   "version": 1,
   "extends": "notifications",
   "name": "wire-notifications",
-  "title": "Drive alerts and personal rules"
+  "title": "Drive alerts and personal rules",
+  "commands": [
+    {
+      "id": "notifications.hours", "label": "Reload quiet hours", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Reload quiet hours"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "notifications.hours",
+      "requestSchema": {}, "confirmation": "none", "outputs": [{"type": "settings", "redact": []}]
+    },
+    {
+      "id": "notifications.saveHours", "label": "Save quiet hours", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Save quiet hours · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "notifications.saveHours",
+      "requestSchema": {"enabled": "boolean", "start": "string", "end": "string",
+                        "days": "string", "revision": "string"},
+      "confirmation": "required", "outputs": [{"type": "settings", "redact": []}]
+    }
+  ]
 }

@@ -4,6 +4,108 @@
   const preferences = global.CCNotifications;
   const hosts = new WeakMap();
   const edits = ["notifications.add", "notifications.replace", "notifications.remove"];
+  const hoursRead = "notifications.hours";
+  const hoursWrite = "notifications.saveHours";
+  const week = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+  function quietHours(doc, context) {
+    const life = new AbortController();
+    const {signal} = life;
+    function add(parent, tag, text, className = "") {
+      const node = doc.createElement(tag);
+      node.textContent = text;
+      node.className = className;
+      parent.append(node);
+      return node;
+    }
+    function field(parent, text, type) {
+      const label = add(parent, "label", text);
+      const input = add(label, "input", "");
+      input.type = type;
+      if (type === "checkbox") label.prepend(input);
+      return input;
+    }
+    const panel = doc.createElement("section");
+    panel.setAttribute("aria-label", "Quiet hours");
+    add(panel, "h3", "Quiet hours");
+    const fields = add(panel, "div", "", "notice-fields");
+    const notice = add(fields, "p", "", "ws-warning");
+    const times = add(fields, "div", "", "notice-line");
+    const enabled = field(times, "Use quiet hours", "checkbox");
+    const start = field(times, "Start", "time");
+    const end = field(times, "End", "time");
+    add(fields, "p", "Choose the days the window starts. Times are local.", "ws-secondary");
+    const days = add(fields, "div", "", "notice-line");
+    const checks = week.map(day => field(days, day, "checkbox"));
+    const state = add(fields, "p", "Loading quiet hours…");
+    const status = add(fields, "p", "", "ws-status");
+    status.setAttribute("role", "status");
+    const actions = add(fields, "div", "", "notice-line");
+    const save = add(actions, "button", "Save quiet hours · WRITES");
+    const read = add(actions, "button", "Reload quiet hours");
+    save.type = read.type = "button";
+    const inputs = [enabled, start, end, ...checks];
+    const requests = context.requests;
+    let revision;
+    requests[hoursRead] = {};
+    for (const input of inputs) input.disabled = true;
+    save.disabled = true;
+    read.disabled = !!context.registry.reason(hoursRead, context);
+
+    function update() {
+      const selected = checks.flatMap((input, day) => input.checked ? [day] : []);
+      const problem = !start.value || !end.value ? "Enter both times." :
+        start.value === end.value ? "Choose different start and end times." :
+        !selected.length ? "Choose a start day." : context.registry.reason(hoursWrite, context);
+      status.textContent = problem || "Unsaved quiet hours.";
+      save.disabled = !!problem;
+      if (problem) delete requests[hoursWrite];
+      else requests[hoursWrite] = {enabled: enabled.checked, start: start.value,
+        end: end.value, days: JSON.stringify(selected), revision};
+    }
+
+    function show(result) {
+      const {hours, active, nextChange, checkedAt} = result;
+      notice.textContent = result.notice;
+      revision = result.revision;
+      enabled.checked = hours.enabled;
+      start.value = hours.start;
+      end.value = hours.end;
+      checks.forEach((input, day) => { input.checked = hours.days.includes(day); });
+      for (const input of inputs) input.disabled = false;
+      const timing = !hours.enabled ? "Off" : active ? "Active" : "Inactive";
+      const next = nextChange ? " · " + (active ? "Ends " : "Starts ") +
+        nextChange.replace("T", " ") : "";
+      state.textContent = "Saved window · " + timing + " at " + checkedAt.slice(11, 16) + next + " · " +
+        hours.start + " to " + hours.end + " · " + hours.days.map(day => week[day]).join(", ");
+      update();
+      status.textContent = result.written === false ? "Changes last only until the app closes." :
+        result.written ? "Quiet hours saved." : "Quiet hours loaded.";
+    }
+
+    async function run(id) {
+      const request = requests[id];
+      const result = await context.invoke(id, request);
+      if (!signal.aborted && request === requests[id] && !result) {
+        status.textContent = id === hoursRead ? "Quiet hours unavailable. Reload to check." :
+          "Save cancelled or unverified. Check the command status before retrying.";
+      }
+    }
+    fields.addEventListener("input", update, {signal});
+    read.addEventListener("click", () => run(hoursRead), {signal});
+    save.addEventListener("click", () => run(hoursWrite), {signal});
+    doc.getElementById("document").addEventListener("result", ({detail}) => {
+      if (detail?.kind === "quietHours") show(detail);
+      // Let the sibling policy read finish before starting another shell request.
+      if (detail?.kind === "policyLoaded" && !revision && !read.disabled) run(hoursRead);
+    }, {signal});
+    return {panel, destroy() {
+      life.abort();
+      delete requests[hoursRead];
+      delete requests[hoursWrite];
+      panel.remove();
+    }};
+  }
 
   // The shell retires the standalone view when it finds a wired panel. Give the
   // panel the page's read-only adapter and mount the existing form exactly once.
@@ -20,7 +122,7 @@
     const {signal} = life;
     const drafts = new Map();
     let context = initial;
-    let form, pending, saved, kinds, latest;
+    let form, hours, pending, saved, kinds, latest;
     const status = doc.createElement("p");
     status.setAttribute("role", "status");
     status.className = "ws-status";
@@ -120,6 +222,7 @@
     // never a selected action or a previous confirmation.
     function restore() {
       clearRequests();
+      root.querySelector(".notice-column:last-child > section")?.after(hours.panel);
       for (const input of root.querySelectorAll("input[maxlength]")) {
         const list = input.maxLength === 32 ? "watch" : "skip";
         input.value = drafts.get(list) || "";
@@ -131,6 +234,7 @@
     function mount() {
       clearRequests();
       reload.disconnect();
+      hours?.destroy();
       form?.destroy();
       if (!host || !context.capabilities.local || context.role !== "operator") {
         drafts.clear();
@@ -138,6 +242,7 @@
         status.textContent = "Open Notifications on this computer as an operator.";
         return;
       }
+      hours = quietHours(doc, context);
       form = preferences.mount(root, {...host, ...context, fetch});
       reload.observe(root.querySelector("fieldset"), {childList: true});
     }
@@ -177,6 +282,7 @@
         drafts.clear();
         clearRequests();
         hosts.delete(context.requests);
+        hours?.destroy();
         form?.destroy();
         status.remove();
       }

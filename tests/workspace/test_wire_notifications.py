@@ -4,8 +4,10 @@ import json
 import os
 import sys
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -17,12 +19,17 @@ from tests.workspace.test_dispatch import INVOKE
 from tests.workspace.test_route_policy import command, confirm
 from tests.workspace.test_wire_appearance import workspace
 
+MONDAY = datetime(2026, 1, 5, 22, 30, tzinfo=timezone.utc)
+NIGHT = dict(enabled=True, start="22:00", end="06:00", days=[0])
+DAY = dict(enabled=True, start="09:00", end="12:00", days=[1, 3])
+
 
 @contextmanager
 def offline(root):
     with (patch.object(settings, "SETTINGS_DIR", root),
           patch.object(settings, "SETTINGS_PATH", root / "settings.json"),
-          workspace(root) as (app, client, headers)):
+          workspace(root) as (app, client, headers),
+          patch.object(wire_notifications, "_now", return_value=MONDAY)):
         field = app.extensions["cc_field"]
         hub = Mock()
         hub.publish.side_effect = AssertionError("Unexpected delivery")
@@ -148,7 +155,8 @@ def test_invalid_entries_never_reach_engine(desktop, target, entry):
 
 def test_stale_denied_and_changed_scope(desktop):
     assert set(wire_notifications.bind(None)) == {
-        "notifications.add", "notifications.remove", "notifications.replace"}
+        "notifications.add", "notifications.remove", "notifications.replace",
+        "notifications.hours", "notifications.saveHours"}
     client, headers, changes = desktop
     event = command(client, "notifications.add", dict(list="watch", entry="Desk"))
     assert client.post(INVOKE, json=event).status_code == 403
@@ -165,6 +173,85 @@ def test_stale_denied_and_changed_scope(desktop):
     assert confirm(client, headers, event, review).status_code in (403, 409)
     changes.assert_not_called()
     assert client.get("/api/alerts/lists").json == {"watch": [], "skip": ["Other"]}
+
+
+@pytest.mark.parametrize("instant, active, change", [
+    ("2026-01-05T21:59:59", False, "2026-01-05T22:00"),
+    ("2026-01-05T22:00:00", True, "2026-01-06T06:00"),
+    ("2026-01-06T05:59:59", True, "2026-01-06T06:00"),
+    ("2026-01-06T06:00:00", False, "2026-01-12T22:00"),
+    ("2026-01-06T23:00:00", False, "2026-01-12T22:00"),
+])
+def test_local_start_day_and_edges(instant, active, change):
+    now = datetime.fromisoformat(instant).replace(tzinfo=timezone.utc)
+    assert wire_notifications._timing(NIGHT, now) == (active, change + "+00:00")
+
+
+@pytest.mark.parametrize("utc, start, end, active, change", [
+    ("2026-03-08T06:59", "02:15", "03:30", False, "2026-03-08T03:00-04:00"),
+    ("2026-03-08T07:00", "02:15", "03:30", True, "2026-03-08T03:30-04:00"),
+    ("2026-11-01T05:50", "01:30", "02:00", True, "2026-11-01T01:00-05:00"),
+    ("2026-11-01T06:00", "01:30", "02:00", False, "2026-11-01T01:30-05:00"),
+])
+def test_skipped_and_repeated_local_minutes(utc, start, end, active, change):
+    now = datetime.fromisoformat(utc + "+00:00").astimezone(ZoneInfo("America/New_York"))
+    hours = dict(NIGHT, days=[6], start=start, end=end)
+    assert wire_notifications._timing(hours, now) == (active, change)
+
+
+def _request(hours, revision):
+    return dict(hours, days=json.dumps(hours["days"]), revision=revision)
+
+
+def test_review_quiet_hours_and_reject_stale(desktop):
+    client, headers, _ = desktop
+    event = command(client, "notifications.hours", {})
+
+    def read():
+        return client.post(INVOKE, headers=headers, json=event).json["result"]
+
+    current = read()
+    assert not current["active"] and current["nextChange"] is None
+    with patch.object(settings, "patch_settings", wraps=settings.patch_settings) as writes:
+        for hours, active, change in [(NIGHT, True, "2026-01-06T06:00+00:00"),
+                                      (DAY, False, "2026-01-06T09:00+00:00")]:
+            save = dict(event, id="notifications.saveHours",
+                        request=_request(hours, current["revision"]))
+            count = writes.call_count
+            assert client.post(INVOKE, json=save).status_code == 403
+            invalid = dict(save, revision=-1)
+            assert client.post(INVOKE, headers=headers, json=invalid).status_code == 409
+            review = client.post(INVOKE, headers=headers, json=save)
+            assert review.status_code == 428 and hours["start"] in review.json["consequences"]
+            assert writes.call_count == count
+            result = confirm(client, headers, save, review).json["result"]
+            assert result["written"] and result["hours"] == hours
+            assert result["active"] == active and result["nextChange"] == change
+            assert settings.load_settings()["alerts"]["quiet_hours"] == hours
+            current = read()
+            assert current["hours"] == hours and current["revision"] == result["revision"]
+            assert client.post(INVOKE, headers=headers, json=save).status_code == 409
+            assert writes.call_count == count + 1
+        save["request"] = _request(NIGHT, current["revision"])
+        review = client.post(INVOKE, headers=headers, json=save)
+        writes({"alerts": {"quiet_hours": dict(DAY, enabled=False)}})
+        assert confirm(client, headers, save, review).status_code == 409
+        assert writes.call_count == 3
+        assert read()["hours"] == dict(DAY, enabled=False)
+
+
+@pytest.mark.parametrize("bad", [
+    {"start": "6:00"}, {"end": "24:00"}, {"start": "06:00"}, {"end": "03:60"},
+    {"days": []}, {"days": [7]}, {"days": [-1]}, {"days": [True]}, {"days": [2, 2]},
+])
+def test_refuse_bad_quiet_hours(desktop, bad):
+    client, headers, _ = desktop
+    event = command(client, "notifications.hours", {})
+    revision = client.post(INVOKE, headers=headers, json=event).json["result"]["revision"]
+    save = dict(event, id="notifications.saveHours", request=_request(NIGHT | bad, revision))
+    response = client.post(INVOKE, headers=headers, json=save)
+    assert response.status_code == 400 and response.json["refused"]
+    assert "quiet_hours" not in settings.load_settings()["alerts"]
 
 
 if __name__ == "__main__":

@@ -65,6 +65,7 @@ async function open(t) {
   const panel = page.locator('section.notifications[aria-label="Notifications"]');
   await panel.getByText("Preferences loaded.").waitFor();
   await page.getByText("Saved selections loaded.").waitFor();
+  await panel.getByText("Quiet hours loaded.").waitFor();
   assert.equal(await panel.count(), 1);
   const review = page.locator("body > dialog[open]");
   async function accept(id, risk) {
@@ -78,6 +79,97 @@ async function open(t) {
   const read = async name => JSON.parse((await send({path: "/api/alerts/" + name})).body);
   return {page, panel, accept, read, posts, errors, review, send};
 }
+
+test("Local quiet hours show the next change and reject a stale review", async t => {
+  const {page, panel, accept, posts, errors, review, send} = await open(t);
+  const hours = panel.getByRole("region", {name: "Quiet hours"});
+  const use = hours.getByLabel("Use quiet hours");
+  const start = hours.getByLabel("Start", {exact: true});
+  const end = hours.getByLabel("End", {exact: true});
+  const save = hours.getByRole("button", {name: /Save quiet hours/});
+  const read = hours.getByRole("button", {name: "Reload quiet hours"});
+  const raw = page.locator("#work-raw");
+  async function check(active, next, days) {
+    const result = posts.at(-1).result;
+    assert.deepEqual(JSON.parse(await raw.textContent()), result);
+    assert.equal(result.active, active);
+    assert.equal(result.nextChange, next);
+    assert.deepEqual(result.hours.days, days);
+    assert.equal(await start.inputValue(), result.hours.start);
+    assert.equal(await end.inputValue(), result.hours.end);
+    assert.equal(await use.isChecked(), result.hours.enabled);
+    if (next) {
+      const text = await hours.textContent();
+      assert.ok(text.includes(next.replace("T", " ")));
+      assert.ok(text.includes((active ? "Active" : "Inactive") + " at 22:30"));
+    }
+  }
+  await check(false, null, [0, 1, 2, 3, 4, 5, 6]);
+  await hours.getByText(/does not silence alerts automatically/).waitFor();
+  await use.check();
+  for (const day of ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+    await hours.getByLabel(day, {exact: true}).uncheck();
+  }
+  await end.fill("22:00");
+  assert.ok(await save.isDisabled());
+  await end.fill("06:00");
+  await hours.getByLabel("Mon").uncheck();
+  assert.ok(await save.isDisabled());
+  await hours.getByLabel("Mon").check();
+  await save.click();
+  await review.getByText(/the next day/).waitFor();
+  await review.getByText(/does not silence alerts automatically/).waitFor();
+  await review.getByText("Cancel", {exact: true}).click();
+  await hours.getByText(/Save cancelled/).waitFor();
+  assert.equal(posts.at(-1).status, 428);
+  await page.locator("main").focus();
+  await page.keyboard.press("Control+k");
+  const box = page.getByRole("combobox", {name: "Find a page or command"});
+  await box.fill("notifications.saveHours");
+  await box.press("Enter");
+  await accept("notifications.saveHours", "WRITES");
+  await hours.getByText("Quiet hours saved.").waitFor();
+  await check(true, "2026-01-06T06:00+00:00", [0]);
+  await page.reload();
+  await hours.getByText("Quiet hours loaded.").waitFor();
+  await check(true, "2026-01-06T06:00+00:00", [0]);
+  await start.fill("09:00");
+  await end.fill("12:00");
+  await hours.getByLabel("Mon").uncheck();
+  await hours.getByLabel("Tue").check();
+  await hours.getByLabel("Thu").check();
+  await save.press("Enter");
+  await accept("notifications.saveHours", "WRITES");
+  await hours.getByText("Quiet hours saved.").waitFor();
+  await check(false, "2026-01-06T09:00+00:00", [1, 3]);
+  await read.click();
+  await hours.getByText("Quiet hours loaded.").waitFor();
+  await check(false, "2026-01-06T09:00+00:00", [1, 3]);
+  await use.uncheck();
+  await save.click();
+  await review.getByText("Confirm", {exact: true}).waitFor();
+  const event = posts.at(-1).event;
+  const csrf = await page.evaluate(() =>
+    JSON.parse(document.querySelector("#workspace-config").textContent)[0].csrf);
+  const update = {method: "POST", path: "/api/work/invoke", headers: {"X-CSRF-Token": csrf},
+    json: {...event, request: {...event.request, enabled: true, start: "08:00"}}};
+  const challenge = await send(update);
+  assert.equal(challenge.status, 428);
+  const other = await send({...update, headers: {...update.headers,
+    "X-Workspace-Decision": JSON.parse(challenge.body).decision, "X-Workspace-Confirm": "true"}});
+  assert.equal(other.status, 200);
+  await accept("notifications.saveHours", "WRITES");
+  await hours.getByText(/Save cancelled/).waitFor();
+  assert.equal(posts.at(-1).status, 409);
+  assert.equal(await use.isChecked(), false);
+  await read.click();
+  await hours.getByText("Quiet hours loaded.").waitFor();
+  assert.equal(await start.inputValue(), "08:00");
+  assert.equal(await use.isChecked(), true);
+  assert.deepEqual(posts.filter(p => p.event.id === "notifications.saveHours").map(p => p.status),
+    [428, 428, 200, 428, 200, 428, 409]);
+  assert.deepEqual(errors, []);
+});
 
 test("Drive choices and banner preview match both saved configurations", async t => {
   const {page, panel, accept, read, posts, errors} = await open(t);

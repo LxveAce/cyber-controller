@@ -1,6 +1,10 @@
 {
   "version": 1,
   "bindings": [
+    {"scope": "notifications", "id": "notifications.hours", "handler": "notifications.hours",
+     "classes": ["READ"]},
+    {"scope": "notifications", "id": "notifications.saveHours", "handler": "notifications.saveHours",
+     "classes": ["WRITES"], "freeText": ["start", "end", "days", "revision"]},
     {"scope": "notifications", "id": "notifications.add", "handler": "notifications.add",
      "classes": ["WRITES"], "freeText": ["list", "entry"]},
     {"scope": "notifications", "id": "notifications.replace", "handler": "notifications.replace",
