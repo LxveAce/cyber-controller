@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.service.status", "handler": "receivers.service.status", "classes": ["READ"]},
+    {"scope": "receivers", "id": "receivers.service.session", "handler": "receivers.service.session", "classes": ["WRITES"]}
+  ]
+}

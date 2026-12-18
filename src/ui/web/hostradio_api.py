@@ -9,6 +9,7 @@ from src.config import settings
 from src.core import tool_process
 from src.core.hostradio.ble_host import _MAX_RESTARTS
 from src.core.hostradio.service import radio_control
+from src.core.hostradio.service_status import RadioSession
 from src.ui.web import gate_api
 
 
@@ -72,6 +73,7 @@ def _is_tshark(path):
 
 
 def register(app, ctx):
+    app.extensions["hostradio_session"] = RadioSession(ctx)
     unavailable = {"error": "unavailable", "message": "Service not available."}, 503
     closing = {"error": "closing", "message": "Cyber Controller is closing."}, 503
     capability_check = {}
