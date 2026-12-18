@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "aircraft",
+    "id": "aircraft.continuity",
+    "handler": "aircraft.continuity",
+    "classes": ["READ"],
+    "freeText": ["content"]
+  }]
+}
