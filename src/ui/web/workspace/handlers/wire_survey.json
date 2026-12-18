@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "wifi", "id": "wifi.channelSummary", "handler": "wifi.channelSummary",
+     "classes": ["READ"], "freeText": ["runId"]}
+  ]
+}
