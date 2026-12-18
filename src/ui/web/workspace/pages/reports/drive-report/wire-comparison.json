@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "extends": "drive-report",
+  "name": "wire-comparison",
+  "title": "Saved drives and lap comparisons",
+  "replaces": {
+    "drive-report.savedList": "drive-report.refresh",
+    "drive-report.savedRead": "drive-report.read",
+    "drive-report.savedCompare": "drive-report.compare",
+    "drive-report.cancelRead": "drive-report.cancel"
+  },
+  "commands": [
+    {
+      "id": "drive-report.savedList", "label": "Refresh saved drives", "page": "drive-report",
+      "menuPath": ["Tools", "Reports", "Drive", "Refresh saved drives"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open saved drives on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-report.savedList",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location", "name"]}]
+    },
+    {
+      "id": "drive-report.savedRead", "label": "Read saved report", "page": "drive-report",
+      "menuPath": ["Statistics", "Reports", "Drive", "Read saved report"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open saved drives on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-report.savedRead",
+      "requestSchema": {"session": "string", "part": "integer", "ticket": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location", "name"]}]
+    },
+    {
+      "id": "drive-report.savedCompare", "label": "Compare saved laps", "page": "drive-report",
+      "menuPath": ["Statistics", "Reports", "Drive", "Compare saved laps"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open saved drives on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-report.savedCompare",
+      "requestSchema": {"a": "string", "b": "string", "ticket": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location", "name"]}]
+    },
+    {
+      "id": "drive-report.cancelRead", "label": "Cancel report read", "page": "drive-report",
+      "menuPath": ["Run", "Reports", "Drive", "Cancel report read"],
+      "shortcut": null, "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open saved drives on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "drive-report.cancelRead",
+      "requestSchema": {"ticket": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "location", "name"]}]
+    }
+  ]
+}

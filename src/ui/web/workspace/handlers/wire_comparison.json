@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "drive-report", "id": "drive-report.savedList",
+      "handler": "drive-report.savedList", "classes": ["READ"]
+    },
+    {
+      "scope": "drive-report", "id": "drive-report.savedRead",
+      "handler": "drive-report.savedRead", "classes": ["READ"], "freeText": ["session"]
+    },
+    {
+      "scope": "drive-report", "id": "drive-report.savedCompare",
+      "handler": "drive-report.savedCompare", "classes": ["READ"], "freeText": ["a", "b"]
+    },
+    {
+      "scope": "drive-report", "id": "drive-report.cancelRead",
+      "handler": "drive-report.cancelRead", "classes": ["STOP"]
+    }
+  ]
+}
