@@ -15,8 +15,10 @@ first); the password/config (``guardcfg.bin``) is provisioned here regardless.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import inspect
+import json
 import os
 import re
 import sys
@@ -107,7 +109,7 @@ def _canon_chip(v: str) -> str:
     return s
 
 
-def partitions_csv(cfg: SuicideConfig) -> Path:
+def partitions_csv(cfg: SuicideConfig | SetupTarget) -> Path:
     """Resolve the partition CSV for a config.
 
     RAISES on an unknown (flash_size, variant) instead of silently returning the 4MB layout. A wrong
@@ -377,6 +379,45 @@ def dms_runtime_status() -> tuple[bool, str]:
 def dms_runtime_available() -> bool:
     """Whether ``--deadman-setup`` has a loadable provisioner, generator, and partition data."""
     return dms_runtime_status()[0]
+
+
+def setup_choices() -> dict:
+    return {
+        "chips": _CHIPS,
+        "sizes": list(dict.fromkeys(size for size, _ in _CSV_BY_SIZE)),
+        "variants": list(dict.fromkeys(variant for _, variant in _CSV_BY_SIZE)),
+    }
+
+
+@dataclass(frozen=True)
+class SetupTarget:
+    """Public compatibility choices for a review, independent of provisioning."""
+
+    chip: str
+    flash_size: str
+    variant: str
+
+    def __post_init__(self):
+        if self.chip not in _CHIPS:
+            raise ValueError("Choose a supported ESP32 chip.")
+        if (self.flash_size, self.variant) not in _CSV_BY_SIZE:
+            raise ValueError("Guardian needs 8 or 16 MB. Fork supports 4, 8 or 16 MB.")
+
+    def bundle(self, layout: bytes) -> bytes:
+        return json.dumps({
+            "version": 1, "kind": "protection-review", "flashable": False,
+            "chip": self.chip, "flash_size": self.flash_size, "variant": self.variant,
+            "layoutSha256": hashlib.sha256(layout).hexdigest(),
+            "compatibility": (
+                f"{self.chip.upper()} · {self.flash_size} · {self.variant.title()}\n"
+                "The flash size is compatible with this layout.\n"
+                "Board and firmware remain unverified."
+            ),
+            "warning": (
+                "If installed and armed, a trigger can cause irreversible data loss.\n"
+                "The brick option can permanently prevent booting."
+            ),
+        }, sort_keys=True, indent=2).encode("utf-8")
 
 
 # Constructing Namespace directly bypasses argparse choices. Reject out-of-range values before

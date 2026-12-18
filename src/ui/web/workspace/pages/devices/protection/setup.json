@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "extends": "protection",
+  "name": "setup",
+  "title": "Board protection bundle",
+  "commands": [
+    {
+      "id": "protection.prepareReview", "label": "Prepare review bundle", "page": "protection",
+      "menuPath": ["Tools", "Devices", "Protection", "Prepare review bundle"], "shortcut": null,
+      "dangerClass": ["ADMIN", "WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Protection on this computer with remote access off."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "protection.prepareReview",
+      "requestSchema": {"chip": "string", "flash_size": "string", "variant": "string"},
+      "confirmation": "required", "outputs": [{"type": "reviewBundle", "redact": []}]
+    }
+  ]
+}

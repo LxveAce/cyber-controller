@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "protection", "id": "protection.steps",
+      "handler": "protection.steps", "classes": ["READ"]
+    },
+    {
+      "scope": "protection", "id": "protection.prepareReview",
+      "handler": "protection.prepareReview", "classes": ["ADMIN", "WRITES"],
+      "freeText": ["chip", "flash_size", "variant"]
+    }
+  ]
+}
