@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "messages", "id": "messages.history", "handler": "messages.history", "classes": ["READ"]}
+  ]
+}
