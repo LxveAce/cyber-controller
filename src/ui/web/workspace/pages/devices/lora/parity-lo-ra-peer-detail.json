@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "lora",
+  "name": "parity-lo-ra-peer-detail",
+  "title": "Node details",
+  "commands": [
+    {
+      "id": "lora.peer", "label": "Refresh node details", "page": "lora",
+      "menuPath": ["Tools", "Devices", "LoRa", "Refresh node details"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.peer",
+      "requestSchema": {"peer": "string", "listener": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "peer", "redact": ["public_key", "serial", "best", "closest", "furthest"]}]
+    }
+  ]
+}
