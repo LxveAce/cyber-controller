@@ -2,6 +2,7 @@
 
 import ctypes as ct
 import json
+import shutil
 import subprocess
 import sys
 from contextlib import nullcontext, redirect_stderr
@@ -568,6 +569,11 @@ run().then(() => process.exit(0), error => {console.error(error); process.exit(1
 """
 
 
+_BROWSER = bool(shutil.which("node")) and subprocess.run(
+    ["node", "-e", "require.resolve('playwright-core')"], capture_output=True).returncode == 0
+
+
+@pytest.mark.skipif(not _BROWSER, reason="needs node with playwright-core")
 def test_mounted_receivers_refresh_shows_engine_recovery_and_refusal(radio, monkeypatch):
     radio.failures = 10
     radio.run()
