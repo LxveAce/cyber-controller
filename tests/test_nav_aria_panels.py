@@ -150,5 +150,17 @@ class NavAriaPanelsTest(unittest.TestCase):
         self.assertEqual(sub_panels, expected_subs)
 
 
+class ScannerActivityTest(unittest.TestCase):
+    def test_runs_is_a_scanner_extension_with_document_navigation_available(self):
+        from src.ui.web.workspace.kit.routes import discover
+
+        modules = {item["slug"]: item for item in discover()}
+        self.assertEqual(modules["documents"]["script"], "kit/documents.js")
+        page = modules["scanner-nodes"]
+        self.assertEqual(page["script"], "pages/devices/scanner-nodes.js")
+        self.assertIn("pages/devices/scanner-nodes/runs.js", page["extensions"])
+        self.assertIn({"name": "runs", "title": "Scanner activity"}, page["panels"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "scanner-nodes",
+    "id": "scanners.runStatus",
+    "handler": "scanners.runStatus",
+    "classes": ["READ"]
+  }]
+}
