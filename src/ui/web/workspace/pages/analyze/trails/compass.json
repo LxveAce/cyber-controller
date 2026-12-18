@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "extends": "trails",
+  "name": "compass",
+  "title": "Test beacon trail",
+  "commands": [
+    {
+      "id": "trails.reviewBeacon", "label": "Review trail", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Review trail"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Trails on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "trails.reviewBeacon",
+      "requestSchema": {"recording": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["recording"]}]
+    },
+    {
+      "id": "trails.resetBeacon", "label": "Reset trail", "page": "map",
+      "menuPath": ["View", "Analyze", "Map", "Trails", "Reset trail"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Trails on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "trails.resetBeacon",
+      "requestSchema": {"recording": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["recording"]}]
+    }
+  ]
+}

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
+from itertools import pairwise
 from math import isfinite
 from statistics import median
 from threading import RLock
 from time import time
 
+from src.core.field.codec import epoch, latitude, longitude, number
 from src.core.field.files import LiveRing
-
+from src.core.geo.place_measure import LineMeasurement, measure
 
 WORDS = ("VERY COLD", "COLD", "WARM", "WARMER", "HOT", "VERY HOT", "HOLY MOLY!")
 MARGINS = (40, 32, 24, 16, 8, 0)
@@ -207,6 +210,98 @@ class Finder:
                                  "age_s": now - ring.items()[-1][0], "rssi": ring.items()[-1][1],
                                  "rate": sum(now - stamp <= 5 for stamp, _ in ring.items()) / 5}
                                 for name, ring in self.sources.items() if ring.items()]}
+
+
+@dataclass(frozen=True)
+class _Reading:
+    time: float
+    rssi: float
+    position: tuple[float, float] | None
+    fix_time: float | None
+
+    @property
+    def stale(self):
+        return self.fix_time is not None and abs(self.time - self.fix_time) > 5
+
+
+def _recording(text):
+    if not text.isascii() or len(text) > 49152:
+        raise ValueError("Use up to 48 KiB of numeric text.")
+    lines = text.strip().splitlines()
+    if not 1 <= len(lines) <= 900:
+        raise ValueError("Use 1 to 900 samples.")
+    readings = []
+    for index, line in enumerate(lines, 1):
+        try:
+            stamp, power, lat, lon, fix = (part.strip() for part in line.split(","))
+            stamp = epoch(float(stamp))
+            if readings and stamp <= readings[-1].time:
+                raise ValueError
+            position = None
+            if lat or lon:
+                position = longitude(float(lon)), latitude(float(lat))
+            readings.append(_Reading(stamp, number(float(power), -105, -5), position,
+                                     epoch(float(fix)) if fix else None))
+        except ValueError:
+            raise ValueError(f"Check the five fields and time order on row {index}.") from None
+    return readings
+
+
+def _leg(start, end):
+    if start == end or (start[1] == end[1] and
+                        (abs(start[1]) == 90 or abs(start[0] - end[0]) == 360)):
+        return LineMeasurement(0, None)
+    return measure({"type": "LineString", "coordinates": [start, end]})
+
+
+def _peak_area(readings):
+    """Use the strongest recorded fix as the anchor, never extrapolate a transmitter."""
+    best = max(readings, key=lambda r: r.rssi)
+    if best.rssi - min(r.rssi for r in readings) < 6:
+        return None
+    near = {r.position for r in readings if best.rssi - r.rssi <= 3}
+    radius = max(_leg(best.position, point).length_m for point in near)
+    leg = _leg(readings[-1].position, best.position)
+    confidence = "Low"
+    if len(near) >= 2 and radius <= 25:
+        confidence = "High" if len(near) >= 3 and radius <= 10 else "Moderate"
+    bearing = leg.initial_bearing_deg if leg.length_m > radius else None
+    return dict(lon=best.position[0], lat=best.position[1], rssi=best.rssi,
+                support=len(near), radius_m=radius, confidence=confidence,
+                range_m=leg.length_m, bearing_deg=bearing)
+
+
+def review_trail(text, *, overview=False):
+    """Review one offline test course. Fix ages are relative to each observation."""
+    readings = _recording(text)
+    if overview:
+        return dict(count=len(readings), duration_s=readings[-1].time - readings[0].time)
+    segments = []
+    previous = None
+    unplaced = stale = gaps = 0
+    for row in readings:
+        if row.position is None or row.fix_time is None:
+            unplaced += 1
+            previous = None
+            continue
+        if row.stale:
+            stale += 1
+            previous = None
+            continue
+        if previous is not None and row.time - previous.time > 30:
+            gaps += 1
+            previous = None
+        if previous is None:
+            segments.append([])
+        segments[-1].append(row.position)
+        previous = row
+    peak = walked = None
+    if len(readings) > 1 and not (unplaced or stale or gaps):
+        walked = sum(_leg(a, b).length_m for a, b in pairwise(segments[0]))
+        if walked:
+            peak = _peak_area(readings)
+    return dict(segments=segments, count=len(readings), unplaced=unplaced, stale=stale,
+                gaps=gaps, walked_m=walked, peak=peak)
 
 
 def build(ctx):

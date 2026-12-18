@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "trails", "id": "trails.reviewBeacon", "handler": "trails.reviewBeacon",
+     "classes": ["READ"], "freeText": ["recording"]},
+    {"scope": "trails", "id": "trails.resetBeacon", "handler": "trails.resetBeacon",
+     "classes": ["READ"], "freeText": ["recording"]}
+  ]
+}
