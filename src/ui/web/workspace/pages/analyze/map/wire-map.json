@@ -1,0 +1,12 @@
+{
+  "version": 1, "extends": "map", "name": "wire-map", "title": "Local coverage",
+  "commands": [{
+    "id": "map.coverage", "label": "Check coverage", "page": "map",
+    "menuPath": ["Statistics", "Analyze", "Map", "Check coverage"], "shortcut": null,
+    "dangerClass": ["READ"], "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Review saved coverage on this computer."}],
+    "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["map"], "handler": "map.coverage", "requestSchema": {"record": "string"},
+    "confirmation": "none", "outputs": [{"type": "geo", "redact": ["path", "file", "device", "subject", "event", "visit", "lat_index", "lon_index"]}]
+  }]
+}

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "map", "id": "map.coverage", "handler": "map.coverage", "classes": ["READ"], "freeText": ["record"]}
+  ]
+}
