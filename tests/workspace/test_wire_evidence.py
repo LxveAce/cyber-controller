@@ -1,0 +1,314 @@
+"""Offline evidence through the authenticated application and its local recording store."""
+
+import json
+import sys
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from src.core.alerts.dragon import DragonLink
+from src.core.alerts.drive_watch import DriveWatch
+from src.core.alerts.evidence_log import EvidenceLog
+from src.core.alerts.recon import ReconMode
+from src.core.drive.recorder import drive_evidence
+from src.core.field.alert import Alert
+from src.core.field.mesh import MeshPacket
+from src.core.field.observation import FrameEvent
+from src.core.field.source import SourceRef
+from src.core.toolkit.event_review import build_event_review
+from src.core.toolkit.reference_index import ReferenceIndex
+from src.protocols.dragon_detector import DragonDetectorProtocol
+from src.ui.web.workspace.handlers import wire_evidence
+from tests.test_alert_classify import observation
+from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
+from tests.workspace.test_wire_drive_live import opened
+
+PAGE = "/work/analyze/evidence"
+COMMAND = "evidence.history"
+BASE = 1_735_689_600
+BOARD = SourceRef("board", "private-board", "", None, False)
+DRAGON = SourceRef("dragon", "private-port", "", None, False)
+
+
+def detector(when, signal, category):
+    return Alert("private-id", when, category, "private-label", "medium", ("private-text",),
+                 "dragon", "private-key", "private-name", "private-maker", signal, 1, when, when,
+                 (DRAGON,), {"lat": 1, "lon": 2}, 2, "new", "", None)
+
+
+def seed(store, second):
+    saved = store.create("live", "private-trip")
+    log = drive_evidence(store, saved.id)
+    a = detector(BASE + 10, -35, "camera")
+    b = detector(BASE + second, -60, "ring")
+    assert log.append(replace(a, session_id=saved.id))
+    with log.path.open("ab") as stream:
+        stream.write(b'{"torn":')
+    assert log.append(replace(b, session_id=saved.id))
+    assert log.append(replace(a, session_id="different"))
+    assert log.append(replace(a, session_id=saved.id, category="unrecognized"))
+    ref = dict(kind="board", name="private-board", description="Board notes",
+               source_url="https://example.invalid/private-board")
+    refs = [ref, dict(ref, source_url="file:///private"), dict(ref, kind="tool", evidence_date="2024-01-01")]
+    original = store.add_original(saved.id, "references.json", json.dumps(refs).encode())
+    wifi = observation(name="private-network", heard_at=BASE, received_at=BASE + 2,
+                       channel=6, frequency_mhz=2437, rssi=-70, session_id=saved.id)
+    unknown = replace(wifi, address="02:25:DF:12:34:56", rssi=None, received_at=BASE)
+    partial = replace(unknown, kind="ble", mfgr_id=0x09C8, address_type="random")
+    ambiguous = replace(wifi, name="Flock Camera", received_at=BASE)
+    store.append(saved.id, "observations", [obs.to_json() for obs in (wifi, unknown, partial, ambiguous)]
+                 + [dict(wifi.to_json(), withheld=True)])
+    store.save(replace(saved, state="stopped", started_at=BASE + 100 - second,
+                       files=(original,), counts={"dropped": 3}))
+    return saved.id
+
+
+@contextmanager
+def workspace(root):
+    with opened(root) as (client, headers, field, ingestor):
+        store = field.service("drive_store")
+        watch = DriveWatch(field.hub, lambda: {}, root, store=store)
+        survey = ReconMode(field)
+        field._services.update(alert_watch=watch, recon=survey)
+        first, second = seed(store, 20), seed(store, 5)
+        with (patch.object(wire_evidence, "build_event_review", wraps=build_event_review) as engine,
+              patch.object(watch, "start", side_effect=AssertionError),
+              patch.object(survey, "start", side_effect=AssertionError)):
+            yield client, headers, field, engine, (first, second)
+            ingestor.add_event_observer.assert_not_called()
+
+
+def event(client, record, order="recent", flagged=False):
+    boot = bootstrap(client, PAGE)[1]
+    snapshot = client.get(COMMANDS).json
+    commands = [item for item in snapshot["commands"] if item["page"] == "evidence"]
+    assert [item["id"] for item in commands] == [COMMAND]
+    assert commands[0]["dangerClass"] == ["READ"]
+    return dict(id=COMMAND, documentId=boot["documentId"], revision=boot["revision"],
+                registryRevision=snapshot["revision"],
+                request=dict(record=record, order=order, flagged=flagged))
+
+
+def read(client, headers, record, **options):
+    reply = client.post(INVOKE, headers=headers, json=event(client, record, **options))
+    assert reply.status_code == 200, reply.json
+    assert "private" not in reply.text and "25:DF" not in reply.text
+    return reply.json["result"]
+
+
+def compare_saved(store, result):
+    saved = result["recording"]
+    originals = [a for a in drive_evidence(store, saved).entries()
+                 if a.session_id == saved and a.category in ("camera", "ring")]
+    review = build_event_review(dragon_alerts=originals)
+    rows = result["history"]["rows"]
+    assert sorted(row["time"] for row in rows if row["kind"] == "Dragon report") == sorted(
+        item.time_utc.timestamp() for item in review.events)
+    loss = result["gaps"]
+    assert (loss["dropped"], loss["delayed"], loss["damaged"], loss["withheld"],
+            loss["unknownReports"], loss["brokenReferences"]) == (3, 1, 1, 2, 1, 1)
+    refs = result["history"]["references"]
+    assert [r["kind"] for r in refs] == ["board", "tool"]
+    assert "unverified_revision" in refs[0]["issues"] and "stale_evidence" in refs[1]["issues"]
+
+
+def test_event_order_recovery_references_and_withholding(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        store = field.service("drive_store")
+        for record, signals in zip(records, ([-60, -35], [-35, -60]), strict=True):
+            result = read(client, headers, record)
+            compare_saved(store, result)
+            assert [r["signal"] for r in result["history"]["rows"][:2]] == signals
+        assert engine.call_count == 2
+        saved = store.load(records[0])
+        store.save(replace(saved, state="incomplete", files=(replace(saved.files[0], sha256="0" * 64),)))
+        result = read(client, headers, saved.id)
+        assert result["gaps"]["interrupted"] and result["gaps"]["brokenReferences"] == 1
+        assert result["history"]["references"] == []
+
+
+def test_refusal_before_storage_or_indexing(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        message = event(client, records[0])
+        store = field.service("drive_store")
+        with (patch.object(store, "read", wraps=store.read) as reads,
+              patch.object(wire_evidence, "drive_evidence", wraps=drive_evidence) as logs,
+              patch.object(wire_evidence, "ReferenceIndex", wraps=ReferenceIndex) as refs):
+            for changes, status in [({"revision": 0}, 409), ({"registryRevision": "expired"}, 409),
+                                    ({"request": dict(message["request"], record="../other")}, 403),
+                                    ({"request": dict(message["request"], order="bad")}, 400)]:
+                reply = client.post(INVOKE, headers=headers, json=message | changes)
+                assert reply.status_code == status and reply.json["refused"]
+            for denied in ({}, headers | {"Forwarded": "for=192.0.2.1"}):
+                assert client.post(INVOKE, headers=denied, json=message).status_code == 403
+            with client.session_transaction() as signed:
+                signed["user"] = "different"
+            assert client.post(INVOKE, headers=headers, json=message).status_code == 403
+            for spy in (reads, logs, refs, engine):
+                spy.assert_not_called()
+
+
+def test_wifi_bluetooth_maker_and_order(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        result = read(client, headers, records[0], order="priority")
+        rows = result["history"]["rows"]
+        assert [r["priority"] for r in rows] == sorted((r["priority"] for r in rows), reverse=True)
+        known, unknown, conflict = [r for r in rows if r["kind"] == "Network"]
+        assert {known["assessment"], unknown["assessment"], conflict["assessment"]} == {
+            "Possible match", "Unknown", "Ambiguous"}
+        maker = next(r for r in rows if r.get("assessment") == "Possible match")
+        assert maker["grade"] == "medium" and "IEEE registration" in maker["maker"]
+        assert maker["channel"] == 6 and maker["frequency"] == 2437
+        assert next(r for r in rows if r.get("assessment") == "Unknown")["maker"] == "unknown"
+        ble = next(r for r in rows if r["kind"] == "Bluetooth")
+        assert "Partial" in ble["assessment"] and "shared" in ble["reason"]
+        filtered = read(client, headers, records[0], flagged=True, order="signal")
+        assert filtered["shown"] == result["total"] - 1
+        assert all(r["flagged"] for r in filtered["history"]["rows"])
+
+
+def recording(field):
+    store = field.service("drive_store")
+    saved = store.create("live", "private")
+    watch = field.service("alert_watch")
+    watch._session = saved.id
+    watch._evidence = drive_evidence(store, saved.id)
+    watch._settings = {"min": "low", "categories": [
+        "lorawan", "camera", "ring", "eviltwin", "deauth", "hacker", "axon"]}
+    store.save(replace(saved, state="stopped", started_at=BASE))
+    return watch, saved.id
+
+
+def test_urgent_reserve_and_missed_writes(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        watch, record = recording(field)
+        plain = observation()
+        for _ in range(257):
+            watch._offer("observation", plain)
+        for _ in range(241):
+            watch._offer("observation", replace(plain, name="private"))
+        watch._offer("detector", detector(BASE, -30, "camera"))
+        assert watch._inbox.qsize() == 497 and watch._evidence.saved == 0
+        assert not field.service("drive_store").read(record, "observations", 0, 1).rows
+        with patch("src.core.alerts.evidence_log.append_private_lines", side_effect=OSError):
+            watch._process("detector", detector(BASE, -30, "camera"))
+        result = read(client, headers, "recent")
+        assert result["gaps"]["dropped"] == 2 and result["gaps"]["missedWrites"] == 1
+        assert result["gaps"]["delayed"] is None
+        assert not read(client, headers, record)["history"]["rows"]
+
+
+def combine(watch):
+    a = observation(name="Axon-private", heard_at=BASE, rssi=-69, source=BOARD)
+    b = replace(a, source=SourceRef("host_wifi", "private-other", "", None, False),
+                heard_at=BASE + 1, rssi=-28)
+    for item in (a, b):
+        watch._process("observation", item)
+    frame = FrameEvent("deauth", a.address, None, 1, 2412, -63, 4, {}, BASE + 2, BOARD)
+    for rule in ("deauth", "clash"):
+        for delta in (2, 3):
+            watch._process("frame", replace(frame, rule=rule, heard_at=BASE + delta))
+    packet = MeshPacket(1, BASE + 4, "lorawan", 868000000, 7, 125000, -70, 5, 14, None,
+                        "uplink", {"net_id": "000013", "operator": "private"}, None)
+    watch._process("mesh_packet", packet)
+    watch._process("mesh_packet", replace(packet, time_utc=BASE + 5))
+
+
+def test_merge_incidents_frames_and_allocation(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        watch, record = recording(field)
+        combine(watch)
+        store = field.service("drive_store")
+        store.append(record, "alerts", watch.feed().rows)
+        result = read(client, headers, record)
+        rows = result["history"]["rows"]
+        notices = [r for r in rows if r["kind"].startswith("Notice")]
+        assert len(notices) == 4 and len(rows) - len(notices) == 8
+        merged = next(r for r in notices if r["signal"] == -28)
+        assert merged["count"] == 2 and merged["sources"] == ["board", "host_wifi"]
+        frames = [r for r in notices if "Frame" in r["kind"]]
+        assert len(frames) == 2 and all("Payload unavailable" in r["reason"] for r in frames)
+        assert {r["category"] for r in frames} == {"Possible network conflict", "Disconnect frames"}
+        allocation = [r for r in rows if r["radio"] == "lora"]
+        assert len(allocation) == 3 and all("Network 1 · Estimated" in r["reason"] for r in allocation)
+        assert "000013" not in str(result)
+
+
+def burst(watch):
+    for n in range(13):
+        watch._process("observation", observation("ble", f"02:00:00:01:01:{n:02X}",
+                                                  mfgr_id=0x08C3, heard_at=BASE + n / 10))
+    for n in range(18):
+        watch._process("observation", observation("ble", f"02:00:00:02:01:{n:02X}",
+                                                  name="Flipper", heard_at=BASE + 100 + n))
+
+
+def test_burst_and_category_summary(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        watch, record = recording(field)
+        burst(watch)
+        recent = read(client, headers, "recent")
+        notices = recent["history"]["rows"]
+        assert sum("burst" in r["category"] for r in notices) == 1
+        assert sum(r["kind"] == "Category summary" for r in notices) == 1
+        assert len(notices) == 17 and recent["gaps"]["dropped"] == 0
+        assert len(read(client, headers, record)["history"]["rows"]) == 20
+
+
+def travel(field, root):
+    survey = field.service("recon")
+    survey._log = EvidenceLog(root / "survey.jsonl")
+    for i in range(3):
+        survey._process("observation", observation(name="Axon-private", lat=1 + i / 100,
+                                                   lon=2, heard_at=BASE + i * 305))
+
+
+def test_detector_and_tentative_travel(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        watch, record = recording(field)
+        parser = DragonDetectorProtocol()
+        link = DragonLink(None, None, field.hub)
+        link._ingestor = SimpleNamespace(parser_for=lambda port: parser)
+        unsubscribe = field.hub.subscribe("detector", lambda item: watch._process("detector", item))
+        for title in ("Camera vendor", "Unsupported"):
+            link._on_event(parser.parse_line(f"ALERT {title}: private / -52 dBm / private"), "private-port")
+        unsubscribe()
+        assert link.status()["unknown"] == 1
+        report, = read(client, headers, record)["history"]["rows"]
+        assert report["kind"] == "Dragon report" and report["sources"] == ["dragon"]
+        travel(field, tmp_path)
+        history = read(client, headers, "survey")["history"]["rows"]
+        assert len(history) == 2 and history[0]["reason"] == "Possible co-travel · Identity and intent unknown"
+        assert "receiver" not in str(history)
+
+
+def serve(root):
+    with workspace(root) as (client, headers, field, engine, records):
+        watch, _ = recording(field)
+        combine(watch)
+        burst(watch)
+        travel(field, root)
+        for line in sys.stdin:
+            message = json.loads(line)
+            path = message["path"]
+            assert path.startswith("/work/assets/") or path in {PAGE, COMMANDS, INVOKE}
+            before = engine.call_count
+            if path == INVOKE:
+                assert json.loads(message["data"])["id"] == COMMAND
+            response = client.open(**message)
+            if path == INVOKE:
+                assert engine.call_count - before == int(response.status_code == 200)
+                if response.status_code == 200:
+                    result = response.json["result"]
+                    if result["recording"] in records:
+                        compare_saved(field.service("drive_store"), result)
+            print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
+                                  body=response.get_data(as_text=True))), flush=True)
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        serve(Path(folder))

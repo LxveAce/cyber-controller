@@ -1,0 +1,176 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {writeFile} = require("node:fs/promises");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+const {chromium} = require("playwright-core");
+
+const origin = "https://workspace.invalid";
+const path = "/work/analyze/evidence";
+const invoke = "/api/work/invoke";
+const commands = "/api/work/commands";
+
+test("Evidence reads the selected history once, clears refusals and unmounts", {timeout: 60000}, async t => {
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_evidence"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
+  const exited = once(app, "exit");
+  const lines = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  t.after(async () => {
+    await browser.close();
+    app.stdin.end();
+    assert.equal((await exited)[0], 0);
+  });
+  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1480, height: 1120}});
+  page.setDefaultTimeout(8000);
+  const posts = [];
+  const errors = [];
+  let snapshot;
+  let refusal;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||
+        [path, commands, invoke].includes(url.pathname))) {
+      errors.push(url.pathname);
+      return route.abort();
+    }
+    const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
+      ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
+    const event = url.pathname === invoke ? req.postDataJSON() : null;
+    if (event) {
+      assert.equal(req.method(), "POST");
+      assert.equal(event.id, "evidence.history");
+      assert.ok(headers["x-csrf-token"]);
+      assert.equal(event.documentId, headers["x-workspace-document"]);
+      assert.equal(event.registryRevision, snapshot.revision);
+      if (refusal === 403) headers.Forwarded = "for=192.0.2.1";
+      if (refusal === 409) event.revision++;
+    }
+    const data = event ? JSON.stringify(event) : null;
+    app.stdin.write(JSON.stringify({method: req.method(), path: url.pathname, headers, data}) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done, url.pathname);
+    const response = JSON.parse(line.value);
+    if (url.pathname === commands) snapshot = JSON.parse(response.body);
+    if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
+    await route.fulfill(response);
+  });
+
+  const panel = page.locator("#document .evidence");
+  const button = panel.getByRole("button", {name: "Review evidence", exact: true});
+  const source = panel.getByRole("combobox", {name: "History"});
+  const filter = panel.getByRole("combobox", {name: "Show"});
+  const order = panel.getByRole("combobox", {name: "Sort by"});
+  const raw = page.locator("#work-raw");
+  const rows = panel.locator("summary");
+  async function menu() {
+    await page.keyboard.press("F10");
+    for (const name of ["View", "Analyze", "Evidence", "Review evidence"]) {
+      await page.getByRole("menuitem", {name, exact: true}).focus();
+      await page.keyboard.press("Enter");
+    }
+  }
+  async function run(action, status = 200) {
+    refusal = status;
+    const count = posts.length;
+    const pending = page.waitForResponse(r => r.url() === origin + invoke);
+    await action();
+    assert.equal((await pending).status(), status);
+    const {event, reply} = posts.at(-1);
+    if (status !== 200) {
+      assert.ok(reply.refused);
+      await panel.getByText(/Evidence unavailable/).waitFor();
+      assert.equal(await raw.textContent(), "");
+      assert.equal(await rows.count(), 0);
+    } else {
+      const result = reply.result;
+      await panel.getByRole("status").filter({hasText: result.shown + " of " + result.total}).waitFor();
+      assert.deepEqual(result.selection, event.request);
+      assert.deepEqual(JSON.parse(await raw.textContent()), result);
+      assert.equal(await rows.count(), result.shown);
+      assert.doesNotMatch(await raw.textContent(), /private|25:DF|example.invalid/);
+      assert.deepEqual(await rows.evaluateAll(items => items.map(r => r.querySelector("span").firstChild.textContent)),
+        result.history.rows.map(row => row.category));
+    }
+    assert.equal(posts.length, count + 1);
+    return reply.result;
+  }
+
+  await page.goto(origin + path);
+  await button.waitFor();
+  assert.equal(await button.count(), 1);
+  assert.equal(posts.length, 0);
+  const latest = await run(menu);
+  assert.equal(latest.history.references.length, 2);
+  assert.equal(latest.gaps.brokenReferences, 1);
+  assert.equal(latest.gaps.damaged, 1);
+  assert.equal(latest.gaps.withheld, 2);
+  await page.locator(".ws-raw-toggle").click();
+  assert.ok(await raw.isVisible());
+  assert.ok(await raw.evaluate((node, panel) =>
+    node.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING, await panel.elementHandle()));
+  await page.locator(".ws-raw-toggle").click();
+
+  const [second, first] = latest.recordings;
+  const before = await run(() => source.selectOption(first));
+  const after = await run(() => source.selectOption(second));
+  assert.deepEqual(before.history.rows.slice(0, 2).map(r => r.signal), [-60, -35]);
+  assert.deepEqual(after.history.rows.slice(0, 2).map(r => r.signal), [-35, -60]);
+  assert.deepEqual(await run(() => button.click()), after);
+
+  await order.focus();
+  const priority = await run(() => page.keyboard.press("ArrowDown"));
+  assert.equal(priority.selection.order, "priority");
+  assert.ok(await order.evaluate(node => node === document.activeElement));
+  const signal = await run(() => page.keyboard.press("ArrowDown"));
+  assert.equal(signal.selection.order, "signal");
+  assert.equal(signal.history.rows.at(-1).signal, null);
+  assert.ok(await order.evaluate(node => node === document.activeElement));
+  const flagged = await run(() => filter.selectOption("flagged"));
+  assert.equal(flagged.shown, 5);
+  assert.deepEqual(await run(menu), flagged);
+  assert.equal((await run(() => filter.selectOption("all"))).shown, 6);
+  await run(() => order.selectOption("recent"));
+  await run(() => button.click());
+  await rows.nth(2).focus();
+  await page.keyboard.press("Enter");
+  assert.match(await panel.innerText(), /IEEE registration/);
+  assert.match(await panel.innerText(), /1 damaged.*2 withheld.*1 broken reference/);
+  const proof = await page.screenshot();
+
+  const recent = await run(() => source.selectOption("recent"));
+  const notices = recent.history.rows;
+  assert.ok(notices.some(row => row.count === 2 && row.signal === -28 && row.sources.length === 2));
+  assert.ok(notices.some(row => row.kind === "Category summary"));
+  assert.ok(notices.some(row => row.category === "Bluetooth advertisement burst"));
+  assert.ok(notices.some(row => row.category === "Possible network conflict"));
+  assert.ok(notices.some(row => row.category === "Disconnect frames"));
+  assert.ok(notices.some(row => row.reason.includes("Estimated from reported LoRaWAN")));
+  const survey = await run(() => source.selectOption("survey"));
+  assert.match(survey.history.rows[0].reason, /Possible co-travel/);
+  await rows.first().click();
+  assert.match(await panel.innerText(), /Identity and intent unknown/);
+  await run(() => source.selectOption(second));
+  await run(menu, 409);
+  for (const denied of [() => order.selectOption("priority"), () => filter.selectOption("flagged"),
+    () => source.selectOption(first), () => button.click()]) {
+    await run(() => button.click());
+    await run(denied, 403);
+  }
+  const count = posts.length;
+  const detached = await button.elementHandle();
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  assert.equal(await panel.count(), 0);
+  await detached.evaluate(node => node.click());
+  assert.equal(posts.length, count);
+  assert.deepEqual(errors, []);
+  if (process.env.WIRE_EVIDENCE_PROOF) {
+    await writeFile(process.env.WIRE_EVIDENCE_PROOF, proof, {flag: "wx"});
+  }
+});

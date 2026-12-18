@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "evidence", "id": "evidence.history", "handler": "evidence.history",
+    "classes": ["READ"], "freeText": ["record", "order"]
+  }]
+}

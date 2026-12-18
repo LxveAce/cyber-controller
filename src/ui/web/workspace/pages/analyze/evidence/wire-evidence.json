@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "evidence",
+  "name": "wire-evidence",
+  "title": "Observation history",
+  "replaces": {"evidence.history": "evidence.view"},
+  "commands": [{
+    "id": "evidence.history", "label": "Review evidence", "page": "evidence",
+    "menuPath": ["View", "Analyze", "Evidence", "Review evidence"], "shortcut": null,
+    "dangerClass": ["READ"], "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Review private evidence on this computer."}],
+    "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"], "handler": "evidence.history",
+    "requestSchema": {"record": "string", "flagged": "boolean", "order": "string"},
+    "confirmation": "none",
+    "outputs": [{"type": "evidence", "redact": ["address", "key", "name", "owner", "receiver", "vendor", "session_id"]}]
+  }]
+}
