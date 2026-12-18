@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "lora",
+  "name": "parity-lo-ra-listener",
+  "title": "Mesh listener",
+  "commands": [
+    {
+      "id": "lora.viewer", "label": "Check listener", "page": "lora",
+      "menuPath": ["Tools", "Devices", "LoRa", "Check listener"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "lora.viewer",
+      "requestSchema": {"view": "string", "listener": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "listener", "redact": ["public_key", "serial", "best", "closest", "furthest"]}]
+    }
+  ]
+}
