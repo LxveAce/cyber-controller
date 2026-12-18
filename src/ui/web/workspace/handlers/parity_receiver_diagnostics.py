@@ -65,7 +65,8 @@ class Reports:
         request_finished.connect(self.observe)
 
     def observe(self, sender, response, **extra):
-        if (sender.extensions.get("cc_field") is not self.field or response.status_code != 200
+        if (self.field is None or sender.extensions.get("cc_field") is not self.field
+                or response.status_code != 200
                 or request.endpoint not in {"sdr_check", "sdr_calibrate", "sdr_correction"}):
             return
         identity = request.view_args["receiver_id"]
@@ -140,7 +141,7 @@ class Reports:
 
 
 def bind(services):
-    reports = Reports(services.field)
+    reports = Reports(getattr(services, "field", None))
 
     def read(call):
         with settings._WRITE_LOCK:
