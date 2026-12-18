@@ -436,6 +436,8 @@ test("Quiet explains when alerts are unavailable", async t => {
 test("Raw explains an empty result and identifies the pane it opens", async t => {
   const page = await workspace(t);
   if (!page) return;
+  // Map reads its saved recordings as it opens; hold that read so the pane has no reply yet.
+  await page.route("**/api/work/invoke", () => {});
   await page.goto("/work/analyze/map");
   const toggle = page.locator(".ws-raw-toggle");
   await toggle.click();
