@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "extends": "evidence",
+  "name": "history",
+  "title": "Recon alert history",
+  "commands": [
+    {
+      "id": "reconHistory.refresh", "label": "Refresh history", "page": "evidence",
+      "menuPath": ["View", "Analyze", "Evidence", "Refresh history"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Evidence locally to read Recon history."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "reconHistory.refresh",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["key", "name", "receiver", "sources", "evidence"]}]
+    },
+    {
+      "id": "reconHistory.newer", "label": "Newer alerts", "page": "evidence",
+      "menuPath": ["Go", "Analyze", "Evidence", "Newer alerts"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Evidence locally to read Recon history."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "reconHistory.newer",
+      "requestSchema": {"page": "integer", "record": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["key", "name", "receiver", "sources", "evidence"]}]
+    },
+    {
+      "id": "reconHistory.older", "label": "Older alerts", "page": "evidence",
+      "menuPath": ["Go", "Analyze", "Evidence", "Older alerts"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Evidence locally to read Recon history."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "reconHistory.older",
+      "requestSchema": {"page": "integer", "record": "string"}, "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["key", "name", "receiver", "sources", "evidence"]}]
+    },
+    {
+      "id": "reconHistory.export", "label": "Export redacted JSON", "page": "evidence",
+      "menuPath": ["File", "Analyze", "Evidence", "Export redacted JSON"],
+      "shortcut": null, "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Evidence locally to read Recon history."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "reconHistory.export",
+      "requestSchema": {"record": "string"}, "confirmation": "required",
+      "outputs": [{"type": "file", "redact": ["record", "key", "name", "receiver", "sources", "evidence"]}]
+    }
+  ]
+}

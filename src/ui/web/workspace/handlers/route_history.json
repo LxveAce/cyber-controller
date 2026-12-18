@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "evidence", "id": "reconHistory.refresh", "handler": "reconHistory.refresh", "classes": ["READ"]},
+    {"scope": "evidence", "id": "reconHistory.newer", "handler": "reconHistory.newer", "classes": ["READ"], "freeText": ["record"]},
+    {"scope": "evidence", "id": "reconHistory.older", "handler": "reconHistory.older", "classes": ["READ"], "freeText": ["record"]},
+    {"scope": "evidence", "id": "reconHistory.export", "handler": "reconHistory.export", "classes": ["SHARES"]}
+  ]
+}
