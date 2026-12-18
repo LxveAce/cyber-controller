@@ -188,7 +188,7 @@ if __name__ == "__main__":
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {
-                PAGE, COMMANDS, INVOKE, "/api/work/query", "/api/broadcast/intent",
+                PAGE, COMMANDS, INVOKE, "/api/work/query", "/api/broadcast/intent", "/api/drive/warnings",
             }
             if path == "/api/broadcast/intent":
                 assert json.loads(message["data"]) == {"verb": "stop_all"}
