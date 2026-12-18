@@ -201,7 +201,7 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await receiver.selectOption({label: "RTL-SDR #7"});
   await visible("Restored · RTL-SDR #7");
   assert.deepEqual(await values(), ["162550000", "nfm", "US", "wx", "0", "7.7", "0.25", "3"]);
-  assert.equal(await live.getByRole("checkbox").isChecked(), false);
+  assert.equal(await live.getByRole("checkbox", {name: /^I understand/}).isChecked(), false);
   assert.equal(await live.getByRole("button", {name: "Start receiver"}).isDisabled(), true);
   silent();
 });
