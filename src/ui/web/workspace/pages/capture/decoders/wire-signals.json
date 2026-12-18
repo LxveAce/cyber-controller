@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "extends": "decoders",
+  "name": "wire-signals",
+  "title": "Saved signal blocks",
+  "replaces": {"decoders.decodeBlocks": "decoders.records"},
+  "commands": [
+    {
+      "id": "decoders.decodeBlocks", "label": "Decode saved blocks", "page": "decoders",
+      "menuPath": ["Tools", "Capture", "Decoders", "Decode saved blocks"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "decoders.decodeBlocks",
+      "requestSchema": {"blocks": "string"}, "confirmation": "none",
+      "outputs": [{"type": "records", "redact": []}]
+    }
+  ]
+}

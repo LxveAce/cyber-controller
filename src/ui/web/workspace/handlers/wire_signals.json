@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "decoders", "id": "decoders.decodeBlocks", "handler": "decoders.decodeBlocks",
+     "classes": ["READ"], "freeText": ["blocks"]}
+  ]
+}
