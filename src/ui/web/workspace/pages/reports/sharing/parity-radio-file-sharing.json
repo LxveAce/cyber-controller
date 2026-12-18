@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "extends": "sharing",
+  "name": "parity-radio-file-sharing",
+  "title": "Aircraft and mesh sharing",
+  "commands": [
+    {
+      "id": "sharing.radioFiles", "label": "List saved summaries", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "List saved summaries"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Sharing on this computer in a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.radioFiles",
+      "requestSchema": {},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["path", "name", "detail", "ref", "public_key"]}]
+    },
+    {
+      "id": "sharing.radioReview", "label": "Review summary", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Review summary"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Sharing on this computer in a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.radioReview",
+      "requestSchema": {"summary": "string", "destination": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["path", "name", "detail", "ref", "public_key"]}]
+    },
+    {
+      "id": "sharing.radioQueue", "label": "Queue summary", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Queue summary · SHARES"],
+      "shortcut": null, "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Sharing on this computer in a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.radioQueue",
+      "requestSchema": {"summary": "string", "destination": "string", "proof": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["path", "name", "detail", "ref", "public_key"]}]
+    }
+  ]
+}

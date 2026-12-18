@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "sharing", "id": "sharing.radioFiles", "handler": "sharing.radioFiles", "classes": ["READ"]},
+    {"scope": "sharing", "id": "sharing.radioReview", "handler": "sharing.radioReview",
+     "classes": ["READ"], "freeText": ["summary", "destination"]},
+    {"scope": "sharing", "id": "sharing.radioQueue", "handler": "sharing.radioQueue",
+     "classes": ["SHARES"], "freeText": ["summary", "destination", "proof"]}
+  ]
+}
