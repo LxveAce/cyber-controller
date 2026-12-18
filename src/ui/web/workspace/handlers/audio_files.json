@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"listen","id":"listen.logAudio","handler":"listen.logAudio","classes":["WRITES"],"freeText":["runId"]},
+    {"scope":"listen","id":"listen.finishLoggedAudio","handler":"listen.finishLoggedAudio","classes":["STOP"],"freeText":["runId","record"]},
+    {"scope":"listen","id":"listen.audioGaps","handler":"listen.audioGaps","classes":["READ"],"freeText":["runId"]}
+  ]
+}

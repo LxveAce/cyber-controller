@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "extends": "listen",
+  "name": "audio-files",
+  "title": "WAV gap log",
+  "commands": [
+    {
+      "id": "listen.logAudio", "label": "Record with gap log", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Record with gap log · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.logAudio",
+      "requestSchema": {"runId":"string","freq_hz":"integer"}, "confirmation": "required",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.finishLoggedAudio", "label": "Finish logged WAV", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Finish logged WAV"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.finishLoggedAudio",
+      "requestSchema": {"runId":"string","record":"string"}, "confirmation": "none",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.audioGaps", "label": "Show gap logs", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Show gap logs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.audioGaps",
+      "requestSchema": {"runId":"string"}, "confirmation": "none",
+      "outputs": [{"type": "recordings", "redact": []}]
+    }
+  ]
+}
