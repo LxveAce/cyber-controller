@@ -818,8 +818,9 @@
     { id: "export", label: "Export", pick: c => /^Export\b/.test(c.label) },
   ];
 
-  function bound(registry, snapshot, pages, verb) {
+  function bound(registry, snapshot, pages, verb, startId) {
     const matches = registry.commands.filter(c => pages.includes(c.page) && c.id !== "stop-all" &&
+      (verb.id !== "start" || !startId || c.id === startId) &&
       (verb.id === "stop" || !c.dangerClass.includes("STOP")) && verb.pick(c));
     const ready = matches.find(c => !registry.reason(c.id, snapshot));
     if (ready) return { command: ready, reason: "" };
@@ -857,10 +858,14 @@
 
     const tools = get("tools");
     let startControl;
+    function binding(verb) {
+      // A second Start action on the page must not replace the control the toolbar follows.
+      return bound(snapshot.registry, snapshot, pages, verb, startControl?.dataset.startCommand);
+    }
+
     function syncStart() {
       const verb = verbs.find(item => item.id === "start");
-      const {command, reason} = bound(snapshot.registry, snapshot, pages, verb);
-      if (command?.id !== startControl.dataset.startCommand) return;
+      const {reason} = binding(verb);
       off(tools.querySelector('[data-verb="start"]'), reason || (startControl.disabled
         ? startControl.title || "Complete the selection on this page." : ""));
     }
@@ -880,7 +885,7 @@
       button.dataset.verb = verb.id;
       button.prepend(symbol(verb.id));
       button.addEventListener("click", () => {
-        const { command } = bound(snapshot.registry, snapshot, pages, verb);
+        const { command } = binding(verb);
         if (!command || button.getAttribute("aria-disabled") === "true") return;
         if (command.id === startControl?.dataset.startCommand) startControl.click();
         else trigger(command);
@@ -1020,7 +1025,7 @@
     function update(next) {
       snapshot = next;
       for (const [index, verb] of verbs.entries()) {
-        const { reason } = bound(next.registry, next, pages, verb);
+        const { reason } = binding(verb);
         off(buttons[index], reason);
       }
       if (startControl) syncStart();
