@@ -23,6 +23,14 @@ class Verdict:
     vendor: str = ""
 
 
+@dataclass(frozen=True)
+class BleAssessment:
+    """An offline category hint and the reason evidence did not support more."""
+
+    verdicts: tuple[Verdict, ...]
+    reason: str
+
+
 def _verdict(category: str, confidence: str, evidence: str, vendor: str = "") -> Verdict:
     label = next(row["label"] for row in load_categories() if row["key"] == category)
     return Verdict(category, label, confidence, evidence, vendor[:31])
@@ -251,12 +259,12 @@ def _payload_ble(name: str, services: set[int], long_services: set[bytes],
     return None
 
 
-def classify_ble(obs: Observation) -> list[Verdict]:
+def assess_ble(obs: Observation) -> BleAssessment:
     if obs.kind != "ble":
-        return []
+        return BleAssessment((), "Not a BLE observation")
     parsed = _advertisement(obs.advertisement_hex) if obs.advertisement_hex is not None else None
     if obs.advertisement_hex is not None and parsed is None:
-        return []
+        return BleAssessment((), "Malformed or truncated advertisement; classification refused")
     payload = _payload_ble(*parsed) if parsed is not None else None
     named = _named(obs.name or (parsed[0] if parsed else ""), "ble")
     company = None
@@ -271,8 +279,19 @@ def classify_ble(obs: Observation) -> list[Verdict]:
     chosen = _choose(payload, company, named, _maker(obs.address, obs.address_type == "public"))
     if chosen and obs.advertisement_hex is None:
         hit = chosen[0]
-        return [Verdict(hit.category, hit.label, hit.confidence, hit.evidence + "; no payload", hit.vendor)]
-    return chosen
+        chosen = [Verdict(hit.category, hit.label, hit.confidence, hit.evidence + "; no payload", hit.vendor)]
+    if chosen:
+        evidence = chosen[0].evidence
+        return BleAssessment(tuple(chosen), evidence)
+    if obs.advertisement_hex is None:
+        return BleAssessment((), "No advertisement payload or distinctive identifier")
+    if not any((parsed[0], parsed[1], parsed[2], parsed[3], parsed[4])):
+        return BleAssessment((), "Empty or generic advertisement; no distinctive identifier")
+    return BleAssessment((), "Ambiguous advertisement; no supported category from these fields")
+
+
+def classify_ble(obs: Observation) -> list[Verdict]:
+    return list(assess_ble(obs).verdicts)
 
 
 def _frame_payload(raw: str) -> Verdict | None | bool:
