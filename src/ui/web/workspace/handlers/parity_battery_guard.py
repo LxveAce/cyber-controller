@@ -84,11 +84,10 @@ class _Protection:
 
 
 def bind(services):
-    field = services.field
     protection = None
 
     def drive():
-        return field.service("drive") or abort(503, "Drive recording is unavailable.")
+        return services.field.service("drive") or abort(503, "Drive recording is unavailable.")
 
     def snapshot(call, service):
         nonlocal protection
@@ -98,7 +97,7 @@ def bind(services):
         policy = data["policy"]
         if platform not in {*_PLATFORMS.values(), host} or policy not in _POLICIES:
             abort(400, "Choose a platform and a critical charge policy.")
-        power = _power(field)
+        power = _power(services.field)
         active = service._active
         if active:
             recorder = active.recorder
