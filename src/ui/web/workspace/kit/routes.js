@@ -884,7 +884,9 @@
     }
 
     function attempt(id, data = requests[id] || {}) {
-      return settle(addressed(id, data));
+      // The storage panel consumes its own startup read. It must not replace the
+      // display settings in Raw when its reply arrives second.
+      return settle(addressed(id, data), id === "preferences.bleStorage");
     }
 
     function closeMap() {
@@ -1021,6 +1023,23 @@
       return false;
     }
 
+    // The Preferences panels start their two reads together. Share one ticket for
+    // that turn so a later command, edit, revision or STOP ALL still cancels both.
+    let preferenceRead;
+    function commandTicket(command) {
+      if (route.slug !== "preferences" ||
+          !["preferences.discard", "preferences.bleStorage"].includes(command.id) ||
+          command.confirmation !== "none" || command.dangerClass.length !== 1 ||
+          command.dangerClass[0] !== "READ") return ++serial;
+      if (preferenceRead?.ticket === serial && preferenceRead.id !== command.id) {
+        preferenceRead = null;
+        return serial;
+      }
+      const first = preferenceRead = {id: command.id, ticket: ++serial};
+      queueMicrotask(() => { if (preferenceRead === first) preferenceRead = null; });
+      return first.ticket;
+    }
+
     async function settle(event, quiet = false, own = false, access = snapshot) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
@@ -1047,7 +1066,7 @@
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
       if (!canSend(command)) return REFUSED;
-      const ticket = ++serial;
+      const ticket = commandTicket(command);
       // A newer request, a changed document or STOP ALL replaces this one while it cannot
       // have run yet.
       const current = () => !signal.aborted && ticket === serial &&

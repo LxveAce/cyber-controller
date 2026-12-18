@@ -41,6 +41,7 @@ test("review display changes in the shell and restore only the signed-in profile
     const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1360, height: 1060}});
     page.setDefaultTimeout(10000);
     const posts = [];
+    const storage = [];
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", async route => {
       const req = route.request();
@@ -57,8 +58,14 @@ test("review display changes in the shell and restore only the signed-in profile
         data: req.postData(), headers});
       if (req.method() === "POST") {
         assert.ok(headers["x-csrf-token"]);
-        posts.push({event: req.postDataJSON(), status: reply.status, body: JSON.parse(reply.body),
+        const event = req.postDataJSON();
+        const log = event.id === "preferences.bleStorage" ? storage : posts;
+        log.push({event, status: reply.status, body: JSON.parse(reply.body),
           confirmed: headers["x-workspace-confirm"]});
+        if (profile === 1 && event.id === "preferences.bleStorage") {
+          // Deliver the storage read last on the second profile.
+          await page.getByRole("status").filter({hasText: "Revision 0."}).first().waitFor();
+        }
       }
       await route.fulfill(reply);
     });
@@ -72,6 +79,7 @@ test("review display changes in the shell and restore only the signed-in profile
       assert.ok(await theme.isDisabled() && await density.isDisabled() && await reload.isDisabled());
       assert.equal(await panel.getByRole("button", {name: /Save Settings/}).count(), 0);
       assert.deepEqual(posts, []);
+      assert.deepEqual(storage, []);
       return;
     }
     const save = panel.getByRole("button", {name: /Save Settings.*WRITES.*ADMIN/});
@@ -113,10 +121,12 @@ test("review display changes in the shell and restore only the signed-in profile
       }
     }
     await panel.getByRole("status").filter({hasText: "Revision 0."}).waitFor();
+    await page.waitForFunction(() => !document.querySelector("#ble-storage-mode").disabled);
+    assert.deepEqual(storage.map(p => [p.status, p.confirmed]), [[200, undefined]]);
     await output.getByRole("button", {name: "Raw", exact: true}).click();
     await check(0, "dark", "default");
     assert.deepEqual(posts.map(p => p.event.id), ["preferences.discard"]);
-    return {page, panel, theme, density, reload, review, confirm, dialog, posts, check};
+    return {page, panel, theme, density, reload, review, confirm, dialog, posts, storage, check};
   }
 
   const a = await open(0);
@@ -178,6 +188,8 @@ test("review display changes in the shell and restore only the signed-in profile
   });
   assert.equal(await a.panel.count(), 0);
   assert.equal(a.posts.length, before);
+  assert.equal(a.storage.length, 1);
+  assert.equal(b.storage.length, 1);
   await open(0, true);
   assert.deepEqual(errors, []);
 });
