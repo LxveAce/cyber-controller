@@ -1,9 +1,12 @@
 """Passive classifications over field records."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from src.core.ble_numbers import lookup_company
+from src.core.field.codec import advertisement_hex
 from src.core.field.mesh import MeshPacket
 from src.core.field.observation import FrameEvent, Observation
 from src.core.remote_id import parse_detection_json
@@ -25,10 +28,14 @@ class Verdict:
 
 @dataclass(frozen=True)
 class BleAssessment:
-    """An offline category hint and the reason evidence did not support more."""
+    """Confidence describes a format match. It never authenticates an advertiser."""
 
     verdicts: tuple[Verdict, ...]
     reason: str
+
+    @property
+    def confidence(self) -> str:
+        return self.verdicts[0].confidence if self.verdicts else "none"
 
 
 def _verdict(category: str, confidence: str, evidence: str, vendor: str = "") -> Verdict:
@@ -46,7 +53,7 @@ def _named(name: str, kind: str) -> Verdict | None:
         if re.fullmatch(r"fs-[0-9a-f]{4,12}|[0-9]{10}", value) or value == "fs ext battery":
             return _verdict("flock", "low", "Flock-style advertised name; spoofable")
         if "bodyworn" in value:
-            return _verdict("axon", "high", "Bodyworn advertised name; model and recording unknown")
+            return _verdict("axon", "low", "Bodyworn advertised name; spoofable, recording unknown")
     if value.startswith(("biscuit", "flipper", "deauther")) or "pwnagotchi" in value:
         return _verdict("hacker", "low", "Hardware-style advertised name; spoofable")
     if "smarttag" in value:
@@ -119,7 +126,15 @@ _COMPANIES = {
 }
 
 
-def _advertisement(raw: str) -> tuple[str, set[int], set[bytes], dict[int, bytes], dict[int, bytes]] | None:
+class _Advertisement(NamedTuple):
+    name: str
+    services: set[int]
+    long_services: set[bytes]
+    service_data: dict[int, bytes]
+    makers: dict[int, bytes]
+
+
+def _advertisement(raw: str) -> _Advertisement | None:
     data = bytes.fromhex(raw)
     name = ""
     services: set[int] = set()
@@ -131,7 +146,9 @@ def _advertisement(raw: str) -> tuple[str, set[int], set[bytes], dict[int, bytes
         size = data[offset]
         offset += 1
         if size == 0:
-            return (name, services, long_services, service_data, makers) if not any(data[offset:]) else None
+            if any(data[offset:]):
+                return None
+            break
         if offset + size > len(data):
             return None
         kind = data[offset]
@@ -152,7 +169,9 @@ def _advertisement(raw: str) -> tuple[str, set[int], set[bytes], dict[int, bytes
         elif kind == 0x16:
             if len(body) < 2:
                 return None
-            service_data[int.from_bytes(body[:2], "little")] = body[2:]
+            key = int.from_bytes(body[:2], "little")
+            if service_data.setdefault(key, body[2:]) != body[2:]:
+                raise ValueError("Ambiguous service data for the same identifier")
         elif kind in (0x20, 0x21):
             width = 4 if kind == 0x20 else 16
             if len(body) < width:
@@ -163,8 +182,10 @@ def _advertisement(raw: str) -> tuple[str, set[int], set[bytes], dict[int, bytes
         elif kind == 0xFF:
             if len(body) < 2:
                 return None
-            makers[int.from_bytes(body[:2], "little")] = body[2:]
-    return name, services, long_services, service_data, makers
+            key = int.from_bytes(body[:2], "little")
+            if makers.setdefault(key, body[2:]) != body[2:]:
+                raise ValueError("Ambiguous manufacturer data for the same identifier")
+    return _Advertisement(name, services, long_services, service_data, makers)
 
 
 _FLOCK_ACCESSORY = bytes.fromhex("6F2E17DF1418E59FA846329538BBCCE8")
@@ -183,111 +204,149 @@ _TOY_SERVICES = {
 
 
 def _payload_ble(name: str, services: set[int], long_services: set[bytes],
-                 service_data: dict[int, bytes], makers: dict[int, bytes]) -> Verdict | None:
-    if _DRAGON_FOX in long_services:
-        return _verdict("hacker", "low", "Dragon fox test beacon; hint only, device identity unverified")
+                 service_data: dict[int, bytes], makers: dict[int, bytes]) -> Iterator[Verdict]:
     remote = service_data.get(0xFFFA, b"")
     if len(remote) >= 27 and remote[0] == 0x0D:
-        return _verdict("drone", "medium", "Remote ID service payload; aircraft identity self-reported")
+        yield _verdict("drone", "medium", "Remote ID service payload; aircraft identity self-reported")
     payloads = list(makers.values()) + list(service_data.values()) + list(long_services)
     if any(b"BWCDEVICE" in value or b"ECIVEDCWB" in value for value in payloads):
-        return _verdict("axon", "high", "Body camera payload marker; model and recording unverified")
-    if 0x034D in makers or services.intersection({0xFC81, 0xFE6B, 0xFE6C}):
-        return _verdict("axon", "high", "Axon Bluetooth identifier; model and recording unverified")
+        yield _verdict("axon", "high", "Body camera payload marker; model and recording unverified")
+    if services.intersection({0xFC81, 0xFE6B, 0xFE6C}):
+        yield _verdict("axon", "high", "Axon Bluetooth identifier; model and recording unverified")
     if _FLOCK_ACCESSORY in long_services:
-        return _verdict("flock", "high", "Flock accessory service; camera identity and operation unverified")
-    if 0x09C8 in makers and (name.startswith("Penguin-") or name == "FS Ext Battery" or re.fullmatch(r"[0-9]{10}", name)):
-        return _verdict("flock", "medium", "Xuntong battery identifier and matching name; camera identity unverified")
-    if 0x09C8 in makers:
-        return _verdict("flock", "low", "Xuntong battery identifier; shared module possible")
+        yield _verdict("flock", "high", "Flock accessory service; camera identity and operation unverified")
     if services.intersection({0xFD5F, 0xFEB7, 0xFEB8}) and makers.keys() & {0x0D53, 0x01AB}:
-        return _verdict("glasses", "medium", "Meta maker and service identifiers; model and recording unverified")
+        yield _verdict("glasses", "medium", "Meta maker and service identifiers; model and recording unverified")
     if 0x03C2 in makers and 0xFE45 in services:
-        return _verdict("glasses", "medium", "Snap maker and service identifiers; model and recording unverified")
-    camera = makers.keys() & {0x0C19, 0x0E25, 0x05A1, 0x02F2}
-    if camera:
-        company = next(iter(sorted(camera)))
-        return _verdict("camera", "high", "Camera maker Bluetooth identifier; model and recording unverified", lookup_company(company))
+        yield _verdict("glasses", "medium", "Snap maker and service identifiers; model and recording unverified")
     raven = services & {0x3100, 0x3200, 0x3300, 0x3400, 0x3500}
     if raven:
         grade = "high" if len(raven) == 5 else "medium"
-        return _verdict("raven", grade, "Raven service identifiers; sensor identity unverified")
+        yield _verdict("raven", grade, "Raven service identifiers; sensor identity unverified")
     if _BISCUIT in long_services and name.casefold().startswith("biscuit"):
-        return _verdict("hacker", "medium", "Biscuit service and name; device identity unverified")
+        yield _verdict("hacker", "medium", "Biscuit service and name; device identity unverified")
     if any(value[:10] == _LOVENSE for value in long_services):
-        return _verdict("adult", "high", "Lovense service signature; device identity unverified")
+        yield _verdict("adult", "high", "Lovense service signature; device identity unverified")
     if makers.get(0x00FF, b"")[:8] == bytes.fromhex("6DB643CE97FE427C"):
-        return _verdict("adult", "high", "LoveSpouse maker payload; device identity unverified")
+        yield _verdict("adult", "high", "LoveSpouse maker payload; device identity unverified")
     if long_services & _TOY_SERVICES or 0x1900 in services:
-        return _verdict("adult", "medium", "Adult device service; device identity unverified")
+        yield _verdict("adult", "medium", "Adult device service; device identity unverified")
     if makers.get(0x026C, b"").startswith(b"\xFF\x21") or makers.get(0x0027, b"").startswith(b"SVA"):
-        return _verdict("adult", "medium", "Adult device maker payload; device identity unverified")
+        yield _verdict("adult", "medium", "Adult device maker payload; device identity unverified")
     if 0xFD5A in services:
-        return _verdict("samsung_tag", "high", "Samsung SmartTag service; owner and device identity unverified")
+        yield _verdict("samsung_tag", "high", "Samsung SmartTag service; owner and device identity unverified")
     google = service_data.get(0xFEAA, b"")
     if len(google) in {21, 22, 33, 34} and google[:1] in (b"\x40", b"\x41"):
-        return _verdict("google_tag", "high", "Google Find Hub frame; owner and device identity unverified")
-    if 0x08C3 in makers or services.intersection({0xFE33, 0xFE65}):
-        return _verdict("google_tag", "medium", "Chipolo identifier; tracker identity unverified")
+        yield _verdict("google_tag", "high", "Google Find Hub frame; owner and device identity unverified")
+    if services.intersection({0xFE33, 0xFE65}):
+        yield _verdict("google_tag", "medium", "Chipolo identifier; tracker identity unverified")
     if services.intersection({0xFEED, 0xFEEC, 0xFD84}):
-        return _verdict("tile", "high", "Tile service identifier; owner and device identity unverified")
+        yield _verdict("tile", "high", "Tile service identifier; owner and device identity unverified")
     apple = makers.get(0x004C, b"")
     if apple.startswith(b"\x12\x19") and len(apple) >= 29:
-        return _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
+        yield _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
     if apple.startswith(b"\x07\x19") and len(apple) >= 7 and apple[5:7] == b"\x00\x55":
-        return _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
+        yield _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
     if 0xFD44 in services or _DULT in long_services or 0xFCB2 in services:
-        return _verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified")
+        yield _verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified")
     if apple.startswith(b"\x12\x02"):
-        return _verdict("airtag", "low", "Apple Find My near-owner frame; device identity unverified")
+        yield _verdict("airtag", "low", "Apple Find My near-owner frame; device identity unverified")
     if apple.find(b"\x00\x07") >= 0 and apple.startswith(b"\x08\x07"):
-        return _verdict("listener", "high", "Apple voice-assistant advert; listening activity unverified")
+        yield _verdict("listener", "high", "Apple voice-assistant advert; listening activity unverified")
     if services.intersection({0x3081, 0x3082, 0x3083}):
-        return _verdict("hacker", "high", "Flipper service identifier; activity and intent unverified")
+        yield _verdict("hacker", "high", "Flipper service identifier; activity and intent unverified")
     if apple.startswith(b"\x02\x15") and len(apple) >= 23:
-        return _verdict("ibeacon", "high" if len(apple) == 23 else "low", "Apple iBeacon format; beacon purpose unverified")
-    if services.intersection({0xFE07}) or 0x05A7 in makers:
-        return _verdict("listener", "medium", "Sonos Bluetooth identifier; listening activity unverified")
+        yield _verdict("ibeacon", "high" if len(apple) == 23 else "low", "Apple iBeacon format; beacon purpose unverified")
+    if 0xFE07 in services:
+        yield _verdict("listener", "medium", "Sonos Bluetooth identifier; listening activity unverified")
     if services.intersection({0x1101}):
-        return _verdict("skimmer", "low", "Serial port service; common benign module")
-    if 0xFEAA in services:
-        return _verdict("google_tag", "low", "Google service identifier; tracker identity unverified")
-    if 0xFFFA in services:
-        return _verdict("drone", "low", "Drone service identifier; aircraft identity unverified")
-    if makers.keys() & {0x0D53, 0x01AB, 0x03C2, 0x060C} or services.intersection({0xFD5F, 0xFEB7, 0xFEB8, 0xFE45}):
-        return _verdict("glasses", "low", "Glasses maker or service identifier; model and recording unverified")
-    return None
+        yield _verdict("skimmer", "low", "Serial port service; common benign module")
+    if 0xFEAA in services and not google:
+        yield _verdict("google_tag", "low", "Google service identifier; tracker identity unverified")
+    if 0xFFFA in services and not remote:
+        yield _verdict("drone", "low", "Drone service identifier; aircraft identity unverified")
+    if 0x060C in makers or services.intersection({0xFD5F, 0xFEB7, 0xFEB8, 0xFE45}):
+        yield _verdict("glasses", "low", "Glasses maker or service identifier; model and recording unverified")
+
+
+def _incomplete(ad: _Advertisement) -> str:
+    apple = ad.makers.get(0x004C, b"")
+    if apple[:1] in (b"\x12", b"\x07", b"\x08", b"\x02"):
+        if len(apple) < 2 or len(apple) < 2 + apple[1]:
+            return "Truncated Apple manufacturer frame"
+        if apple.startswith(b"\x12\x19") and len(apple) < 29:
+            return "Incomplete Find My away frame"
+    google = ad.service_data.get(0xFEAA, b"")
+    if google[:1] in (b"\x40", b"\x41") and len(google) not in {21, 22, 33, 34}:
+        return "Incomplete or unexpected Find Hub frame length"
+    remote = ad.service_data.get(0xFFFA, b"")
+    if remote.startswith(b"\x0d") and len(remote) < 27:
+        return "Truncated Remote ID service data"
+    return ""
+
+
+def assess_advertisement(raw: str | None, *, name: str = "", mfgr_id: int | None = None,
+                         public_address: str | None = None) -> BleAssessment:
+    """Assess only fields from one report, without combining sightings."""
+    parsed = None
+    candidates = []
+    if raw is not None:
+        try:
+            advertisement_hex(raw)
+        except ValueError:
+            return BleAssessment((), "Invalid advertisement hex or size")
+        try:
+            parsed = _advertisement(raw)
+        except ValueError as error:
+            return BleAssessment((), str(error))
+        if parsed is None:
+            return BleAssessment((), "Malformed or truncated advertisement. Classification refused.")
+        # The field view excludes test beacons from location history using this hint.
+        if _DRAGON_FOX in parsed.long_services:
+            hint = _verdict("hacker", "low", "Dragon fox test beacon; hint only, device identity unverified")
+            return BleAssessment((hint,), hint.evidence)
+        reason = _incomplete(parsed)
+        if reason:
+            return BleAssessment((), reason)
+        if len(parsed.makers) > 1 or (parsed.makers and mfgr_id is not None and mfgr_id not in parsed.makers):
+            return BleAssessment((), "Ambiguous manufacturer identifiers. Vendor unverified.")
+        candidates.extend(_payload_ble(*parsed))
+        name = name or parsed.name
+        if parsed.makers:
+            mfgr_id = next(iter(parsed.makers))
+
+    named = _named(name, "ble")
+    if mfgr_id in _COMPANIES:
+        category, grade, reason = _COMPANIES[mfgr_id]
+        if mfgr_id == 0x09C8 and (name.startswith("Penguin-") or name == "FS Ext Battery"
+                                  or re.fullmatch(r"[0-9]{10}", name)):
+            grade = "medium"
+            reason = "Xuntong battery identifier and matching name; camera identity unverified"
+        candidates.append(_verdict(category, grade, reason, lookup_company(mfgr_id)))
+    if named and (named.category != "flock" or mfgr_id in (None, 0x09C8)):
+        candidates.append(named)
+    if public_address and (hint := _maker(public_address, True)):
+        candidates.append(hint)
+
+    if candidates:
+        hit = max(candidates, key=lambda item: GRADES[item.confidence])
+        if any(item.category != hit.category and item.confidence == hit.confidence for item in candidates):
+            return BleAssessment((), "Ambiguous advertisement. Equally strong markers suggest different categories.")
+        if raw is None:
+            hit = replace(hit, evidence=hit.evidence + "; no payload")
+        return BleAssessment((hit,), hit.evidence)
+    if parsed is None:
+        return BleAssessment((), "No advertisement payload or distinctive identifier")
+    if not any(parsed):
+        return BleAssessment((), "Empty or generic advertisement. No distinctive identifier.")
+    return BleAssessment((), "Ambiguous advertisement. No supported category from these fields.")
 
 
 def assess_ble(obs: Observation) -> BleAssessment:
     if obs.kind != "ble":
         return BleAssessment((), "Not a BLE observation")
-    parsed = _advertisement(obs.advertisement_hex) if obs.advertisement_hex is not None else None
-    if obs.advertisement_hex is not None and parsed is None:
-        return BleAssessment((), "Malformed or truncated advertisement; classification refused")
-    payload = _payload_ble(*parsed) if parsed is not None else None
-    named = _named(obs.name or (parsed[0] if parsed else ""), "ble")
-    company = None
-    if obs.mfgr_id in _COMPANIES:
-        category, grade, reason = _COMPANIES[obs.mfgr_id]
-        if obs.mfgr_id == 0x09C8 and (obs.name.startswith("Penguin-") or re.fullmatch(r"[0-9]{10}", obs.name)):
-            grade = "medium"
-            reason = "Xuntong battery identifier and matching name; camera identity unverified"
-        company = _verdict(category, grade, reason, lookup_company(obs.mfgr_id))
-    if obs.mfgr_id not in (None, 0x09C8) and named and named.category == "flock":
-        named = None
-    chosen = _choose(payload, company, named, _maker(obs.address, obs.address_type == "public"))
-    if chosen and obs.advertisement_hex is None:
-        hit = chosen[0]
-        chosen = [Verdict(hit.category, hit.label, hit.confidence, hit.evidence + "; no payload", hit.vendor)]
-    if chosen:
-        evidence = chosen[0].evidence
-        return BleAssessment(tuple(chosen), evidence)
-    if obs.advertisement_hex is None:
-        return BleAssessment((), "No advertisement payload or distinctive identifier")
-    if not any((parsed[0], parsed[1], parsed[2], parsed[3], parsed[4])):
-        return BleAssessment((), "Empty or generic advertisement; no distinctive identifier")
-    return BleAssessment((), "Ambiguous advertisement; no supported category from these fields")
+    return assess_advertisement(obs.advertisement_hex, name=obs.name, mfgr_id=obs.mfgr_id,
+                                public_address=obs.address if obs.address_type == "public" else None)
 
 
 def classify_ble(obs: Observation) -> list[Verdict]:

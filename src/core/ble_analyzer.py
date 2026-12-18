@@ -13,7 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from src.core.ble_numbers import lookup_appearance, lookup_company
+from src.core.alerts.classify import BleAssessment, assess_advertisement
+from src.core.ble_numbers import lookup_appearance, lookup_company, normalize_company
 
 # Bound memory even during a flood of advertisements.
 _MAX_DEVICES = 4096      # stalest device is evicted when a new address arrives at the cap
@@ -106,6 +107,7 @@ class BleDevice:
     last_seen: float = 0.0
     hits: int = 0
     samples: List[Tuple[float, int]] = field(default_factory=list)
+    assessment: BleAssessment | None = None
 
     def display_name(self) -> str:
         """Prefer the advertised name, then the firmware's kind, then a placeholder.
@@ -135,7 +137,7 @@ class BleDevice:
         return rssi_bars(self.rssi)
 
     def to_dict(self) -> dict:
-        return {
+        row = {
             "addr": self.addr,
             "name": self.name,
             "vendor": self.vendor,
@@ -154,6 +156,16 @@ class BleDevice:
             "hits": self.hits,
             "sample_count": len(self.samples),
         }
+        if self.assessment is not None:
+            hit = next(iter(self.assessment.verdicts), None)
+            row["assessment"] = {
+                "category": hit.category if hit else "",
+                "confidence": self.assessment.confidence,
+                "reason": self.assessment.reason,
+            }
+            if hit and hit.vendor and not (self.vendor or self.company_name):
+                row["vendor"] = f"ID hint: {hit.vendor}"
+        return row
 
 
 class BleAnalyzerModel:
@@ -188,6 +200,14 @@ class BleAnalyzerModel:
 
         # A nameless advert mustn't erase a known name.
         name = data.get("name")
+        raw = data.get("advertisement_hex")
+        dev.assessment = None
+        if raw is not None:
+            company = normalize_company(data.get("mfgr_id", data.get("company")))
+            dev.assessment = assess_advertisement(
+                raw, name=name[:64] if isinstance(name, str) else "",
+                mfgr_id=int(company, 16) if company else None,
+            )
         if isinstance(name, str) and name.strip():
             dev.name = name.strip()
         for src_key, dst in (("vendor", "vendor"), ("company", "company"), ("type", "addr_type")):

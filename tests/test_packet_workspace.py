@@ -1,13 +1,17 @@
 """Offline Bluetooth classification evidence from synthetic advertisements."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.core.alerts.classify import assess_ble, classify_ble
+from src.core.ble_analyzer import BleAnalyzerModel
+from src.core.ble_numbers import lookup_company
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 
 
-SOURCE = SourceRef("host_wifi", "test", "", None, False)
+SOURCE = SourceRef("import", "test", "", None, False)
 
 
 def sighting(advertisement_hex=None, name="", mfgr_id=None):
@@ -70,14 +74,43 @@ def service_data(number, body):
      long_service("F000BB0304514000B000000000000001"), "adult", "medium"),
     ("maker payload", maker(0x026C, b"\xff\x21"),
      maker(0x026C, b"\xff\x22"), "adult", "medium"),
+    ("body camera marker", maker(0xFFFF, b"BWCDEVICE"), maker(0xFFFF, b"BWCDEVIC"), "axon", "high"),
+    ("reversed marker", service_data(0x1234, b"ECIVEDCWB"),
+     service_data(0x1234, b"ECIVEDCWX"), "axon", "high"),
+    ("fox test beacon", field(0x21, bytes.fromhex("904B5AC6445F268E2B451471010004DD01")),
+     field(0x21, bytes.fromhex("904B5AC6445F268E2B451471010004DD02")), "hacker", "low"),
+    ("remote id data", service_data(0xFFFA, b"\x0d" + bytes(26)),
+     service_data(0xFFFA, b"\x0e" + bytes(26)), "drone", "medium"),
+    ("biscuit", field(9, b"Biscuit") + long_service("4B9131C3C9C5CC8F9E45B51F01C2AF4F"),
+     long_service("4B9131C3C9C5CC8F9E45B51F01C2AF4F"), "hacker", "medium"),
+    ("service prefix", long_service("53564C0E92A6D5BBD44B000000000000"),
+     long_service("53564C0E92A6D5BBD44A000000000000"), "adult", "high"),
+    ("maker prefix", maker(0x00FF, bytes.fromhex("6DB643CE97FE427C")),
+     maker(0x00FF, bytes.fromhex("6DB643CE97FE427D")), "adult", "high"),
+    ("SVA", maker(0x0027, b"SVA"), maker(0x0027, b"SVB"), "adult", "medium"),
+    ("unpaired", maker(76, b"\x07\x19" + bytes(4) + b"\x55" + bytes(20)),
+     maker(76, b"\x07\x19" + bytes(4) + b"\x54" + bytes(20)), "airtag", "medium"),
+    ("near owner", maker(76, b"\x12\x02\x00\x00"), maker(76, b"\x12\x01\x00"), "airtag", "low"),
+    ("voice assistant", maker(76, b"\x08\x07\x00\x07" + bytes(5)),
+     maker(76, b"\x08\x07\x00\x06" + bytes(5)), "listener", "high"),
+    ("DULT", long_service("852A9F57C52AED8826C2F41201001915"),
+     long_service("852A9F57C52AED8826C2F41201001914"), "airtag", "medium"),
+    ("partial Raven", service(0x3100), service(0x3101), "raven", "medium"),
+    ("shared service", service(0xFEAA), service(0xFEAB), "google_tag", "low"),
+    ("glasses service alone", service(0xFE45), service(0xFE46), "glasses", "low"),
+    ("Axon service", service(0xFC81), service(0xFC82), "axon", "high"),
+    ("battery and name", maker(0x09C8) + field(9, b"FS Ext Battery"),
+     maker(0x09C9) + field(9, b"FS Ext Battery"), "flock", "medium"),
 ])
 def test_labeled_payload_and_lookalike(family, positive, lookalike, category, confidence):
-    hit, = classify_ble(sighting(positive))
+    result = assess_ble(sighting(positive))
+    hit, = result.verdicts
     assert (hit.category, hit.confidence) == (category, confidence), family
-    assert hit.evidence and any(word in hit.evidence for word in
-                                ("unverified", "unknown", "possible", "benign"))
+    assert result.reason == hit.evidence
+    assert any(word in hit.evidence for word in
+               ("unverified", "unknown", "possible", "benign", "self-reported"))
     miss = assess_ble(sighting(lookalike))
-    assert not miss.verdicts and miss.reason, family
+    assert miss.confidence == "none" and miss.reason, family
 
 
 @pytest.mark.parametrize("payload,reason", [
@@ -85,11 +118,25 @@ def test_labeled_payload_and_lookalike(family, positive, lookalike, category, co
     ("04035AFD00", "truncated"),
     ("020106", "generic"),
     (service(0x1234), "Ambiguous"),
+    (maker(76, b"\x12\x02"), "truncated"),
+    (maker(76, b"\x12\x19" + bytes(26)), "incomplete"),
+    (maker(76, b"\x07\x19" + bytes(4) + b"\x55"), "truncated"),
+    (maker(76, b"\x08\x07\x00\x07"), "truncated"),
+    (maker(76, b"\x02\x15" + bytes(20)), "truncated"),
+    (service_data(0xFEAA, b"\x41" + bytes(19)), "incomplete"),
+    (service_data(0xFFFA, b"\x0d" + bytes(25)), "truncated"),
+    (service(0xFEED) + service(0xFD5A), "ambiguous"),
+    (service(0xFD5A) + service(0xFEED), "ambiguous"),
+    (maker(76, b"\x12\x02\x00\x00") + maker(76), "ambiguous"),
+    (maker(0x0C19) + maker(0x02F2), "ambiguous"),
+    (service_data(0xFEAA, b"a") + service_data(0xFEAA, b"b"), "ambiguous"),
+    (service(0xFD5A) + "0001", "malformed"),
 ])
 def test_incomplete_generic_and_ambiguous_samples_have_reasons(payload, reason):
     result = assess_ble(sighting(payload))
     assert not result.verdicts
     assert reason.lower() in result.reason.lower()
+    assert classify_ble(sighting(payload)) == []
 
 
 def test_name_alone_remains_a_spoofable_hint():
@@ -97,3 +144,69 @@ def test_name_alone_remains_a_spoofable_hint():
     hit, = result.verdicts
     assert hit.confidence == "low" and "spoofable" in result.reason
     assert "no payload" in result.reason
+
+
+def test_extra_markers_do_not_promote_a_test_beacon():
+    beacon = long_service("904B5AC6445F268E2B451471010004DD")
+    hit, = classify_ble(sighting(beacon + service(0xFD5A)))
+    assert hit.confidence == "low" and "hint only" in hit.evidence
+
+
+@pytest.mark.parametrize("payload,category,grade", [
+    (field(9, b"Bodyworn"), "axon", "low"),
+    (service(0xFD5F) + maker(0x01AC), "glasses", "low"),
+    (maker(0x09C8) + field(9, b"Battery"), "flock", "low"),
+    (maker(76, b"\x02\x15" + bytes(22)), "ibeacon", "low"),
+    (service_data(0xFEAA, b"\x41" + bytes(33)), "google_tag", "high"),
+])
+def test_confidence_tracks_the_available_fields(payload, category, grade):
+    hit, = classify_ble(sighting(payload))
+    assert (hit.category, hit.confidence) == (category, grade)
+
+
+def test_report_never_combines_new_bytes_with_an_old_name_or_hint():
+    analyzer = BleAnalyzerModel()
+    event = {"mac": "02:00:00:00:00:01"}
+    analyzer.observe(event | {"name": "FS Ext Battery"}, 1)
+    device = analyzer.observe(event | {"advertisement_hex": maker(0x09C8)}, 2)
+    assert device.to_dict()["assessment"]["confidence"] == "low"
+    assert device.to_dict()["vendor"].startswith("ID hint")
+    for raw in ("05ff4d03", "x", "00" * 256, True):
+        row = analyzer.observe(event | {"advertisement_hex": raw}, 3).to_dict()
+        assert not row["vendor"] and row["assessment"]["confidence"] == "none"
+        assert row["assessment"]["reason"]
+        assert not row["kind"] and not row["tracker"]
+    assert "assessment" not in analyzer.observe(event, 4).to_dict()
+
+
+def report(desk, company):
+    event = SimpleNamespace(event_type="ble_found", data={
+        "mac": "02:00:00:00:00:01", "advertisement_hex": maker(company),
+    })
+    desk.field.ingestor._notify_observers(event, "USB-1")
+
+
+def test_refresh_reports_shows_only_the_current_advertised_company():
+    from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
+    from tests.workspace.test_wire_ble_reports import PAGE, READ
+    from tests.workspace.test_wire_fleet import desktop
+
+    with desktop(ports=()) as desk:
+        client = desk.client
+        _, boot, _ = bootstrap(client, PAGE)
+        assert not boot["capabilities"].get("fixture")
+        call = dict(id=READ, documentId=boot["documentId"], revision=boot["revision"],
+                    registryRevision=client.get(COMMANDS).json["revision"], request={})
+        for company in (0x0C19, 0x02F2):
+            report(desk, company)
+            reply = client.post(INVOKE, headers=desk.headers, json=call)
+            assert reply.status_code == 200
+            row, = reply.json["result"]["devices"]
+            assert lookup_company(company) and row["vendor"] == "ID hint: " + lookup_company(company)
+            assert row["name"] == "" and "advertisement_hex" not in row
+            saved, = client.get("/api/analyzers").json["ble"]["rows"]
+            assert saved["assessment"]["category"] == "camera"
+            assert saved["assessment"]["confidence"] == "high"
+            assert "unknown" in saved["assessment"]["reason"]
+        reply = client.post(INVOKE, headers=desk.headers, json=call | {"documentId": "expired"})
+        assert reply.status_code == 409 and reply.json["refused"] and "result" not in reply.json
