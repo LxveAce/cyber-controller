@@ -99,7 +99,8 @@ test("keyboard and panel compare offline windows once per request through Flask"
 
   await table.getByText("Reader down", {exact: true}).waitFor();
   const first = await check(1, 20, true);
-  assert.match(await page.locator(".scanner-nodes [role=status]").textContent(), /Partial coverage/);
+  assert.match(await page.locator(".scanner-nodes.sn-section .sn-line", {has: page.getByRole("button", {name: "Compare coverage"})})
+    .getByRole("status").textContent(), /Partial coverage/);
   assert.match(await table.textContent(), /Unobserved/);
   assert.ok(await raw.evaluate((node, grid) =>
     node.getBoundingClientRect().bottom <= grid.getBoundingClientRect().top &&
@@ -126,7 +127,7 @@ test("keyboard and panel compare offline windows once per request through Flask"
     window.workspace.update({documentId: boot.documentId, revision: boot.revision + 1});
   });
   assert.equal(await table.count(), 0);
-  assert.equal(await page.locator(".scanner-nodes").getAttribute("data-theme"), "light");
+  assert.equal(await page.locator(".scanner-nodes.sn-section").getAttribute("data-theme"), "light");
   await button.click();
   await page.locator("#command-announcement").filter({hasText: /Refused/})
     .waitFor({state: "attached"});
