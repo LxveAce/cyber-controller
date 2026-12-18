@@ -467,6 +467,16 @@ class DriveRecorder:
                 self._counts["alerts"] += 1
             return True
 
+    def count_alerts(self, *, delayed=0, dropped=0, suppressed=0):
+        """Add watch decisions independently of the recorder's own queue losses."""
+        with self._lock:
+            if self._stop.is_set():
+                return
+            for key, increment in (("alert_delayed", delayed), ("alert_dropped", dropped),
+                                   ("alert_suppressed", suppressed)):
+                self._counts[key] = self._counts.get(key, 0) + increment
+            self._dirty = True
+
     def _totals(self):
         return dict(self._counts, aircraft=self._aircraft.stats()["count"],
                     mesh=self._nodes.stats()["count"],

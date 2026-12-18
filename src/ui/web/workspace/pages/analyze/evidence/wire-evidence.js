@@ -95,10 +95,11 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
       ...gaps.events.map(([origin, cause, count]) => origin + " · " + cause + " × " + count)
     ].filter(Boolean);
     if (losses.length) add(output, "p", losses.join(" · "), "ws-warning");
-    const counts = ["Dropped inputs " + number(gaps.dropped), "History lost " + number(gaps.historyDropped),
+    const counts = ["Candidates queued over 1 s " + number(gaps.delayed),
+      "Candidates dropped " + number(gaps.candidateDrops), "History lost " + number(gaps.historyDropped),
       "Missed writes " + number(gaps.missedWrites), "Silenced " + gaps.silenced,
-      "Suppressed notices " + number(gaps.suppressed),
-      "Received over 1 s late " + number(gaps.delayed)];
+      "Suppressed notices " + number(gaps.suppressed)];
+    if (data.recordings.includes(data.recording)) counts.push("Recording drops " + number(gaps.dropped));
     if (gaps.writeErrors != null) counts.push("Write errors " + gaps.writeErrors);
     add(output, "p", counts.join(" · "), "ws-data");
     add(output, "p", "Identity, cause and intent are unverified. Withheld fields include " +

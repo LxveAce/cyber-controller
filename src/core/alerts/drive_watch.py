@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 from src.core.drive.recorder import DriveRecorder, drive_evidence
@@ -94,6 +94,7 @@ class DriveWatch:
         self.patch_settings = patch_settings
         self.alerts_dir = Path(alerts_dir)
         self._store = store
+        self._recorder = None
         self._evidence = None
         self._inbox = queue.Queue(maxsize=512)
         self._stop = threading.Event()
@@ -114,7 +115,7 @@ class DriveWatch:
         self._aps = BoundedTable(2048, lambda row: (row["last"],))
         self._quiet_until = 0.0
         self._silenced = BoundedTable(4096, lambda row: (row["at"],))
-        self.dropped = 0
+        self.dropped = self.delayed = self.suppressed = 0
         self.errors = 0
 
     def start(self, session_id):
@@ -130,7 +131,9 @@ class DriveWatch:
             self._settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
             self._drive_settings = loaded.get("drive", {}) if isinstance(loaded, dict) else {}
             recorder = DriveRecorder.active(self._store, session_id)
+            self._recorder = recorder
             if recorder is not None:
+                recorder.count_alerts()
                 self._drive_settings = recorder.prefs
                 self._evidence = recorder.evidence
             elif self._store is not None:
@@ -138,7 +141,7 @@ class DriveWatch:
             else:
                 self._evidence = EvidenceLog(self.alerts_dir / f"drive_{session_id}.jsonl")
             self._session = session_id
-            self.dropped = 0
+            self.dropped = self.delayed = self.suppressed = 0
             self.errors = 0
             self._history = LiveRing(100)
             self._devices = BoundedTable(4096, lambda row: (row["last"],))
@@ -202,19 +205,25 @@ class DriveWatch:
                 limit -= _DETECTOR_RESERVE
             if self._inbox.qsize() >= limit:
                 self.dropped += 1
+                if self._recorder is not None:
+                    self._recorder.count_alerts(dropped=1)
                 return
-            self._inbox.put_nowait((channel, item))
+            self._inbox.put_nowait((channel, item, monotonic()))
 
     def _run(self):
         lowered = _lower_thread_priority()
         processed = 0
         while not self._stop.is_set() or not self._inbox.empty():
             try:
-                channel, item = self._inbox.get(timeout=0.1)
+                channel, item, queued = self._inbox.get(timeout=0.1)
             except queue.Empty:
                 processed = 0
                 continue
             try:
+                if monotonic() - queued > 1:
+                    self.delayed += 1
+                    if self._recorder is not None:
+                        self._recorder.count_alerts(delayed=1)
                 self._process(channel, item)
             except Exception:
                 self.errors += 1
@@ -225,6 +234,12 @@ class DriveWatch:
                     processed = 0
         with self._lock:
             self._session = None
+            self._recorder = None
+
+    def _suppressed(self):
+        self.suppressed += 1
+        if self._recorder is not None:
+            self._recorder.count_alerts(suppressed=1)
 
     def lists(self):
         settings = self._settings
@@ -391,6 +406,8 @@ class DriveWatch:
             again = settings.get("again", 0)
             prior_incident = self._incidents.get(tag)
             if prior_incident and (not again or now - prior_incident["when"] < max(again, {"eviltwin": 1800, "deauth": 600, "burst": 600}.get(incident or verdict.category, 600))):
+                if qualifies:
+                    self._suppressed()
                 qualifies = False
             elif qualifies:
                 self._incidents.put(tag, {"when": now})
@@ -398,6 +415,8 @@ class DriveWatch:
             again = settings.get("again", 0)
             qualifies = (qualifies and verdict.category not in FIXED and isinstance(again, (int, float))
                          and again > 0 and now - old["last"] >= max(600, again))
+            if not qualifies and not skipped:
+                self._suppressed()
             if not qualifies and prior_alert is not None:
                 update = self._updates.get(prior_alert.id)
                 if update:
@@ -418,6 +437,7 @@ class DriveWatch:
             if verdict.category in FLOOD_EXEMPT and len(hits) == 30:
                 self._flood_notice(verdict.category, now, source, transport, 30)
             if verdict.category not in FLOOD_EXEMPT and self._muted.get(verdict.category, 0) > now:
+                self._suppressed()
                 qualifies = False
         if not qualifies:
             return
@@ -479,6 +499,7 @@ class DriveWatch:
         log = self._evidence
         missed = log.dropped + log.errors if log else 0
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
+                "delayed": self.delayed, "suppressed": self.suppressed,
                 "evidence_saved": log.saved if log else 0, "evidence_missed": missed,
                 "errors": self.errors + missed, "quiet": time.time() < self._quiet_until}
 

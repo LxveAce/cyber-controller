@@ -14,6 +14,7 @@ _STEM = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
 _COUNTS = frozenset((
     "wifi", "ble", "bt", "aircraft", "mesh", "alerts", "rows", "placed",
     "unplaced", "ignored", "dropped",
+    "alert_delayed", "alert_dropped", "alert_suppressed",
 ))
 
 

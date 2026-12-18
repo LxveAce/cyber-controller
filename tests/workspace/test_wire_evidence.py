@@ -13,7 +13,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
 from src.core.alerts.recon import ReconMode
-from src.core.drive.recorder import drive_evidence
+from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.mesh import MeshPacket
 from src.core.field.observation import FrameEvent
@@ -109,7 +109,7 @@ def compare_saved(store, result):
         item.time_utc.timestamp() for item in review.events)
     loss = result["gaps"]
     assert (loss["dropped"], loss["delayed"], loss["damaged"], loss["withheld"],
-            loss["unknownReports"], loss["brokenReferences"]) == (3, 1, 1, 2, 1, 1)
+            loss["unknownReports"], loss["brokenReferences"]) == (3, None, 1, 2, 1, 1)
     refs = result["history"]["references"]
     assert [r["kind"] for r in refs] == ["board", "tool"]
     assert "unverified_revision" in refs[0]["issues"] and "stale_evidence" in refs[1]["issues"]
@@ -196,8 +196,8 @@ def test_urgent_reserve_and_missed_writes(tmp_path):
         with patch("src.core.alerts.evidence_log.append_private_lines", side_effect=OSError):
             watch._process("detector", detector(BASE, -30, "camera"))
         result = read(client, headers, "recent")
-        assert result["gaps"]["dropped"] == 2 and result["gaps"]["missedWrites"] == 1
-        assert result["gaps"]["delayed"] is None
+        assert result["gaps"]["candidateDrops"] == 2 and result["gaps"]["missedWrites"] == 1
+        assert result["gaps"]["delayed"] == 0
         assert not read(client, headers, record)["history"]["rows"]
 
 
@@ -254,8 +254,53 @@ def test_burst_and_category_summary(tmp_path):
         notices = recent["history"]["rows"]
         assert sum("burst" in r["category"] for r in notices) == 1
         assert sum(r["kind"] == "Category summary" for r in notices) == 1
-        assert len(notices) == 17 and recent["gaps"]["dropped"] == 0
+        assert len(notices) == 17 and recent["gaps"]["candidateDrops"] == 0
+        assert recent["gaps"]["suppressed"] == 4
         assert len(read(client, headers, record)["history"]["rows"]) == 20
+
+
+def measured(field, saved=None):
+    store = field.service("drive_store")
+    if saved is None:
+        saved = replace(store.create("live", "Counters"), started_at=BASE + 1)
+    settings = {"alerts": {"categories": ["hacker"], "min": "low"}}
+    watch = DriveWatch(field.hub, lambda: settings, store.root, store=store)
+    # Drive the actual queue synchronously so the test controls every wait.
+    with (patch("threading.Thread.start"), patch("threading.Thread.join"),
+          patch("src.core.alerts.drive_watch.monotonic", return_value=10) as clock,
+          patch("src.core.alerts.drive_watch._lower_thread_priority", return_value=True)):
+        recorder = DriveRecorder(store, saved, None, {}, None)
+        unsubscribe = field.hub.subscribe("alert", recorder.on_alert)
+        assert watch.start(saved.id)["ok"]
+        plain = observation(address="02:00:00:00:00:01")
+        for _ in range(257):
+            field.hub.publish("observation", plain)
+        clock.return_value = 11
+        for n in range(18):
+            field.hub.publish("observation", observation("ble", f"02:00:00:02:01:{n:02X}",
+                                                        name="Flipper", heard_at=BASE + n))
+        clock.return_value = 12
+        watch.stop()
+        watch._run()
+        unsubscribe()
+        recorder.checkpoint()
+        counts = store.load(saved.id).counts
+        assert recorder.finish(keep=True).counts == counts
+    assert not field.hub.callback_errors
+    return store.load(saved.id)
+
+
+def test_saved_watch_totals_survive_checkpoint_and_resume(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        old = read(client, headers, records[0])["gaps"]
+        assert old["candidateDrops"] is old["suppressed"] is old["delayed"] is None
+        saved = None
+        for run in (1, 2):
+            saved = measured(field, saved)
+            gaps = read(client, headers, saved.id)["gaps"]
+            assert (gaps["delayed"], gaps["candidateDrops"], gaps["suppressed"]) == (
+                256 * run, run, 3 * run)
+            assert gaps["dropped"] == 0
 
 
 def travel(field, root):
@@ -287,6 +332,7 @@ def test_detector_and_tentative_travel(tmp_path):
 
 def serve(root):
     with workspace(root) as (client, headers, field, engine, records):
+        measured(field)
         watch, _ = recording(field)
         combine(watch)
         burst(watch)

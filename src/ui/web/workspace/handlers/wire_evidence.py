@@ -148,7 +148,7 @@ def _observation(obs, categories):
                 frequency=obs.frequency_mhz, signal=obs.rssi, estimated=obs.rssi_estimated,
                 sources=[obs.source.family], time=obs.heard_at, count=1,
                 priority=categories[hit.category]["priority"] if hit else 0,
-                flagged=bool(hit), delayed=obs.received_at - obs.heard_at > 1)
+                flagged=bool(hit))
 
 
 def _alert(alert, categories, networks, kind, event=None):
@@ -196,7 +196,7 @@ def _review(services, call):
         record = next(iter(saved), "")
     if record not in saved and record not in ("recent", "survey", ""):
         abort(403, "Choose an available recording.")
-    gaps = dict(damaged=0, withheld=0, brokenReferences=0, truncated=[], dropped=None,
+    gaps = dict(damaged=0, withheld=0, brokenReferences=0, truncated=[], dropped=None, candidateDrops=None,
                 missedWrites=None, historyDropped=None, delayed=None, suppressed=None,
                 storageWarning=False, interrupted=False, unknownReports=0)
     reports, notices, rows, references = [], [], [], []
@@ -204,6 +204,9 @@ def _review(services, call):
     if record in saved:
         recording = saved[record]
         gaps.update(dropped=recording.counts.get("dropped"),
+                    candidateDrops=recording.counts.get("alert_dropped"),
+                    delayed=recording.counts.get("alert_delayed"),
+                    suppressed=recording.counts.get("alert_suppressed"),
                     interrupted=recording.state == "incomplete" or any(
                         p.state != "complete" for p in recording.parts),
                     storageWarning=any(w.code == "storage" for w in recording.warnings))
@@ -212,8 +215,6 @@ def _review(services, call):
         notices = list({a.id: a for a in revisions}.values())
         for obs in _stream(store, recording, "observations", Observation, gaps):
             rows.append(_observation(obs, categories))
-        if rows:
-            gaps["delayed"] = sum(row["delayed"] for row in rows)
         references = _references(store, recording, gaps)
     elif record == "recent":
         watch = services.field.service("alert_watch")
@@ -221,7 +222,8 @@ def _review(services, call):
             abort(503, "Drive history unavailable.")
         page = watch.feed()
         state = watch.status()
-        gaps.update(dropped=state["dropped"], historyDropped=page.dropped,
+        gaps.update(candidateDrops=state["dropped"], historyDropped=page.dropped,
+                    delayed=state["delayed"], suppressed=state["suppressed"],
                     missedWrites=state["evidence_missed"])
         notices = [Alert.from_json(row) for row in page.rows]
     elif record == "survey":
