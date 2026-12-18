@@ -10,8 +10,8 @@ const {chromium} = require("playwright-core");
 const home = "/work/capture/listen";
 const origin = "https://workspace.invalid";
 
-async function workspace(t) {
-  const server = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_listening_preferences"],
+async function workspace(t, ...args) {
+  const server = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_listening_preferences", ...args],
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
   const closed = once(server, "close");
   t.after(async () => {
@@ -46,7 +46,7 @@ async function workspace(t) {
     assert.ok(!reply.done, "The app closed before responding");
     await route.fulfill(JSON.parse(reply.value));
   });
-  async function open() {
+  async function open(ready = "Defaults ·") {
     const page = await context.newPage();
     await page.goto(origin + home);
     const panel = page.getByRole("region", {name: "Listening preferences"});
@@ -70,7 +70,7 @@ async function workspace(t) {
       await dialog.getByText("Confirm", {exact: true}).press("Enter");
       await visible("Saved ·");
     };
-    await visible("Defaults ·");
+    await visible(ready);
     return {page, panel, live, field, button, visible, receiver, frequency, mode, review, save};
   }
   function silent() {
@@ -81,6 +81,39 @@ async function workspace(t) {
   }
   return {open, silent, calls};
 }
+
+test("Discovery leaves offline lookups to the user and preserves a decoder draft", async t => {
+  const {open, silent, calls} = await workspace(t, "--plug-in");
+  const {live, button, visible, mode, frequency} = await open("Refresh and choose a free receiver.");
+  await live.getByText("No RTL-SDR found.", {exact: false}).waitFor();
+  assert.deepEqual(calls.map(call => call.id), ["listen.discover"]);
+  await button("Check band uses").press("Enter");
+  await visible("99.5 MHz · Likely uses · FM broadcast");
+  assert.equal(await button("Save settings").isDisabled(), true);
+  await mode.selectOption("rtl_433");
+  await frequency.fill("433950000");
+  await frequency.press("Tab");
+  await visible("433.95 MHz");
+  const refresh = live.getByRole("button", {name: "Refresh receivers"});
+  await refresh.click();
+  await live.getByText("Receiver available.", {exact: true}).waitFor();
+  await button("Restore settings").and(live.page().locator(":enabled")).waitFor();
+  assert.equal(await mode.inputValue(), "rtl_433");
+  assert.equal(await frequency.inputValue(), "433950000");
+  assert.ok(!calls.some(call => call.id === "listen.restoreChoices"));
+  await button("Restore settings").press("Enter");
+  await visible("Defaults ·");
+  await mode.selectOption("am");
+  await frequency.fill("121500000");
+  await frequency.press("Tab");
+  await visible("121.5 MHz");
+  await refresh.click();
+  await refresh.and(live.page().locator(":enabled")).waitFor();
+  assert.equal(await mode.inputValue(), "am");
+  assert.equal(await frequency.inputValue(), "121500000");
+  assert.equal(calls.filter(call => call.id === "listen.restoreChoices").length, 1);
+  silent();
+});
 
 test("Regional presets update live tuning and report overlapping uses in order", async t => {
   const {open, silent, calls} = await workspace(t);

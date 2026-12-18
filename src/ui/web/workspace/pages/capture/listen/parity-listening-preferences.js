@@ -8,7 +8,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   const read = "listen.restoreChoices", check = "listen.bandPlan", write = "listen.saveChoices";
   let context = initial;
   let receiver, frequency, mode;
-  let revision = null, ticket = 0, presets = [];
+  let profile = null, ticket = 0, presets = [];
   let applying = false, awaitingDiscovery = false;
 
   function add(parent, tag, text = "", cls = "") {
@@ -52,12 +52,12 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
     const locked = denied ? "Reconnect to use settings." : receiver?.disabled ?
       "Wait for the receiver to stop or finish its request." : "";
     const missing = !receiver?.value && "Refresh and choose a free receiver.";
-    const unloaded = revision === null && "Restore settings first.";
+    const unloaded = !profile && "Restore settings first.";
     const invalid = !Number.isInteger(frequency?.valueAsNumber) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "";
     const decoder = mode?.value === "rtl_433" && "Choose an audio mode to save settings.";
-    const plan = {country: country.value, preset: preset.value, freq_hz: frequency?.valueAsNumber};
-    const settings = {receiver: receiver?.value, generation: revision, ...plan, mode: mode?.value,
+    const plan = {country: country.value || "US", preset: preset.value, freq_hz: frequency?.valueAsNumber};
+    const settings = {...profile, ...plan, mode: mode?.value,
       step_hz: Number(step.value), gain: gain.value, volume: Number(volume.value),
       squelch: Number(squelch.value)};
     function bind(button, id, request, reason) {
@@ -67,7 +67,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
       else context.requests[id] = request;
     }
     bind(restore, read, {receiver: receiver?.value}, missing);
-    bind(inspect, check, plan, !frequency || !country.value ? "Load a tuning plan first." : invalid);
+    bind(inspect, check, plan, !frequency ? "Wait for receiver discovery." : invalid);
     bind(save, write, settings, missing || unloaded || invalid || decoder);
     for (const control of [country, preset, step, gain, volume, squelch]) {
       const regional = control === country || control === preset;
@@ -121,7 +121,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
     } else {
       if (receiver.disabled) return;
       const data = result.choices;
-      revision = result.generation;
+      profile = {receiver: target, generation: result.generation};
       show(result.plan);
       if (id === read) {
         step.replaceChildren();
@@ -138,7 +138,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
         squelch.value = data.squelch;
         tune(data.freq_hz, data.mode);
       }
-      const state = id === write ? "Saved" : revision ? "Restored" : "Defaults";
+      const state = id === write ? "Saved" : profile.generation ? "Restored" : "Defaults";
       status.textContent = [state, receiver.selectedOptions[0].textContent, data.mode.toUpperCase(),
         step.selectedOptions[0].textContent, "Gain " + gain.value, "Volume " + volume.value * 100 + "%",
         "Squelch " + squelch.value].join(" · ");
@@ -147,17 +147,15 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   }
 
   function load() {
+    if (profile && profile.receiver === receiver.value) return publish();
     ticket++;
-    revision = null;
+    profile = null;
     uses.textContent = "";
     for (const field of [country, preset, step, gain, volume, squelch]) field.selectedIndex = -1;
     publish();
-    if (!restore.disabled) return submit(read);
-    status.textContent = restore.title;
-    if (frequency && !receiver.value && !context.registry.reason(check, context)) {
-      context.requests[check] = {country: "US", preset: "", freq_hz: frequency.valueAsNumber};
-      return submit(check);
-    }
+    if (!restore.disabled && mode.value !== "rtl_433") return submit(read);
+    status.textContent = restore.title || "Restore settings to switch from the decoder to audio.";
+    if (!inspect.disabled) status.textContent += " Use Check band uses to see regional presets.";
   }
 
   function edit(event) {
@@ -227,6 +225,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   return {
     update(next) {
       context = next;
+      profile = null;
       load();
     },
     unmount() {

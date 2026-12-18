@@ -153,6 +153,8 @@ def test_review_binds_choices_receiver_and_revision(tmp_path):
 
 def browser_session():
     with TemporaryDirectory() as folder, desktop(Path(folder)) as desk:
+        if "--plug-in" in sys.argv:
+            desk.inventory.side_effect = [[], [RTL], [RTL]]
         for line in sys.stdin:
             data = json.loads(line)
             path = data["path"]
