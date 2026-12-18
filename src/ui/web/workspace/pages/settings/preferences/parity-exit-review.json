@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "extends": "preferences",
+  "name": "parity-exit-review",
+  "title": "Before closing Cyber Controller",
+  "commands": [
+    {
+      "id": "preferences.reviewExit", "label": "Review exit", "page": "preferences",
+      "menuPath": ["File", "Preferences", "Review exit"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Preferences on the local desktop."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document"], "handler": "preferences.reviewExit",
+      "requestSchema": {"screen": "string"}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "preferences.saveAndExit", "label": "Save and exit", "page": "preferences",
+      "menuPath": ["File", "Preferences", "Save and exit"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Preferences on the local desktop."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document"], "handler": "preferences.saveAndExit",
+      "requestSchema": {"screen": "string", "proof": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": ["proof"]}]
+    }
+  ]
+}

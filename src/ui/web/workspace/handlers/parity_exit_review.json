@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "preferences", "id": "preferences.reviewExit",
+      "handler": "preferences.reviewExit", "classes": ["READ"], "freeText": ["screen"]
+    },
+    {
+      "scope": "preferences", "id": "preferences.saveAndExit",
+      "handler": "preferences.saveAndExit", "classes": ["WRITES"], "freeText": ["screen", "proof"]
+    }
+  ]
+}
