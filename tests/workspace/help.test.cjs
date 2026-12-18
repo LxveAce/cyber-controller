@@ -121,9 +121,13 @@ if (process.env.HELP_PROOF) test("Offline shell, keyboard, report review and res
     const press = key => page.keyboard.press(key);
     const focus = item => item.evaluate(el => el === document.activeElement && el.matches(":focus-visible"));
     assert.equal(await page.evaluate(() => navigator.onLine), false);
-    await page.locator("#reconnect").focus();
+    const header = page.getByRole("banner");
+    const toolbar = header.getByRole("toolbar", { name: "Document and devices" });
+    await header.getByRole("button", { name: "Reconnect", exact: true }).focus();
     await press("Tab");
-    assert.ok(await focus(page.locator("#stop-all")));
+    assert.ok(await focus(header.getByRole("link", { name: "Existing pages", exact: true })));
+    await press("Tab");
+    assert.ok(await focus(toolbar.getByRole("button", { name: "STOP ALL", exact: true })));
     await button("Workspace guide").focus();
     await press("Enter");
     await article.getByText(/Sample workspace guide/).waitFor();
