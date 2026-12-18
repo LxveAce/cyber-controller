@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.diagnostics", "handler": "receivers.diagnostics",
+     "classes": ["READ"], "freeText": ["receiver"]},
+    {"scope": "receivers", "id": "receivers.diagnostics.replace", "handler": "receivers.diagnostics.replace",
+     "classes": ["WRITES"], "freeText": ["receiver", "report"]},
+    {"scope": "receivers", "id": "receivers.diagnostics.reset", "handler": "receivers.diagnostics.reset",
+     "classes": ["WRITES"], "freeText": ["receiver", "report"]}
+  ]
+}

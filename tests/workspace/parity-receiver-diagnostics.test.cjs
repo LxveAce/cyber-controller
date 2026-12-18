@@ -1,0 +1,132 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+const {chromium} = require("playwright-core");
+
+test("Receivers reviews two clocks, keeps cancelled values and rejects a superseded report", async t => {
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  const server = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_parity_receiver_diagnostics"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
+  const closed = once(server, "exit");
+  const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
+  const errors = [];
+  const writes = [];
+  t.after(async () => {
+    await browser.close();
+    server.stdin.end();
+    assert.equal((await closed)[0], 0);
+    assert.deepEqual(errors, []);
+  });
+
+  const origin = "https://workspace.invalid";
+  const page = await browser.newPage({serviceWorkers: "block"});
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", error => errors.push(error.message));
+  let remeasure = false;
+  let temporary = false;
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    if (!path.startsWith("/work/assets/") && !["/work/devices/receivers", "/api/work/invoke",
+      "/api/work/commands", "/api/work/query"].includes(path)) return route.abort();
+    const headers = Object.fromEntries(Object.entries(request.headers()).filter(([key]) =>
+      key.startsWith("x-workspace-") || ["x-csrf-token", "content-type"].includes(key)));
+    const confirmed = !!headers["x-workspace-decision"];
+    server.stdin.write(JSON.stringify({path, method: request.method(), data: request.postData(),
+      headers, remeasure: remeasure && path === "/api/work/invoke",
+      temporary: confirmed && temporary}) + "\n");
+    if (path === "/api/work/invoke") remeasure = false;
+    const line = await lines.next();
+    assert.ok(!line.done);
+    const reply = JSON.parse(line.value);
+    if (confirmed) {
+      writes.push(reply.status);
+    }
+    if (path === "/api/work/invoke") assert.doesNotMatch(reply.body, /private-/);
+    await route.fulfill(reply);
+  });
+
+  await page.goto(origin + "/work/devices/receivers");
+  const panel = page.getByRole("region", {name: "Receiver diagnostics"});
+  const refresh = panel.getByRole("button", {name: "Review cached reports"});
+  const receiver = panel.getByLabel("Cached receiver");
+  const replace = panel.getByRole("button", {name: /Replace correction.*WRITES/});
+  const reset = panel.getByRole("button", {name: /Reset to 0 ppm.*WRITES/});
+  const text = pattern => panel.locator("p").filter({hasText: pattern}).first().waitFor();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", {name: "Confirm"});
+  async function review(button, from, to) {
+    await button.press("Enter");
+    await dialog.waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
+    assert.match(await dialog.innerText(), new RegExp(from + " ppm to " + to + " ppm"));
+  }
+  await refresh.press("Enter");
+  await text(/Choose a receiver/);
+  assert.ok(await replace.isDisabled() && await reset.isDisabled());
+  await receiver.press("ArrowDown");
+  await text(/Estimate -13 ppm/);
+  await text(/Passed.*Samples received/);
+  await text(/6 readings/);
+  await review(replace, 0, -13);
+  await page.keyboard.press("Escape");
+  await text(/cancelled/i);
+  await text(/Current 0 ppm/);
+  assert.deepEqual(writes, []);
+  await refresh.press("Enter");
+  await text(/Estimate -13 ppm/);
+  await review(replace, 0, -13);
+  await confirm.press("Space");
+  await text(/Saved -13 ppm/);
+  await review(reset, -13, 0);
+  await dialog.getByRole("button", {name: "Cancel"}).press("Enter");
+  await text(/cancelled/i);
+  await refresh.press("Space");
+  await text(/Current -13 ppm/);
+  assert.deepEqual(writes, [200]);
+
+  await receiver.press("ArrowDown");
+  await text(/Estimate 21 ppm/);
+  await review(replace, 0, 21);
+  await confirm.click();
+  await text(/Saved 21 ppm/);
+  await review(reset, 21, 0);
+  await confirm.click();
+  await text(/Saved 0 ppm/);
+  await receiver.press("ArrowUp");
+  await text(/Current -13 ppm/);
+  await review(reset, -13, 0);
+  remeasure = true;
+  await confirm.click();
+  await text(/refused/i);
+  assert.match(await page.locator("#command-announcement").innerText(), /Refused.*report changed/i);
+  assert.deepEqual(writes, [200, 200, 200, 409]);
+  await refresh.click();
+  await text(/Estimate 16 ppm/);
+  await text(/Current -13 ppm/);
+  await review(replace, -13, 16);
+  remeasure = true;
+  await confirm.click();
+  await text(/refused/i);
+  await refresh.click();
+  await text(/Estimate 16 ppm/);
+  await text(/Current -13 ppm/);
+  await review(reset, -13, 0);
+  await confirm.click();
+  await text(/Saved 0 ppm/);
+  remeasure = true;
+  await refresh.click();
+  await text(/Estimate 16 ppm/);
+  await review(replace, 0, 16);
+  temporary = true;
+  await confirm.click();
+  await text(/Temporary until the app closes.*16 ppm/);
+  assert.deepEqual(writes, [200, 200, 200, 409, 409, 200, 200]);
+});
