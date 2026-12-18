@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "evidence", "id": "evidence.readMeter", "handler": "evidence.readMeter", "classes": ["READ"]}
+  ]
+}
