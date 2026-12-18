@@ -165,6 +165,34 @@ def test_explicit_plan_reuses_neither_source_identity_nor_private_detail():
     assert again.status_at(10000) == "historical"
 
 
+@pytest.mark.parametrize("field,expected", [
+    ("hae", (None, None, 0, 7.5)),
+    ("ce", (-12.75, "ellipsoid", None, 7.5)),
+    ("le", (-12.75, "ellipsoid", 0, None)),
+])
+def test_package_preserves_independent_unknown_measurements_and_expiry(field, expected):
+    event = ET.fromstring(EVENT)
+    event.find("point").set(field, "999999.0")
+    source, = tak.read_package(archive(point=ET.tostring(event))).items
+    approved = replace(source, position=replace(source.position, role="planned"))
+    saved = tak.write_package([approved], profile="cot", credit="Local survey")
+    assert saved.losses == {"replaced_uid": 1}
+    with ZipFile(BytesIO(saved.data)) as package:
+        manifest = ET.fromstring(package.read(MANIFEST))
+        entry, = manifest.findall("Contents/Content")
+        uid = entry.find("Parameter[@name='uid']").get("value")
+        marker = ET.fromstring(package.read(entry.get("zipEntry")))
+        assert uid == marker.get("uid") and uid != source.uid
+        assert marker.find("point").get(field) == "999999"
+        assert all(b"private" not in package.read(path) for path in package.namelist())
+    restored, = tak.read_package(saved.data).items
+    for point in (source, restored):
+        assert (point.position.altM, point.position.datum, point.ce_m, point.le_m) == expected
+        assert point.event_utc_ms == 2125
+        assert point.time == Clock(basis="imported_utc", validFromUtcMs=3000, validToUtcMs=10000)
+        assert point.status_at(10000) == "historical"
+
+
 def test_oversize_documents_and_too_many_markers_refuse_the_whole_plan():
     with pytest.raises(ValueError):
         tak.read_cot(EVENT + b" " * 65536)
@@ -222,6 +250,10 @@ def test_manifest_must_resolve_exactly_and_have_no_actions(old, new):
     ("hidden.xml", b"<settings/>"), ("extra.cot", EVENT), ("../extra.cot", EVENT),
     ("POINTS/ONE.COT", EVENT), ("attachment.jpg", b"image"),
     ("attachments/photo.cot", EVENT.replace(b"private-id", b"other-id")),
+    ("plan/Settings/other.cot", EVENT.replace(b"private-id", b"other-id")),
+    ("other.cot", b"\xbf\x01\xbf\x08\x01"),
+    ("other.cot", EVENT.replace(b"private-id", b"other-id").replace(
+        b"<extra", b'<extra mustUnderstand="true"')),
     ("other.cot", b"<settings/>"), ("extra.xml", b"<preferences/>"),
     ("nested.kml", archive()),
     ("plan.kml", b"<settings/>"), ("plan.gpx", b"<gpx/>"), ("nested.cot", b"PK\x03\x04"),
