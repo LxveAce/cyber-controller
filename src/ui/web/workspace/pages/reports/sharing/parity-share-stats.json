@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "extends": "sharing",
+  "name": "parity-share-stats",
+  "title": "Account statistics",
+  "replaces": {
+    "sharing.fetch": "sharing.refresh",
+    "sharing.dashboardIn": "sharing.sign-in",
+    "sharing.dashboardOut": "sharing.sign-out"
+  },
+  "commands": [
+    {
+      "id": "sharing.cached", "label": "Show saved statistics", "page": "sharing",
+      "menuPath": ["Statistics", "Sharing", "Show saved statistics"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.cached",
+      "requestSchema": {"service": "string"}, "confirmation": "none",
+      "outputs": [{"type": "account-statistics", "redact": ["key", "token", "password", "username"]}]
+    },
+    {
+      "id": "sharing.fetch", "label": "Refresh statistics", "page": "sharing",
+      "menuPath": ["Statistics", "Sharing", "Refresh statistics · SHARES · WRITES"], "shortcut": null,
+      "dangerClass": ["SHARES", "WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Refresh on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.fetch",
+      "requestSchema": {"service": "string"}, "confirmation": "required",
+      "outputs": [{"type": "account-statistics", "redact": ["key", "token", "password", "username"]}]
+    },
+    {
+      "id": "sharing.dashboardIn", "label": "Sign in to Wardrift", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Sign in to Wardrift · SHARES · WRITES"], "shortcut": null,
+      "dangerClass": ["SHARES", "WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Sign in on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.dashboardIn",
+      "requestSchema": {"username": "string", "password": "string"}, "confirmation": "required",
+      "outputs": [{"type": "dashboard-session", "redact": ["key", "token", "password", "username"]}]
+    },
+    {
+      "id": "sharing.dashboardOut", "label": "Sign out of Wardrift", "page": "sharing",
+      "menuPath": ["Tools", "Reports", "Sharing", "Sign out of Wardrift · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "madeHere", "equals": true, "reason": "Sign out on this computer."},
+        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "sharing.dashboardOut",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "dashboard-session", "redact": ["key", "token", "password", "username"]}]
+    }
+  ]
+}

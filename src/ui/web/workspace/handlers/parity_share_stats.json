@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "sharing", "id": "sharing.cached", "handler": "sharing.cached",
+     "classes": ["READ"], "freeText": ["service"]},
+    {"scope": "sharing", "id": "sharing.fetch", "handler": "sharing.fetch",
+     "classes": ["SHARES", "WRITES"], "freeText": ["service"]},
+    {"scope": "sharing", "id": "sharing.dashboardIn", "handler": "sharing.dashboardIn",
+     "classes": ["SHARES", "WRITES"], "freeText": ["username", "password"]},
+    {"scope": "sharing", "id": "sharing.dashboardOut", "handler": "sharing.dashboardOut",
+     "classes": ["WRITES"]}
+  ]
+}
