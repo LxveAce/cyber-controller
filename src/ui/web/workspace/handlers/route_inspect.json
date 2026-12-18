@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "offline", "id": "offline.inspect", "handler": "offline.inspect",
+     "classes": ["READ"], "freeText": ["data"]}
+  ]
+}

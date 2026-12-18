@@ -18,10 +18,13 @@ import json
 import math
 import re
 from dataclasses import asdict
+from io import BytesIO
 from typing import Any, Callable, Dict, Optional, Tuple
 
 # The descriptor limit already matches the app's MAX_CONTENT_LENGTH.
 MAX_DESCRIPTOR_BYTES = 262144
+# Leave space for base64 and the workspace command envelope within 64 KiB.
+MAX_INSPECTION_BYTES = 45 * 1024
 _CHUNK_BYTES = 64 * 1024
 _ACCEPTED_MEDIA_TYPE = "application/octet-stream"
 _REPLAY_MEDIA_TYPE = "application/vnd.cc.replay"
@@ -92,6 +95,74 @@ def _display_safe(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: _display_safe(v) for k, v in obj.items()}
     return obj
+
+
+def _packet_counts(records) -> dict:
+    count = captured = shortened = 0
+    for record in records:
+        size = len(record.data)
+        count += 1
+        captured += size
+        shortened += size < record.original_length
+    return {"Packets": count, "Captured bytes": captured, "Shortened packets": shortened}
+
+
+def inspect_capture(data: bytes) -> dict:
+    """Check framing or core descriptors. Only aggregate fields reach the shared reply."""
+    from src.core.sigmf_metadata import summarize_sigmf_metadata
+    from src.core.toolkit.block_file import BlockFile, BlockFileError, UnknownBlock
+    from src.core.toolkit.classic_file import ClassicFile, ClassicFileError
+
+    if not data or len(data) > MAX_INSPECTION_BYTES:
+        return dict(status="invalid", message="Choose a nonempty file up to 45 KiB.")
+
+    if data.lstrip().startswith(b"{"):
+        result = summarize_sigmf_metadata(data)
+        if result["status"] != "summarized":
+            reason = {
+                "json_parse": "Invalid or truncated JSON. Choose a complete SigMF descriptor.",
+                "unsupported_version": "Choose SigMF version 1.2.6.",
+                "unsupported_required_extension": "This SigMF file requires an unsupported extension.",
+                "invalid_utf8": "Choose a UTF-8 SigMF descriptor.",
+            }.get(result["diagnostics"][0]["code"], "Check the SigMF core fields and sample order.")
+            return dict(status=result["status"], message=reason)
+        meta = result["summary"]
+        fields = {"Format": "SigMF 1.2.6", "Data type": meta["datatype"]["raw"],
+                  "Channels": meta["num_channels"],
+                  "Sample rate (Hz)": meta["recognized_global"].get("core:sample_rate"),
+                  "Captures": meta["captures"]["count"], "Annotations": meta["annotations"]["count"]}
+    elif data.startswith(b"\x0a\x0d\x0d\x0a"):
+        try:
+            sections = BlockFile.from_bytes(data, max_block_size=MAX_INSPECTION_BYTES).sections
+        except BlockFileError:
+            return dict(status="invalid", message="Invalid or truncated PCAPNG block. Check the source file.")
+        if any((section.major, section.minor) != (1, 0) for section in sections):
+            return dict(status="unsupported", message="Choose PCAPNG version 1.0.")
+        skipped = [block for section in sections for block in section.blocks
+                   if isinstance(block, UnknownBlock)]
+        if any(block.block_type == 2 for block in skipped):
+            return dict(status="unsupported", message="Use simple or enhanced PCAPNG packet blocks.")
+        records = [record for section in sections for record in section.packets]
+        for record in records:
+            limit = record.interface.snap_length or record.original_length
+            if len(record.data) > limit or (record.simple and len(record.data) != min(
+                    limit, record.original_length)):
+                return dict(status="invalid", message="Packet length disagrees with the interface limit.")
+        fields = {"Format": "PCAPNG 1.0", "Sections": len(sections),
+                  "Interfaces": sum(len(s.interfaces) for s in sections),
+                  "Uninterpreted blocks": len(skipped), **_packet_counts(records)}
+    else:
+        try:
+            capture = ClassicFile(BytesIO(data))
+            header = capture.header
+            fields = {"Format": "PCAP 2.4", "Link type": header.link_type & 0xffff,
+                      "Snapshot length (bytes)": header.snaplen, "Byte order": header.byte_order,
+                      "Timestamp precision": header.precision, **_packet_counts(capture)}
+        except ClassicFileError as error:
+            if str(error).startswith(("unknown", "unsupported")):
+                return dict(status="unsupported", message="Choose PCAP 2.4, PCAPNG 1.0 or SigMF 1.2.6.")
+            return dict(status="invalid", message="Invalid or truncated PCAP. Check lengths and timestamps.")
+    return dict(status="summarized", size=len(data), summary=_display_safe(fields))
 
 
 def _reported_fields(text: str) -> dict | None:
