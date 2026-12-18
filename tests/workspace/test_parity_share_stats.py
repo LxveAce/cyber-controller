@@ -28,6 +28,7 @@ class Providers:
         self.offline = False
         self.wifi = 0
         self.change_during_fetch = False
+        self.standings = dict(group="private-group", badges=["private-badge", "private-other"])
 
     def transport(self, method, url, headers, body, timeout):
         if method == "POST":
@@ -50,8 +51,7 @@ class Providers:
             data = dict(user=owner, wifi=self.wifi, wifi_all=42, bluetooth=0,
                         month=3, last_month=0, rank=7, prev_rank=14, month_rank=0)
         elif name == "wdgwars":
-            data = dict(user="Aster", wifi=6, aircraft=2, ble=1, rank=0, level=5,
-                        group="private-group", badges=["private-badge", "private-other"])
+            data = dict(user="Aster", wifi=6, aircraft=2, ble=1, rank=0, level=5, **self.standings)
         else:
             assert headers["Authorization"] in ("Bearer sample-first", "Bearer sample-second")
             first = headers["Authorization"] == "Bearer sample-first"
@@ -154,6 +154,30 @@ def test_saved_history_growth_and_attempt_times_follow_the_current_owner(tmp_pat
         assert len(source.calls) == 4
 
 
+def test_saved_standings_reach_both_statistics_views_without_another_fetch(tmp_path):
+    with desktop(tmp_path) as source:
+        page = open_page(source)
+        fetched = run(source, page, FETCH, service="wdgwars")["services"]["wdgwars"]
+        assert fetched["group"]["reference"]
+        assert len({item["reference"] for item in fetched["achievements"]}) == 2
+        source.restore()
+        source.offline = True
+        source.now += 90
+        before = (tmp_path / "cache.json").read_bytes()
+        cached = run(source, page, CACHE, service="wdgwars")["services"]["wdgwars"]
+        response = source.client.get("/api/uploads/stats")
+        assert response.status_code == 200
+        assert "private-" not in response.get_data(as_text=True)
+        report = response.json["services"]["wdgwars"]
+        for field in ("group", "achievements"):
+            assert fetched[field] == cached[field] == report[field]
+        assert (tmp_path / "cache.json").read_bytes() == before
+        source.settings["uploads"]["wdgwars_token"] = "sample-new"
+        hidden = run(source, page, CACHE, service="wdgwars")["services"]["wdgwars"]
+        assert hidden["group"] is None and hidden["achievements"] is None
+        assert source.calls == ["wdgwars"]
+
+
 def test_refresh_skips_an_account_changed_while_waiting_for_another_service(tmp_path):
     with desktop(tmp_path) as source:
         page = open_page(source)
@@ -214,6 +238,9 @@ def browser(source, message):
         source.now += inputs.get("advance", 0)
         source.offline = inputs.get("offline", source.offline)
         source.wifi = inputs.get("wifi", source.wifi)
+        source.standings = inputs.get("standings", source.standings)
+        if "warsOwner" in inputs:
+            source.settings["uploads"]["wdgwars_token"] = "sample-" + inputs["warsOwner"]
         if "owner" in inputs:
             source.settings["uploads"]["wigle_token"] = "sample-" + inputs["owner"]
         if inputs.get("expire"):

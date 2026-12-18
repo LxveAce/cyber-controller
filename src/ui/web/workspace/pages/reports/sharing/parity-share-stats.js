@@ -87,6 +87,37 @@ WorkspaceRoutes.registerExtension("sharing", "parity-share-stats", (root, contex
     return value == null ? "None" : new Date(value * 1000).toLocaleString();
   }
 
+  function standings(card, row) {
+    const {group, achievements} = row;
+    const fields = {rank: "Rank", members: "Members", level: "Level", points: "Points",
+      progress: "Progress", target: "Target"};
+    function describe(item) {
+      if (!item) return "not reported";
+      const parts = [];
+      if (item.reference) parts.push("#" + item.reference);
+      if (item.earned != null) parts.push(item.earned ? "Earned" : "Not earned");
+      for (const [key, label] of Object.entries(fields)) {
+        if (item[key] != null) parts.push(label + " " + item[key]);
+      }
+      return parts.join(" · ");
+    }
+
+    add(card, "p", "Group · " + describe(group));
+    if (!achievements?.length) {
+      add(card, "p", "Individual achievements · " + (achievements ? "None" : "not reported"));
+    } else {
+      const list = add(card, "ul");
+      list.setAttribute("aria-label", "Individual achievements");
+      for (const badge of achievements) add(list, "li", "Badge · " + describe(badge));
+      if (row.numbers.badges > achievements.length) {
+        add(card, "p", "Showing the first " + achievements.length + " of " + row.numbers.badges + " badges.");
+      }
+    }
+    if (group?.reference || achievements?.some(item => item?.reference)) {
+      add(card, "p", "Local references keep group and badge names private.", "ws-secondary");
+    }
+  }
+
   function draw(report) {
     results.replaceChildren();
     status.textContent = messages[report.action];
@@ -118,9 +149,7 @@ WorkspaceRoutes.registerExtension("sharing", "parity-share-stats", (root, contex
           add(line, "span", label + " " + (row.numbers[key] ?? "Unavailable"));
         }
       }
-      if (id === "wdgwars") {
-        add(card, "p", "The statistics service omits group and individual badge details.", "ws-secondary");
-      }
+      standings(card, row);
       const growth = row.growth;
       add(card, "p", growth ? "Change " + (growth.change > 0 ? "+" : "") + growth.change +
         " over " + growth.days + " days" : "No recent comparison available.");

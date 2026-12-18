@@ -65,6 +65,100 @@ def test_unreadable_reply_never_invents_zero_and_new_key_hides_old_account(tmp_p
     assert reader.overview()["services"]["wdgwars"]["growth"] is None
 
 
+def test_group_and_badge_references_are_private_and_scoped_to_one_owner(tmp_path):
+    settings = {"uploads": {"wdgwars_token": "sample-key"}}
+    now = [1_800_000_000]
+    path = tmp_path / "stats.json"
+    data = {
+        "user": "Aster", "total": 3,
+        "group": {"name": "private-group", "rank": 0, "members": 4, "account": "sample-key",
+                  "address": "private-address", "location": {"lat": 27.21, "lon": 45.19}},
+        "badges": ["private-label", {"title": "private-title", "earned": False, "level": 0,
+                                    "progress": 2, "target": 7, "points": True,
+                                    "location": "private-location", "reference": "0123456789ab"}],
+    }
+
+    def answer(method, url, headers, body, timeout):
+        assert method == "GET" and body is None
+        return 200, json.dumps(data)
+
+    def refresh():
+        now[0] += 61
+        return reader.refresh("wdgwars")["services"]["wdgwars"]
+
+    reader = StatsReader(lambda: settings, path, transport=answer, clock=lambda: now[0])
+    first = refresh()
+    group = first["group"]
+    one, two = first["achievements"]
+    assert group == dict(reference=group["reference"], rank=0, members=4)
+    assert one == dict(reference=one["reference"])
+    assert two == dict(reference=two["reference"], earned=False, level=0, progress=2, target=7)
+    assert len({group["reference"], one["reference"], two["reference"]}) == 3
+    assert "standings_salt" not in first
+    for text in ("sample-key", "private-", "27.21", "45.19", "0123456789ab"):
+        assert text not in json.dumps(first) + path.read_text(encoding="utf-8")
+    data["badges"].reverse()
+    reader = StatsReader(lambda: settings, path, transport=answer, clock=lambda: now[0])
+    assert refresh()["achievements"] == [two, one]
+    data["user"] = "Birch"
+    changed = refresh()
+    assert changed["group"]["reference"] != group["reference"]
+    assert changed["achievements"][0]["reference"] != two["reference"]
+    settings["uploads"]["wdgwars_token"] = "different-key"
+    hidden = reader.overview()["services"]["wdgwars"]
+    assert not hidden.get("group") and not hidden.get("achievements")
+
+
+def test_offline_standings_distinguish_empty_missing_failed_and_refused(tmp_path):
+    now = [1_800_000_000]
+    path = tmp_path / "stats.json"
+    replies = iter([(200, {"group": "private-group", "badges": ["private-label"]}),
+                    (503, {}), (200, {"badges": 3}), (200, {"badges": []}),
+                    (200, {"group": "private-other", "badges": ["private-badge"]}), (401, {})])
+
+    def answer(*args):
+        status, body = next(replies)
+        return status, json.dumps(body)
+
+    def refresh():
+        now[0] += 301
+        return reader.refresh("wdgwars")["services"]["wdgwars"]
+
+    reader = StatsReader(lambda: {"uploads": {"wdgwars_token": "sample-key"}}, path,
+                         transport=answer, clock=lambda: now[0])
+    first = refresh()
+    saved = refresh()
+    assert saved["state"] == "saved" and saved["group"] == first["group"]
+    assert saved["achievements"] == first["achievements"]
+    count = refresh()
+    assert count["numbers"]["badges"] == 3
+    assert count["group"] is None and count["achievements"] is None
+    empty = refresh()
+    assert empty["numbers"]["badges"] == 0 and empty["achievements"] == []
+    assert refresh()["group"]
+    refused = refresh()
+    assert refused["state"] == "refused_key"
+    assert not refused.get("group") and not refused.get("achievements")
+
+
+def test_saved_standings_are_revalidated_without_changing_the_cache(tmp_path):
+    path = tmp_path / "stats.json"
+    settings = {"uploads": {"wdgwars_token": "sample-key"}}
+    reader = StatsReader(lambda: settings, path, transport=lambda *_: (200, '{"total":1}'))
+    reader.refresh("wdgwars")
+    document = json.loads(path.read_text(encoding="utf-8"))
+    row = document["services"]["wdgwars"]
+    row.update(group={"reference": "private-account", "members": 0, "location": "private-place"},
+               achievements=[{"address": "private-address", "level": "private-level", "points": 8}])
+    path.write_text(json.dumps(document), encoding="utf-8")
+    before = path.read_bytes()
+    restored = StatsReader(lambda: settings, path, transport=lambda *_: pytest.fail("Unexpected fetch"))
+    saved = restored.overview()["services"]["wdgwars"]
+    assert saved["group"] == {"members": 0} and saved["achievements"] == [{"points": 8}]
+    assert "private-" not in json.dumps(saved)
+    assert path.read_bytes() == before
+
+
 def test_wardrift_session_is_private_and_refusal_hides_counts(tmp_path, monkeypatch):
     calls = []
     writes = []

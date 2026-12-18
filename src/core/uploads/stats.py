@@ -4,6 +4,8 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import re
+import secrets
 import threading
 import time
 from datetime import datetime
@@ -23,6 +25,7 @@ URLS = {
 LIMIT = 2 * 1024 * 1024
 TIMEOUT = 20
 DAY = 86400
+BADGE_LIMIT = 100
 
 
 def _request(method: str, url: str, headers: dict, body: bytes | None, timeout: int):
@@ -73,6 +76,36 @@ def _numbers(service: str, answer: dict):
     if not any(value is not None for value in values.values()):
         raise ValueError("statistics reply has no counts")
     return {key: value for key, value in values.items() if value is not None}
+
+
+def _standings(source, salt=None):
+    """Project provider or cached details onto the same public fields."""
+    def item(value, kind, fields):
+        record = value if isinstance(value, dict) else {}
+        detail = {field: record[field] for field in fields
+                  if type(record.get(field)) is int and 0 <= record[field] < 2**53}
+        if kind == "badge" and isinstance(record.get("earned"), bool):
+            detail["earned"] = record["earned"]
+        if salt is not None:
+            # Labels may contain account or location data. Keep only a local reference
+            # that remains recognizable if the provider reorders its list.
+            label = value if isinstance(value, str) else record.get("name") or record.get("title")
+            if isinstance(label, str) and label.strip():
+                data = f"{salt}/{kind}/{label.strip()}".encode("utf-8", "replace")
+                detail["reference"] = sha256(data).hexdigest()[:12]
+        else:
+            reference = record.get("reference")
+            if isinstance(reference, str) and re.fullmatch("[0-9a-f]{12}", reference):
+                detail["reference"] = reference
+        return detail or None
+
+    group = item(source.get("group"), "group", ("rank", "members", "points"))
+    badges = source.get("badges" if salt is not None else "achievements")
+    achievements = None
+    if isinstance(badges, list):
+        achievements = [item(badge, "badge", ("level", "points", "progress", "target"))
+                        for badge in badges[:BADGE_LIMIT]]
+    return {"group": group, "achievements": achievements}
 
 
 def _expiry(value):
@@ -162,7 +195,9 @@ class StatsReader:
                  and isinstance(item[0], (int, float)) and math.isfinite(item[0])
                  and _number(item[1]) is not None]
         growth = self._growth(dated, now)
+        standings = _standings(row) if service == "wdgwars" and numbers else {}
         return {"state": state, "detail": str(row.get("detail", ""))[:160],
+                **standings,
                 "numbers": numbers, "age_seconds": age, "growth": growth,
                 "account": self._account(service, credential, row.get("owner")) if numbers else "",
                 "history": dated,
@@ -230,6 +265,11 @@ class StatsReader:
                 owner = self._account(service, credential, answer.get("user"))
                 if row.get("owner") and row["owner"] not in (owner, stamp):
                     self._history[service] = []
+                if service == "wdgwars":
+                    salt = row.get("standings_salt") if row.get("owner") == owner else None
+                    if not isinstance(salt, str) or not re.fullmatch("[0-9a-f]{32}", salt):
+                        salt = secrets.token_hex(16)
+                    result.update(standings_salt=salt, **_standings(answer, salt))
                 result.update(state="live", detail="", numbers=numbers, time=now,
                               owner=owner)
                 headline = numbers.get("total")
@@ -246,6 +286,8 @@ class StatsReader:
             elif status in (401, 403):
                 result.update(state="refused_key" if service != "wardrift" else "sign_in_needed",
                               detail="Sign in again" if service == "wardrift" else "Key refused", numbers={})
+                if service == "wdgwars":
+                    result.update(group=None, achievements=None)
             elif status == 429:
                 result.update(state="rate_limited", detail="Try again later", wait_until=now + 900)
             elif status in (408, 500, 502, 503, 504):

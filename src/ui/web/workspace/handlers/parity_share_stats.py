@@ -78,6 +78,7 @@ def _reading(reader, name, public, stamp, now):
                                           "busy", "rate_limited") else None,
         "age": public["age_seconds"], "retryAt": public["wait_until"] or None,
         "numbers": numbers, "history": history, "growth": public["growth"],
+        "group": public.get("group"), "achievements": public.get("achievements"),
     }
 
 

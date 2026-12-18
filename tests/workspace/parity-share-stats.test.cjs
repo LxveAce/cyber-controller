@@ -136,7 +136,8 @@ test("Individual and combined refresh preserve dated growth, local initials and 
   await finish(await review(fetch, /WiGLE, WDG Wars, Wardrift/), /Refresh finished/);
   assert.match(await card("WiGLE").innerText(), /Change \+19 over 2 days.*→ 0.*→ 19/s);
   assert.match(await card("WDG Wars").innerText(), /Discoveries 9.*Current rank 0.*Level 5.*Badges 2/s);
-  assert.match(await card("WDG Wars").innerText(), /omits group and individual badge details/);
+  assert.match(await card("WDG Wars").innerText(), /Group · #[a-f0-9]{12}/);
+  assert.match(await card("WiGLE").innerText(), /Group · not reported.*Individual achievements · not reported/s);
   assert.match(await card("Wardrift").innerText(), /Skipped this refresh/);
   assert.deepEqual(await input({advance: 90, offline: true}), ["wigle", "wigle", "wdgwars"]);
   await service.selectOption("wigle");
@@ -167,6 +168,47 @@ test("Individual and combined refresh preserve dated growth, local initials and 
   assert.equal(await panel.getByRole("article").count(), 0);
 });
 
+test("Group and individual achievements follow the saved WDG Wars account and provider fields", async t => {
+  const {card, fetch, service, input, calls, raw, review, finish, cached} = await shell(t);
+  const wars = card("WDG Wars");
+  const items = wars.getByRole("list", {name: "Individual achievements"}).getByRole("listitem");
+  await service.selectOption("wdgwars");
+  await finish(await review(fetch, /Request statistics.*WDG Wars/), /Refresh finished/);
+  const initial = calls.at(-1).result.services.wdgwars;
+  const references = initial.achievements.map(item => item.reference);
+  assert.equal(new Set(references).size, 2);
+  assert.deepEqual(await items.allTextContents(), references.map(ref => "Badge · #" + ref));
+  assert.ok((await wars.innerText()).includes("Group · #" + initial.group.reference));
+  await input({advance: 90, offline: true});
+  await cached("wdgwars");
+  assert.deepEqual(await items.allTextContents(), references.map(ref => "Badge · #" + ref));
+  assert.deepEqual(await input({offline: false, standings: {
+    group: {name: "private-group", members: 12, rank: 0, location: "private-location"},
+    badges: [{name: "private-other", level: 3, points: 25, earned: true, account: "sample-wars"},
+      {name: "private-badge", earned: false, progress: 0, target: 4, address: "private-address"}]
+  }}), ["wdgwars"]);
+  await finish(await review(fetch, /Request statistics.*WDG Wars/), /Refresh finished/);
+  assert.ok((await wars.innerText()).includes("Group · #" + initial.group.reference + " · Rank 0 · Members 12"));
+  assert.deepEqual(await items.allTextContents(), [
+    "Badge · #" + references[1] + " · Earned · Level 3 · Points 25",
+    "Badge · #" + references[0] + " · Not earned · Progress 0 · Target 4"
+  ]);
+  await input({advance: 90, standings: {badges: 2}});
+  await finish(await review(fetch, /Request statistics/), /Refresh finished/);
+  assert.match(await wars.innerText(), /Badges 2.*Group · not reported.*Individual achievements · not reported/s);
+  assert.equal(await items.count(), 0);
+  await input({advance: 90, standings: {badges: []}});
+  await finish(await review(fetch, /Request statistics/), /Refresh finished/);
+  assert.match(await wars.innerText(), /Badges 0.*Individual achievements · None/s);
+  const confirm = await review(fetch, /Request statistics/);
+  await input({warsOwner: "replacement"});
+  await finish(confirm, /refused/, 403);
+  assert.equal(await raw.textContent(), "");
+  await cached("wdgwars");
+  assert.match(await wars.innerText(), /No saved data/);
+  assert.doesNotMatch(await wars.innerText(), /#|Owner Aster/);
+});
+
 test("Dashboard review, refusal, expiry and two owners stay separate from file submission", async t => {
   const {page, panel, card, button, fetch, status, input, calls, review, finish, cached} = await shell(t);
   const login = button("Sign in to Wardrift");
@@ -187,6 +229,7 @@ test("Dashboard review, refusal, expiry and two owners stay separate from file s
   assert.match(await card("Wardrift").innerText(), /No data yet/);
   await finish(await review(fetch, /Request statistics.*Wardrift/), /Refresh finished/);
   assert.match(await card("Wardrift").innerText(), /Owner Aster.*Networks 321.*Routes 0/s);
+  assert.match(await card("Wardrift").innerText(), /Group · not reported.*Individual achievements · not reported/s);
   await input({advance: 3600});
   await cached("wardrift");
   assert.match(await card("Wardrift").innerText(), /session expired.*Age at check 3600 s.*Networks 321/s);
