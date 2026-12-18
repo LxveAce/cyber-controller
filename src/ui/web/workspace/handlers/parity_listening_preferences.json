@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "listen", "id": "listen.bandPlan", "handler": "listen.bandPlan", "classes": ["READ"], "freeText": ["country", "preset"]},
+    {"scope": "listen", "id": "listen.restoreChoices", "handler": "listen.restoreChoices", "classes": ["READ"], "freeText": ["receiver"]},
+    {"scope": "listen", "id": "listen.saveChoices", "handler": "listen.saveChoices", "classes": ["WRITES"], "freeText": ["receiver", "country", "mode", "preset", "gain"]}
+  ]
+}

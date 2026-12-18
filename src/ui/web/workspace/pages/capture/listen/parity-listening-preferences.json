@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "extends": "listen",
+  "name": "parity-listening-preferences",
+  "title": "Regional tuning and receiver settings",
+  "commands": [
+    {
+      "id": "listen.bandPlan", "label": "Check band uses", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Check band uses"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.bandPlan",
+      "requestSchema": {"country": "string", "preset": "string", "freq_hz": "integer"},
+      "confirmation": "none", "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "listen.restoreChoices", "label": "Restore settings", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Restore settings"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.restoreChoices",
+      "requestSchema": {"receiver": "string"},
+      "confirmation": "none", "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "listen.saveChoices", "label": "Save settings", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Save settings · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.saveChoices",
+      "requestSchema": {
+        "receiver": "string", "generation": "integer", "country": "string", "preset": "string",
+        "freq_hz": "integer", "mode": "string", "step_hz": "integer", "gain": "string",
+        "volume": "number", "squelch": "integer"
+      },
+      "confirmation": "required", "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}
