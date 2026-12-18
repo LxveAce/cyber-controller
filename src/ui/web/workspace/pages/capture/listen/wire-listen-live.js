@@ -49,6 +49,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     "recording or sharing radio audio. The decoder saves its output on this computer."), "input");
   accept.type = "checkbox";
   accept.parentNode.prepend(accept);
+  let acknowledgedHz, acknowledgedMode;
+  accept.oninput = () => {
+    acknowledgedHz = frequency.valueAsNumber;
+    acknowledgedMode = mode.value;
+  };
   const bar = add(panel, "div", "", "listen-line");
   const start = add(bar, "button", "Start receiver · WRITES");
   const tune = add(bar, "button", "Tune · WRITES");
@@ -106,6 +111,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   function publish() {
     const requests = context.requests;
     const hz = frequency.valueAsNumber;
+    if (hz !== acknowledgedHz || mode.value !== acknowledgedMode) accept.checked = false;
     const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";
