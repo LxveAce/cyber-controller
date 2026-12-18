@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"drive","id":"drive.positions","handler":"drive.positions","classes":["READ"],"freeText":["record"]}
+  ]
+}

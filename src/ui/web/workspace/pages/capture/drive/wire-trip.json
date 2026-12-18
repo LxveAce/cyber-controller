@@ -1,0 +1,12 @@
+{
+  "version": 1, "extends": "drive", "name": "wire-trip", "title": "Saved positions",
+  "commands": [{
+    "id": "drive.positions", "label": "Check saved positions", "page": "drive",
+    "menuPath": ["Tools", "Capture", "Drive", "Check saved positions"], "shortcut": null,
+    "dangerClass": ["READ"], "qualifiers": [],
+    "prerequisites": [{"capability":"local","equals":true,"reason":"Check saved positions on this computer."}],
+    "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["grid"], "handler": "drive.positions", "requestSchema": {"record":"string"},
+    "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+  }]
+}

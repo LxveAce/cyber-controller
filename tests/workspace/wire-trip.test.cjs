@@ -1,0 +1,158 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {writeFile} = require("node:fs/promises");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+const {chromium} = require("playwright-core");
+
+test("Drive checks two saved board streams, gaps, interruption and refusal without starting", async t => {
+  const browser = await chromium.launch({headless: true, channel: "chrome",
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_trip"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
+  const exit = once(app, "exit");
+  const lines = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  t.after(async () => {
+    await browser.close();
+    app.stdin.end();
+    assert.equal((await exit)[0], 0);
+  });
+
+  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1440, height: 1080}});
+  page.setDefaultTimeout(7000);
+  const origin = "https://workspace.invalid";
+  const errors = [];
+  const posts = [];
+  const driveReads = new Set();
+  let denied = false;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== origin) {
+      errors.push(url.origin);
+      return route.abort();
+    }
+    const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
+      ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
+    if (denied) headers.Forwarded = "for=192.0.2.1";
+    const data = req.postData();
+    const event = url.pathname === "/api/work/invoke" ? JSON.parse(data) : null;
+    if (event && !driveReads.has(event.id)) {
+      errors.push("Unexpected command: " + event.id);
+      return route.abort();
+    }
+    app.stdin.write(JSON.stringify({path: url.pathname, method: req.method(), headers, data}) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done, event?.id || url.pathname);
+    const response = JSON.parse(line.value);
+    if (url.pathname === "/api/work/commands") {
+      for (const {id, page: owner, dangerClass} of JSON.parse(response.body).commands) {
+        if (owner === "drive" && dangerClass.length === 1 && dangerClass[0] === "READ") {
+          driveReads.add(id);
+        }
+      }
+    } else if (event) {
+      posts.push({event, reply: JSON.parse(response.body), status: response.status});
+    }
+    await route.fulfill(response);
+  });
+
+  const panel = page.locator("#document > section").filter({
+    has: page.getByRole("heading", {name: "Saved positions", exact: true})});
+  const row = name => page.getByRole("gridcell", {name, exact: true});
+  const report = page.getByRole("button", {name: "Open drive report", exact: true});
+  const raw = page.locator('.work-results pre[aria-label="Result"]');
+  const checks = () => posts.filter(post => post.event.id === "drive.positions");
+  async function verified(text) {
+    await panel.getByRole("status").filter({hasText: text}).waitFor();
+    const {event, reply, status} = checks().at(-1);
+    assert.equal(status, 200);
+    const result = JSON.parse(await raw.textContent());
+    assert.deepEqual(result, reply.result);
+    assert.equal(result.record, event.request.record);
+    assert.equal(await panel.getByRole("listitem").count(), result.rows.length);
+    return result;
+  }
+  async function menu() {
+    const response = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
+      r.request().postDataJSON().id === "drive.positions");
+    await page.keyboard.press("F10");
+    for (const name of ["Tools", "Capture", "Drive", "Check saved positions"]) {
+      await page.getByRole("menuitem", {name, exact: true}).focus();
+      await page.keyboard.press("Enter");
+    }
+    return (await response).status();
+  }
+
+  await page.goto(origin + "/work/capture/drive");
+  await page.getByText(/USB-A is ready/).waitFor();
+  assert.equal(await report.count(), 1);
+  await row("Interrupted drive").click();
+  const interrupted = await verified("2 unplaced");
+  assert.ok(interrupted.recordingInterrupted && interrupted.partial);
+  assert.equal(await page.locator("#command-announcement").textContent(), "");
+  assert.match(await panel.innerText(), /Recording interrupted/);
+  assert.equal(await panel.getByText("Unplaced · No fix", {exact: true}).count(), 2);
+  assert.equal(await menu(), 200);
+  assert.equal(checks().at(-1).event.request.record, interrupted.record);
+
+  await row("Return leg").click();
+  const second = await verified("2 placed");
+  assert.equal(second.partial, false);
+  assert.match(await panel.innerText(), /10, 15/);
+  assert.equal(await menu(), 200);
+  assert.equal(checks().at(-1).event.request.record, second.record);
+
+  const picker = page.getByRole("group", {name: "Saved drives"}).getByRole("combobox");
+  const crossing = await picker.locator("option").filter({hasText: "River crossing"}).getAttribute("value");
+  await picker.selectOption(crossing);
+  await report.click();
+  const first = await verified("5 placed");
+  assert.equal(first.record, crossing);
+  assert.equal(first.boards, 2);
+  assert.deepEqual(first.rows.map(r => r.reason), ["placed", "placed", "poor_accuracy", "stale",
+    "gap", "placed", "placed", "no_position", "placed"]);
+  assert.deepEqual([first.dropped, first.damaged, first.withheld], [2, 1, 1]);
+  assert.ok(first.rows[1].segment < first.rows[5].segment);
+  assert.ok(first.rows[5].segment < first.rows[8].segment);
+  for (const s of ["Partial journey", "Board 1", "Board 2", "Stale fix", "Track gap",
+    "Poor or unknown accuracy", "Position lost", "2 dropped", "1 damaged", "1 withheld"]) {
+    assert.ok((await panel.innerText()).includes(s), s);
+  }
+  assert.doesNotMatch(await raw.textContent(), /private-name|02:01:02/);
+  await page.locator(".ws-raw-toggle").click();
+  assert.ok(await raw.isVisible());
+  assert.ok(await raw.evaluate((node, panel) => node.compareDocumentPosition(panel) &
+    Node.DOCUMENT_POSITION_FOLLOWING, await panel.elementHandle()));
+  await page.locator(".ws-raw-toggle").click();
+  await panel.scrollIntoViewIfNeeded();
+  const proof = await page.screenshot();
+
+  denied = true;
+  assert.equal(await menu(), 403);
+  await panel.getByText(/Positions unavailable/).waitFor();
+  assert.equal(await raw.textContent(), "");
+  assert.equal(await panel.getByRole("listitem").count(), 0);
+  const previous = checks().length;
+  const refused = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
+    r.request().postDataJSON().id === "drive.positions");
+  await row("Return leg").click();
+  assert.equal((await refused).status(), 403);
+  assert.equal(checks().length, previous + 1);
+  await panel.getByText(/Positions unavailable/).waitFor();
+  assert.equal(await panel.getByRole("listitem").count(), 0);
+  assert.equal(await raw.textContent(), "");
+  assert.equal(checks().at(-1).status, 403);
+  assert.ok(checks().at(-1).reply.refused);
+  assert.equal(posts.filter(p => p.event.id === "drive.summary").length, 1);
+  if (driveReads.has("drive.power")) {
+    assert.equal(posts.find(p => p.event.id === "drive.power")?.reply.result?.kind, "powerReview");
+  }
+  assert.ok(!posts.some(p => p.event.id === "drive.begin" || p.event.id === "drive.protect"));
+  assert.deepEqual(errors, []);
+  if (process.env.WIRE_TRIP_PROOF) await writeFile(process.env.WIRE_TRIP_PROOF, proof, {flag: "wx"});
+});
