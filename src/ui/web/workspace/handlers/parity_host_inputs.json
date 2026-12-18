@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.inputs.saved", "handler": "receivers.inputs.saved",
+     "classes": ["READ"]},
+    {"scope": "receivers", "id": "receivers.inputs.refresh", "handler": "receivers.inputs.refresh",
+     "classes": ["READ"]},
+    {"scope": "receivers", "id": "receivers.inputs.compare", "handler": "receivers.inputs.compare",
+     "classes": ["READ"], "freeText": ["a", "b"]}
+  ]
+}

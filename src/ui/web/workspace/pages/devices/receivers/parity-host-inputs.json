@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "parity-host-inputs",
+  "title": "Host Wi-Fi and saved laps",
+  "commands": [
+    {
+      "id": "receivers.inputs.saved", "label": "Read saved inputs", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Read saved inputs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open Receivers on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.inputs.saved",
+      "requestSchema": {"usbOnly": "boolean"}, "confirmation": "none",
+      "outputs": [{"type": "hostInputs", "redact": ["mac", "guid", "serial", "path", "address", "name"]}]
+    },
+    {
+      "id": "receivers.inputs.refresh", "label": "Refresh Wi-Fi hardware", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Refresh Wi-Fi hardware"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open Receivers on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.inputs.refresh",
+      "requestSchema": {"usbOnly": "boolean"}, "confirmation": "none",
+      "outputs": [{"type": "hostInventory", "redact": ["mac", "guid", "serial", "path", "address", "name"]}]
+    },
+    {
+      "id": "receivers.inputs.compare", "label": "Compare lap groups", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Compare lap groups"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Open Receivers on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.inputs.compare",
+      "requestSchema": {"a": "string", "b": "string"}, "confirmation": "none",
+      "outputs": [{"type": "lapGroups", "redact": ["mac", "guid", "serial", "path", "address", "name"]}]
+    }
+  ]
+}
