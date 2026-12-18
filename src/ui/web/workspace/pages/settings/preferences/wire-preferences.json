@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "preferences",
+  "name": "wire-preferences",
+  "title": "Display preferences"
+}
