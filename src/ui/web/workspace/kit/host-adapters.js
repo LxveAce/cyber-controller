@@ -7,6 +7,10 @@
     handlers: ["host.pick", "host.pickFolder", "host.pickSave", "host.show"],
   };
   const hostNames = { webview: "pywebview", qtwebengine: "QtWebEngine", browser: "Browser" };
+  function isDesktop(host) {
+    return host === "qtwebengine" || host === "webview";
+  }
+
   const slots = { file: "pick", folder: "pickFolder", save: "pickSave" };
   const titles = new Map([
     ["firmware", "Select firmware image"], ["wordlist", "Select wordlist"],
@@ -212,7 +216,6 @@
     function render(next) {
       const { host, role, picker, tray, connected } = next;
       const qt = host === "qtwebengine";
-      const desktop = qt || host === "webview";
       const sameField = current && next.documentId === current.documentId && role === current.role &&
         host === current.host && picker === current.picker;
       current = next;
@@ -248,7 +251,7 @@
       }
 
       details.replaceChildren();
-      if (!desktop) return;
+      if (!isDesktop(host)) return;
       const rows = [["Close", "The app checks for running work before it closes."],
         ["Downloads", qt ? "Choose a destination in Save file." : "The system webview handles downloads."]];
       if (qt) {
@@ -300,7 +303,7 @@
     };
   }
 
-  const api = Object.freeze({ version: 1, catalog, createAdapter, mount });
+  const api = Object.freeze({ version: 1, catalog, isDesktop, createAdapter, mount });
   if (typeof module === "object" && module.exports) module.exports = api;
   else global.CCHostAdapters = api;
 })(globalThis);

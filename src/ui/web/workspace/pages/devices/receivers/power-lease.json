@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "power-lease",
+  "title": "Computer sleep",
+  "commands": [
+    {
+      "id": "receivers.sleep.check", "label": "Check sleep request", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Check sleep request"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Check sleep on this computer."}],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"], "context": ["document"],
+      "handler": "receivers.sleep.check", "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "host-sleep", "redact": []}]
+    },
+    {
+      "id": "receivers.sleep.enable", "label": "Keep computer awake", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Keep computer awake · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Manage sleep on this computer."}],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"], "context": ["document"],
+      "handler": "receivers.sleep.enable",
+      "requestSchema": {"minutes": "integer", "includeJobs": "boolean"}, "confirmation": "required",
+      "outputs": [{"type": "host-sleep", "redact": []}]
+    },
+    {
+      "id": "receivers.sleep.cancel", "label": "Cancel sleep request", "page": "receivers",
+      "menuPath": ["Run", "Devices", "Receivers", "Cancel sleep request"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Manage sleep on this computer."}],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"], "context": ["document"],
+      "handler": "receivers.sleep.cancel", "requestSchema": {"generation": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "host-sleep", "redact": []}]
+    }
+  ]
+}

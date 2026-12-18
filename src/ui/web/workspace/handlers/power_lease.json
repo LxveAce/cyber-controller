@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.sleep.check", "handler": "receivers.sleep.check", "classes": ["READ"]},
+    {"scope": "receivers", "id": "receivers.sleep.enable", "handler": "receivers.sleep.enable", "classes": ["WRITES"]},
+    {"scope": "receivers", "id": "receivers.sleep.cancel", "handler": "receivers.sleep.cancel", "classes": ["STOP"]}
+  ]
+}
