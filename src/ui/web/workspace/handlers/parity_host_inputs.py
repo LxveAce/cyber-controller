@@ -139,14 +139,13 @@ def _compare(store, data):
 
 
 def bind(services):
-    field = services.field
     last_inventory = None
     checked_at = None
     missing = ""
 
     def inventory(call, refresh=False):
         nonlocal last_inventory, checked_at, missing
-        wifi = field.service("hostradio")
+        wifi = services.field.service("hostradio")
         if wifi is None:
             if refresh:
                 abort(503, "Host Wi-Fi is unavailable.")
@@ -176,21 +175,21 @@ def bind(services):
     def saved(call):
         _current(call)
         return dict(kind="hostInputs", inventory=inventory(call),
-                    laps=_choices(field.service("drive_store")))
+                    laps=_choices(services.field.service("drive_store")))
 
     def refresh(call):
         _current(call)
-        gate_api.asked_here(field.local_only, field.behind_proxy, "Wi-Fi adapters are checked")
+        gate_api.asked_here(services.field.local_only, services.field.behind_proxy, "Wi-Fi adapters are checked")
         if "file" in session["workspace"][call.document_id][2]:
             abort(403, "Open Receivers without a saved file to refresh hardware.")
-        with field.starting() as ready:
+        with services.field.starting() as ready:
             if not ready:
                 abort(503, "The app is closing.")
             return dict(kind="hostInventory", inventory=inventory(call, refresh=True))
 
     def compare(call):
         _current(call)
-        return _compare(field.service("drive_store"), call.request)
+        return _compare(services.field.service("drive_store"), call.request)
 
     compare.classify = _classify
     return {"receivers.inputs.saved": saved, "receivers.inputs.refresh": refresh,
