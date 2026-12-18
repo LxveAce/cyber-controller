@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "inventory", "id": "inventory.homeStatus", "handler": "inventory.homeStatus", "classes": ["READ"]}
+  ]
+}

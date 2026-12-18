@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "extends": "inventory",
+  "name": "parity-home-status",
+  "title": "Home status",
+  "commands": [
+    {
+      "id": "inventory.homeStatus", "label": "Refresh home status", "page": "inventory",
+      "menuPath": ["View", "Devices", "Inventory", "Refresh home status"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Check status on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid", "document"], "handler": "inventory.homeStatus",
+      "requestSchema": {"limit": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "homeStatus", "redact": ["path", "target", "serial", "detail", "key"]}]
+    }
+  ]
+}
