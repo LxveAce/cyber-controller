@@ -134,6 +134,20 @@ def test_event_order_recovery_references_and_withholding(tmp_path):
         assert result["history"]["references"] == []
 
 
+def test_only_manifest_references_are_read(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        store = field.service("drive_store")
+        saved = store.create("live", "No catalogue")
+        store.add_original(saved.id, "references.json", b"unlisted")
+        store.save(replace(saved, state="stopped"))
+        with patch.object(store, "read_file", side_effect=AssertionError) as opened_file:
+            result = read(client, headers, saved.id)
+            opened_file.assert_not_called()
+        assert result["history"]["references"] == []
+        assert result["gaps"]["brokenReferences"] == 0
+        assert "error" not in result
+
+
 def test_refusal_before_storage_or_indexing(tmp_path):
     with workspace(tmp_path) as (client, headers, field, engine, records):
         message = event(client, records[0])

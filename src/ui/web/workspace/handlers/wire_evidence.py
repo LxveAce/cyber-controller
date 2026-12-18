@@ -83,6 +83,8 @@ def _references(store, saved, gaps):
                 entries.append(ReferenceEntry(**item))
             except (TypeError, ValueError):
                 gaps["brokenReferences"] += 1
+    if not entries:
+        return []
     matches = ReferenceIndex(entries).search("", as_of=datetime.now(UTC).date(), max_age_days=365)
     return [dict(kind=m.entry.kind, support=m.entry.support, issues=list(m.issues),
                  date=m.entry.evidence_date.isoformat() if m.entry.evidence_date else None)

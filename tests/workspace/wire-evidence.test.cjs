@@ -123,9 +123,12 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
 
   const [second, first, measured] = latest.recordings;
   const saved = await run(() => source.selectOption(measured));
+  assert.equal(saved.gaps.brokenReferences, 0);
+  assert.ok(await panel.getByText("No references recorded", {exact: true}).isVisible());
   assert.deepEqual([saved.gaps.delayed, saved.gaps.candidateDrops, saved.gaps.suppressed], [256, 1, 3]);
   assert.match(await panel.innerText(), /Candidates queued over 1 s 256.*Candidates dropped 1.*Suppressed notices 3/);
   const before = await run(() => source.selectOption(first));
+  assert.equal(await panel.getByText("No references recorded", {exact: true}).count(), 0);
   const after = await run(() => source.selectOption(second));
   assert.deepEqual(before.history.rows.slice(0, 2).map(r => r.signal), [-60, -35]);
   assert.deepEqual(after.history.rows.slice(0, 2).map(r => r.signal), [-35, -60]);

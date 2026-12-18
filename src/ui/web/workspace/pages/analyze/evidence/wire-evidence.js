@@ -115,8 +115,11 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
     add(output, "p", counts.join(" · "), "ws-data");
     add(output, "p", "Identity, cause and intent are unverified. Withheld fields include " +
       data.withheldFields.join(", ") + ".", "ws-secondary");
-    if (history.references.length) {
+    if (data.recordings.includes(data.recording)) {
       add(output, "h3", "Recording references", "ev-line");
+      if (!history.references.length && !gaps.brokenReferences) {
+        add(output, "p", "No references recorded", "ws-secondary");
+      }
       history.references.forEach((ref, index) => {
         const issues = ref.issues.map(issue => issue.replaceAll("_", " "));
         add(output, "div", ["#" + (index + 1), ref.kind, ref.support + " support",
