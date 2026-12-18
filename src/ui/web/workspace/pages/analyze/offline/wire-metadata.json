@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "extends": "offline",
+  "name": "wire-metadata",
+  "title": "Local metadata",
+  "replaces": {"offline.metadata": "offline.analyze"},
+  "commands": [
+    {
+      "id": "offline.metadata", "label": "Check metadata", "page": "offline",
+      "menuPath": ["Tools", "Analyze", "Offline data", "Check metadata"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Offline data on this computer to check metadata."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "offline.metadata",
+      "requestSchema": {"format": "string", "input": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["input", "path", "payload", "UUID", "Namespace", "Instance", "Major", "Minor"]}]
+    }
+  ]
+}

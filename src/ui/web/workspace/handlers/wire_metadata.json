@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "offline", "id": "offline.metadata", "handler": "offline.metadata",
+     "classes": ["READ"], "freeText": ["format", "input"]}
+  ]
+}
