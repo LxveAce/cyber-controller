@@ -1,0 +1,18 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/handlers/wire_recording.py",
+    "function": "_inspect",
+    "receiver": "meta",
+    "writer": "write_bytes",
+    "why": "Write a recording's metadata to a file in a new temporary folder so the reader can check it."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/handlers/wire_recording.py",
+    "function": "_inspect",
+    "receiver": "meta.with_suffix('.sigmf-data')",
+    "writer": "write_bytes",
+    "why": "Write a recording's samples beside that metadata in the same temporary folder."
+  }
+]
