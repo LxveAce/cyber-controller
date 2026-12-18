@@ -2,6 +2,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+const {chromium} = require("playwright-core");
 const {fakeDocument, tagged, button} = require("../fake_dom.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {createGrid} = require("../../src/ui/web/workspace/kit/grid.js");
@@ -127,6 +131,7 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
 
 test("offline delivery needs a local document, same page and installed READ", async () => {
   const p = await desk();
+  p.win.location.hostname = "127.0.0.1";
   p.win.navigator.onLine = false;
   for (const id of ["foreign", "spoof", "external", "save"]) {
     assert.equal((await p.app.attempt(id)).state, "refused");
@@ -142,9 +147,26 @@ test("offline delivery needs a local document, same page and installed READ", as
   assert.equal(options.redirect, "error");
   assert.equal(options.referrerPolicy, undefined);
   const remote = await desk({local: false});
+  remote.win.location.hostname = "localhost";
   remote.win.navigator.onLine = false;
   assert.equal((await remote.app.attempt("pan")).state, "refused");
   assert.equal(remote.requests.length, 0);
+});
+
+test("loopback does not authorize unrelated offline map work or a late confirmation", async () => {
+  const p = await desk({map: true});
+  p.win.location.hostname = "localhost";
+  const pending = p.app.attempt("save");
+  await renderTick();
+  p.win.navigator.onLine = false;
+  await p.app.invoke("pan");
+  button(p.doc.body, "Confirm").onclick();
+  assert.equal((await pending).state, "refused");
+  for (const id of ["external", "save"]) {
+    assert.equal((await p.app.attempt(id)).state, "refused");
+  }
+  assert.deepEqual(p.requests.map(req => req.data.id), ["save", "pan"]);
+  p.app.destroy();
 });
 
 test("linked selection uses a visible key, keeps the result grid and releases listeners", async () => {
@@ -315,4 +337,81 @@ test("fixed assets are loaded once and only the focused interactive POST sends a
   const split = await desk();
   await assert.rejects(split.places.interactive(batch));
   assert.equal(split.requests.length, 0);
+});
+
+test("the disconnected Map shell filters a recording and clears it after a revision change", async t => {
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--disable-webgl", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_place_host"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
+  const exit = once(app, "exit");
+  const lines = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  const errors = [], calls = [];
+  t.after(async () => {
+    await browser.close();
+    app.stdin.end();
+    assert.equal((await exit)[0], 0);
+    assert.deepEqual(errors, []);
+  });
+  async function exchange(request) {
+    if (request) app.stdin.write(JSON.stringify(request) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done);
+    return JSON.parse(line.value);
+  }
+  const origin = "http://localhost";
+  const address = await exchange();
+  const page = await browser.newPage({offline: true, serviceWorkers: "block"});
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname + url.search;
+    if (url.origin !== origin || path === maps + "interactive") {
+      errors.push("Unexpected destination");
+      return route.abort();
+    }
+    const reply = await exchange({path, method: req.method(), data: req.postData(),
+      headers: req.headers()});
+    if (path === invoke || path === maps + "projection") {
+      calls.push({path, status: reply.status, event: req.postDataJSON()});
+    }
+    await route.fulfill(reply);
+  });
+  await page.goto(origin + address);
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  const panel = page.getByRole("heading", {name: "Offline map", exact: true}).locator("..");
+  const open = panel.getByRole("button", {name: "Show selected records", exact: true});
+  const layer = panel.getByRole("combobox", {name: "Layer"});
+  await open.waitFor();
+  assert.equal(calls.some(c => c.event?.id === "places.view"), false);
+  const coverage = page.getByRole("heading", {name: "Local coverage", exact: true}).locator("..");
+  await coverage.getByText("Ready to check saved measurements.").waitFor();
+  await coverage.getByRole("button", {name: "Check coverage", exact: true}).click();
+  await coverage.getByText(/0 cells .* 0 measurements/).waitFor();
+  const raw = page.locator("#work-raw");
+  const original = await raw.textContent();
+  assert.equal(JSON.parse(original).kind, "localCoverage");
+  for (const [kind, count] of [["mesh", 3], ["wifi", 4]]) {
+    await layer.selectOption(kind);
+    await open.click();
+    await panel.getByText(new RegExp(count + " placed")).waitFor();
+    assert.equal(await panel.getByRole("button", {name: /^Record \d+$/}).count(), count);
+    assert.equal(calls.at(-1).path, maps + "projection");
+    assert.equal(calls.at(-1).status, 200);
+  }
+  await panel.getByRole("button", {name: "Record 1", exact: true}).click();
+  await panel.getByText(/wifi .* receiver .* placed/).waitFor();
+  const pan = page.waitForResponse(response => response.url() === origin + invoke &&
+    response.request().postDataJSON().request.action === "view");
+  await panel.getByRole("button", {name: "Zoom in", exact: true}).click();
+  assert.equal((await pan).status(), 200);
+  assert.equal(await raw.textContent(), original);
+  await exchange("revise");
+  await open.click();
+  await panel.getByText(/View unavailable or changed/).waitFor();
+  assert.equal(await panel.getByRole("button", {name: /^Record \d+$/}).count(), 0);
+  assert.deepEqual(calls.filter(c => c.event?.request.action === "open")
+    .map(c => [c.event.request.kind, c.status]), [["mesh", 200], ["wifi", 200], ["wifi", 403]]);
 });

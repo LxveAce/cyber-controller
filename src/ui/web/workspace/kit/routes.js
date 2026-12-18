@@ -1007,6 +1007,20 @@
       reopen.onclick = () => emit("reconnect");
     }
 
+    function canSend(command) {
+      if (win.navigator.onLine || command.dangerClass.includes("STOP")) return true;
+      const loopback = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(win.location?.hostname);
+      const mapHost = route.slug === "map" ||
+        Object.keys(snapshot.capabilities).some(key => key.startsWith("placeRead."));
+      if (loopback && !mapHost) return true;
+      // Coverage uses the host output. Other local map reads go through readMap.
+      if (loopback && local() && route.slug === "map" && command.page === "map" &&
+          command.id === "map.coverage" && command.dangerClass.length === 1 &&
+          command.dangerClass[0] === "READ") return true;
+      status.textContent = "Offline. Command was not sent.";
+      return false;
+    }
+
     async function settle(event, quiet = false, own = false, access = snapshot) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
@@ -1032,12 +1046,7 @@
       if (command.id === "detach" || command.id === "redock") {
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
-      // A browser offline can still reach the app on this computer, which answers for itself.
-      const local = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(win.location?.hostname);
-      if (!win.navigator.onLine && !local && !command.dangerClass.includes("STOP")) {
-        status.textContent = "Offline. Command was not sent.";
-        return REFUSED;
-      }
+      if (!canSend(command)) return REFUSED;
       const ticket = ++serial;
       // A newer request, a changed document or STOP ALL replaces this one while it cannot
       // have run yet.
@@ -1070,7 +1079,7 @@
         reply = await response.json().catch(() => ({}));
         if (reviewed && response.status === 428 && reply.decision) {
           if (!current() || !await review(command, event.request, reply.consequences) ||
-              !current()) return REFUSED;
+              !current() || !canSend(command)) return REFUSED;
           ran = true;
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));

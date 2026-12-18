@@ -30,7 +30,7 @@ ASSETS = {
     "libre/LICENSE.txt": "text/plain",
     "streets.json": "application/json",
     "fonts/OFL.txt": "text/plain",
-    **{f"fonts/Noto Sans Regular/{start}-{start + 255}.pbf": "application/x-protobuf"
+    **{f"fonts/noto-sans-regular/{start}-{start + 255}.pbf": "application/x-protobuf"
        for start in (0, 256, 512, 768, 7680, 8192)},
 }
 MVT = "application/vnd.mapbox-vector-tile"

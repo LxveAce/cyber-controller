@@ -1,6 +1,7 @@
 """Exercise private map delivery through the signed-in desktop application."""
 
 import json
+import sys
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import Mock, patch
@@ -142,6 +143,16 @@ def test_assets_are_fixed_names_and_only_available_in_workspace(tmp_path):
             assert client.get(ROOT + "raster").status_code == 404
 
 
+def test_installed_map_assets_have_the_declared_types_and_workspace_policy():
+    with offline() as (client, _):
+        for name, mime in place_resources.ASSETS.items():
+            with client.get(ROOT + "assets/" + name) as reply:
+                assert reply.status_code == 200, name
+                assert reply.mimetype == mime and reply.content_length > 0
+                assert reply.headers["Referrer-Policy"] == "no-referrer"
+                assert "script-src 'self'" in reply.headers["Content-Security-Policy"]
+
+
 def test_wrong_payload_or_stale_access_cannot_create_a_lease():
     with offline() as (client, _):
         key = bootstrap(client, MAP)[1]["documentId"]
@@ -273,3 +284,38 @@ def test_expiry_close_and_stop_prevent_continuations(streets, end):
             client.post("/api/broadcast/intent", headers=headers, json={"verb": "stop_all"})
     assert client.post(ROOT + "interactive", headers=headers, json=batch).status_code == 403
     tile.assert_not_called()
+
+
+if __name__ == "__main__":
+    from src.ui.web.workspace.handlers.wire_place_view import Selection
+    from tests.workspace.test_place_view import records
+
+    with offline() as (client, _):
+        origin = bootstrap(client)[1]
+        version = "original"
+        with signed_request(client) as places:
+            ref = places.reference(origin["documentId"], "run", Selection(tuple(records(7))),
+                                   current=lambda: version)
+        address = MAP + "?run=" + ref
+        print(json.dumps(address), flush=True)
+        for line in sys.stdin:
+            request = json.loads(line)
+            if request == "revise":
+                version = "changed"
+                print("true", flush=True)
+                continue
+            path = request["path"]
+            if request["method"] == "GET":
+                assert path.startswith(("/work/assets/", ROOT + "assets/")) or path in {
+                    address, COMMANDS, "/api/work/boards", "/api/maps/world-outline",
+                    ROOT + "projection", "/api/work/state",
+                }, path
+            else:
+                assert request["method"] == "POST" and path in {INVOKE, ROOT + "close"}
+                if path == INVOKE:
+                    assert json.loads(request["data"])["id"] in {"places.view", "map.coverage"}
+            with client.open(**request) as reply:
+                headers = {key: reply.headers[key] for key in
+                           ("Content-Type", "Content-Security-Policy", "Referrer-Policy")}
+                print(json.dumps(dict(status=reply.status_code, headers=headers,
+                                      body=reply.get_data(as_text=True))), flush=True)
