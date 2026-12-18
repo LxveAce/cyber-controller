@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "extends": "drive-report",
+  "name": "wire-mobile-files",
+  "title": "Phone and UNO surveys",
+  "commands": [
+    {
+      "id": "drive-report.readMobile",
+      "label": "Read mobile survey",
+      "page": "drive-report",
+      "menuPath": ["File", "Import", "Drive", "Read mobile survey"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Drive on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"],
+      "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"],
+      "handler": "drive-report.readMobile",
+      "requestSchema": {"format": "string", "content": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "preview", "redact": ["path", "address", "name", "position", "location", "content"]}]
+    }
+  ]
+}

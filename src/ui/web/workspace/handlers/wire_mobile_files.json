@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "drive-report",
+      "id": "drive-report.readMobile",
+      "handler": "drive-report.readMobile",
+      "classes": ["READ"],
+      "freeText": ["format", "content"]
+    }
+  ]
+}
