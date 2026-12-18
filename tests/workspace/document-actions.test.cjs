@@ -178,7 +178,7 @@ test("STOP ALL keeps the scan request visible when board delivery is unavailable
 });
 
 test("recording tables say read only in the rail while Inventory has actions", async t => {
-  const page = await workspace(t);
+  const page = await workspace(t, "limited");
   if (!page) return;
   await page.goto("/work/settings/help");
   const rail = page.locator("#navigation a");
@@ -188,7 +188,7 @@ test("recording tables say read only in the rail while Inventory has actions", a
 });
 
 test("Help lists the same disconnected destinations marked in the rail", async t => {
-  const page = await workspace(t);
+  const page = await workspace(t, "limited");
   if (!page) return;
   await page.goto("/work/settings/help");
   await page.locator("#navigation a").first().waitFor({state: "attached"});
@@ -368,9 +368,11 @@ test("an expired capture in Files offers a new local selection", async t => {
   const page = await workspace(t);
   if (!page) return;
   await openCapture(page);
+  // Keep this tab's link visible while another tab evicts the capture.
+  const other = await page.context().newPage();
   for (const name of ["help", "preferences", "notifications"]) {
-    await page.goto("/work/settings/" + name);
-    await page.locator("#session-tabs").waitFor();
+    await other.goto("/work/settings/" + name);
+    await other.locator("#session-tabs").waitFor();
   }
   await page.locator('[data-list="files"]').click();
   const link = page.locator("#file-list a");
@@ -443,7 +445,7 @@ test("Raw explains an empty result and identifies the pane it opens", async t =>
 });
 
 test("unavailable commands explain missing handlers before focus", async t => {
-  const page = await workspace(t);
+  const page = await workspace(t, "limited");
   if (!page) return;
   await page.goto("/work/devices/inventory");
   await page.locator(".palette-trigger").click();
@@ -494,7 +496,7 @@ test("BLE disk storage requires fresh plaintext consent in Preferences", async t
 });
 
 test("missing Drive and Preferences support does not suggest signing in again", async t => {
-  const page = await workspace(t);
+  const page = await workspace(t, "limited");
   if (!page) return;
   for (const path of ["capture/drive", "settings/preferences"]) {
     await page.goto("/work/" + path);

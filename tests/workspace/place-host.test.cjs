@@ -30,6 +30,7 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
   doc.querySelectorAll = () => tagged(doc.body, "dialog").filter(d => d.open);
   doc.getElementById = id => nodes[id] ||= doc.createElement("div");
   const host = doc.getElementById("document");
+  host.querySelector = () => null;
   host.dataset = {};
   host.dispatchEvent = event => host.fire(event.type, event);
   host.removeEventListener = (type, fn) => {
@@ -86,7 +87,7 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
     CCWorkspacePalette: {mount: () => ({destroy() {}})},
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
-      return {destroy() {}, compose: () => ({update() {}, destroy() {}}), requestStop() {
+      return {destroy() {}, compose: () => ({followStart() {}, update() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
       }};

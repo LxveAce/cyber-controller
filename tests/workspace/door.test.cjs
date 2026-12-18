@@ -50,7 +50,7 @@ async function page({menus} = {}) {
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
       return frame = {updateOwed() {}, update() {}, destroy() {},
-        compose: () => ({update() {}, files() {}, destroy() {}}), requestStop() {
+        compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
       }};

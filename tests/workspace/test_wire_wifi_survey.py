@@ -208,7 +208,6 @@ def test_quiet_surveys_survive_an_interruption_before_stop(page, monkeypatch):
             assert dropped == 0
     finally:
         for run_id in runs.values():
-            page.ended.clear()
             page.stop(run_id)
     assert all(store.load(run_id).state == "done" for run_id in runs.values())
 

@@ -47,13 +47,34 @@ def storage_choices():
         yield
 
 
+@contextmanager
+def limited_install():
+    """Keep the recording readers but omit optional actions and their panels."""
+    from src.ui.web.workspace.kit.bindings import Catalogue
+
+    bind = Catalogue.bind
+    missing = {"drive", "library", "map", "capture-packets", "preferences"}
+
+    def readers_only(book, services):
+        handlers = bind(book, services)
+        for module in book.modules:
+            if module["slug"] in missing:
+                module.pop("panels", None)
+        return {name: handler for name, handler in handlers.items()
+                if book.owners[name] not in missing or name == "library.index"}
+
+    with patch.object(Catalogue, "bind", readers_only):
+        yield
+
+
 class Quiet(WSGIRequestHandler):
     def log_request(self, *args, **kwargs):
         pass
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as root, factory() as app, make_server(
+    install = limited_install if sys.argv[1:] == ["limited"] else nullcontext
+    with TemporaryDirectory() as root, install(), factory() as app, make_server(
             "127.0.0.1", 0, app, request_handler=Quiet) as server:
         app.extensions["cc_field"]._services["drive_store"] = SessionStore(Path(root) / "recordings")
         app.config["WORKSPACE_ENABLED"] = True
