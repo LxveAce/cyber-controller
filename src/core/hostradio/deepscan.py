@@ -3,13 +3,17 @@
 import json
 import math
 import os
+import re
 import select
 import shutil
+import socket
 import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Event, RLock, Thread, current_thread
+
+import psutil
 
 from .. import local_paths, tool_process
 from ..field.observation import Observation
@@ -24,6 +28,11 @@ _FIELDS = ("frame.time_epoch", "wlan.fc.type_subtype", "wlan.da", "wlan.sa",
            "wlan.bssid", "wlan_radio.frequency", "radiotap.dbm_antsignal",
            "wlan.ssid", "wlan.fc.protected", "frame")
 _PRIORITY = (11, 6, 1)
+_MAX_READERS = 3
+_CPU_LIMIT = 25
+_RECOVERY_CPU = 15
+_RECOVERY_SAMPLES = 3
+_SAMPLE_SECONDS = 10
 _FIVE = (36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116,
          120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165)
 _SUBTYPES = {0x04: 0x40, 0x05: 0x50, 0x08: 0x80, 0x0A: 0xA0,
@@ -241,6 +250,25 @@ def _observation(frame: dict, stamp: float) -> Observation | None:
         return None
 
 
+@dataclass(frozen=True)
+class _Radio:
+    identity: tuple[str, str, str]
+    mode: str
+    channel: int | None
+
+    @classmethod
+    def read(cls, iw, name):
+        info = tool_process.capture([iw, "dev", name, "info"], whole=5)
+        if info.code:
+            return None
+        fields = dict(re.findall(r"(?m)^[ \t]*(wiphy|ifindex|addr|type|channel)[ \t]+(\S+)", info.stdout))
+        if not fields.get("wiphy", "").isdigit():
+            return None
+        channel = fields.get("channel", "")
+        return cls(("phy" + fields["wiphy"], fields.get("ifindex", ""), fields.get("addr", "").upper()),
+                   fields.get("type", ""), int(channel) if channel.isdecimal() else None)
+
+
 @dataclass
 class _Listener:
     adapter: dict
@@ -255,7 +283,45 @@ class _Listener:
     error: str = ""
     cpu: float | None = None
     rate: float = 0.0
-    original_channel: int | None = None
+    original: _Radio | None = None
+    relief: str = ""
+    check: dict | None = None
+    cpu_sample: tuple[float, dict[int, float]] | None = None
+    low_samples: int = 0
+
+    def report(self):
+        prior = self.original.mode if self.original else None
+        return dict(interface=self.adapter["interface"], prior_mode=prior or self.adapter.get("type"),
+                    relief=self.relief, check=self.check, cpu=self.cpu,
+                    frames=self.frames, dropped=self.dropped, error=self.error)
+
+    def same_radio(self, current):
+        return bool(current and self.original and current.identity == self.original.identity)
+
+    def restore(self, iw):
+        name = self.adapter["interface"]
+        if not iw or not self.original:
+            return "The previous adapter mode could not be verified."
+        current = _Radio.read(iw, name)
+        changed = "Adapter missing or identity changed. Check the original adapter."
+        if not self.same_radio(current):
+            return changed
+        channel = self.original.channel
+        if channel is not None and current.channel != channel:
+            tool_process.capture([iw, "dev", name, "set", "channel", str(channel)], whole=5)
+            current = _Radio.read(iw, name)
+            if not self.same_radio(current):
+                return changed
+        if current.mode != "managed":
+            tool_process.capture([iw, "dev", name, "set", "type", "managed"], whole=5)
+            current = _Radio.read(iw, name)
+            if not self.same_radio(current):
+                return changed
+        if current.mode != "managed":
+            return "Managed mode was not confirmed."
+        if channel is not None and current.channel != channel:
+            return "The original channel was not confirmed."
+        return ""
 
 
 class DeepScan:
@@ -263,13 +329,16 @@ class DeepScan:
         self._ctx = ctx
         self._lock = RLock()
         self._listeners: list[_Listener] = []
+        self._completed = []
+        self._stopping = False
         self._rules = FrameRules(())
         self._requested = False
         self._plan = "balanced"
         self._error = ""
         self._closed = False
         self._level = 0
-        self._cap = 3
+        self._cap = _MAX_READERS
+        self._capacity_check = None
         self._counts = {"flock": 0, "deauth": 0, "networks": 0}
 
     def capabilities(self) -> list[dict]:
@@ -298,28 +367,32 @@ class DeepScan:
 
     def status(self) -> dict:
         with self._lock:
-            listeners = [dict(interface=w.adapter["interface"], original=w.adapter["interface"],
+            listeners = [dict(w.report(), original=w.adapter["interface"],
                               label=w.adapter.get("label", ""), bands=list(w.adapter.get("bands", ())),
-                              channels=len(w.steps), frames=w.frames,
-                              frames_per_s=w.rate, cpu=w.cpu,
-                              dropped=w.dropped, error=w.error) for w in self._listeners]
+                              channels=len(w.steps), frames_per_s=w.rate,
+                              running=not w.stop.is_set() and w.tree is not None)
+                         for w in self._listeners]
+            active = sum(row["running"] for row in listeners)
             return dict(ok=not self._error, requested=self._requested,
-                        running=bool(listeners) and any(not w.stop.is_set() and w.tree for w in self._listeners),
-                        state="error" if self._error else "ready" if listeners else "off",
+                        running=bool(active), completed=self._completed, capacity_check=self._capacity_check,
+                        state="error" if self._error else "ready" if active else "off",
                         reason=self._error, error=self._error, plan=self._plan,
                         level=self._level, cap=self._cap, listeners=listeners,
-                        counts=dict(self._counts), active=len(listeners),
+                        counts=dict(self._counts), active=active,
                         fallback="Scanning normally" if not listeners else "")
 
     def start(self, plan, adapters) -> dict:
         with self._lock:
             if self._closed:
                 return {"ok": False, "reason": "Deep scan is closed"}
+            if self._stopping:
+                return {"ok": False, "reason": "Deep scan is stopping"}
             if self._listeners:
                 return self.status()
             self._requested = True
             self._plan = plan
             self._error = ""
+            self._level = 0
             if plan not in ("balanced", "flock") or not isinstance(adapters, list):
                 self._error = "Invalid deep scan plan or adapters"
                 return self.status()
@@ -355,20 +428,17 @@ class DeepScan:
                 self._listeners.append(worker)
                 worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
                 worker.thread.start()
-            workers = list(self._listeners)
+            workers = self._listeners
+            reason = self._error
         for worker in workers:
             if not worker.ready.wait(8):
-                self._error = "Capture process did not become ready"
+                reason = "Capture process did not become ready"
                 break
             if worker.error:
-                self._error = worker.error
+                reason = worker.error
                 break
-        if self._error:
-            reason = self._error
-            self.stop()
-            with self._lock:
-                self._requested = True
-                self._error = reason
+        if reason:
+            return self._stop(workers, reason)
         return self.status()
 
     def _run(self, worker: _Listener, tshark: str, iw: str | None) -> None:
@@ -380,12 +450,15 @@ class DeepScan:
             argv += ["-e", field_name]
         try:
             if iw:
-                old = tool_process.capture([iw, "dev", name, "info"], whole=5)
-                if not old.code:
-                    import re
-                    found = re.search(r"\bchannel\s+(\d+)\s+\(\d+ MHz\)", old.stdout)
-                    if found:
-                        worker.original_channel = int(found[1])
+                original = _Radio.read(iw, name)
+                if (not original or original.mode not in ("", "managed")
+                        or worker.adapter.get("phy") and worker.adapter["phy"] != original.identity[0]
+                        or worker.adapter.get("mac") and worker.adapter["mac"].upper() != original.identity[2]):
+                    worker.error = "Adapter identity or mode changed before start"
+                    return
+                worker.original = original
+            if worker.stop.is_set():
+                return
             worker.tree = tool_process.OwnedTree(argv, None)
             worker.ready.set()
             if iw and worker.steps:
@@ -393,8 +466,16 @@ class DeepScan:
                 hopper.start()
             pending = b""
             began = time.monotonic()
+            self._load(worker, began)
             sample_frames = 0
             while not worker.stop.is_set() and not worker.tree.gone():
+                now = time.monotonic()
+                if now - began >= _SAMPLE_SECONDS:
+                    worker.rate = round(sample_frames / (now - began), 1)
+                    began, sample_frames = now, 0
+                    self._load(worker, now)
+                    if worker.stop.is_set():
+                        break
                 ready, _, _ = select.select([worker.tree.output], [], [], 0.25)
                 if not ready:
                     continue
@@ -405,7 +486,7 @@ class DeepScan:
                 if len(pending) > 262144:
                     pending = b""
                     worker.dropped += 1
-                while b"\n" in pending:
+                while b"\n" in pending and not worker.stop.is_set():
                     line, pending = pending.split(b"\n", 1)
                     parsed = _parse_line(line.decode("utf-8", "replace"), name)
                     if parsed is None:
@@ -431,12 +512,6 @@ class DeepScan:
                         if event.rule in ("probe", "addr1", "addr2", "addr3", "deauth"):
                             with self._lock:
                                 self._counts["deauth" if event.rule == "deauth" else "flock"] += 1
-                    elapsed = time.monotonic() - began
-                    if elapsed >= 10:
-                        worker.rate = round(sample_frames / elapsed, 1)
-                        began = time.monotonic()
-                        sample_frames = 0
-                        self._load(worker)
             if not worker.stop.is_set():
                 worker.error = "Capture process stopped"
         except (OSError, ValueError, RuntimeError) as exc:
@@ -446,19 +521,25 @@ class DeepScan:
             worker.stop.set()
             if hopper is not None:
                 hopper.join(timeout=5)
-            if worker.tree is not None:
-                worker.tree.end()
-                worker.tree.close()
-                worker.tree = None
-            if iw:
-                if worker.original_channel is not None:
-                    tool_process.capture([iw, "dev", name, "set", "channel",
-                                          str(worker.original_channel)], whole=5)
-                result = tool_process.capture([iw, "dev", name, "set", "type", "managed"], whole=5)
-                if result.code:
+            try:
+                tree = worker.tree
+                try:
+                    gone = tree is None or tree.end()
+                finally:
+                    worker.tree = None
+                    if tree is not None:
+                        tree.close()
+                if not gone or hopper and hopper.is_alive():
+                    reason = "Reader shutdown could not be confirmed."
+                else:
+                    reason = worker.restore(iw)
+            except (OSError, RuntimeError, ValueError):
+                reason = "Adapter check failed."
+            with self._lock:
+                worker.check = dict(verified=not reason, reason=reason, at=time.time())
+                if reason and (worker.original or not iw):
                     worker.error = "Adapter restoration uncertain"
-            if worker.error:
-                with self._lock:
+                if worker.error:
                     self._error = worker.error
 
     def _hop(self, worker: _Listener, iw: str) -> None:
@@ -471,6 +552,16 @@ class DeepScan:
             for frequency, dwell in worker.steps:
                 if worker.stop.is_set():
                     break
+                try:
+                    index = socket.if_nametoindex(name)
+                except OSError:
+                    index = None
+                if not worker.original or str(index) != worker.original.identity[1]:
+                    worker.error = "Adapter missing or identity changed"
+                    worker.stop.set()
+                    break
+                if worker.stop.is_set():
+                    break
                 result = tool_process.capture([iw, "dev", name, "set", "channel",
                                                str(mhz_to_channel(frequency))], whole=2)
                 if result.code:
@@ -479,22 +570,54 @@ class DeepScan:
                 elif worker.stop.wait(dwell / 1000):
                     break
 
-    def _load(self, worker: _Listener) -> None:
+    @staticmethod
+    def _sample_cpu(worker: _Listener, now: float) -> float | None:
+        previous_sample = worker.cpu_sample
         try:
-            import psutil
             process = psutil.Process(worker.tree.process.pid)
-            children = [process, *process.children(recursive=True)]
-            cpu = sum(p.cpu_percent(interval=None) for p in children)
-        except (ImportError, OSError, RuntimeError):
-            return
-        worker.cpu = cpu
-        if cpu <= 25:
-            return
+            times = {}
+            for part in [process, *process.children(recursive=True)]:
+                usage = part.cpu_times()
+                times[part.pid] = usage.user + usage.system
+        except (psutil.Error, OSError, RuntimeError):
+            worker.cpu_sample = None
+            return None
+        worker.cpu_sample = now, times
+        if not previous_sample:
+            return None
+        then, previous = previous_sample
+        if (times.keys() != previous.keys() or not _SAMPLE_SECONDS <= now - then <= 2 * _SAMPLE_SECONDS
+                or any(value < previous[pid] for pid, value in times.items())):
+            return None
+        return sum(value - previous[pid] for pid, value in times.items()) * 100 / (now - then)
+
+    def _load(self, worker: _Listener, now: float) -> None:
+        cpu = self._sample_cpu(worker, now)
         with self._lock:
-            if len(self._listeners) > 1:
-                self._cap = max(1, len(self._listeners) - 1)
-                self._listeners[-1].stop.set()
+            active = [w for w in self._listeners if not w.stop.is_set()]
+            if worker.stop.is_set() or not any(w is worker for w in active):
+                return
+            worker.cpu = round(cpu, 1) if cpu is not None else None
+            worker.low_samples = worker.low_samples + 1 if cpu is not None and cpu <= _RECOVERY_CPU else 0
+            if cpu is None or cpu <= _CPU_LIMIT:
+                if self._cap == _MAX_READERS:
+                    return
+                stable = all(w.low_samples >= _RECOVERY_SAMPLES and w.cpu_sample
+                             and now - w.cpu_sample[0] <= 1.5 * _SAMPLE_SECONDS for w in active)
+                released = [w for w in self._listeners if w.stop.is_set()]
+                if stable and all(w.check and w.check["verified"] for w in released):
+                    self._cap = _MAX_READERS
+                    self._capacity_check = dict(at=time.time(), samples=_RECOVERY_SAMPLES, cap=self._cap)
+                return
+            for reader in active:
+                reader.low_samples = 0
+            reason = f"{worker.adapter['interface']} used {worker.cpu}% CPU. The limit is {_CPU_LIMIT}%."
+            if len(active) > 1:
+                self._cap = len(active) - 1
+                active[-1].relief = reason
+                active[-1].stop.set()
             else:
+                worker.relief = reason
                 self._level += 1
                 if self._level == 3:
                     worker.steps = _steps("flock", set(worker.adapter.get("bands", ())))
@@ -503,16 +626,28 @@ class DeepScan:
                     self._error = "Busy CPU: Deep scan stopped. Scanning normally."
 
     def stop(self) -> dict:
+        return self._stop()
+
+    def _stop(self, expected=None, failure="") -> dict:
         with self._lock:
             workers = self._listeners
-            self._listeners = []
+            if expected is not None and workers is not expected:
+                return self.status()
+            self._requested = False
+            self._stopping = True
             for worker in workers:
                 worker.stop.set()
         for worker in workers:
             if worker.thread is not None and worker.thread is not current_thread():
                 worker.thread.join()
         with self._lock:
-            self._requested = False
+            if workers is self._listeners:
+                if workers:
+                    self._completed = [worker.report() for worker in workers]
+                self._listeners = []
+                self._stopping = False
+                if failure:
+                    self._error = failure
             return self.status()
 
     def running(self) -> bool:
@@ -523,8 +658,9 @@ class DeepScan:
         self.stop()
 
     def close(self) -> None:
+        with self._lock:
+            self._closed = True
         self.stop()
-        self._closed = True
 
 
 def build(ctx):

@@ -7,6 +7,7 @@ from flask import request
 
 from src.config import settings
 from src.core import tool_process
+from src.core.hostradio.ble_host import _MAX_RESTARTS
 from src.core.hostradio.service import radio_control
 from src.ui.web import gate_api
 
@@ -29,6 +30,25 @@ def _wifi_status(wifi):
             summary = f"{service['reason']}{reported} Desktop checks adapters and runs Wi-Fi sweeps."
         status["fallback"] = " ".join(filter(None, (status.get("fallback"), summary)))
     return status
+
+
+def _bluetooth_status(service):
+    status = _status(service)
+    retries = status.get("restarts")
+    attempted = status.get("running") or retries or (status["available"] and status.get("reason"))
+    status.update(retry_limit=_MAX_RESTARTS,
+                  attempts=retries + 1 if attempted and retries is not None else None,
+                  exhausted=bool(not status.get("running") and retries == _MAX_RESTARTS
+                                 and status.get("reason")))
+    return status
+
+
+def _scan_status(service):
+    scan = _status(service)
+    if scan.get("listeners"):
+        scan["released"] = [row for row in scan["listeners"] if row.get("check")]
+        scan["listeners"] = [row for row in scan["listeners"] if not row.get("check")]
+    return scan
 
 
 def _invalid(message):
@@ -63,15 +83,16 @@ def register(app, ctx):
         ble = ctx.service("host_ble")
         deep = ctx.service("deepscan")
         local = ctx.local_only and gate_api.made_here(ctx.behind_proxy)
-        state = dict(local=local, wifi=_wifi_status(wifi), ble=_status(ble), deepscan=_status(deep),
+        state = dict(local=local, wifi=_wifi_status(wifi), ble=_bluetooth_status(ble), deepscan=_scan_status(deep),
                      available=any(s is not None for s in (wifi, ble, deep)))
         scan = state["deepscan"]
         uncertain = "Adapter restoration uncertain"
+        unresolved = {
+            row["interface"] for group in ("listeners", "released", "completed") for row in scan.get(group, ())
+            if row.get("error") == uncertain or (row.get("check") or {}).get("verified") is False
+        }
         state["health"] = {
-            "restoration_uncertain": (
-                uncertain in (scan.get("error"), scan.get("reason"))
-                or any(row.get("error") == uncertain for row in scan.get("listeners", ()))
-            ),
+            "restoration_uncertain": bool(unresolved) or uncertain in (scan.get("error"), scan.get("reason")),
         }
         if request.args.get("brief") != "1":
             check = capability_check
@@ -81,7 +102,9 @@ def register(app, ctx):
             if checked is not None and not known:
                 check.pop("inventory", None)
             state.update(adapters=adapters, tshark_configured=check.get("configured"),
-                         capabilities=capabilities if known else [],
+                         capabilities=[dict(row, available=False, reason=uncertain)
+                                       if row["interface"] in unresolved else row
+                                       for row in capabilities] if known else [],
                          capabilities_reason="" if known else "not looked yet")
         return state
 
