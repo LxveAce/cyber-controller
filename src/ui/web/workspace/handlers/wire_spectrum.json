@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"spectrum","id":"spectrum.rank","handler":"spectrum.rank","classes":["READ"],"freeText":["id"]},
+    {"scope":"spectrum","id":"spectrum.recordings","handler":"spectrum.recordings","classes":["READ"]},
+    {"scope":"spectrum","id":"spectrum.reference","handler":"spectrum.reference","classes":["READ"],"freeText":["record"]}
+  ]
+}

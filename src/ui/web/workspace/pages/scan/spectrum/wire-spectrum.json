@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "extends": "spectrum",
+  "name": "wire-spectrum",
+  "title": "Saved spectrum analysis",
+  "commands": [
+    {
+      "id": "spectrum.rank", "label": "Rank peaks", "page": "spectrum",
+      "menuPath": ["Statistics", "Scan", "Spectrum", "Rank peaks"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.rank",
+      "requestSchema": {"id": "string"}, "confirmation": "none",
+      "outputs": [{"type": "spectrum", "redact": []}]
+    },
+    {
+      "id": "spectrum.recordings", "label": "List IQ recordings", "page": "spectrum",
+      "menuPath": ["File", "Scan", "Spectrum", "List IQ recordings"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Read IQ recordings on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.recordings",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "spectrum", "redact": []}]
+    },
+    {
+      "id": "spectrum.reference", "label": "Measure reference", "page": "spectrum",
+      "menuPath": ["Statistics", "Scan", "Spectrum", "Measure reference"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Read IQ recordings on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "spectrum.reference",
+      "requestSchema": {"record": "string", "referenceHz": "number"}, "confirmation": "none",
+      "outputs": [{"type": "spectrum", "redact": []}]
+    }
+  ]
+}
