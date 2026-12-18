@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "notifications", "id": "notifications.add", "handler": "notifications.add",
+     "classes": ["WRITES"], "freeText": ["list", "entry"]},
+    {"scope": "notifications", "id": "notifications.replace", "handler": "notifications.replace",
+     "classes": ["ERASES"], "freeText": ["list", "entry", "oldest"]},
+    {"scope": "notifications", "id": "notifications.remove", "handler": "notifications.remove",
+     "classes": ["ERASES"], "freeText": ["list", "entry"]}
+  ]
+}

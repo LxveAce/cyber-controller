@@ -1,0 +1,270 @@
+"use strict";
+
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {createInterface} = require("node:readline");
+
+const origin = "http://localhost";
+const path = "/work/settings/notifications";
+
+async function open(t) {
+  assert.ok(process.env.CC_ISO_HOME);
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  t.after(() => browser.close());
+  const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_notifications"],
+    {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
+  const ended = once(app, "exit");
+  t.after(async () => {
+    app.stdin.end();
+    assert.equal((await ended)[0], 0);
+  });
+  const replies = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  let queue = Promise.resolve();
+  function send(item) {
+    queue = queue.then(async () => {
+      app.stdin.write(JSON.stringify(item) + "\n");
+      const response = await replies.next();
+      assert.ok(!response.done, "The isolated client stopped");
+      return JSON.parse(response.value);
+    });
+    return queue;
+  }
+
+  const page = await browser.newPage({offline: true, serviceWorkers: "block",
+    viewport: {width: 1440, height: 1080}});
+  page.setDefaultTimeout(10000);
+  const errors = [], posts = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const allowed = [path, "/api/work/commands", "/api/work/boards", "/api/work/invoke",
+      "/api/alerts/prefs", "/api/alerts/lists", "/api/alerts/state", "/api/alerts/sounds"];
+    if (url.origin !== origin || !(allowed.includes(url.pathname) ||
+        url.pathname.startsWith("/work/assets/")) ||
+        (req.method() !== "GET" && url.pathname !== "/api/work/invoke")) {
+      errors.push(url.pathname);
+      return route.abort();
+    }
+    const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
+      name === "content-type" || name === "x-csrf-token" || name.startsWith("x-workspace-")));
+    const item = {path: url.pathname, headers, method: req.method(), data: req.postData()};
+    const {writes, ...response} = await send(item);
+    if (item.method === "POST") {
+      const event = JSON.parse(item.data);
+      assert.ok(headers["x-csrf-token"] && event.registryRevision && event.documentId);
+      posts.push({event, status: response.status, writes, result: JSON.parse(response.body).result});
+    }
+    await route.fulfill(response);
+  });
+  await page.goto(origin + path);
+  const panel = page.locator('section.notifications[aria-label="Notifications"]');
+  await panel.getByText("Preferences loaded.").waitFor();
+  await page.getByText("Saved selections loaded.").waitFor();
+  assert.equal(await panel.count(), 1);
+  const review = page.locator("body > dialog[open]");
+  async function accept(id, risk) {
+    await review.getByText(risk, {exact: true}).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
+    const before = posts.at(-1);
+    assert.equal(before.event.id, id);
+    assert.equal(before.status, 428);
+    await review.getByText("Confirm", {exact: true}).press("Enter");
+  }
+  const read = async name => JSON.parse((await send({path: "/api/alerts/" + name})).body);
+  return {page, panel, accept, read, posts, errors, review, send};
+}
+
+test("Drive choices and banner preview match both saved configurations", async t => {
+  const {page, panel, accept, read, posts, errors} = await open(t);
+  const active = panel.getByLabel("Drive alerts", {exact: true});
+  const placement = panel.getByLabel("Placement", {exact: true});
+  const rows = panel.locator(".notice-category:not(.notice-labels)");
+  const save = panel.locator('[data-command="notifications.save"]');
+  const dialog = panel.locator("dialog[open]");
+  const choices = rows.locator("label:first-child input");
+  assert.equal(await rows.count(), 22);
+  assert.equal(await rows.locator("label:first-child input:checked").count(), 5);
+  for (const [enabled, position, label, key] of [
+    [false, "top", "Tile", "tile"], [true, "bottom", "Drone", "drone"]
+  ]) {
+    await active.setChecked(enabled);
+    await placement.selectOption(position);
+    await panel.getByLabel(label, {exact: true}).check();
+    await page.getByText(new RegExp("Banner " + position + ".*Add " + label)).waitFor();
+    await save.press("Enter");
+    await dialog.getByText(/Drive alerts/).waitFor();
+    assert.match(await dialog.locator("p").textContent(), new RegExp(position, "i"));
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
+    await page.keyboard.press("Escape");
+    assert.equal((await read("prefs")).prefs.categories.includes(key), false);
+    await save.press("Enter");
+    await dialog.getByRole("button", {name: /Save preferences/}).click();
+    await accept("notifications.save", "WRITES");
+    await panel.getByText("Preferences saved.", {exact: true}).waitFor();
+    const {prefs} = await read("prefs");
+    assert.equal(prefs.enabled, enabled);
+    assert.equal(prefs.placement, position);
+    assert.ok(prefs.categories.includes(key));
+    await page.reload();
+    await panel.getByText("Preferences loaded.").waitFor();
+    assert.equal(await active.isChecked(), enabled);
+    assert.equal(await placement.inputValue(), position);
+    assert.ok(await panel.getByLabel(label, {exact: true}).isChecked());
+  }
+  for (const input of await choices.all()) {
+    if (await input.isChecked()) await input.uncheck();
+  }
+  await save.click();
+  await panel.getByText(/Choose a category/).waitFor();
+  assert.deepEqual(posts.filter(p => p.event.id === "notifications.save").map(p => p.status),
+    [428, 200, 428, 200]);
+  assert.deepEqual(errors, []);
+});
+
+test("Personal and silence lists use one reviewed edit and keep private values out of raw output",
+  async t => {
+    const {page, panel, accept, read, posts, errors, review, send} = await open(t);
+    const watch = panel.getByLabel("Name, pattern or address", {exact: true});
+    const skip = panel.getByLabel("Name or address", {exact: true});
+    const dialog = panel.locator("dialog[open]");
+    const raw = page.locator("#work-raw");
+    let writes = 0;
+    async function saved(list, count, kind, replacement) {
+      const title = list === "watch" ? "My alerts" : "Silenced";
+      if (replacement) await panel.getByText(replacement, {exact: true}).waitFor();
+      await panel.getByRole("heading", {name: new RegExp(title + " .*" + count + "/")}).waitFor();
+      const reply = posts.at(-1);
+      assert.equal(reply.status, 200);
+      assert.equal(reply.writes, ++writes);
+      assert.deepEqual(JSON.parse(await raw.textContent()), reply.result);
+      assert.equal(reply.result[list], "[withheld]");
+      assert.equal(reply.result.count, count);
+      assert.equal(reply.result.type, kind);
+      assert.equal((await read("lists"))[list].length, count);
+    }
+    async function propose(input, entry, verb = "Add") {
+      await input.fill(entry);
+      await input.press("Enter");
+      await dialog.waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
+      assert.ok((await dialog.locator("p").textContent()).includes(entry));
+      await dialog.getByRole("button", {name: new RegExp("^" + verb)}).press("Enter");
+    }
+    async function palette(id) {
+      await page.locator("main").focus();
+      await page.keyboard.press("Control+k");
+      const box = page.getByRole("combobox", {name: "Find a page or command"});
+      await box.fill(id);
+      await box.press("Enter");
+      await review.getByText("Confirm", {exact: true}).waitFor();
+    }
+
+    await watch.fill("Lab");
+    await palette("notifications.add");
+    await review.getByText("Cancel", {exact: true}).click();
+    assert.equal(await watch.inputValue(), "Lab");
+    assert.equal(posts.at(-1).writes, 0);
+    await palette("notifications.add");
+    await accept("notifications.add", "WRITES");
+    await saved("watch", 6, "Name");
+    await propose(watch, "Room-?");
+    await accept("notifications.add", "WRITES");
+    await saved("watch", 7, "Pattern");
+    await propose(watch, "02:00:00:00:00:01");
+    await accept("notifications.add", "WRITES");
+    await saved("watch", 8, "Address");
+    await panel.getByLabel("Placement", {exact: true}).selectOption("top");
+    await panel.getByLabel("Ring camera", {exact: true}).check();
+    if (process.env.WIRE_NOTIFICATIONS_PROOF) {
+      await panel.evaluate(el => el.previousElementSibling.scrollIntoView());
+      await page.screenshot({path: process.env.WIRE_NOTIFICATIONS_PROOF});
+    }
+    await page.reload();
+    await panel.getByText("Preferences loaded.").waitFor();
+    await panel.getByText("Room-?", {exact: true}).waitFor();
+    await watch.fill("Extra");
+    await watch.press("Enter");
+    await panel.getByText(/holds eight/).waitFor();
+    assert.equal((await read("lists")).watch.length, 8);
+
+    await propose(skip, "Booth");
+    await accept("notifications.add", "WRITES");
+    await saved("skip", 31, "Name");
+    await propose(skip, "Lobby");
+    await accept("notifications.add", "WRITES");
+    await saved("skip", 32, "Name", "Lobby");
+    await skip.fill("Atrium");
+    await skip.press("Enter");
+    await dialog.getByText(/Replace the oldest silenced entry/).waitFor();
+    assert.match(await dialog.locator("p").textContent(), /Silent 29/);
+    await page.keyboard.press("Escape");
+    assert.equal((await read("lists")).skip.at(-1), "Silent 29");
+    await propose(skip, "Atrium", "Replace oldest");
+    await review.getByText(/oldest silenced/).waitFor();
+    await accept("notifications.replace", "ERASES");
+    await saved("skip", 32, "Name", "Atrium");
+    assert.equal((await read("lists")).skip.at(-1), "Silent 28");
+    await propose(skip, "Lobby west", "Replace oldest");
+    await accept("notifications.replace", "ERASES");
+    await saved("skip", 32, "Name", "Lobby west");
+    for (const [entry, list, count, kind] of [
+      ["Lobby west", "skip", 31, "Name"], ["Room-?", "watch", 7, "Pattern"]
+    ]) {
+      await panel.getByRole("button", {name: "Remove " + entry + " from"}).press("Enter");
+      await dialog.getByRole("button", {name: /^Remove/}).click();
+      await accept("notifications.remove", "ERASES");
+      await saved(list, count, kind);
+      assert.ok(!(await read("lists"))[list].includes(entry));
+    }
+    await panel.getByRole("button", {name: "Remove Lab from"}).press("Enter");
+    await dialog.getByRole("button", {name: "Cancel"}).click();
+    assert.ok((await read("lists")).watch.includes("Lab"));
+    await propose(watch, "Waiting");
+    await review.getByText("Confirm", {exact: true}).waitFor();
+    const latest = posts.at(-1).event;
+    await watch.evaluate(input => {
+      input.value = "Changed";
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+    });
+    await review.waitFor({state: "hidden"});
+    assert.equal(await watch.inputValue(), "Changed");
+    const csrf = await page.evaluate(() => JSON.parse(document.querySelector("#workspace-config").textContent)[0].csrf);
+    const stale = await send({method: "POST", path: "/api/work/invoke", headers: {"X-CSRF-Token": csrf},
+      json: {...latest, revision: -1}});
+    assert.equal(stale.status, 409);
+    assert.equal(stale.writes, writes);
+    assert.equal(posts.filter(p => p.event.id === "notifications.add" && p.status === 200).length, 5);
+    await propose(watch, "Still here");
+    await review.getByText("Confirm", {exact: true}).waitFor();
+    const competing = {method: "POST", path: "/api/work/invoke",
+      json: {...latest, request: {list: "skip", entry: "Another edit"}},
+      headers: {"X-CSRF-Token": csrf}};
+    const challenge = await send(competing);
+    assert.equal(challenge.status, 428);
+    const other = await send({...competing, headers: {...competing.headers,
+      "X-Workspace-Decision": JSON.parse(challenge.body).decision, "X-Workspace-Confirm": "true"}});
+    assert.equal(other.status, 200);
+    await accept("notifications.add", "WRITES");
+    await panel.getByText(/Save cancelled or unverified/).waitFor();
+    assert.equal(posts.at(-1).status, 403);
+    assert.equal(posts.at(-1).writes, other.writes);
+    assert.equal(await watch.inputValue(), "Still here");
+    assert.ok(!(await read("lists")).watch.includes("Still here"));
+    await panel.getByRole("button", {name: "Reload preferences"}).click();
+    await panel.getByText("Another edit", {exact: true}).waitFor();
+    assert.equal(await watch.inputValue(), "Still here");
+    const before = posts.length;
+    await page.evaluate(() => {
+      const button = document.querySelector('[data-command="notifications.add"]');
+      window.workspace.destroy();
+      button.click();
+    });
+    assert.equal(await panel.count(), 0);
+    assert.equal(posts.length, before);
+    assert.deepEqual(errors, []);
+  });

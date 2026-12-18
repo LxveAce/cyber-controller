@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "extends": "notifications",
+  "name": "wire-notifications",
+  "title": "Drive alerts and personal rules"
+}
