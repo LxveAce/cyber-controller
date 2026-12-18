@@ -86,7 +86,8 @@ def workspace(root):
 def event(client, record, order="recent", flagged=False):
     boot = bootstrap(client, PAGE)[1]
     snapshot = client.get(COMMANDS).json
-    commands = {item["id"]: item for item in snapshot["commands"] if item["page"] == "evidence"}
+    commands = {item["id"]: item for item in snapshot["commands"]
+                if item["page"] == "evidence" and item["id"].startswith("evidence.")}
     assert commands.keys() == {COMMAND, EXPORT}
     assert commands[COMMAND]["dangerClass"] == ["READ"]
     assert commands[EXPORT]["dangerClass"] == ["SHARES", "WRITES"]
@@ -416,9 +417,12 @@ def serve(root):
             before = engine.call_count
             if path == INVOKE:
                 command = json.loads(message["data"])["id"]
-                assert command in (COMMAND, EXPORT)
+                assert command in (COMMAND, EXPORT, "reconHistory.refresh")
             response = client.open(**message)
-            if path == INVOKE and command == EXPORT:
+            if path == INVOKE and command == "reconHistory.refresh":
+                assert response.status_code == 200 and response.json["result"]["kind"] == "reconHistory"
+                assert engine.call_count == before
+            elif path == INVOKE and command == EXPORT:
                 if response.status_code == 200:
                     check_export(root, response.json["result"])
                 elif response.status_code == 403:

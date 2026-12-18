@@ -13,6 +13,7 @@ const path = "/work/analyze/evidence";
 const invoke = "/api/work/invoke";
 const commands = "/api/work/commands";
 const exportId = "evidence.exportHistory";
+const reconId = "reconHistory.refresh";
 
 test("Evidence reads the selected history once, clears refusals and unmounts", {timeout: 60000}, async t => {
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -47,7 +48,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     const event = url.pathname === invoke ? req.postDataJSON() : null;
     if (event) {
       assert.equal(req.method(), "POST");
-      assert.ok(["evidence.history", exportId].includes(event.id));
+      assert.ok(["evidence.history", exportId, reconId].includes(event.id));
       assert.ok(headers["x-csrf-token"]);
       assert.equal(event.documentId, headers["x-workspace-document"]);
       assert.equal(event.registryRevision, snapshot.revision);
@@ -64,7 +65,11 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     await route.fulfill(response);
   });
 
-  const panel = page.locator("#document .evidence");
+  const section = name => page.locator("#document > section").filter({
+    has: page.getByRole("heading", {name, exact: true})
+  });
+  const panel = section("Observation history");
+  const recon = section("Recon alert history");
   const button = panel.getByRole("button", {name: "Review evidence", exact: true});
   const save = panel.getByRole("button", {name: /Export redacted evidence/});
   const source = panel.getByRole("combobox", {name: "History"});
@@ -107,9 +112,12 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
 
   await page.goto(origin + path);
   await button.waitFor();
+  await recon.getByRole("status").filter({hasText: "Page 1 of 1"}).waitFor();
+  assert.deepEqual(posts.map(post => post.event.id), [reconId]);
+  assert.equal(posts[0].reply.result.retained, 2);
+  assert.match(await recon.innerText(), /2 retained of 2 alerts/);
   assert.ok(await save.isDisabled());
   assert.equal(await button.count(), 1);
-  assert.equal(posts.length, 0);
   const latest = await run(menu);
   assert.equal(latest.history.references.length, 2);
   assert.equal(latest.gaps.brokenReferences, 1);
@@ -225,6 +233,8 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     await run(denied, 403);
   }
   const count = posts.length;
+  assert.equal(posts.filter(post => post.event.id === reconId).length, 1);
+  assert.match(await recon.innerText(), /2 retained of 2 alerts/);
   const detached = await button.elementHandle();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   assert.equal(await panel.count(), 0);
