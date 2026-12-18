@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.hardwareChanges", "handler": "receivers.hardwareChanges",
+     "classes": ["READ"], "freeText": ["receiver"]}
+  ]
+}
