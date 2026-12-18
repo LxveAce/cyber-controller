@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "extends": "listen",
+  "name": "listen-tuning",
+  "title": "Tuning preview",
+  "commands": [
+    {
+      "id": "listen.previewTuning", "label": "Preview tuning", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Preview tuning"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.previewTuning",
+      "requestSchema": {"country":"string","mhz":"string","channel":"string","offset":"integer"},
+      "confirmation": "none", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.receive", "label": "Start with gain and squelch", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Start with gain and squelch · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.receive",
+      "requestSchema": {"receiver":"string","mode":"string","freq_hz":"integer","acknowledged":"boolean","gain":"string","squelch":"integer"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": []}]
+    },
+    {
+      "id": "listen.gate", "label": "Apply squelch", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Apply squelch · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.gate",
+      "requestSchema": {"runId":"string","squelch":"integer"},
+      "confirmation": "required", "outputs": [{"type": "status", "redact": []}]
+    }
+  ]
+}

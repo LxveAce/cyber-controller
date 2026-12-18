@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "listen", "id": "listen.previewTuning", "handler": "listen.previewTuning", "classes": ["READ"], "freeText": ["country","mhz","channel"]},
+    {"scope": "listen", "id": "listen.receive", "handler": "listen.receive", "classes": ["WRITES"], "freeText": ["receiver","mode","gain"]},
+    {"scope": "listen", "id": "listen.gate", "handler": "listen.gate", "classes": ["WRITES"], "freeText": ["runId"]}
+  ]
+}

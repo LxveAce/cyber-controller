@@ -28,6 +28,22 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   frequency.min = "24000000";
   frequency.max = "1766000000";
   frequency.value = "99500000";
+  const identity = add(panel, "div", "", "listen-line");
+  const serial = add(add(identity, "label", "Match serial locally "), "input");
+  serial.autocomplete = "off";
+  const selected = add(identity, "span");
+  const hint = add(identity, "span", "", "ws-warning");
+  const settings = add(panel, "div", "", "listen-line");
+  const gain = add(add(settings, "label", "Receiver gain "), "select");
+  const squelch = add(add(settings, "label", "Receiver squelch "), "select");
+  for (let i = 0; i <= 9; i++) add(squelch, "option", i ? String(i) : "Off").value = i;
+  const gate = add(settings, "button", "Apply squelch · WRITES");
+  const volume = add(add(settings, "label", "Output volume "), "input");
+  volume.type = "range";
+  volume.value = "60";
+  const mute = add(add(settings, "label", "Mute "), "input");
+  mute.type = "checkbox";
+  const output = add(settings, "span");
   const notice = add(panel, "div", "", "listen-line listen-note");
   const accept = add(add(notice, "label", "I understand. Check local restrictions before listening, " +
     "recording or sharing radio audio. The decoder saves its output on this computer."), "input");
@@ -40,6 +56,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   const status = add(panel, "p", "Refresh to list RTL-SDR receivers.", "listen-line listen-monitor");
   status.setAttribute("role", "status");
   const audioNote = add(panel, "span", "", "listen-line ws-warning");
+  const monitor = add(panel, "div", "", "listen-line listen-monitor");
+  const meter = add(monitor, "meter");
+  meter.setAttribute("aria-label", "Signal level");
+  const levels = add(monitor, "span");
+  monitor.hidden = true;
   const previous = add(panel, "div", "", "listen-line");
   const found = new Map();
   function results(label, columns) {
@@ -85,8 +106,8 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   function publish() {
     const requests = context.requests;
     const hz = frequency.valueAsNumber;
-    const invalid = !Number.isInteger(hz) || !frequency.validity.valid ?
-      "Enter a frequency between 24 and 1766 MHz." : "";
+    const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
+      "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";
     const active = run ? "Stop this run first." : "";
     function bind(button, id, data, reason) {
@@ -97,17 +118,59 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       else requests[id] = data;
     }
     bind(refresh, "listen.discover", {}, active || wait);
-    bind(start, "listen.start", { receiver: receiver.value, freq_hz: hz, mode: mode.value,
-      acknowledged: accept.checked }, active || wait || invalid ||
+    const decoder = mode.value === "rtl_433";
+    const gated = !decoder && mode.value !== "wfm";
+    const threshold = gated ? Number(squelch.value) : 0;
+    const custom = !decoder && (gain.value !== "auto" || threshold !== 0);
+    start.dataset.command = custom ? "listen.receive" : "listen.start";
+    delete requests[custom ? "listen.start" : "listen.receive"];
+    const options = custom ? {gain: gain.value, squelch: threshold} : {};
+    bind(start, start.dataset.command, { receiver: receiver.value, freq_hz: hz, mode: mode.value,
+      acknowledged: accept.checked, ...options }, active || wait || invalid ||
       (!receiver.value && "Refresh and choose a free receiver.") ||
       (!accept.checked && "Acknowledge the notice first."));
     bind(tune, "listen.retune", { runId: run?.runId, freq_hz: hz }, wait || invalid ||
       (!run || run.decoder ? "Start audio to tune." : ""));
     bind(stop, "listen.halt", run, run ? "" : "No active receiver.");
+    gate.hidden = !run || !gated;
+    bind(gate, "listen.gate", {runId: run?.runId, squelch: threshold},
+      wait || (gate.hidden && "Start AM or narrow FM first.") ||
+      (latest?.squelch === threshold && "This threshold is already active."));
     if (run) requests["listen.follow"] = run;
     else delete requests["listen.follow"];
-    receiver.disabled = mode.disabled = accept.disabled = !!run || !!pending;
+    receiver.disabled = mode.disabled = accept.disabled = serial.disabled = !!run || !!pending;
+    gain.disabled = receiver.disabled || decoder;
+    squelch.disabled = !gated || !!pending;
+    squelch.title = gated ? "" : "Squelch applies to AM and narrow FM only.";
+    volume.disabled = mute.disabled = decoder;
     frequency.disabled = !!pending || !!run?.decoder;
+    host.dispatchEvent(new CustomEvent("listen-controls", {detail: {frequency, mode, publish}}));
+  }
+
+  function adjust() {
+    const value = mute.checked ? 0 : Number(volume.value) / 100;
+    if (stream) stream.output.gain.value = value;
+    output.textContent = mute.checked ? "Muted" : volume.value + "%";
+  }
+
+  function beginAudio(cursor = 0) {
+    silence();
+    monitor.hidden = true;
+    audioNote.textContent = "Waiting for audio samples.";
+    try {
+      const audio = new AudioContext();
+      const output = audio.createGain();
+      output.connect(audio.destination);
+      stream = {audio, output, cursor, at: 0, lost: 0, gaps: 0, closed: 0,
+        controller: new AbortController()};
+      adjust();
+      if (audio.state === "suspended") audio.resume().catch(() => {
+        if (stream?.audio === audio) audioNote.textContent = "Browser audio is suspended.";
+      });
+      play(stream);
+    } catch {
+      audioNote.textContent = "Web Audio unavailable. Stop the receiver.";
+    }
   }
 
   function silence() {
@@ -132,19 +195,40 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       if (lost == null) throw new Error();
       current.cursor = next;
       current.lost += lost;
-      if (current.lost) audioNote.textContent = current.lost + " audio samples missed.";
+      const now = audio.currentTime;
+      if (current.at && now > current.at && !current.empty) {
+        current.empty = true;
+        current.gaps++;
+        audioNote.textContent = "Buffer empty · Output gaps " + current.gaps;
+      }
       if (view.byteLength) {
+        current.empty = false;
+        const level = Number(response.headers.get("X-Level"));
+        const closed = response.headers.get("X-Gate") === "0";
+        if (closed && !current.gated) current.closed++;
+        current.gated = closed;
+        monitor.hidden = false;
+        meter.value = level;
+        const label = {nfm: "Relative quiet", am: "AM signal", wfm: "Audio level"}[latest.mode];
+        levels.textContent = [label + " " + Math.round(level * 100) + "%",
+          latest.mode === "wfm" ? "Gate off" : "Gate " + (closed ? "closed" : "open") +
+            " · Squelch " + latest.squelch,
+          "Suppressed intervals observed " + current.closed, "Samples dropped " + current.lost,
+          latest.mode === "am" && level >= 1 ? "Overload. Reduce gain." : ""].filter(Boolean).join(" · ");
         const buffer = audio.createBuffer(1, view.byteLength / 2, 24000);
         const samples = buffer.getChannelData(0);
         for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
         const source = audio.createBufferSource();
         source.buffer = buffer;
-        source.connect(audio.destination);
-        const at = Math.max(audio.currentTime + 0.05, current.at);
+        source.connect(current.output);
+        const at = current.at > now ? current.at : now + 0.15;
         source.start(at);
         current.at = at + buffer.duration;
+        audioNote.textContent = (audio.state === "running" ? "Mono audio buffered" : "Audio suspended") +
+          " · Output gaps " + current.gaps;
       }
-      current.timer = setTimeout(() => play(current), 90);
+      const wait = Math.max(90, (current.at - audio.currentTime - 0.2) * 1000);
+      current.timer = setTimeout(() => play(current), wait);
     } catch {
       if (stream !== current) return;
       silence();
@@ -156,7 +240,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     clearTimeout(timer);
     if (!run || life.signal.aborted || context.denied || context.connected === false) return;
     timer = setTimeout(async () => {
-      if (pending || doc.querySelector("dialog[open]")) return schedule();
+      if (pending || frequency.dataset.preview || doc.querySelector("dialog[open]")) return schedule();
       const target = run;
       const result = await context.invoke("listen.follow", target);
       if (!result && run === target && !life.signal.aborted) {
@@ -168,13 +252,20 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
 
   function heard({ detail: report }) {
     if (report?.receivers) {
+      serial.value = "";
+      gain.replaceChildren();
+      for (const value of report.gains) {
+        add(gain, "option", value === "auto" ? "Automatic" : value + " dB").value = value;
+      }
       previous.replaceChildren();
       found.clear();
       receiver.replaceChildren();
       for (const row of report.receivers) {
         const option = add(receiver, "option", row.label + (row.busy ? " (in use)" : ""));
         option.value = row.key;
-        option.disabled = row.busy;
+        option.disabled = row.busy || row.ambiguous;
+        option.dataset.hint = row.hint;
+        option.dataset.serialId = row.serialId;
         if (row.active && row.active.runId !== run?.runId) {
           const kind = row.active.decoder ? "decoder" : "audio";
           const end = add(previous, "button", "Stop " + kind + " on " + row.label);
@@ -182,49 +273,57 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
           end.onclick = () => context.attempt("listen.halt", row.active);
         }
       }
-      receiver.value = report.receivers.find(row => !row.busy)?.key || "";
+      receiver.value = report.receivers.find(row => !row.busy && !row.ambiguous)?.key || "";
+      showIdentity();
+      hint.textContent = report.receivers.filter(row => row.hint)
+        .map(row => row.label + " · " + row.hint).join(" ");
       status.textContent = report.reason || (receiver.value ? "Receiver available." :
-        "All RTL-SDR receivers are in use.");
+        "No unambiguous free receiver. Check driver access and other programs.");
     } else if (report?.halted && found.has(report.runId)) {
       found.get(report.runId).end.remove();
       found.delete(report.runId);
       status.textContent = report.progress + " Refresh receivers to check availability.";
     } else if (report?.started) {
       run = { runId: report.runId, decoder: report.decoder };
-      latest = { ...report, progress: "Starting" };
+      latest = { ...report, progress: "Starting", label: selected.textContent };
       state.show([latest]);
       observations.show([]);
       audioNote.textContent = "";
-      status.textContent = "Starting " + report.mode + " at " + report.freq_hz + " Hz.";
+      status.textContent = latest.label + " · Requested " + report.mode + " at " + report.freq_hz + " Hz.";
       if (pending?.cancelled || context.denied || context.connected === false) return halt();
-      if (!run.decoder) {
-        try {
-          const audio = new AudioContext();
-          stream = { audio, cursor: 0, at: 0, lost: 0, controller: new AbortController() };
-          if (audio.state === "suspended") audio.resume().catch(() => {
-            if (stream?.audio === audio) audioNote.textContent = "Browser audio is suspended.";
-          });
-          play(stream);
-        } catch {
-          audioNote.textContent = "Web Audio unavailable. Stop the receiver.";
-        }
-      }
+      if (!run.decoder) beginAudio();
       schedule();
     } else if (report?.runId && report.runId === run?.runId) {
       if (report.rows) observations.show(report.rows);
+      if (report.tuned && report.freq_hz !== latest.freq_hz) {
+        latest.progress = "Retuning.";
+        latest.warning = "";
+        latest.gain = null;
+        if (stream) beginAudio(stream.cursor);
+      }
       latest = { ...latest, ...report };
       state.show([latest]);
-      status.textContent = [report.mode, report.freq_hz && report.freq_hz + " Hz",
-        report.progress, report.warning, report.rows &&
+      const released = !run.decoder && (report.halted || report.released);
+      status.textContent = [latest.label, latest.mode, "Requested " + latest.freq_hz + " Hz",
+        latest.progress, latest.warning, released && "Receiver released.",
+        !run.decoder && "Requested gain " + gainText(latest.requestedGain),
+        latest.gain != null && "Reported gain " + gainText(latest.gain),
+        report.rows &&
         (report.records + " records, " + report.rows.length + " shown, " + report.dropped + " dropped")]
         .filter(Boolean).join(" · ");
-      if (["Stopped.", "ended", "failed"].includes(report.progress)) {
+      if (released || ["Stopped.", "ended", "failed"].includes(report.progress)) {
         run = null;
         silence();
+        audioNote.textContent = "Audio stopped.";
+        monitor.hidden = true;
       }
       schedule();
     } else return;
     publish();
+  }
+
+  function gainText(value) {
+    return value === "auto" ? "automatic" : value + " dB";
   }
 
   async function submit(id) {
@@ -252,14 +351,52 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   }
 
   refresh.onclick = () => submit("listen.discover");
-  start.onclick = () => submit("listen.start");
+  start.onclick = () => submit(start.dataset.command);
+  gate.onclick = () => submit("listen.gate");
+  volume.oninput = mute.oninput = adjust;
+  adjust();
+  serial.oninput = async () => {
+    context.emit("cancelConfirmation");
+    const value = serial.value.trim();
+    receiver.value = "";
+    showIdentity();
+    publish();
+    hint.textContent = "Choose a receiver or enter its exact serial.";
+    if (!value || !crypto.subtle) return;
+    const bytes = new TextEncoder().encode("rtlsdr:" + value);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (life.signal.aborted || value !== serial.value.trim() || serial.disabled) return;
+    const key = "RTL-SDR " + Array.from(hash.slice(0, 8), n => n.toString(16).padStart(2, "0")).join("");
+    const option = Array.from(receiver.options).find(item => !item.disabled && item.value === key);
+    if (!option) {
+      hint.textContent = "No matching free receiver. Check the serial and refresh.";
+      return;
+    }
+    receiver.value = key;
+    receiver.dispatchEvent(new Event("change", {bubbles: true}));
+  };
+  function showIdentity() {
+    const choice = receiver.selectedOptions[0];
+    selected.textContent = choice ? choice.textContent + " · Serial ID " + choice.dataset.serialId : "";
+  }
+  receiver.onchange = () => {
+    serial.value = "";
+    showIdentity();
+    hint.textContent = receiver.selectedOptions[0]?.dataset.hint || "";
+    publish();
+  };
   tune.onclick = () => submit("listen.retune");
   stop.onclick = halt;
   mode.onchange = () => {
-    frequency.value = mode.value === "rtl_433" ? "433920000" : "99500000";
+    if (mode.value === "rtl_433") frequency.value = "433920000";
+    else if (frequency.value === "433920000") frequency.value = "99500000";
     publish();
   };
-  panel.oninput = publish;
+  panel.oninput = event => {
+    if (event.target === volume || event.target === mute || event.target === serial) return;
+    context.emit("cancelConfirmation");
+    publish();
+  };
   host.addEventListener("result", heard, { signal: life.signal });
   doc.addEventListener("stopRequested", () => {
     halt();

@@ -1,10 +1,14 @@
 """Receive audio or weather observations with the app's existing radio services."""
 
 import hashlib
+import re
+from threading import Lock
 
 from flask import abort, current_app
 
 from src.core.redaction import Known, redact
+from src.core.sdr import discovery
+from src.ui.web.sdr_listen_api import _GAINS
 
 from ..kit.dispatch import fixed_view
 
@@ -40,7 +44,107 @@ def _inventory(endpoint, path):
     return result
 
 
+def _receiver(row, count):
+    serial = row["serial"]
+    key = _key(row["id"])
+    index = row["index"]
+    ambiguous = (not serial or row["id"] != "rtlsdr:" + serial
+                 or re.fullmatch(r"index[0-9]+", serial) is not None
+                 or count > 1 and serial.isdecimal() and int(serial) < count)
+    # A USB label can include a private serial or arbitrary driver text.
+    port = re.match(r"([0-9]+-[0-9.]+) 0bda:", row["label"])
+    model = row["product"]
+    if serial and serial.casefold() in model.casefold():
+        model = ""
+    label = f"RTL-SDR #{index}"
+    if model and model not in ("RTL", "RTL-SDR"):
+        label += " · " + redact(model, Known()).text
+    if port:
+        label += " · USB " + port[1]
+    hints = []
+    if ambiguous:
+        hints.append("Ambiguous serial. Connect one uniquely identified receiver and refresh.")
+    if discovery._TV_DRIVERS.intersection(row["label"].split()):
+        hints.append("A TV driver may be using this receiver.")
+    if row["last_check"] and not row["last_check"]["ok"]:
+        hints.append("Last check failed. Check the USB driver and close other receiver programs.")
+    return dict(key=key, label=label, hint=" ".join(hints), ambiguous=ambiguous,
+                serialId="" if ambiguous else key[-8:], busy=bool(row["owner"]))
+
+
+def _settings(data):
+    gain = data.get("gain", "auto")
+    squelch = data.get("squelch", 0)
+    if gain != "auto":
+        gain = next((n for n in _GAINS if str(n) == gain), None)
+        if gain is None:
+            abort(400, description="Choose a supported gain.")
+    if not 0 <= squelch <= 9 or (data["mode"] == "wfm" and squelch):
+        abort(400, description="Choose squelch 0 to 9 for AM or narrow FM only.")
+    return gain, squelch
+
+
+def _service(services, decoder):
+    instance = services.field.service("sdr" if decoder else "listen")
+    if instance is None:
+        abort(503, description="The receiver service is unavailable.")
+    return instance
+
+
+def receiver_start(services):
+    def selected(call):
+        key = call.request["receiver"]
+        if call.request["acknowledged"] is not True:
+            abort(403, description="Acknowledge the listening and recording notice first.")
+        mode = call.request["mode"]
+        decoder = mode == "rtl_433" and "gain" not in call.request
+        if mode not in ("am", "nfm", "wfm") and not decoder:
+            abort(400, description="Choose a listening mode.")
+        _frequency(call)
+        _settings(call.request)
+        # The Radio inventory is cached. Discovery here would hold the start guard open.
+        owners = _inventory("sdr_state", "/api/sdr/state")["owners"]
+        for identity, owner in owners.items():
+            if identity.startswith("rtlsdr:") and _key(identity) == key:
+                if owner:
+                    abort(409, description="The receiver is in use.")
+                if re.fullmatch(r"rtlsdr:index[0-9]+", identity):
+                    abort(409, description="Ambiguous receiver. Refresh and choose a unique serial.")
+                return identity
+        abort(409, description="The receiver changed. Refresh and choose a receiver.")
+
+    def start(call):
+        receiver = selected(call)
+        if call.subjects != (_key(receiver),):
+            abort(409, description="The receiver selection changed.")
+        mode = call.request["mode"]
+        hz = call.request["freq_hz"]
+        decoder = mode == "rtl_433"
+        reader = _service(services, decoder)
+        gain, squelch = _settings(call.request)
+        with services.field.starting() as ready:
+            if not ready:
+                abort(503, description="The app is closing.")
+            try:
+                if decoder:
+                    run = reader.start(mode, receiver, {"frequency_hz": hz}).id
+                else:
+                    run = reader.start(receiver, hz, mode, squelch, gain)
+            except (ValueError, RuntimeError) as error:
+                abort(409, description=redact(str(error), Known()).text)
+        if decoder:
+            services.field.audit("sdr_start")
+        return dict(started=True, runId=run, decoder=decoder, freq_hz=hz, mode=mode,
+                    receiver=_key(receiver), requestedGain=gain, squelch=squelch)
+
+    start.subjects = lambda call: (_key(selected(call)),)
+    start.classify = lambda call: ({"WRITES"}, set())
+    return start
+
+
 def bind(services):
+    tuning_lock = Lock()
+
     def active(receiver):
         owner = services.field.service("receiver_owner")
         run = owner.owner_of(receiver) if owner else None
@@ -60,86 +164,45 @@ def bind(services):
 
     def discover(call):
         result = _inventory("sdr_receivers", "/api/sdr/receivers")
-        # Both id and label may contain a hardware serial.
-        rows = [dict(key=_key(row["id"]), label=f'RTL-SDR #{row["index"]}',
-                     busy=bool(row["owner"]), active=active(row["id"]) if row["owner"] else None)
-                for row in result["rows"] if row["kind"] == "rtlsdr"]
-        reason = "" if rows else "No RTL-SDR found. Refresh to try again."
-        return dict(receivers=rows, reason=reason)
-
-    def selected(call):
-        key = call.request["receiver"]
-        if call.request["acknowledged"] is not True:
-            abort(403, description="Acknowledge the listening and recording notice first.")
-        if call.request["mode"] not in ("am", "nfm", "wfm", "rtl_433"):
-            abort(400, description="Choose a listening mode.")
-        _frequency(call)
-        # The Radio inventory is cached. Discovery here would hold the start guard open.
-        for identity, owner in _inventory("sdr_state", "/api/sdr/state")["owners"].items():
-            if identity.startswith("rtlsdr:") and _key(identity) == key:
-                if owner:
-                    abort(409, description="The receiver is in use.")
-                return identity
-        abort(409, description="Refresh and choose a receiver.")
-
-    def subjects(call):
-        return (_key(selected(call)),)
-
-    def start(call):
-        receiver = selected(call)
-        if call.subjects != (_key(receiver),):
-            abort(409, description="The receiver selection changed.")
-        mode = call.request["mode"]
-        hz = call.request["freq_hz"]
-        decoder = mode == "rtl_433"
-        reader = service(decoder)
-        with services.field.starting() as ready:
-            if not ready:
-                abort(503, description="The app is closing.")
-            try:
-                if decoder:
-                    run = reader.start(mode, receiver, {"frequency_hz": hz}).id
-                else:
-                    run = reader.start(receiver, hz, mode, 0, "auto")
-            except (ValueError, RuntimeError) as error:
-                abort(409, description=redact(str(error), Known()).text)
-        if decoder:
-            services.field.audit("sdr_start")
-        return dict(started=True, runId=run, decoder=decoder, freq_hz=hz, mode=mode)
-
-    def service(decoder):
-        instance = services.field.service("sdr" if decoder else "listen")
-        if instance is None:
-            abort(503, description="The receiver service is unavailable.")
-        return instance
+        devices = [row for row in result["rows"] if row["kind"] == "rtlsdr"]
+        rows = [dict(_receiver(row, len(devices)), active=active(row["id"]) if row["owner"] else None)
+                for row in devices]
+        reason = "" if rows else "No RTL-SDR found. Check the USB driver and refresh to try again."
+        return dict(receivers=rows, reason=reason, gains=["auto", *map(str, _GAINS)])
 
     def tuning(call):
         _frequency(call)
         run = call.request["runId"]
         try:
-            state = service(False).status(run)
+            state = _service(services, False).status(run)
         except ValueError:
             abort(404, description="Unknown listening session.")
-        if state["recording"]:
+        if state["recording"] or state.get("finishing"):
             abort(409, description="Stop recording before tuning.")
         return (f'listen:{run}:{state["freq_hz"]}:{state["mode"]}',)
 
     def retune(call):
-        if call.subjects != tuning(call):
-            abort(409, description="The listening session changed.")
         run = call.request["runId"]
-        try:
-            service(False).tune(run, _frequency(call))
-        except ValueError as error:
-            abort(409, description=str(error))
+        with tuning_lock:
+            if call.subjects != tuning(call):
+                abort(409, description="The listening session changed.")
+            try:
+                _service(services, False).tune(run, _frequency(call))
+            except ValueError as error:
+                abort(409, description=str(error))
         return dict(runId=run, tuned=True, freq_hz=call.request["freq_hz"])
 
     def follow(call):
         run, decoder = call.request["runId"], call.request["decoder"]
-        reader = service(decoder)
+        reader = _service(services, decoder)
         try:
             if not decoder:
-                return dict(runId=run, decoder=False, **reader.status(run))
+                state = reader.status(run)
+                # Another discovery can omit a disconnected radio that is still claimed.
+                claim = reader._get(run).claim
+                owner = services.field.service("receiver_owner")
+                released = claim.cancel.is_set() and owner.owner_of(claim.receiver_id) != run
+                return dict(runId=run, decoder=False, released=released, **state)
             job = reader.job(run)
             if job.decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
@@ -154,7 +217,7 @@ def bind(services):
 
     def halt(call):
         run, decoder = call.request["runId"], call.request["decoder"]
-        reader = service(decoder)
+        reader = _service(services, decoder)
         try:
             if decoder and reader.job(run).decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
@@ -165,10 +228,9 @@ def bind(services):
             abort(409, description=redact(str(error), Known()).text)
         return dict(runId=run, halted=True, progress=result.state if decoder else "Stopped.")
 
-    start.subjects = subjects
     retune.subjects = tuning
-    start.classify = retune.classify = lambda call: ({"WRITES"}, set())
+    retune.classify = lambda call: ({"WRITES"}, set())
     follow.classify = lambda call: ({"READ"}, set())
     halt.classify = lambda call: ({"STOP"}, set())
-    return {"listen.discover": discover, "listen.start": start, "listen.retune": retune,
+    return {"listen.discover": discover, "listen.start": receiver_start(services), "listen.retune": retune,
             "listen.follow": follow, "listen.halt": halt}
