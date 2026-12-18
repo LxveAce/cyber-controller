@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "parity-listener-status",
+  "title": "Optional Wi-Fi readers",
+  "commands": [
+    {
+      "id": "receivers.listenerStatus", "label": "Review reader status", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Review reader status"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Review readers on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.listenerStatus",
+      "requestSchema": {"role": "string"}, "confirmation": "none",
+      "outputs": [{"type": "listenerStatus", "redact": ["serial", "mac", "guid", "path"]}]
+    }
+  ]
+}
