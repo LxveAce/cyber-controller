@@ -7,9 +7,9 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
-const {withOfflinePage} = require("./workspace/headless.cjs");
-const manifest = require("../src/ui/web/workspace/pages/reports/drive-report/diagnostics.json");
-const workspace = path.resolve(__dirname, "../src/ui/web/workspace");
+const {withOfflinePage} = require("./headless.cjs");
+const manifest = require("../../src/ui/web/workspace/pages/reports/drive-report/diagnostics.json");
+const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 
 async function launch(t) {
   const {chromium} = require("playwright-core");
@@ -37,7 +37,7 @@ test("offline harness discards a late read after editing and closes the extensio
           registry: {reason: () => null}, requests: {}, emit() {},
           invoke: () => new Promise(resolve => { window.finish = resolve; })};
         window.view = await router.mountPage(manifest.extends, null, document.querySelector("main"), state);
-      }, {routes: require("../src/ui/web/workspace/kit/routes.json"), manifest});
+      }, {routes: require("../../src/ui/web/workspace/kit/routes.json"), manifest});
       await page.getByText(/needs two completed/).waitFor();
       const check = page.getByRole("button", {name: "Check drive readiness"});
       await check.press("Enter");
