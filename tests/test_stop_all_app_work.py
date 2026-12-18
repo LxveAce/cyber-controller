@@ -767,9 +767,9 @@ def during_call(function, action, event="call"):
     assert fired
 
 
-def stop_uploads(ws, ctx):
+def stop_uploads(workspace, ctx):
     responses = []
-    stop = threading.Thread(target=lambda: responses.append(stop_all(ws)))
+    stop = threading.Thread(target=lambda: responses.append(stop_all(workspace)))
     stop.start()
     stop.join(WAIT)
     assert responses and responses[0].status_code == 200
