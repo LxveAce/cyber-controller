@@ -84,6 +84,10 @@ class Replay:
         if step == "overflow":
             for i in range(2003):
                 self.observe("ap_found", f"02:00:00:00:{i // 256:02X}:{i % 256:02X}")
+        elif step == "mixed":
+            self.observe("ble_found", "02:00:00:00:00:01")
+            for i in range(31):
+                self.observe("ap_found", f"02:00:00:00:01:{i:02X}")
         elif step == "receiver":
             self.sentence("GPGGA,235958,,,,,0,00,,,,,,,")
         elif step == "low":
@@ -130,6 +134,8 @@ def offline(root):
             patch.object(position, "time", replay),
             patch.object(recorder, "time", replay),
             patch("src.core.drive.board_feed.time", replay),
+            patch("src.core.drive.store.time", replay),
+            patch("src.ui.web.workspace.handlers.parity_drive_live.time", replay),
             patch.object(service, "time", replay),
         ):
             client, headers = sign_in(app)
@@ -249,6 +255,28 @@ def test_live_eviction_is_not_recording_loss(workspace):
     assert len(view["rows"]) == 24 and view["rows"][0]["seq"] == 2003
     assert send("drive.finish", {"record": record}).status_code == 200
     assert send("drive.summary", {"record": record}).json["result"]["rows"] == 2003
+
+
+def test_family_limit_follows_filter_across_live_pages(workspace):
+    send, replay = workspace
+    record = start(send)
+    for i in range(2080):
+        kind = "ble_found" if i % 32 == 0 else "ap_found"
+        replay.observe(kind, f"02:00:00:00:{i // 256:02X}:{i % 256:02X}")
+    view = recent(send, record, family="ble")
+    assert view["total"] == 2080 and view["evicted"] == 80
+    assert [row["seq"] for row in view["rows"]] == [1 + i * 32 for i in range(64, 40, -1)]
+    assert all(row["family"] == "ble" for row in view["rows"])
+    assert recent(send, record, family="bt")["rows"] == []
+    assert recent(send, record)["rows"][0]["seq"] == 2080
+
+
+def test_elapsed_uses_the_recording_clock(workspace):
+    send, replay = workspace
+    record = start(send)
+    replay.change("fix")
+    replay.change("loss")
+    assert recent(send, record)["elapsed"] == 26
 
 
 def test_stale_or_invalid_view_is_refused(workspace):

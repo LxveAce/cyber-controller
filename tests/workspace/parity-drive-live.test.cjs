@@ -19,6 +19,7 @@ async function workspace(t, conflicts = false) {
   page.setDefaultTimeout(10000);
   const errors = [];
   const commands = [];
+  const transport = {recent: "normal"};
   page.on("pageerror", e => errors.push(e.message));
   t.after(async () => {
     await page.close();
@@ -40,6 +41,14 @@ async function workspace(t, conflicts = false) {
     const headers = Object.fromEntries(Object.entries(request.headers()).filter(([key]) =>
       ["x-workspace-document", "x-csrf-token", "x-workspace-decision", "x-workspace-confirm",
         "content-type"].includes(key)));
+    if (url.pathname === "/api/work/invoke" && request.postDataJSON().id === "drive.recent") {
+      if (transport.recent === "drop") return route.abort();
+      if (transport.recent === "remote") headers.Forwarded = "for=192.0.2.1";
+      if (transport.recent === "loss" && request.postDataJSON().request.preview) {
+        transport.recent = "normal";
+        await send({step: "loss"});
+      }
+    }
     const reply = await send({path: url.pathname, method: request.method(),
       data: request.postData(), headers});
     if (url.pathname === "/api/work/invoke") {
@@ -87,7 +96,7 @@ async function workspace(t, conflicts = false) {
     await page.getByRole("button", {name: "Refresh drive", exact: true}).press("Enter");
     await panel.getByText(visible).first().waitFor();
   }
-  return {page, panel, commands, step, button, select, send};
+  return {page, panel, commands, step, button, select, send, transport};
 }
 
 test("Keyboard replay keeps both clocks, separates faults and filters only the display", async t => {
@@ -195,4 +204,86 @@ test("Drive shows simultaneous blockers and checks both inputs after rollback", 
   await panel.getByRole("button", {name: "Review recent observations"}).press("Enter");
   await panel.getByText(/Board feed free.*Alert watcher busy/).waitFor();
   assert.deepEqual(commands.filter(c => c.id === "drive.begin").map(c => c.status), [428, 409]);
+});
+
+test("A silent storage preview cannot consume either new alarm", async t => {
+  const {page, panel, step, select, button, transport} = await workspace(t);
+  await step("fix", /1 placed/);
+  await select("Storage sound").press("ArrowDown");
+  await panel.getByText(/Storage sound Low/).waitFor();
+  await select("Position sound").press("End");
+  await panel.getByText(/Position sound High/).waitFor();
+  transport.recent = "loss";
+  await button("Preview storage silently").press("Enter");
+  await panel.getByText(/Silent preview.*storage/).waitFor();
+  const faults = panel.locator("fieldset .ws-warning");
+  await faults.filter({hasText: /Less than 128 MiB/}).waitFor();
+  await faults.filter({hasText: /Position lost/}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.tones), [880]);
+  await select("Radio family").press("ArrowDown");
+  await panel.locator("strong").filter({hasText: /^Wi-Fi/}).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.tones), [880, 440]);
+});
+
+test("Lost and refused reads retain the warning and do not repeat its tone", async t => {
+  const {page, panel, step, select, button, transport, commands} = await workspace(t);
+  await select("Storage sound").press("End");
+  await panel.getByText(/Storage sound High/).waitFor();
+  await step("low", /Less than 128 MiB/);
+  const history = panel.locator("section p");
+  const before = await history.allTextContents();
+  assert.equal(before.length, 1);
+  const announcement = page.locator("#command-announcement");
+  for (const failure of ["drop", "remote"]) {
+    transport.recent = failure;
+    await button("Review recent observations").press("Enter");
+    await announcement.filter({hasText: failure === "drop" ? /Interrupted/ : /Refused/}).waitFor();
+    assert.deepEqual(await history.allTextContents(), before);
+    assert.match(await panel.locator("fieldset").innerText(), /Less than 128 MiB/);
+    assert.match(await panel.innerText(), /Not updated, retrying/);
+    assert.doesNotMatch(await panel.innerText(), /After a failed start/);
+    transport.recent = "normal";
+    await button("Review recent observations").press("Enter");
+    await panel.getByText(/Not updated/).waitFor({state: "hidden"});
+    assert.deepEqual(await page.evaluate(() => window.tones), [880]);
+  }
+  assert.ok(commands.some(c => c.id === "drive.recent" && c.status === 403));
+});
+
+test("The family filter finds a BLE entry behind 31 Wi-Fi entries", async t => {
+  const {panel, step, select} = await workspace(t);
+  await step("mixed", /32 total/);
+  await select("Radio family").selectOption("ble");
+  const totals = panel.locator("strong");
+  await totals.filter({hasText: /^BLE/}).waitFor();
+  assert.match(await totals.innerText(), /1 shown.*32 total/);
+  assert.match(await panel.getByRole("listitem").innerText(), /#1 .*BLE/);
+});
+
+test("Reload restores both sound choices for the next warning", async t => {
+  const {page, panel, step, select} = await workspace(t);
+  await select("Storage sound").press("ArrowDown");
+  await panel.getByText(/Storage sound Low/).waitFor();
+  await select("Position sound").press("End");
+  await panel.getByText(/Position sound High/).waitFor();
+  await page.reload();
+  await panel.getByText(/Waiting for a receiver/).waitFor();
+  assert.equal(await select("Storage sound").inputValue(), "low");
+  assert.equal(await select("Position sound").inputValue(), "high");
+  await step("fix", /1 placed/);
+  await step("loss", /1 unplaced/);
+  assert.deepEqual(await page.evaluate(() => window.tones), [440, 880]);
+});
+
+test("Warning history orders simultaneous deliveries by onset and timestamps recovery", async t => {
+  const {panel, step} = await workspace(t);
+  await step("fix", /1 placed/);
+  await step("loss", /1 unplaced/);
+  const history = panel.locator("section p");
+  assert.match(await history.first().innerText(), /Less than 128 MiB/);
+  await step("recover", /2 placed/);
+  const events = await history.allTextContents();
+  assert.match(events[0], /Z .*Storage cleared/);
+  assert.match(events[1], /Z .*Position restored/);
+  assert.match(await panel.innerText(), /Elapsed 30 s/);
 });

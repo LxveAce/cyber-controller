@@ -1,6 +1,6 @@
 """Read a bounded, location-free view of the selected recording."""
 
-from time import time
+import time
 
 from flask import abort, session
 
@@ -60,15 +60,23 @@ def _window(recorder, family, total):
     # On resume the live cursor starts over. The recorder clamps a session
     # count past the live tail to that tail, without paging through old rows.
     end = min(total, recorder.recent(total, 1).next_cursor)
-    start = max(0, end - 24)
-    page = recorder.recent(start, 24)
-    evicted = recorder.recent(0, 1).dropped if start else page.dropped
-    entries = [
-        dict(seq=row["seq"], source=row["source"]["id"], family=row["kind"],
-             heard=row["heard_at"], received=row["received_at"], placed=row["lat"] is not None)
-        for row in reversed(page.rows) if family == "all" or row["kind"] == family
-    ]
-    return dict(rows=entries, evicted=evicted, window=len(page.rows))
+    evicted = recorder.recent(0, 1).dropped
+    window = max(0, end - evicted)
+    entries = []
+    while end > evicted and len(entries) < 24:
+        size = min(end - evicted, 24 if family == "all" else 500)
+        end -= size
+        page = recorder.recent(end, size)
+        # Eviction during the read can push the page into a newer one already visited.
+        for row in reversed(page.rows[:max(0, size - page.dropped)]):
+            if family != "all" and row["kind"] != family:
+                continue
+            entries.append(dict(seq=row["seq"], source=row["source"]["id"], family=row["kind"],
+                                heard=row["heard_at"], received=row["received_at"],
+                                placed=row["lat"] is not None))
+            if len(entries) == 24:
+                break
+    return dict(rows=entries, evicted=evicted, window=window)
 
 
 def _live(field, state, family):
@@ -93,7 +101,9 @@ def _live(field, state, family):
              acknowledged=item["acknowledged"])
         for item in snapshot["warnings"] if item["code"] in ("storage", "position")
     ]
-    return dict(state=state["state"], elapsed=max(0, int(time() - state["session"]["started_at"])),
+    observed = time.time()
+    return dict(state=state["state"], observed=observed,
+                elapsed=max(0, int(observed - state["session"]["started_at"])),
                 gps=_position(field, state["position"]), counts=counts, sources=sources,
                 warnings=warnings, recovery=snapshot["recovery"],
                 total=total, **_window(recorder, family, total))

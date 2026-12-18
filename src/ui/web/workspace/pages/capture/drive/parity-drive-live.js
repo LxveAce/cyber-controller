@@ -5,6 +5,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const host = doc.getElementById("document");
   const life = new AbortController();
   const command = "drive.recent";
+  const soundKey = "workspace.drive.sounds";
   const families = {all: "All", wifi: "Wi-Fi", ble: "BLE", bt: "Classic Bluetooth"};
   const tones = {silent: "Silent", low: "Low", high: "High"};
   const labels = {storage: "Storage", position: "Position"};
@@ -20,7 +21,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   let revision = 0;
   let correction;
   let audio;
-  let warnings = [];
+  let warnings = new Map();
   let omitted = 0;
 
   function add(parent, tag, text = "", style = "") {
@@ -41,6 +42,8 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const panel = add(root, "div", "", "ws-drive drive-body");
   const message = add(panel, "p", "Waiting for Drive.");
   message.setAttribute("role", "status");
+  const notice = add(panel, "p", "", "ws-warning");
+  notice.setAttribute("role", "status");
   const live = add(panel, "div", "", "drive-body");
   const heading = add(live, "div", "", "drive-line drive-heading");
   const family = choice(heading, "Radio family", families);
@@ -53,8 +56,9 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   entries.setAttribute("aria-label", "Recent entries");
   const empty = add(live, "p");
   const settings = add(panel, "fieldset", "", "drive-body");
-  add(settings, "legend", "Warning sounds for this page");
+  add(settings, "legend", "Warning sounds for this tab");
   const cues = {};
+  const saveError = add(settings, "p", "", "ws-warning");
   const soundError = add(settings, "p", "", "ws-warning");
   const preview = add(settings, "p");
   preview.setAttribute("role", "status");
@@ -63,6 +67,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     const select = choice(line, name + " sound", tones);
     select.onchange = () => {
       preview.textContent = "";
+      saveSounds();
       if (select.value !== "silent") enableSound();
       read();
     };
@@ -80,6 +85,38 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const hint = add(panel, "p", "After a failed start, review again to see which inputs are free.",
     "ws-secondary");
 
+  function saveSounds() {
+    const {storage, position} = options();
+    try {
+      doc.defaultView.sessionStorage.setItem(soundKey,
+        JSON.stringify({session: context.receiptKey, storage, position}));
+      saveError.textContent = "";
+    } catch {
+      saveError.textContent = "Sound choices will last only until the page reloads.";
+    }
+  }
+
+  function restoreSounds() {
+    let saved = context.requests[command];
+    if (!saved) {
+      try {
+        const prior = JSON.parse(doc.defaultView.sessionStorage.getItem(soundKey));
+        if (prior?.session === context.receiptKey) saved = prior;
+      } catch {
+        return;
+      }
+    }
+    for (const [key, cue] of Object.entries(cues)) {
+      if (Object.hasOwn(tones, saved?.[key])) cue.select.value = saved[key];
+    }
+    if (Object.values(cues).some(cue => cue.select.value !== "silent")) {
+      enableSound();
+      if (audio?.state === "suspended") {
+        soundError.textContent = "Select a sound to enable audio in this tab.";
+      }
+    }
+  }
+
   function unavailable() {
     soundError.textContent = "Sound unavailable. Warnings remain visible.";
   }
@@ -87,8 +124,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   function enableSound() {
     try {
       audio ??= new doc.defaultView.AudioContext();
-      audio.resume().catch(unavailable);
-      soundError.textContent = "";
+      audio.resume().then(() => { soundError.textContent = ""; }, unavailable);
     } catch {
       unavailable();
     }
@@ -107,32 +143,40 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     oscillator.stop(audio.currentTime + 0.18);
   }
 
-  function remember(text) {
-    if (past.childElementCount === 12) {
+  function remember(since, text) {
+    const before = Array.from(past.children).find(item => Number(item.dataset.since) <= since);
+    const item = add(past, "p", utc(since) + " · " + text, "ws-secondary");
+    item.dataset.since = since;
+    if (before) past.insertBefore(item, before);
+    if (past.childElementCount > 12) {
       past.lastElementChild.remove();
       ++omitted;
     }
-    const item = add(past, "p", text, "ws-secondary");
-    past.prepend(item);
     history.hidden = false;
   }
 
   function showWarnings(data) {
+    const next = new Map();
     for (const [key, cue] of Object.entries(cues)) {
       const current = data.warnings.filter(w => w.code === key);
       cue.fault.textContent = current.map(w => w.text + (w.acknowledged ? " Acknowledged." : ""))
         .join(" ");
       for (const warning of current) {
-        if (warnings.some(old => old.occurrence === warning.occurrence)) continue;
-        remember(utc(warning.since) + " · " + warning.text);
-        if (!warning.acknowledged && !data.preview) play(data[key]);
+        const prior = warnings.get(warning.occurrence);
+        if (!prior) remember(warning.since, warning.text);
+        let handled = prior?.handled || warning.acknowledged;
+        if (!handled && data.preview !== key) {
+          play(data[key]);
+          handled = true;
+        }
+        next.set(warning.occurrence, {key, handled});
       }
-      if (!current.length && warnings.some(old => old.code === key)) {
-        remember(key === "position" && data.recovery ?
-          utc(data.recovery.since) + " · Position restored." : labels[key] + " cleared.");
+      if (!current.length && Array.from(warnings.values()).some(old => old.key === key)) {
+        if (key === "position" && data.recovery) remember(data.recovery.since, "Position restored.");
+        else remember(data.observed, labels[key] + " cleared.");
       }
     }
-    warnings = data.warnings;
+    warnings = next;
   }
 
   function showPosition(gps) {
@@ -156,6 +200,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   }
 
   function render(data) {
+    notice.textContent = "";
     for (const [key, cue] of Object.entries(cues)) {
       cue.select.value = data[key];
       cue.status.textContent = labels[key] + " sound " + tones[data[key]];
@@ -206,7 +251,8 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     ++revision;
     record = next;
     correction = null;
-    warnings = [];
+    warnings.clear();
+    notice.textContent = "";
     omitted = 0;
     hint.hidden = !!next;
     history.hidden = true;
@@ -230,9 +276,15 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     const outcome = await context.attempt(command, {...context.requests[command], preview: sample});
     if (ticket !== revision || life.signal.aborted) return;
     if (outcome.state !== "done") {
-      reset("");
-      message.className = "ws-warning";
-      message.textContent = "View refused. Refresh Drive to check the active recording.";
+      // The shell publishes refusal details only in the command announcement.
+      const reason = doc.getElementById("command-announcement").textContent;
+      if (outcome.state === "refused" && reason === "Refused. Recording changed. Refresh Drive.") {
+        reset("");
+        notice.textContent = "View refused. Refresh Drive to check the active recording.";
+      } else {
+        notice.textContent = record ? "Not updated, retrying on the next Drive refresh." :
+          "Not updated. Review again to check the inputs.";
+      }
     }
   }
 
@@ -252,13 +304,15 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
 
   function update(next) {
     context = next;
-    reset("");
+    ++revision;
     const why = context.registry.reason(command, context);
-    settings.disabled = review.disabled = !!why;
-    if (why) message.textContent = why;
+    settings.disabled = review.disabled = family.disabled = !!why;
+    notice.textContent = why || "";
     context.requests[command] = options();
   }
 
+  restoreSounds();
+  reset("");
   update(context);
   return {update, unmount() {
     life.abort();
