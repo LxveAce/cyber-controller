@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "receiver-checks",
+  "title": "Receiver checks",
+  "commands": [
+    {
+      "id": "receivers.checks.find", "label": "Find receivers for checks", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Find receivers for checks"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Run checks on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.checks.find",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "receiver-check", "redact": ["serial", "path"]}]
+    },
+    {
+      "id": "receivers.checks.start", "label": "Run receiver check", "page": "receivers",
+      "menuPath": ["Run", "Receivers", "Run receiver check"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Run checks on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.checks.start",
+      "requestSchema": {"ticket": "string", "receiver": "string", "check": "string"}, "confirmation": "none",
+      "outputs": [{"type": "receiver-check", "redact": ["serial", "path"]}]
+    },
+    {
+      "id": "receivers.checks.progress", "label": "Read diagnostic progress", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Read diagnostic progress"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Run checks on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.checks.progress",
+      "requestSchema": {"ticket": "string", "after": "integer"}, "confirmation": "none",
+      "outputs": [{"type": "receiver-check", "redact": ["serial", "path"]}]
+    },
+    {
+      "id": "receivers.checks.stop", "label": "Stop receiver check", "page": "receivers",
+      "menuPath": ["Run", "Receivers", "Stop receiver check"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Run checks on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.checks.stop",
+      "requestSchema": {"ticket": "string"}, "confirmation": "none",
+      "outputs": [{"type": "receiver-check", "redact": ["serial", "path"]}]
+    }
+  ]
+}

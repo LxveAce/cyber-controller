@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "receivers", "id": "receivers.checks.find", "handler": "receivers.checks.find",
+     "classes": ["READ"]},
+    {"scope": "receivers", "id": "receivers.checks.start", "handler": "receivers.checks.start",
+     "classes": ["READ"], "freeText": ["ticket", "receiver", "check"]},
+    {"scope": "receivers", "id": "receivers.checks.progress", "handler": "receivers.checks.progress",
+     "classes": ["READ"], "freeText": ["ticket"]},
+    {"scope": "receivers", "id": "receivers.checks.stop", "handler": "receivers.checks.stop",
+     "classes": ["STOP"], "freeText": ["ticket"]}
+  ]
+}
