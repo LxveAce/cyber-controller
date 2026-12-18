@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "capture-packets", "id": "capture-packets.saveOffline",
+     "handler": "capture-packets.saveOffline", "classes": ["WRITES"], "freeText": ["second"]},
+    {"scope": "capture-packets", "id": "capture-packets.readSamples",
+     "handler": "capture-packets.readSamples", "classes": ["READ"], "freeText": ["metadata", "samples"]}
+  ]
+}

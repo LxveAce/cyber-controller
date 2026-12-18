@@ -1,0 +1,30 @@
+{
+  "version": 1, "extends": "capture-packets", "name": "wire-recording",
+  "title": "Offline recording",
+  "commands": [
+    {
+      "id": "capture-packets.saveOffline", "label": "Save offline recording", "page": "capture-packets",
+      "menuPath": ["File", "Save offline recording"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.saveOffline",
+      "requestSchema": {"file": "string", "second": "string", "maxFrames": "integer", "maxBytes": "integer"},
+      "confirmation": "required", "outputs": [{"type": "run", "redact": []}]
+    },
+    {
+      "id": "capture-packets.readSamples", "label": "Inspect saved samples", "page": "capture-packets",
+      "menuPath": ["Tools", "Capture", "Packets", "Inspect saved samples"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "capture-packets.readSamples",
+      "requestSchema": {"metadata": "string", "samples": "string"},
+      "confirmation": "none", "outputs": [{"type": "document", "redact": ["metadata", "samples"]}]
+    }
+  ]
+}
