@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "extends": "updates",
+  "name": "wire-versions",
+  "title": "Installed build and saved checks",
+  "commands": [
+    {
+      "id": "updates.status", "label": "Read saved update status", "page": "updates",
+      "menuPath": ["Tools", "Settings", "Updates", "Read saved update status"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document", "updates"], "handler": "updates.status",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "updates", "redact": ["latest_url", "release_page", "path", "last_update_not_applied"]}]
+    }
+  ]
+}

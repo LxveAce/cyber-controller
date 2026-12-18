@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "updates", "id": "updates.status", "handler": "updates.status", "classes": ["READ"]}
+  ]
+}
