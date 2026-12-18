@@ -249,8 +249,11 @@ def packet_rows(data: bytes, *, scope_key: bytes, capture: str, expected_digest:
 def resolve_packet(place: Place, frame: FramePacket | IndexRow, *, scope_key: bytes,
                    capture: str, digest: str) -> PacketLocator | None:
     """Check a candidate from the currently authorized frame index before navigation."""
+    if (place.handling.scope not in ("local", "shared") or place.handling.withheld
+            or place.position.state == "withheld"):
+        return None
     locator = place.links.packet
-    if (locator is None or place.handling.withheld or place.source.file != capture
+    if (locator is None or place.source.file != capture
             or place.source.revision != _revision(scope_key, sha256_digest(digest))
             or place.event != _event(scope_key, place.source.revision, capture, locator)):
         return None

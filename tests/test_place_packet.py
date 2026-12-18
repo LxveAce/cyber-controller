@@ -11,6 +11,7 @@ GPS v1/v2 header-inclusive length, flags and latitude before longitude
 https://github.com/wireshark/wireshark/blob/master/epan/dissectors/packet-ppi-gps.c
 """
 
+from contextlib import closing
 from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
@@ -19,7 +20,7 @@ from struct import pack
 import pytest
 
 from src.core.geo.place_packet import capture_row, packet_rows, resolve_packet
-from src.core.geo.place_record import Handling, Place, Source
+from src.core.geo.place_record import Handling, Place, Position, Source
 from src.core.toolkit.block_file import (
     BlockFile,
     BlockFileError,
@@ -30,6 +31,8 @@ from src.core.toolkit.block_file import (
     UnknownBlock,
 )
 from src.core.toolkit.capture_flow import block_frames, classic_frames
+from src.core.toolkit.field_registry import FieldRegistry
+from src.core.toolkit.packet_index import PacketIndex
 from src.core.toolkit.survey_log import PacketLocator
 from src.models.capture import CaptureRecord
 
@@ -141,6 +144,48 @@ def test_identical_ordinals_require_the_exact_interface_section_offset_and_revis
                           capture="file1", digest=digest) is None
     with pytest.raises(ValueError, match="digest"):
         packet_rows(data, scope_key=KEY, capture="file1", handling=LOCAL, expected_digest=other)
+
+
+def test_indexed_frames_at_the_same_ordinal_and_offset_keep_their_interface(tmp_path):
+    rows = []
+    candidates = []
+    for interface in (0, 1):
+        gps = Option(2989, kismet("<", 6, LON, LAT))
+        data = section(Interface(1), Interface(1), enhanced(gps, interface=interface))
+        source = tmp_path / f"capture{interface}.pcapng"
+        source.write_bytes(data)
+        frames = block_frames(BytesIO(data))
+        with closing(PacketIndex.build(":memory:", source, frames, FieldRegistry())) as index:
+            candidates.append(index.jump(1))
+        row, = read(data)
+        rows.append((row, sha256(data).hexdigest()))
+
+    first, second = candidates
+    assert first.ordinal == second.ordinal == 0
+    assert first.source_offset == second.source_offset
+    assert (first.interface, second.interface) == (0, 1)
+    for interface, (row, digest) in enumerate(rows):
+        current = candidates[interface]
+        other = candidates[1 - interface]
+        link = resolve_packet(row, current, capture="file1", digest=digest, scope_key=KEY)
+        assert link == PacketLocator("file1", 0, interface, 0, current.source_offset)
+        assert resolve_packet(row, other, capture="file1", digest=digest, scope_key=KEY) is None
+
+
+@pytest.mark.parametrize("restriction", [
+    {"handling": Handling(scope="restricted")},
+    {"handling": Handling(scope="local", withheld=("links.packet",))},
+    {"position": Position(role="receiver", state="withheld")},
+])
+def test_return_rechecks_restrictions_even_when_the_locator_is_unchanged(restriction):
+    data = classic(ppi(tag(6, LAT, LON)))
+    row, = read(data, handling=Handling(scope="shared"))
+    frame, = classic_frames(BytesIO(data))
+    digest = sha256(data).hexdigest()
+    link = resolve_packet(row, frame, capture="file1", digest=digest, scope_key=KEY)
+    assert link == PacketLocator.from_frame("file1", frame)
+    restricted = replace(row, scope_key=KEY, **restriction)
+    assert resolve_packet(restricted, frame, capture="file1", digest=digest, scope_key=KEY) is None
 
 
 def test_plain_pcap_and_signal_only_never_place_or_scan_payload():
