@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "extends": "aircraft",
+  "name": "parity-aircraft-captures",
+  "title": "Aircraft captures",
+  "replaces": {
+    "aircraft.captureList": "aircraft.captures",
+    "aircraft.recordTrack": "aircraft.capture",
+    "aircraft.finishTrack": "aircraft.finish",
+    "aircraft.removeTrack": "aircraft.delete"
+  },
+  "commands": [
+    {
+      "id": "aircraft.captureList", "label": "Refresh captures", "page": "aircraft",
+      "menuPath": ["View", "Scan", "Aircraft", "Refresh captures"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.captureList",
+      "requestSchema": {"order": "string"}, "confirmation": "none",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    },
+    {
+      "id": "aircraft.recordTrack", "label": "Record aircraft", "page": "aircraft",
+      "menuPath": ["Run", "Scan", "Aircraft", "Record aircraft · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.recordTrack",
+      "requestSchema": {"session": "string"}, "confirmation": "required",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    },
+    {
+      "id": "aircraft.finishTrack", "label": "Finish aircraft capture", "page": "aircraft",
+      "menuPath": ["Run", "Scan", "Aircraft", "Finish aircraft capture"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.finishTrack",
+      "requestSchema": {"record": "string"}, "confirmation": "none",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    },
+    {
+      "id": "aircraft.salvageTrack", "label": "Recover capture", "page": "aircraft",
+      "menuPath": ["File", "Scan", "Aircraft", "Recover capture · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.salvageTrack",
+      "requestSchema": {"record": "string"}, "confirmation": "required",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    },
+    {
+      "id": "aircraft.removeTrack", "label": "Remove capture", "page": "aircraft",
+      "menuPath": ["File", "Scan", "Aircraft", "Remove capture · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.removeTrack",
+      "requestSchema": {"record": "string"}, "confirmation": "required",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    },
+    {
+      "id": "aircraft.restoreTrack", "label": "Undo capture removal", "page": "aircraft",
+      "menuPath": ["File", "Scan", "Aircraft", "Undo capture removal · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Open Aircraft on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "aircraft.restoreTrack",
+      "requestSchema": {"record": "string"}, "confirmation": "required",
+      "outputs": [{"type": "aircraftCaptures", "redact": ["path", "receiver_id"]}]
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "aircraft", "id": "aircraft.captureList", "handler": "aircraft.captureList", "classes": ["READ"], "freeText": ["order"]},
+    {"scope": "aircraft", "id": "aircraft.recordTrack", "handler": "aircraft.recordTrack", "classes": ["WRITES"], "freeText": ["session"]},
+    {"scope": "aircraft", "id": "aircraft.finishTrack", "handler": "aircraft.finishTrack", "classes": ["STOP"], "freeText": ["record"]},
+    {"scope": "aircraft", "id": "aircraft.salvageTrack", "handler": "aircraft.salvageTrack", "classes": ["WRITES"], "freeText": ["record"]},
+    {"scope": "aircraft", "id": "aircraft.removeTrack", "handler": "aircraft.removeTrack", "classes": ["ERASES"], "freeText": ["record"]},
+    {"scope": "aircraft", "id": "aircraft.restoreTrack", "handler": "aircraft.restoreTrack", "classes": ["WRITES"], "freeText": ["record"]}
+  ]
+}
