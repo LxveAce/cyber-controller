@@ -91,10 +91,12 @@ def register(app, ctx):
         uncertain = "Adapter restoration uncertain"
         unresolved = {
             row["interface"] for group in ("listeners", "released", "completed") for row in scan.get(group, ())
-            if row.get("error") == uncertain or (row.get("check") or {}).get("verified") is False
+            if row.get("restoration_uncertain") or row.get("error") == uncertain
+            or (row.get("check") or {}).get("verified") is False
         }
         state["health"] = {
-            "restoration_uncertain": bool(unresolved) or uncertain in (scan.get("error"), scan.get("reason")),
+            "restoration_uncertain": (bool(scan.get("restoration_uncertain") or unresolved)
+                                      or uncertain in (scan.get("error"), scan.get("reason"))),
         }
         if request.args.get("brief") != "1":
             check = capability_check
@@ -103,9 +105,12 @@ def register(app, ctx):
             known = checked == adapters
             if checked is not None and not known:
                 check.pop("inventory", None)
+            reserved = {row["interface"] for row in scan.get("listeners", ())}
+            reasons = {name: "Deep scan has not released this adapter." for name in reserved}
+            reasons.update(dict.fromkeys(unresolved, uncertain))
             state.update(adapters=adapters, tshark_configured=check.get("configured"),
-                         capabilities=[dict(row, available=False, reason=uncertain)
-                                       if row["interface"] in unresolved else row
+                         capabilities=[dict(row, available=False, reason=reasons[row["interface"]])
+                                       if row["interface"] in reasons else row
                                        for row in capabilities] if known else [],
                          capabilities_reason="" if known else "not looked yet")
         return state
@@ -151,7 +156,10 @@ def register(app, ctx):
             if not ready:
                 return closing
             deep = ctx.service("deepscan")
-            if deep and any(row["interface"] == adapter for row in deep.status().get("listeners", ())):
+            scan = deep.status() if deep else {}
+            if (any(row["interface"] == adapter for row in scan.get("listeners", ()))
+                    or any(row["interface"] == adapter and row.get("restoration_uncertain")
+                           for row in scan.get("completed", ()))):
                 return {"error": "busy", "message": "Deep scan is using this adapter."}, 409
             answer = wifi.sweep_now(adapter)
         return _result({k: v for k, v in answer.items() if k != "observations"})

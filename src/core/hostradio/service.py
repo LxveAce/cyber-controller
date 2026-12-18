@@ -4,12 +4,16 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from threading import Condition, Event, Lock, RLock, Thread
 from time import monotonic
+from typing import TYPE_CHECKING
 
 from .. import tool_process
 from ..health_monitor import UsbLoad, connection_owners
 from ..sdr.owner import Busy, Claim, ReceiverOwner
 from . import wifi_inventory, wifi_sweep
 from .helper import LocalHelper, negotiate
+
+if TYPE_CHECKING:
+    from .deepscan import _Listener
 
 # Deep scan selects from a snapshot. Keep that selection atomic with Wi-Fi claims.
 radio_control = RLock()
@@ -54,12 +58,42 @@ def _identity(adapter):
 def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
     names = {
         listener.get("original") or listener.get("interface")
-        for listener in status.get("listeners", ())
-        if listener.get("error") == "Adapter restoration uncertain"
+        for listener in status.get("readers", status.get("listeners", ()))
+        if listener.get("restoration_uncertain")
+        or listener.get("error") == "Adapter restoration uncertain"
         or (status.get("running", True) and not listener.get("error")
             and listener.get("running", True))
     }
     return {_radio(adapter) for adapter in adapters if adapter["interface"] in names}
+
+
+@dataclass
+class _DeepRecord:
+    identity: tuple | None
+    interface: str
+    frames: int | None
+    dropped: int | None
+    reason: str
+    unconfirmed: bool
+    pending: "_Listener | None" = None
+    managed: bool = False
+
+    @property
+    def uncertain(self):
+        # A later mode check can settle only the reader that borrowed this adapter.
+        if self.pending is not None:
+            return self.pending.restoration != "verified"
+        return self.unconfirmed
+
+    @property
+    def restored(self):
+        return self.managed and not self.uncertain
+
+    def status(self):
+        uncertain = self.uncertain
+        return dict(interface=self.interface, frames=self.frames, dropped=self.dropped,
+                    reason=self.reason, uncertain=uncertain,
+                    restored=self.managed and not uncertain)
 
 
 @dataclass
@@ -127,7 +161,7 @@ class HostRadioService:
         self._reason = ""
         self._fallback = ""
         self._loads: dict[str, UsbLoad] = {}
-        self._deep_records = {}
+        self._deep_records: dict[str, _DeepRecord] = {}
         self._drive_listeners = {}
         self._listener_stops = {}
         self._unsubscribe = None
@@ -226,16 +260,15 @@ class HostRadioService:
         inventory = {a["interface"]: a for a in adapters}
         for name, record in self._deep_records.items():
             adapter = inventory.get(name, {})
-            record["restored"] = bool(
+            record.managed = bool(
                 (adapter.get("guid") or adapter.get("mac"))
-                and record["identity"] == _identity(adapter)
-                and adapter.get("type") == "managed" and not adapter.get("reason")
-                and not record["uncertain"])
+                and record.identity == _identity(adapter)
+                and adapter.get("type") == "managed" and not adapter.get("reason"))
 
     def _pending_restoration(self, adapter):
         record = self._deep_records.get(adapter["interface"])
-        return (record is not None and not record["restored"]
-                and record["identity"] == _identity(adapter))
+        return (record is not None and not record.restored
+                and record.identity == _identity(adapter))
 
     def _stop_deep(self, service, inventory):
         try:
@@ -243,23 +276,27 @@ class HostRadioService:
         finally:
             after = service.stop() or {}
         with self._lock:
-            listeners = before.get("listeners", [])
+            # Finished readers leave the live list as soon as their claims are released.
+            listeners = after.get("readers", before.get("listeners", []))
             for index, row in enumerate(listeners):
                 name = row.get("original") or row["interface"]
-                limited = (index == len(listeners) - 1
-                           and before.get("cap", len(listeners)) < len(listeners))
                 listener = self._drive_listeners.get(name)
-                error = listener.error if listener else row.get("error")
-                self._deep_records[name] = dict(
+                reason = (self._listener_stops.get(name) or row.get("pause_reason")
+                          or row.get("error"))
+                if "restoration_uncertain" in row:
+                    uncertain = row["restoration_uncertain"]
+                else:
+                    limited = (index == len(listeners) - 1
+                               and before.get("cap", len(listeners)) < len(listeners))
+                    reason = reason or before.get("error") or ("CPU load limit" if limited else "")
+                    uncertain = (after.get("running") is not False
+                                 or after.get("error") == "Adapter restoration uncertain"
+                                 or row.get("error") == "Adapter restoration uncertain")
+                self._deep_records[name] = _DeepRecord(
                     identity=inventory.get(name), interface=name,
-                    frames=listener.frames if listener else row.get("frames"),
-                    dropped=listener.dropped if listener else row.get("dropped"),
-                    reason=self._listener_stops.get(name) or error or before.get("error") or (
-                        "CPU load limit" if limited else "Drive stopped"),
-                    uncertain=bool(after.get("running") is not False
-                                   or after.get("error") == "Adapter restoration uncertain"
-                                   or error == "Adapter restoration uncertain"),
-                    restored=False)
+                    frames=row.get("frames"), dropped=row.get("dropped"),
+                    reason=reason or "Drive stopped", unconfirmed=uncertain,
+                    pending=listener if uncertain else None)
             self._drive_listeners = {}
             self._listener_stops = {}
 
@@ -296,8 +333,7 @@ class HostRadioService:
                 active=True, session_id=self._session_id, selected=list(self._workers),
                 fallback=self._fallback, workers=[w.status() for w in self._workers.values()],
                 power=self._power_status(), ports=ports,
-                deep_records=[{k: v for k, v in row.items() if k != "identity"}
-                              for row in self._deep_records.values()],
+                deep_records=[row.status() for row in self._deep_records.values()],
             )
 
     def start(self, session_id: str | None, request: dict) -> dict:
@@ -381,7 +417,7 @@ class HostRadioService:
                 if key == "deepscan":
                     with self._lock:
                         self._deep_records = {name: row for name, row in self._deep_records.items()
-                                              if not row["restored"]}
+                                              if not row.restored}
                         # Keep the exact cancellation handles from this drive, never a later
                         # listener that reused an interface name.
                         self._drive_listeners = {

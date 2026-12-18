@@ -53,22 +53,30 @@ def test_missing_privilege_leaves_requested_but_inactive(monkeypatch):
     assert status["reason"].startswith("needs privilege")
 
 
-def test_capture_failure_attempts_restoration(monkeypatch):
+def test_failed_capture_launch_leaves_adapter_unchanged(monkeypatch):
+    spare = adapter("wlan1", phy="phy1", mac="02:01:02:03:04:05", usb_id="1234:5678")
     calls = []
 
     def capture(argv, *, whole):
         calls.append(argv)
-        return SimpleNamespace(code=0, stdout="wiphy 1\n\tchannel 6 (2437 MHz)")
+        info = (f"Interface wlan1\n\tifindex 7\n\twiphy 1\n\taddr {spare['mac']}\n"
+                "\ttype managed\n\tchannel 6 (2437 MHz)")
+        return SimpleNamespace(code=0, seen_gone=True, stdout=info)
 
     def fail_tree(argv, env):
+        calls.append(argv)
         raise OSError("capture failed")
 
+    monkeypatch.setattr(deepscan, "_default_route", set)
+    monkeypatch.setattr(deepscan.recovery, "linux_link", lambda name: spare)
     monkeypatch.setattr(deepscan.tool_process, "capture", capture)
     monkeypatch.setattr(deepscan.tool_process, "OwnedTree", fail_tree)
     scan = deepscan.DeepScan(SimpleNamespace())
-    worker = deepscan._Listener(adapter("wlan1"), [])
+    worker = deepscan._Listener(spare, [])
     scan._run(worker, "/bin/tshark", "/bin/iw")
-    assert ["/bin/iw", "dev", "wlan1", "set", "type", "managed"] in calls
+    read, launch = calls
+    assert read == ["/bin/iw", "dev", "wlan1", "info"]
+    assert launch[0] == "/bin/tshark"
     assert worker.stop.is_set()
 
 

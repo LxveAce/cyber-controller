@@ -3,13 +3,13 @@
 import json
 import math
 import os
-import re
 import select
 import shutil
 import socket
 import sys
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from threading import Event, RLock, Thread, current_thread
 
@@ -20,6 +20,8 @@ from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from ..field.source import SourceRef
 from ..resources import resource_path
+from ..sdr.owner import Busy, Claim
+from . import recovery, service
 from .frame_rules import FrameRules
 
 _DRIVERS = frozenset({"mt7921u", "mt7925u", "mt76x2u", "mt76x0u",
@@ -108,6 +110,8 @@ def _eligible(adapter: dict, routes: set[str], windows: bool) -> str:
         return adapter.get("reason") or "Adapter is not managed"
     if adapter.get("connected") or adapter.get("interface") in routes:
         return "Connected to a network: left alone"
+    if adapter.get("busy") or service._owners.owner_of(service._radio(adapter)):
+        return "Wi-Fi adapter is busy."
     if not windows and adapter.get("driver") not in _DRIVERS:
         return "No monitor mode in this driver"
     if not windows and not adapter.get("monitor"):
@@ -250,25 +254,6 @@ def _observation(frame: dict, stamp: float) -> Observation | None:
         return None
 
 
-@dataclass(frozen=True)
-class _Radio:
-    identity: tuple[str, str, str]
-    mode: str
-    channel: int | None
-
-    @classmethod
-    def read(cls, iw, name):
-        info = tool_process.capture([iw, "dev", name, "info"], whole=5)
-        if info.code:
-            return None
-        fields = dict(re.findall(r"(?m)^[ \t]*(wiphy|ifindex|addr|type|channel)[ \t]+(\S+)", info.stdout))
-        if not fields.get("wiphy", "").isdigit():
-            return None
-        channel = fields.get("channel", "")
-        return cls(("phy" + fields["wiphy"], fields.get("ifindex", ""), fields.get("addr", "").upper()),
-                   fields.get("type", ""), int(channel) if channel.isdecimal() else None)
-
-
 @dataclass
 class _Listener:
     adapter: dict
@@ -283,45 +268,98 @@ class _Listener:
     error: str = ""
     cpu: float | None = None
     rate: float = 0.0
-    original: _Radio | None = None
     relief: str = ""
     check: dict | None = None
     cpu_sample: tuple[float, dict[int, float]] | None = None
     low_samples: int = 0
 
-    def report(self):
-        prior = self.original.mode if self.original else None
-        return dict(interface=self.adapter["interface"], prior_mode=prior or self.adapter.get("type"),
-                    relief=self.relief, check=self.check, cpu=self.cpu,
-                    frames=self.frames, dropped=self.dropped, error=self.error)
+    claim: Claim | None = None
+    info: partial | None = None
+    original: recovery.Mode | None = None
+    restoration: str = "idle"
+    restore_reason: str = ""
+    attempts: int = 0
 
-    def same_radio(self, current):
-        return bool(current and self.original and current.identity == self.original.identity)
+    def mode(self) -> recovery.Mode:
+        if self.info is None:
+            return recovery.windows_mode(self.adapter)
+        return recovery.linux_mode(self.adapter, self.info, _default_route(), self.original)
 
-    def restore(self, iw):
-        name = self.adapter["interface"]
-        if not iw or not self.original:
-            return "The previous adapter mode could not be verified."
-        current = _Radio.read(iw, name)
-        changed = "Adapter missing or identity changed. Check the original adapter."
-        if not self.same_radio(current):
-            return changed
-        channel = self.original.channel
-        if channel is not None and current.channel != channel:
-            tool_process.capture([iw, "dev", name, "set", "channel", str(channel)], whole=5)
-            current = _Radio.read(iw, name)
-            if not self.same_radio(current):
-                return changed
-        if current.mode != "managed":
-            tool_process.capture([iw, "dev", name, "set", "type", "managed"], whole=5)
-            current = _Radio.read(iw, name)
-            if not self.same_radio(current):
-                return changed
-        if current.mode != "managed":
-            return "Managed mode was not confirmed."
-        if channel is not None and current.channel != channel:
-            return "The original channel was not confirmed."
-        return ""
+    def release(self, state: str) -> None:
+        if self.claim is not None:
+            service._owners.release(self.claim)
+            self.claim = None
+        self.restoration = state
+        self.restore_reason = ""
+
+    def restore(self, set_channel=None, set_managed=None) -> None:
+        self.restoration = "restoring"
+        try:
+            try:
+                mode = self.mode()
+            except FileNotFoundError:
+                # A USB interface may briefly disappear when the reader releases it.
+                mode = self.mode()
+            while not mode.matches(self.original) and self.attempts < recovery.MAX_ATTEMPTS:
+                if mode.name != "monitor" or set_managed is None:
+                    break
+                self.attempts += 1
+                if self.original.channel is not None and mode.channel != self.original.channel:
+                    result = set_channel(str(self.original.channel))
+                    if not result.seen_gone:
+                        self.restoration = "release_unconfirmed"
+                        self.restore_reason = "Channel change may still be running."
+                        return
+                    mode = self.mode()
+                    if mode.name != "monitor" or mode.channel != self.original.channel:
+                        continue
+                result = set_managed()
+                if not result.seen_gone:
+                    self.restoration = "release_unconfirmed"
+                    self.restore_reason = "Mode change may still be running."
+                    return
+                mode = self.mode()
+            if mode.matches(self.original):
+                self.release("verified")
+                return
+            self.restore_reason = "Original Wi-Fi mode or channel not confirmed. Check the adapter."
+        except recovery.Unavailable as exc:
+            self.restore_reason = str(exc)
+        except (OSError, ValueError, RuntimeError):
+            self.restore_reason = "Could not verify the USB adapter. Check it and refresh."
+        self.restoration = "unresolved"
+
+    def end_capture(self) -> bool:
+        try:
+            try:
+                return self.tree.end()
+            finally:
+                self.tree.close()
+        except (OSError, RuntimeError):
+            return False
+        finally:
+            self.tree = None
+
+    @property
+    def uncertain(self):
+        return self.stop.is_set() and self.claim is not None
+
+    def finish_check(self):
+        self.check = dict(verified=self.restoration == "verified",
+                          reason=self.restore_reason, at=time.time())
+
+    def record(self):
+        error = "Adapter restoration uncertain" if self.uncertain else self.error
+        prior = self.original.name if self.original else self.adapter.get("type")
+        return dict(interface=self.adapter["interface"], original=self.adapter["interface"],
+                    label=self.adapter.get("label", ""), bands=list(self.adapter.get("bands", ())),
+                    channels=len(self.steps), frames=self.frames, frames_per_s=self.rate,
+                    cpu=self.cpu, dropped=self.dropped, error=error,
+                    prior_mode=prior, check=self.check, relief=self.relief,
+                    running=not self.stop.is_set() and self.tree is not None,
+                    pause_reason=self.relief, restoration=self.restoration,
+                    restore_reason=self.restore_reason, restore_attempts=self.attempts,
+                    restoration_uncertain=self.uncertain)
 
 
 class DeepScan:
@@ -341,9 +379,51 @@ class DeepScan:
         self._capacity_check = None
         self._counts = {"flock": 0, "deauth": 0, "networks": 0}
 
+    def _windows_probe(self, adapter, tshark, capture) -> str:
+        worker = _Listener(adapter.copy(), [])
+        try:
+            worker.claim = service._owners.claim(service._radio(adapter), "deepscan")
+            worker.original = worker.mode()
+        except (OSError, ValueError, RuntimeError):
+            worker.release("idle")
+            return "Adapter is busy or its identity and mode could not be verified."
+        worker.stop.set()
+        worker.ready.set()
+        try:
+            result = capture([tshark, "-L", "-I", "-i", adapter["interface"]], whole=5)
+        except (OSError, RuntimeError):
+            result = None
+        if result is None or not result.seen_gone:
+            worker.restoration = "release_unconfirmed"
+            worker.restore_reason = "The adapter check may still be running."
+        else:
+            worker.restore()
+        worker.finish_check()
+        if worker.uncertain:
+            with self._lock:
+                self._listeners.append(worker)
+            return worker.restore_reason
+        if result.code or not result.stdout.strip():
+            return "Npcap monitor mode is unavailable"
+        return ""
+
     def capabilities(self) -> list[dict]:
-        service = self._ctx.service("hostradio")
-        adapters = service.adapters() if service is not None else []
+        restored = set()
+        with self._lock:
+            readers = self._listeners + self._completed
+            for worker in readers:
+                if worker.restoration != "unresolved":
+                    continue
+                try:
+                    if worker.mode().matches(worker.original):
+                        worker.release("verified")
+                        worker.finish_check()
+                        restored.add(worker.adapter["interface"])
+                except (OSError, ValueError, RuntimeError):
+                    pass
+            held = {w.adapter["interface"] for w in readers if w.claim is not None}
+        wifi = self._ctx.service("hostradio")
+        adapters = wifi.adapters() if wifi is not None else []
         windows = sys.platform == "win32"
         tshark, tshark_reason = _tshark(self._ctx)
         routes = _default_route() if tshark and sys.platform.startswith("linux") else set()
@@ -352,13 +432,15 @@ class DeepScan:
         rows = []
         for adapter in adapters:
             reason = _eligible(adapter, routes, windows)
-            if not tshark:
+            if adapter["interface"] in held:
+                reason = "Deep scan has not released this adapter."
+            elif not tshark:
                 reason = tshark_reason
-            elif windows:
-                result = tool_process.capture([tshark, "-L", "-I", "-i", adapter["interface"]], whole=5)
-                if result.code or not result.stdout.strip():
-                    reason = "Npcap monitor mode is unavailable"
-            elif not iw:
+            elif windows and adapter["interface"] in restored:
+                reason = "Adapter restored. Refresh again to check monitor support."
+            elif windows and not reason:
+                reason = self._windows_probe(adapter, tshark, tool_process.capture)
+            elif not windows and not iw:
                 reason = "iw is unavailable"
             elif privilege:
                 reason = privilege
@@ -367,19 +449,25 @@ class DeepScan:
 
     def status(self) -> dict:
         with self._lock:
-            listeners = [dict(w.report(), original=w.adapter["interface"],
-                              label=w.adapter.get("label", ""), bands=list(w.adapter.get("bands", ())),
-                              channels=len(w.steps), frames_per_s=w.rate,
-                              running=not w.stop.is_set() and w.tree is not None)
-                         for w in self._listeners]
+            listeners = [w.record() for w in self._listeners]
+            completed = [w.record() for w in self._completed]
+            # The receiver view distinguishes the last job by the absence of a running flag.
+            for row in completed:
+                row.pop("running")
             active = sum(row["running"] for row in listeners)
-            return dict(ok=not self._error, requested=self._requested,
-                        running=bool(active), completed=self._completed, capacity_check=self._capacity_check,
-                        state="error" if self._error else "ready" if active else "off",
-                        reason=self._error, error=self._error, plan=self._plan,
+            pending = [row for row in completed if row["restoration_uncertain"]]
+            readers = listeners + pending if listeners else completed
+            uncertain = any(row["restoration_uncertain"] for row in readers)
+            reason = "Adapter restoration uncertain" if uncertain else self._error
+            return dict(ok=not reason, requested=self._requested, running=bool(active),
+                        available=not uncertain, restoration_uncertain=uncertain,
+                        readers=readers, completed=completed,
+                        capacity_check=self._capacity_check,
+                        state="error" if reason else "ready" if active else "off",
+                        reason=reason, error=reason, plan=self._plan,
                         level=self._level, cap=self._cap, listeners=listeners,
                         counts=dict(self._counts), active=active,
-                        fallback="Scanning normally" if not listeners else "")
+                        fallback="Scanning normally" if not listeners and not uncertain else "")
 
     def start(self, plan, adapters) -> dict:
         with self._lock:
@@ -387,8 +475,12 @@ class DeepScan:
                 return {"ok": False, "reason": "Deep scan is closed"}
             if self._stopping:
                 return {"ok": False, "reason": "Deep scan is stopping"}
-            if self._listeners:
+            if any(not w.stop.is_set() or w.claim is not None or w.thread and w.thread.is_alive()
+                   for w in self._completed + self._listeners):
                 return self.status()
+            if self._listeners:
+                self._completed = self._listeners
+                self._listeners = []
             self._requested = True
             self._plan = plan
             self._error = ""
@@ -418,13 +510,12 @@ class DeepScan:
             plans = _split_steps(chosen, plan) if len(chosen) > 1 and not windows else {}
             for adapter in chosen:
                 if windows:
-                    result = tool_process.capture([tshark, "-L", "-I", "-i", adapter["interface"]], whole=5)
-                    if result.code or not result.stdout.strip():
-                        self._error = "Npcap monitor mode is unavailable"
+                    self._error = self._windows_probe(adapter, tshark, tool_process.capture)
+                    if self._error:
                         break
                 bands = set(adapter.get("bands", ()))
                 steps = [] if windows else plans.get(adapter["interface"], _steps(plan, bands))
-                worker = _Listener(adapter, steps)
+                worker = _Listener(adapter.copy(), steps)
                 self._listeners.append(worker)
                 worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
                 worker.thread.start()
@@ -449,17 +540,19 @@ class DeepScan:
         for field_name in _FIELDS:
             argv += ["-e", field_name]
         try:
+            if worker.stop.is_set():
+                return
+            worker.claim = service._owners.claim(service._radio(worker.adapter), "deepscan")
             if iw:
-                original = _Radio.read(iw, name)
-                if (not original or original.mode not in ("", "managed")
-                        or worker.adapter.get("phy") and worker.adapter["phy"] != original.identity[0]
-                        or worker.adapter.get("mac") and worker.adapter["mac"].upper() != original.identity[2]):
-                    worker.error = "Adapter identity or mode changed before start"
-                    return
-                worker.original = original
+                worker.info = partial(tool_process.capture, [iw, "dev", name, "info"], whole=3)
+            worker.original = worker.mode()
+            if worker.original.name != "managed":
+                worker.error = "Adapter was not in managed mode. Left it alone."
+                return
             if worker.stop.is_set():
                 return
             worker.tree = tool_process.OwnedTree(argv, None)
+            worker.restoration = "borrowed"
             worker.ready.set()
             if iw and worker.steps:
                 hopper = Thread(target=self._hop, args=(worker, iw), daemon=True)
@@ -514,61 +607,78 @@ class DeepScan:
                                 self._counts["deauth" if event.rule == "deauth" else "flock"] += 1
             if not worker.stop.is_set():
                 worker.error = "Capture process stopped"
+        except Busy:
+            worker.error = "Wi-Fi adapter is busy."
+        except recovery.Unavailable as exc:
+            worker.error = str(exc)
         except (OSError, ValueError, RuntimeError) as exc:
             worker.error = type(exc).__name__
         finally:
-            worker.ready.set()
             worker.stop.set()
+            worker.ready.set()
             if hopper is not None:
                 hopper.join(timeout=5)
-            try:
-                tree = worker.tree
-                try:
-                    gone = tree is None or tree.end()
-                finally:
-                    worker.tree = None
-                    if tree is not None:
-                        tree.close()
-                if not gone or hopper and hopper.is_alive():
-                    reason = "Reader shutdown could not be confirmed."
+            if worker.tree is None:
+                worker.release("idle")
+            else:
+                if (not worker.end_capture() or hopper and hopper.is_alive()
+                        or worker.restoration == "release_unconfirmed"):
+                    worker.restoration = "release_unconfirmed"
+                    worker.restore_reason = ("A reader may still be using this adapter. "
+                                             "Check the reader before restarting the app.")
+                elif iw:
+                    command = [iw, "dev", name, "set"]
+                    worker.restore(
+                        lambda value: tool_process.capture([*command, "channel", value], whole=3),
+                        lambda: tool_process.capture([*command, "type", "managed"], whole=3))
                 else:
-                    reason = worker.restore(iw)
-            except (OSError, RuntimeError, ValueError):
-                reason = "Adapter check failed."
-            with self._lock:
-                worker.check = dict(verified=not reason, reason=reason, at=time.time())
-                if reason and (worker.original or not iw):
-                    worker.error = "Adapter restoration uncertain"
-                if worker.error:
+                    worker.restore()
+                worker.finish_check()
+            if worker.error:
+                with self._lock:
                     self._error = worker.error
 
     def _hop(self, worker: _Listener, iw: str) -> None:
         name = worker.adapter["interface"]
         rotation = 0
+        failures = 0
         while not worker.stop.is_set():
             if len(self._listeners) == 1 and self._plan == "balanced" and self._level < 3:
                 worker.steps = _steps("balanced", set(worker.adapter.get("bands", ())), rotation=rotation)
                 rotation += 2
+            if not worker.steps:
+                return
             for frequency, dwell in worker.steps:
                 if worker.stop.is_set():
                     break
                 try:
-                    index = socket.if_nametoindex(name)
-                except OSError:
-                    index = None
-                if not worker.original or str(index) != worker.original.identity[1]:
-                    worker.error = "Adapter missing or identity changed"
+                    recovery.check_link(worker.adapter, _default_route())
+                    if socket.if_nametoindex(name) != worker.original.ifindex:
+                        raise recovery.Unavailable("Adapter identity changed.")
+                except (OSError, ValueError, RuntimeError):
+                    worker.relief = "Adapter is busy or its identity could not be verified."
                     worker.stop.set()
-                    break
+                    return
                 if worker.stop.is_set():
-                    break
+                    return
                 result = tool_process.capture([iw, "dev", name, "set", "channel",
                                                str(mhz_to_channel(frequency))], whole=2)
+                if not result.seen_gone:
+                    worker.restoration = "release_unconfirmed"
+                    worker.stop.set()
+                    return
                 if result.code:
+                    failures += 1
+                    if failures >= recovery.MAX_ATTEMPTS:
+                        worker.relief = "Adapter stopped responding to channel changes."
+                        worker.stop.set()
+                        return
                     if worker.stop.wait(1):
                         break
-                elif worker.stop.wait(dwell / 1000):
-                    break
+                else:
+                    failures = 0
+                    if worker.stop.wait(dwell / 1000):
+                        break
 
     @staticmethod
     def _sample_cpu(worker: _Listener, now: float) -> float | None:
@@ -592,7 +702,9 @@ class DeepScan:
         return sum(value - previous[pid] for pid, value in times.items()) * 100 / (now - then)
 
     def _load(self, worker: _Listener, now: float) -> None:
-        cpu = self._sample_cpu(worker, now)
+        self._reduce_load(worker, self._sample_cpu(worker, now), now)
+
+    def _reduce_load(self, worker: _Listener, cpu: float | None, now: float) -> None:
         with self._lock:
             active = [w for w in self._listeners if not w.stop.is_set()]
             if worker.stop.is_set() or not any(w is worker for w in active):
@@ -637,13 +749,15 @@ class DeepScan:
             self._stopping = True
             for worker in workers:
                 worker.stop.set()
+        deadline = time.monotonic() + 12
         for worker in workers:
             if worker.thread is not None and worker.thread is not current_thread():
-                worker.thread.join()
+                worker.thread.join(timeout=max(0, deadline - time.monotonic()))
         with self._lock:
             if workers is self._listeners:
                 if workers:
-                    self._completed = [worker.report() for worker in workers]
+                    # A later capability probe cannot retire another adapter's pending check.
+                    self._completed = workers + [w for w in self._completed if w.uncertain]
                 self._listeners = []
                 self._stopping = False
                 if failure:
@@ -652,7 +766,7 @@ class DeepScan:
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
-        return bool(self._listeners)
+        return any(not w.stop.is_set() for w in self._listeners)
 
     def cancel_all(self) -> None:
         self.stop()

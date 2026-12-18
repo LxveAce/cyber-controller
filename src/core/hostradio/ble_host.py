@@ -140,6 +140,7 @@ class BleHostScanner:
         self._task = None
         self._stopping = False
         self._reason = ""
+        self._recovery = "idle"
         self._restarts = self._malformed = self._observations = 0
 
     def available(self) -> tuple[bool, str]:
@@ -157,9 +158,11 @@ class BleHostScanner:
         available, reason = self.available()
         with self._lock:
             return {
-                "available": available,
+                "available": available and self._recovery != "release_unconfirmed",
                 "running": self._thread is not None and self._thread.is_alive(),
                 "reason": self._reason or reason,
+                "recovery": self._recovery,
+                "restart_limit": _MAX_RESTARTS,
                 "restarts": self._restarts,
                 "malformed": self._malformed,
                 "observations": self._observations,
@@ -170,12 +173,15 @@ class BleHostScanner:
         if not available:
             return {"ok": False, "reason": reason}
         with self._lock:
+            if self._recovery == "release_unconfirmed":
+                return {"ok": False, "reason": self._reason}
             if self._thread is not None and self._thread.is_alive():
                 if self._stopping:
                     return {"ok": False, "reason": "Bluetooth LE is stopping."}
                 return {"ok": True, "reason": ""}
             self._stopping = False
             self._reason = ""
+            self._recovery = "idle"
             self._restarts = self._malformed = self._observations = 0
             self._thread = Thread(target=self._run, name="Bluetooth LE", daemon=True)
             self._thread.start()
@@ -194,21 +200,32 @@ class BleHostScanner:
         except Exception:
             reason = "Bluetooth LE scan failed. Check the adapter and Bluetooth service."
         with self._lock:
-            self._reason = reason
+            if self._recovery != "release_unconfirmed":
+                self._recovery = "manual"
+                self._reason = reason
 
     async def _scan(self):
         from bleak import BleakScanner
 
         seen = BoundedTable(4096, retire_first=lambda entry: (entry["last"],))
+        reason = ""
         for attempt in range(_MAX_RESTARTS + 1):
             with self._lock:
                 if self._stopping:
                     return
                 self._restarts = attempt
+                if attempt:
+                    self._recovery = "retrying"
+                    self._reason = f"{reason}. Restarting Bluetooth LE ({attempt}/{_MAX_RESTARTS})."
             reason = await self._listen(BleakScanner, seen)
+            with self._lock:
+                if self._recovery == "release_unconfirmed":
+                    return
         with self._lock:
             if not self._stopping:
-                self._reason = f"{reason} after {_MAX_RESTARTS} restarts."
+                self._recovery = "manual"
+                self._reason = (f"{reason} after {_MAX_RESTARTS} restarts. "
+                                "Check the adapter and Bluetooth service, then try again.")
 
     async def _listen(self, scanner_type, seen: BoundedTable) -> str:
         last = monotonic()
@@ -219,12 +236,15 @@ class BleHostScanner:
             with self._lock:
                 if self._stopping or task is None or self._task is not task:
                     return
-                last = monotonic()
                 try:
                     row = _observation(device, data)
                 except (AttributeError, TypeError, ValueError):
                     self._malformed += 1
                     return
+                last = monotonic()
+                if self._recovery == "retrying":
+                    self._recovery = "recovered"
+                    self._reason = ""
                 reading = (row.rssi, row.name, row.mfgr_id, row.address_type, row.advertisement_hex)
                 previous = seen.get(row.address)
                 seen.put(row.address, {"last": last, "reading": reading})
@@ -239,6 +259,10 @@ class BleHostScanner:
                 await asyncio.wait_for(scanner.start(), timeout=_START_SECONDS)
             except TimeoutError:
                 return "Bluetooth LE startup timed out"
+            except PermissionError:
+                raise
+            except (OSError, RuntimeError):
+                return "Bluetooth LE adapter did not start"
             last = monotonic()
             while (remaining := last + _QUIET_SECONDS - monotonic()) > 0:
                 await asyncio.sleep(remaining)
@@ -254,13 +278,22 @@ class BleHostScanner:
         finally:
             with self._lock:
                 self._task = None
-            await asyncio.wait_for(scanner.stop(), timeout=_STOP_SECONDS)
+            try:
+                await asyncio.wait_for(scanner.stop(), timeout=_STOP_SECONDS)
+            except Exception:
+                with self._lock:
+                    self._recovery = "release_unconfirmed"
+                    self._reason = ("Bluetooth LE release was not confirmed. "
+                                    "Check the adapter and restart the app.")
 
     def _request_stop(self):
         with self._lock:
             if not self._stopping and self._task is not None:
                 self._task.get_loop().call_soon_threadsafe(self._task.cancel)
             self._stopping = True
+            if self._recovery == "retrying":
+                self._recovery = "idle"
+                self._reason = ""
             return self._thread
 
     def running(self) -> bool:
@@ -277,6 +310,9 @@ class BleHostScanner:
             thread.join(timeout=_STOP_SECONDS + 1)
             if thread.is_alive():
                 return {"ok": False, "reason": "Bluetooth LE is still stopping."}
+        with self._lock:
+            if self._recovery == "release_unconfirmed":
+                return {"ok": False, "reason": self._reason}
         return {"ok": True, "reason": ""}
 
     def close(self) -> None:

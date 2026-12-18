@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core.hostradio import deepscan as deep
+from src.core.hostradio import recovery, service
 from src.ui.web.workspace.kit import routes
 
 
@@ -28,7 +29,7 @@ class Radio:
     def command(self, argv, *, whole):
         assert argv[:3] == ["iw", "dev", "Listener"]
         if argv[3] == "info":
-            return SimpleNamespace(code=0, stdout=(
+            return SimpleNamespace(code=0, seen_gone=True, stdout=(
                 f"wiphy 5\nifindex {self.index}\naddr {self.address}\n"
                 f"type {self.mode}\nchannel {self.channel} (2437 MHz)\n"))
         self.writes.append(argv[4:])
@@ -37,9 +38,12 @@ class Radio:
                 self.channel = int(argv[5])
             else:
                 self.mode = argv[5]
-        return SimpleNamespace(code=0)
+        return SimpleNamespace(code=0, seen_gone=True)
 
     def run(self, scan, listener, during):
+        listener.adapter = dict(listener.adapter, external=True, phy="phy5", mac=self.address,
+                                usb_id="1234:5678", driver="ath9k_htc", type="managed")
+
         def close():
             self.closed = True
 
@@ -53,6 +57,9 @@ class Radio:
         tree = SimpleNamespace(gone=lambda: False, end=lambda: self.gone, close=close,
                                output=0, process=SimpleNamespace(pid=12))
         with (
+            patch.object(service, "_owners", service.ReceiverOwner()),
+            patch.object(deep, "_default_route", set),
+            patch.object(recovery, "linux_link", return_value=listener.adapter.copy()),
             patch.object(deep.tool_process, "capture", self.command),
             patch.object(deep.tool_process, "OwnedTree", return_value=tree),
             patch.object(deep.select, "select", ready),
@@ -87,8 +94,12 @@ def test_release_requires_the_original_radio_and_readback(case):
     assert row["check"]["verified"] is (case == "verified")
     if case in ("replacement", "new_index", "still_running"):
         assert radio.writes == []
+    elif case == "unchanged":
+        assert radio.writes == [["channel", "6"]] * recovery.MAX_ATTEMPTS
+        assert radio.mode == "monitor" and radio.channel == 1
     else:
         assert radio.writes == [["channel", "6"], ["type", "managed"]]
+        assert radio.mode == "managed" and radio.channel == 6
     if case != "verified":
         assert row["check"]["reason"] and row["error"] == "Adapter restoration uncertain"
     assert scan.stop()["completed"] == [row]
@@ -97,18 +108,18 @@ def test_release_requires_the_original_radio_and_readback(case):
 def test_swap_between_restore_steps_cancels_the_mode_write():
     radio = Radio()
     listener = deep._Listener({"interface": "Listener"}, [])
-    with patch.object(deep.tool_process, "capture", radio.command):
-        listener.original = deep._Radio.read("iw", "Listener")
-    radio.channel, radio.mode = 1, "monitor"
+    command = radio.command
 
     def swap(argv, *, whole):
-        answer = radio.command(argv, whole=whole)
+        answer = command(argv, whole=whole)
         if radio.writes:
             radio.index += 1
         return answer
 
-    with patch.object(deep.tool_process, "capture", swap):
-        assert "identity changed" in listener.restore("iw")
+    radio.command = swap
+    radio.run(deep.DeepScan(None), listener, listener.stop.set)
+    assert "identity changed" in listener.check["reason"]
+    assert not listener.check["verified"]
     assert radio.writes == [["channel", "6"]]
 
 

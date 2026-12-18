@@ -52,7 +52,7 @@ def desktop():
         listener = deepscan._Listener(adapters[2], [], frames=56, dropped=2)
         listener.tree = object()
         alive = [True]
-        listener.thread = SimpleNamespace(is_alive=lambda: alive[0], join=lambda: None)
+        listener.thread = SimpleNamespace(is_alive=lambda: alive[0], join=lambda timeout=None: None)
 
         def start(plan, inventory):
             deep._listeners.append(listener)
