@@ -1,12 +1,15 @@
 """Bounded, receive-only alert processing for a drive."""
 
 import fnmatch
+import os
 import queue
 import re
+import sys
 import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
 
 from src.core.drive.recorder import DriveRecorder, drive_evidence
@@ -24,6 +27,36 @@ FIXED = {"flock", "alpr", "ring", "camera", "raven", "lorawan"}
 FLOOD_EXEMPT = {"flock", "axon", "glasses", "mine"}
 INCIDENTS = {"eviltwin", "deauth", "burst"}
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", re.I)
+_DETECTOR_RESERVE = 16
+_FALLBACK_BATCH = 16
+
+
+def _lower_thread_priority() -> bool:
+    """Only lower the calling thread. The recorder shares this process."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.GetCurrentThread.restype = ctypes.c_void_p
+            kernel.SetThreadPriority.argtypes = (ctypes.c_void_p, ctypes.c_int)
+            below_normal = -1
+            return bool(kernel.SetThreadPriority(kernel.GetCurrentThread(), below_normal))
+        if sys.platform == "linux":
+            # Linux accepts a native thread ID here. Other systems may renice the process.
+            tid = threading.get_native_id()
+            current = os.getpriority(os.PRIO_PROCESS, tid)
+            if current < 19:
+                os.setpriority(os.PRIO_PROCESS, tid, min(19, current + 5))
+                return True
+        if sys.platform == "darwin":
+            import ctypes
+
+            qos_class_background = 0x09
+            return ctypes.CDLL(None).pthread_set_qos_class_self_np(qos_class_background, 0) == 0
+    except (AttributeError, ImportError, NotImplementedError, OSError):
+        pass
+    return False
 
 
 def _entries(values, limit, width):
@@ -104,6 +137,8 @@ class DriveWatch:
             else:
                 self._evidence = EvidenceLog(self.alerts_dir / f"drive_{session_id}.jsonl")
             self._session = session_id
+            self.dropped = 0
+            self.errors = 0
             self._history = LiveRing(100)
             self._devices = BoundedTable(4096, lambda row: (row["last"],))
             self._aps = BoundedTable(2048, lambda row: (row["last"],))
@@ -158,21 +193,35 @@ class DriveWatch:
                 return
             if getattr(item, "session_id", None) not in (None, "", self._session):
                 return
-            # Reserve half the queue for urgent inputs without reordering accepted sightings.
-            if self._inbox.qsize() >= (self._inbox.maxsize if urgent else 256):
+            # Named sightings can flood the urgent half too. Keep room for detector alerts.
+            limit = self._inbox.maxsize
+            if not urgent:
+                limit //= 2
+            elif channel != "detector":
+                limit -= _DETECTOR_RESERVE
+            if self._inbox.qsize() >= limit:
                 self.dropped += 1
                 return
             self._inbox.put_nowait((channel, item))
 
     def _run(self):
+        lowered = _lower_thread_priority()
+        processed = 0
         while not self._stop.is_set() or not self._inbox.empty():
             try:
                 channel, item = self._inbox.get(timeout=0.1)
-                self._process(channel, item)
             except queue.Empty:
+                processed = 0
                 continue
+            try:
+                self._process(channel, item)
             except Exception:
                 self.errors += 1
+            if not lowered:
+                processed += 1
+                if processed == _FALLBACK_BATCH:
+                    sleep(0.001)
+                    processed = 0
         with self._lock:
             self._session = None
 
