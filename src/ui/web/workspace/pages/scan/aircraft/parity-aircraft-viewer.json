@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "extends": "aircraft",
+  "name": "parity-aircraft-viewer",
+  "title": "Aircraft viewer",
+  "replaces": {"aircraft.inspect": "aircraft.open"},
+  "commands": [{
+    "id": "aircraft.inspect",
+    "label": "Refresh aircraft",
+    "page": "aircraft",
+    "menuPath": ["View", "Scan", "Aircraft", "Refresh aircraft"],
+    "shortcut": null,
+    "dangerClass": ["READ"],
+    "qualifiers": [],
+    "prerequisites": [
+      {"capability": "local", "equals": true, "reason": "Open Aircraft locally to inspect this receiver and its recordings."}
+    ],
+    "roles": ["operator", "viewer"],
+    "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"],
+    "handler": "aircraft.inspect",
+    "requestSchema": {"source": "string", "selected": "string", "nearest": "boolean"},
+    "confirmation": "none",
+    "outputs": [{"type": "aircraft", "redact": ["path", "content", "receiver_id"]}]
+  }]
+}

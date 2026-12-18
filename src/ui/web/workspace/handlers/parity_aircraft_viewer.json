@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [{
+    "scope": "aircraft",
+    "id": "aircraft.inspect",
+    "handler": "aircraft.inspect",
+    "classes": ["READ"],
+    "freeText": ["source", "selected"]
+  }]
+}
