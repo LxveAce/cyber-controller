@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "receivers", "id": "receivers.readiness", "handler": "receivers.readiness",
+      "classes": ["READ"], "freeText": ["mode", "receiver", "source", "stamp"]
+    }
+  ]
+}

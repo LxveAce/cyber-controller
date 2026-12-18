@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "parity-receiver-readiness",
+  "title": "Aircraft readiness",
+  "commands": [
+    {
+      "id": "receivers.readiness", "label": "Check aircraft readiness", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Check aircraft readiness"],
+      "shortcut": null, "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability": "local", "equals": true, "reason": "Check receivers on this computer."}],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.readiness",
+      "requestSchema": {"mode": "string", "receiver": "string", "source": "string", "stamp": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "receiverReadiness", "redact": ["serial", "path", "receiver_id"]}]
+    }
+  ]
+}
