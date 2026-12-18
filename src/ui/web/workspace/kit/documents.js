@@ -9,7 +9,8 @@
     return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(36)).join("-");
   }
 
-  function createDocuments({host, router, documentId, revision, sessionKey, emit = () => {}}, render = () => {}) {
+  function createDocuments({host, router, documentId, revision, sessionKey, emit = () => {},
+    paused = () => false}, render = () => {}) {
     const {history, location} = host;
     const scope = sessionKey ? {workspaceSession: sessionKey} : {};
     let tabs = [];
@@ -60,6 +61,12 @@
     }
 
     function commit(items, id, route, method, type, changedId = id, nextRevision = revision + 1) {
+      if (active && route.slug !== active.route.slug && paused(route.slug)) {
+        history.replaceState({...scope, documents: tabs, active: active.documentId,
+          subtab: active.route.subtab}, "", active.route.href);
+        render(snapshot(), "Repeated page failure. Try again in a minute.");
+        return false;
+      }
       const documents = Object.freeze(items);
       history[method]({...scope, documents, active: id, subtab: route.subtab}, "", route.href);
       active = {documentId: id, route};
@@ -97,7 +104,7 @@
       let route = resolve(address, saved?.subtab);
       const items = checked(active ? tabs : saved?.documents);
       let id = saved?.active;
-      if (!route || (returning && (saved.workspaceReturn !== address || !local(route)))) {
+      if (!route || paused(route.slug) || (returning && (saved.workspaceReturn !== address || !local(route)))) {
         const home = resolve("/");
         if (!local(home)) throw new Error("Workspace unavailable");
         route = Object.freeze({...home, notice: "Location unavailable. Opened Inventory."});
@@ -114,6 +121,15 @@
 
     function resume(event) {
       if (event.persisted && history.state?.workspaceReturn) restore();
+    }
+
+    function recover() {
+      const home = resolve("/");
+      if (destroyed || !local(home) || active.route.href === home.href) return false;
+      const existing = tabs.find(item => item.href === home.href);
+      const id = existing?.documentId || newId();
+      return commit(existing ? tabs : [...tabs, tab(id, home, tabs)], id, home,
+        "replaceState", "activate");
     }
 
     function unavailable() {
@@ -199,7 +215,7 @@
     host.addEventListener("popstate", restore);
     host.addEventListener("pageshow", resume);
     return Object.freeze({
-      snapshot, activate, select, close, reorder, update, recheck: restore,
+      snapshot, activate, select, close, reorder, update, recover, recheck: restore,
       navigate: address => open(resolve(address), false),
       duplicate: () => open(resolve(active.route.href, active.route.subtab), true),
       destroy() {
@@ -301,7 +317,76 @@
       current.scrollIntoView({block: "nearest", inline: "nearest"});
     }
 
-    const api = createDocuments({...context, host: context.host || doc.defaultView}, render);
+    const host = context.host || doc.defaultView;
+    const key = "workspace.pageErrors";
+    const kinds = ["Error", "Rejection", "View failed"];
+    const log = doc.createElement("details");
+    log.className = "ws-warning";
+    let errors = [];
+    try {
+      const saved = JSON.parse(host.sessionStorage.getItem(key));
+      if (context.sessionKey && saved?.session === context.sessionKey && Array.isArray(saved.items)) {
+        errors = saved.items.filter(item => labels.has(item?.page) && kinds.includes(item.kind) &&
+          Number.isSafeInteger(item.at) && item.at > 0 && item.at <= Date.now())
+          .slice(-10).map(({page, kind, at}) => ({page, kind, at}));
+      }
+    } catch {
+      // Recovery still works when session storage is disabled.
+    }
+
+    function paused(page) {
+      return page !== context.manifest.entry &&
+        errors.filter(item => item.page === page && Date.now() - item.at < 60000).length >= 2;
+    }
+
+    function historyNotice() {
+      if (!errors.length) return;
+      const title = doc.createElement("summary");
+      const last = errors.at(-1);
+      title.textContent = labels.get(last.page) + " failed. " +
+        (paused(last.page) ? "Reopening paused for a minute. " : "") +
+        "Run state unknown. Check Tasks. Page error history (" + errors.length + ")";
+      log.replaceChildren(title);
+      for (const {page, kind, at} of errors.slice().reverse()) {
+        const row = doc.createElement("div");
+        row.textContent = new Date(at).toLocaleString() + " · " + labels.get(page) +
+          " · " + kind + " · Details withheld";
+        log.append(row);
+      }
+      doc.getElementById("announcements")?.append(log);
+    }
+
+    const api = createDocuments({...context, host, paused}, render);
+    historyNotice();
+
+    function failure({detail}) {
+      if (!kinds.includes(detail?.kind) || detail.documentId !== context.documentId) return;
+      errors.push({page: state.pageType, kind: detail.kind, at: Date.now()});
+      try {
+        if (context.sessionKey) host.sessionStorage.setItem(key,
+          JSON.stringify({session: context.sessionKey, items: errors.slice(-10)}));
+      } catch {
+        // Keep the warning on the current page if it cannot be saved.
+      }
+      historyNotice();
+      api.recover();
+    }
+
+    function checkLink(event) {
+      const link = event.target.closest?.("#navigation a");
+      if (!link) return;
+      const path = new URL(link.href, host.location.href).pathname;
+      if (paused(path.split("/").at(-1))) {
+        event.preventDefault();
+        notice.textContent = "Repeated page failure. Try again in a minute.";
+      }
+    }
+
+    doc.addEventListener("workspacePageFailed", failure);
+    doc.addEventListener("click", checkLink);
+    if (doc.body?.dataset.component === "failed") {
+      failure({detail: {kind: "View failed", documentId: context.documentId}});
+    }
 
     function keydown(event) {
       if (!state || event.defaultPrevented || event.altKey || event.metaKey || event.isComposing ||
@@ -349,6 +434,9 @@
     return Object.freeze({...api, destroy() {
       api.destroy();
       observer.disconnect();
+      doc.removeEventListener("workspacePageFailed", failure);
+      doc.removeEventListener("click", checkLink);
+      log.remove();
       doc.removeEventListener("keydown", keydown);
       strip.remove();
       notice.remove();

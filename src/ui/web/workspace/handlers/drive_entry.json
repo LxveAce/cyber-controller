@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"inventory","id":"inventory.driveCheck","handler":"inventory.driveCheck","classes":["READ"],"freeText":["board"]},
+    {"scope":"inventory","id":"inventory.driveStart","handler":"inventory.driveStart","classes":["TX","WRITES"],"freeText":["board","check"]},
+    {"scope":"inventory","id":"inventory.driveStop","handler":"inventory.driveStop","classes":["STOP"],"freeText":["record"]}
+  ]
+}

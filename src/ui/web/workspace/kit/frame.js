@@ -755,6 +755,21 @@
 
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
+    if (snapshot.receiptKey && doc.defaultView) {
+      let failed = false;
+      function recover(kind) {
+        if (failed || !get("document")?.dataset.page) return;
+        failed = true;
+        emit("cancelConfirmation");
+        emit("workspacePageFailed", {kind});
+      }
+      listen(doc.defaultView, "error", event => {
+        if (event instanceof ErrorEvent && !event.defaultPrevented) recover("Error");
+      });
+      listen(doc.defaultView, "unhandledrejection", event => {
+        if (!event.defaultPrevented && event.reason?.name !== "AbortError") recover("Rejection");
+      });
+    }
     return { update, setDevices, refreshSafety, requestStop, updateOwed: log.updateOwed,
       compose: options => compose(doc, options, adapters.fetch),
       destroy() {

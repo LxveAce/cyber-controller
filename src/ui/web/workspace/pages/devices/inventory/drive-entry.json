@@ -1,0 +1,34 @@
+{
+  "version": 1, "extends": "inventory", "name": "drive-entry", "title": "Drive controls",
+  "commands": [
+    {
+      "id": "inventory.driveCheck", "label": "Review drive inputs", "page": "inventory",
+      "menuPath": ["Tools", "Devices", "Inventory", "Review drive inputs"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Review Drive on this computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["grid","document"], "handler": "inventory.driveCheck",
+      "requestSchema": {"board":"string"}, "confirmation": "none",
+      "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "inventory.driveStart", "label": "Start drive", "page": "inventory",
+      "menuPath": ["Run", "Devices", "Inventory", "Start drive · TX · WRITES"], "shortcut": null,
+      "dangerClass": ["TX","WRITES"], "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Start Drive on this computer."}],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["grid","document"], "handler": "inventory.driveStart",
+      "requestSchema": {"board":"string","check":"string"}, "confirmation": "required",
+      "outputs": [{"type":"drive","redact":["check"]}]
+    },
+    {
+      "id": "inventory.driveStop", "label": "Stop drive locally", "page": "inventory",
+      "menuPath": ["Run", "Devices", "Inventory", "Stop drive locally"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["grid","document"], "handler": "inventory.driveStop",
+      "requestSchema": {"record":"string"}, "confirmation": "none",
+      "outputs": [{"type":"drive","redact":[]}]
+    }
+  ]
+}
