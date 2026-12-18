@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "input-roles",
+  "title": "Survey input roles",
+  "commands": [
+    {
+      "id": "receivers.reviewRoles", "label": "Review input roles", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Review input roles"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Review inputs on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.reviewRoles",
+      "requestSchema": {"plan": "string", "adapter": "string", "samples": "string", "load": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "inputRoles", "redact": ["mac", "guid", "serial", "path"]}]
+    },
+    {
+      "id": "receivers.saveRoles", "label": "Save listener choices", "page": "receivers",
+      "menuPath": ["Tools", "Devices", "Receivers", "Save listener choices"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Save choices on this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "receivers.saveRoles",
+      "requestSchema": {"plan": "string", "adapter": "string", "snapshot": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "listenerChoices", "redact": ["mac", "guid", "serial", "path"]}]
+    }
+  ]
+}

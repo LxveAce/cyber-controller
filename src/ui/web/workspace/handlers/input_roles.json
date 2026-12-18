@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "receivers", "id": "receivers.reviewRoles", "handler": "receivers.reviewRoles",
+      "classes": ["READ"], "freeText": ["plan", "adapter", "samples", "load"]
+    },
+    {
+      "scope": "receivers", "id": "receivers.saveRoles", "handler": "receivers.saveRoles",
+      "classes": ["WRITES"], "freeText": ["plan", "adapter", "snapshot"]
+    }
+  ]
+}
