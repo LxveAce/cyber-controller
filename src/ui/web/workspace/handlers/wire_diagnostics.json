@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "diagnostics", "id": "diagnostics.summary",
+      "handler": "diagnostics.summary", "classes": ["READ"],
+      "freeText": ["expected", "observed"]
+    }
+  ]
+}
