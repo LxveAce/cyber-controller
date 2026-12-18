@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "extends": "preferences",
+  "name": "wifi",
+  "title": "Home Wi-Fi",
+  "commands": [
+    {
+      "id": "preferences.wifiStatus", "label": "Refresh Wi-Fi", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Refresh Wi-Fi"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use Wi-Fi settings on this computer with remote access off."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.wifiStatus",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "preferences.wifiSetup", "label": "Open Wi-Fi settings", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Open Wi-Fi settings"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use Wi-Fi settings on this computer with remote access off."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.wifiSetup",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type": "document", "redact": []}]
+    },
+    {
+      "id": "preferences.wifiCheck", "label": "Check destination", "page": "preferences",
+      "menuPath": ["Tools", "Preferences", "Check destination"], "shortcut": null,
+      "dangerClass": ["SHARES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Use Wi-Fi settings on this computer with remote access off."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document", "preferences"], "handler": "preferences.wifiCheck",
+      "requestSchema": {"service": "string"}, "confirmation": "required",
+      "outputs": [{"type": "document", "redact": []}]
+    }
+  ]
+}

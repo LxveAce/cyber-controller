@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "preferences", "id": "preferences.wifiStatus",
+      "handler": "preferences.wifiStatus", "classes": ["READ"]
+    },
+    {
+      "scope": "preferences", "id": "preferences.wifiSetup",
+      "handler": "preferences.wifiSetup", "classes": ["READ"]
+    },
+    {
+      "scope": "preferences", "id": "preferences.wifiCheck",
+      "handler": "preferences.wifiCheck", "classes": ["SHARES"], "freeText": ["service"]
+    }
+  ]
+}
