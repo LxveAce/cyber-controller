@@ -252,7 +252,9 @@ def bind(services):
                     plan.update(_progress(queue, file, destination, digest, plan["eligible"]))
                     plan.update(summary=item.id, destination=destination, sha256=digest,
                                 family=KINDS[file.kind], recording=item.recording)
-                    proof = sha256(json.dumps([file.key, plan], sort_keys=True).encode()).hexdigest()
+                    # STOP ALL invalidates the review even before confirmation reaches this handler.
+                    asked_at = queue.admit()
+                    proof = sha256(json.dumps([file.key, plan, asked_at], sort_keys=True).encode()).hexdigest()
                     if call.command["id"] == REVIEW:
                         return dict(plan, kind="radioReview", proof=proof)
                     if proof != data["proof"] or plan["reason"]:
@@ -265,10 +267,12 @@ def bind(services):
                     if not queue._eligible(destination, file)["eligible"]:
                         abort(409, "The destination cannot take this file. Check provider access.")
                     # Register the reviewed digest, never a later read of a changed file.
-                    if queue._queue_one(file, destination, digest, automatic=False):
+                    if queue._queue_one(file, destination, digest, asked_at, automatic=False):
                         abort(409, "Could not queue this version. Check its receipt.")
                     queue._note("uploads_queue", user=call.user, files=1, services=[destination], queued=1)
-                    queue._wake()
+                    queue._wake(asked_at)
+                    if queue.admit() != asked_at:
+                        abort(409, "STOP ALL interrupted queueing. Review the receipt before trying again.")
                     return dict(plan, kind="radioQueued")
         except (OSError, ValueError, KeyError, OverflowError, RecursionError, TypeError, zlib.error):
             abort(409, "The saved summary is unavailable, invalid or changed. List summaries again.")

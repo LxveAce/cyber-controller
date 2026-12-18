@@ -255,6 +255,30 @@ def test_manual_receipt_matches_only_the_same_destination_and_bytes(desk):
     assert desk.book.get(item.name)["wardrift"]["sha256"] == "a" * 64
 
 
+@pytest.mark.parametrize("point", ["confirmation", "registration", "wake"])
+def test_stop_invalidates_sharing_until_a_fresh_review(desk, monkeypatch, point):
+    plan = review(desk, "Mesh", "wardrift")
+    data, decision = challenge(desk, plan)
+    queue = desk.queue
+    with monkeypatch.context() as changes:
+        if point == "confirmation":
+            queue.cancel_all()
+        else:
+            name = "_queue_one" if point == "registration" else "_wake"
+            original = getattr(queue, name)
+
+            def interrupt(*args, **kwargs):
+                queue.cancel_all()
+                return original(*args, **kwargs)
+
+            changes.setattr(queue, name, interrupt)
+        assert desk.post(QUEUE, data, decision).status_code == 409
+    assert queue.wait_idle(5) and not desk.replies.nodes and not queue._jobs
+    assert desk.post(QUEUE, data).status_code == 409
+    submit(desk, review(desk, "Mesh", "wardrift"))
+    assert desk.replies.nodes
+
+
 def advance(desk):
     file = desk.saved.files[1]
     desk.book.set(f"{desk.saved.id}/{file.name}", "wardrift", "retry", "", "",
