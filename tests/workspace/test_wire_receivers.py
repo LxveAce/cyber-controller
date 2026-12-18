@@ -3,15 +3,16 @@
 import json
 import sys
 from contextlib import contextmanager, redirect_stderr
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from io import StringIO
 from threading import Event, Thread
 from time import monotonic
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from src.core.hostradio import deepscan, service as wifi
+from src.core.hostradio import deepscan, recovery, service as wifi
 from src.core.sdr.owner import Busy, ReceiverOwner
 from src.core.toolkit.load_trace import Level, LossCount, align_load
 from src.core.toolkit.radio_input import RadioInput, ReceiveBatch
@@ -59,19 +60,40 @@ def finish(desk, swapped=None, index=0):
     name = adapter["interface"]
     worker = deepscan._Listener(adapter, [])
     deep._listeners = [worker]
-    original = deepscan._Radio((adapter["phy"], "1", adapter["mac"]), "managed", 6)
-    current = replace(original, mode="monitor")
-    other = replace(original, identity=("phy9", "2", "OTHER"))
-    replies = [original, other] if swapped == "before" else [original, current, other if swapped else original]
-    # Already cancelled before the process boundary. Exercise the real cleanup and readback.
-    worker.stop.set()
-    with (patch.object(deepscan._Radio, "read", side_effect=replies),
-          patch.object(deepscan.tool_process, "capture") as simulated):
-        deep._run(worker, "unused", "offline")
+    host._drive_listeners[name] = worker
+    link = adapter.copy()
+    mode = "managed"
+    writes = []
+
+    def borrow(argv, env):
+        nonlocal mode
+        mode = "monitor"
         if swapped == "before":
-            simulated.assert_not_called()
+            link["phy"] = "phy9"
+        worker.stop.set()
+        return SimpleNamespace(end=lambda: True, close=lambda: None)
+
+    def command(argv, *, whole):
+        nonlocal mode
+        assert argv[:3] == ["offline", "dev", name]
+        if argv[3] == "set":
+            writes.append(argv[4:])
+            mode = argv[5]
+            if swapped == "after":
+                link["phy"] = "phy9"
         else:
-            simulated.assert_called_once_with(["offline", "dev", name, "set", "type", "managed"], whole=5)
+            assert argv[3:] == ["info"]
+        info = f"wiphy {index}\nifindex 1\naddr {link['mac']}\ntype {mode}\nchannel 6\n"
+        return SimpleNamespace(code=0, seen_gone=True, stdout=info)
+
+    with (patch.object(deepscan, "_default_route", set),
+          patch.object(recovery, "linux_link", return_value=link),
+          patch.object(deep, "_sample_cpu", return_value=None),
+          patch.object(deepscan.tool_process, "OwnedTree", borrow),
+          patch.object(deepscan.tool_process, "capture", command)):
+        deep._run(worker, "unused", "offline")
+    assert writes == ([] if swapped == "before" else [["type", "managed"]])
+    assert (worker.claim is None) == (swapped is None)
     host._stop_deep(deep, {name: wifi._identity(adapter)})
     host._check_restoration(host._adapters)
     return worker.check
@@ -90,9 +112,10 @@ def receiver():
         host = desk.field.service("hostradio")
         desk.field._services["deepscan"] = deepscan.build(desk.field)
         host._adapters = [
-            dict(interface="wifi0", phy="phy0", mac="AA", type="managed", external=True,
-                 usb_id="private-id", serial="private-serial", path="private-path"),
-            dict(interface="wifi1", phy="phy1", mac="BB", type="managed", external=True),
+            dict(interface=f"wifi{i}", phy=f"phy{i}", mac=f"02:00:00:00:00:0{i + 1}",
+                 type="managed", external=True, driver="ath9k_htc", usb_id="1234:5678",
+                 serial="private-serial", path="private-path")
+            for i in range(2)
         ]
         for index, age in enumerate((0, 120)):
             host._power_report(dict(service="usb_power", hub=f"hub{index}", observed=monotonic() - age,
@@ -292,6 +315,7 @@ def test_stop_all_interrupts_usb_retry_wait():
 
 def browser():
     with redirect_stderr(StringIO()), receiver() as desk:
+        revision = None
         print(json.dumps([recorded(), recorded(7, 2, 500)]), flush=True)
         for line in sys.stdin:
             msg = json.loads(line)
@@ -303,7 +327,7 @@ def browser():
                 assert body["id"] == COMMAND and msg["method"] == "POST"
                 assert msg["headers"]["x-csrf-token"] == desk.headers["X-CSRF-Token"]
                 assert body["documentId"] == msg["headers"]["x-workspace-document"]
-                assert body["registryRevision"] == revision
+                assert revision is not None and body["registryRevision"] == revision
                 if before == 1:
                     finish(desk, "after", index=1)
                 elif before == 2:

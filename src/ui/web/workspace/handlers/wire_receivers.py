@@ -99,7 +99,7 @@ def _adapter(host, radio, name):
         identity = _identity(adapter)
         if (not current or _identity(current) != identity
                 or (worker and _identity(worker.adapter) != identity)
-                or (past and past["identity"] != identity)):
+                or (past and past.identity != identity)):
             state.update(reason="Adapter identity changed.", uncertain=True)
             return state
         if worker:
