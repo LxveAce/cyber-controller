@@ -1,4 +1,7 @@
 {"version":1,"bindings":[
+  {"scope":"notifications","id":"notifications.load","handler":"notifications.load","classes":["READ"]},
+  {"scope":"notifications","id":"notifications.save","handler":"notifications.save","classes":["WRITES"],
+   "freeText":["volume","placement","recon_display_min","recon_alert_min","categories","mute","sounds"]},
   {"scope":"notifications","id":"policy.load","handler":"policy.load","classes":["READ"]},
   {"scope":"notifications","id":"policy.preview","handler":"policy.preview","classes":["READ"],"freeText":["drive","recon","display","notice"]},
   {"scope":"notifications","id":"policy.save","handler":"policy.save","classes":["WRITES"],"freeText":["drive","recon","display","notice"]}
