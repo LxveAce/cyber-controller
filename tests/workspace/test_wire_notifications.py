@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src.config import settings
+from src.core.alerts import drive_watch, quiet_hours
+from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive.store import SessionStore
 from src.ui.web.workspace.handlers import wire_notifications
@@ -184,7 +186,7 @@ def test_stale_denied_and_changed_scope(desktop):
 ])
 def test_local_start_day_and_edges(instant, active, change):
     now = datetime.fromisoformat(instant).replace(tzinfo=timezone.utc)
-    assert wire_notifications._timing(NIGHT, now) == (active, change + "+00:00")
+    assert quiet_hours.timing(NIGHT, now) == (active, change + "+00:00")
 
 
 @pytest.mark.parametrize("utc, start, end, active, change", [
@@ -196,15 +198,94 @@ def test_local_start_day_and_edges(instant, active, change):
 def test_skipped_and_repeated_local_minutes(utc, start, end, active, change):
     now = datetime.fromisoformat(utc + "+00:00").astimezone(ZoneInfo("America/New_York"))
     hours = dict(NIGHT, days=[6], start=start, end=end)
-    assert wire_notifications._timing(hours, now) == (active, change)
+    assert quiet_hours.timing(hours, now) == (active, change)
+
+
+def _watch(tmp_path, hours):
+    saved = {"alerts": {"quiet_hours": hours, "categories": ["mine", "ring"]}}
+    watch = DriveWatch(Mock(), lambda: saved, tmp_path)
+    watch._settings = watch.load_settings()["alerts"]
+    watch._evidence = []
+    return watch
+
+
+def _notice(watch, number, category="mine"):
+    watch._consider("ble", f"02:00:00:00:00:{number:02X}", "Example", -55, 100.0 + number,
+                    None, [Verdict(category, "Example", "high", "Example")], None, "public")
+    channel, alert = watch.hub.publish.call_args.args
+    assert channel == "alert"
+    assert watch.feed().rows[-1]["state"] == alert.state == watch._evidence[-1].state
+    return alert.state
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+@pytest.mark.parametrize("instant, scheduled", [
+    ("2026-01-05T21:59:59", False), ("2026-01-05T22:00:00", True),
+    ("2026-01-06T05:59:59", True), ("2026-01-06T06:00:00", False),
+    ("2026-01-06T23:00:00", False),
+])
+def test_watch_combines_schedule_and_temporary_quiet(tmp_path, temporary, instant, scheduled):
+    watch = _watch(tmp_path, NIGHT)
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime.fromisoformat(instant).timestamp()
+        if temporary:
+            watch.quiet(10)
+        assert _notice(watch, 1) == ("silenced" if temporary or scheduled else "new")
+        watch.quiet(0)
+        assert _notice(watch, 2, "ring") == ("silenced" if scheduled else "new")
+    assert watch.hub.publish.call_count == 2
+
+
+def test_watch_keeps_held_records_without_replaying_them(tmp_path):
+    watch = _watch(tmp_path, NIGHT)
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime(2026, 1, 6, 5, 55).timestamp()
+        assert _notice(watch, 1) == "silenced"
+        watch.quiet(10)
+        clock.time.return_value += 300
+        assert _notice(watch, 2) == "silenced"
+        clock.time.return_value += 300
+        assert _notice(watch, 3) == "new"
+    assert [row["state"] for row in watch.feed().rows] == ["silenced", "silenced", "new"]
+    assert watch.hub.publish.call_count == 3
+
+
+@pytest.mark.parametrize("hours", [None, {}, dict(NIGHT, enabled=False), dict(NIGHT, days=[True])])
+def test_disabled_or_damaged_schedule_cannot_hide_alerts(tmp_path, hours):
+    watch = _watch(tmp_path, hours)
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime(2026, 1, 5, 23).timestamp()
+        assert _notice(watch, 1) == "new"
+        watch.quiet(10)
+        assert _notice(watch, 2) == "silenced"
 
 
 def _request(hours, revision):
     return dict(hours, days=json.dumps(hours["days"]), revision=revision)
 
 
+def test_reviewed_changes_apply_to_the_open_watch(desktop, tmp_path):
+    client, headers, _ = desktop
+    watch = _watch(tmp_path, None)
+    client.application.extensions["cc_field"]._services["alert_watch"] = watch
+    load = command(client, "notifications.hours", {})
+    current = client.post(INVOKE, headers=headers, json=load).json["result"]
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime(2026, 1, 5, 22, 30).timestamp()
+        for index, hours in enumerate((NIGHT, DAY)):
+            save = dict(load, id="notifications.saveHours",
+                        request=_request(hours, current["revision"]))
+            review = client.post(INVOKE, headers=headers, json=save)
+            assert _notice(watch, 2 * index) == ("new" if index == 0 else "silenced")
+            current = confirm(client, headers, save, review).json["result"]
+            assert current["written"]
+            assert _notice(watch, 2 * index + 1) == ("silenced" if current["active"] else "new")
+    assert [row["state"] for row in watch.feed().rows] == ["new", "silenced", "silenced", "new"]
+
+
 def test_review_quiet_hours_and_reject_stale(desktop):
     client, headers, _ = desktop
+    watch = client.application.extensions["cc_field"].service("alert_watch")
     event = command(client, "notifications.hours", {})
 
     def read():
@@ -228,6 +309,7 @@ def test_review_quiet_hours_and_reject_stale(desktop):
             assert result["written"] and result["hours"] == hours
             assert result["active"] == active and result["nextChange"] == change
             assert settings.load_settings()["alerts"]["quiet_hours"] == hours
+            assert watch._settings["quiet_hours"] == hours
             current = read()
             assert current["hours"] == hours and current["revision"] == result["revision"]
             assert client.post(INVOKE, headers=headers, json=save).status_code == 409
@@ -237,6 +319,7 @@ def test_review_quiet_hours_and_reject_stale(desktop):
         writes({"alerts": {"quiet_hours": dict(DAY, enabled=False)}})
         assert confirm(client, headers, save, review).status_code == 409
         assert writes.call_count == 3
+        assert watch._settings["quiet_hours"] == DAY
         assert read()["hours"] == dict(DAY, enabled=False)
 
 

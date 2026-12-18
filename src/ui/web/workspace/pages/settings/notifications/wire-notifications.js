@@ -29,7 +29,7 @@
     panel.setAttribute("aria-label", "Quiet hours");
     add(panel, "h3", "Quiet hours");
     const fields = add(panel, "div", "", "notice-fields");
-    const notice = add(fields, "p", "", "ws-warning");
+    const notice = add(fields, "p", "", "ws-secondary");
     const times = add(fields, "div", "", "notice-line");
     const enabled = field(times, "Use quiet hours", "checkbox");
     const start = field(times, "Start", "time");

@@ -2,13 +2,14 @@
 
 import hashlib
 import json
-import re
+from contextlib import nullcontext
 from datetime import datetime
 
 from flask import abort
 from werkzeug.exceptions import HTTPException
 
 from src.config import settings
+from src.core.alerts import quiet_hours
 from src.core.alerts.drive_watch import MAC
 from src.ui.web import alerts_api
 from src.ui.web.workspace.handlers import route_policy
@@ -16,65 +17,17 @@ from src.ui.web.workspace.handlers import route_policy
 # Both lists are committed together by DriveWatch.set_lists.
 LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
 WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-DEFAULT_HOURS = dict(enabled=False, start="22:00", end="06:00", days=list(range(7)))
-TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
-HOURS_NOTICE = "Drive can save this schedule but does not silence alerts automatically yet."
-
-
-def _validate(hours):
-    if (not isinstance(hours, dict) or hours.keys() != DEFAULT_HOURS.keys()
-            or type(hours["enabled"]) is not bool):
-        raise ValueError("Check the quiet hours settings.")
-    for key in ("start", "end"):
-        value = hours[key]
-        if not isinstance(value, str) or not TIME.fullmatch(value):
-            raise ValueError("Use 24-hour times from 00:00 through 23:59.")
-    if hours["start"] == hours["end"]:
-        raise ValueError("Choose different start and end times.")
-    days = hours["days"]
-    if (not isinstance(days, list) or not 1 <= len(days) <= 7
-            or any(type(day) is not int or not 0 <= day <= 6 for day in days)
-            or len(days) != len(set(days))):
-        raise ValueError("Choose one or more different start days.")
-    return dict(hours, days=sorted(days))
-
-
-def _active(hours, local):
-    if not hours["enabled"]:
-        return False
-    day = local.weekday()
-    minute = f"{local.hour:02}:{local.minute:02}"
-    start, end = hours["start"], hours["end"]
-    if start < end:
-        return day in hours["days"] and start <= minute < end
-    return ((minute >= start and day in hours["days"])
-            or (minute < end and (day - 1) % 7 in hours["days"]))
+HOURS_NOTICE = "Silenced alerts stay in the feed and do not play back when quiet hours end."
 
 
 def _now():
     return datetime.now()
 
 
-def _timing(hours, now):
-    if not hours["enabled"]:
-        return False, None
-    active = _active(hours, now)
-    # Walk elapsed minutes so both folds of a repeated hour are real candidates.
-    # A skipped window can leave the next occurrence a second week away.
-    minute = int(now.timestamp() // 60)
-    for delta in range(1, 15 * 24 * 60 + 1):
-        local = datetime.fromtimestamp((minute + delta) * 60, now.tzinfo)
-        if _active(hours, local) != active:
-            if local.tzinfo is None:
-                local = local.astimezone()
-            return active, local.isoformat(timespec="minutes")
-    return active, None
-
-
 def _stored_hours(field):
-    value = field.load_settings().get("alerts", {}).get("quiet_hours", DEFAULT_HOURS)
+    value = field.load_settings().get("alerts", {}).get("quiet_hours", quiet_hours.DEFAULT_HOURS)
     try:
-        return _validate(value)
+        return quiet_hours.validate(value)
     except ValueError:
         abort(409, "The saved quiet hours are invalid. Check notification settings.")
 
@@ -86,15 +39,15 @@ def _requested_hours(call):
     except (ValueError, RecursionError):
         abort(400, "Choose the days when quiet hours start.")
     try:
-        return _validate(dict(enabled=data["enabled"], start=data["start"],
-                              end=data["end"], days=days))
+        return quiet_hours.validate(dict(enabled=data["enabled"], start=data["start"],
+                                         end=data["end"], days=days))
     except ValueError as error:
         abort(400, str(error))
 
 
 def _hours_result(hours):
     now = _now()
-    active, change = _timing(hours, now)
+    active, change = quiet_hours.timing(hours, now)
     return dict(kind="quietHours", hours=hours, active=active, nextChange=change,
                 checkedAt=now.isoformat(timespec="minutes"), notice=HOURS_NOTICE,
                 revision=route_policy._revision(hours)[0])
@@ -180,7 +133,15 @@ def bind(services):
 
     def save_hours(call):
         hours = _requested_hours(call)
-        written = route_policy._write(services.field, call, {"quiet_hours": hours}, hours_subjects)
+        field = services.field
+        watch = field.service("alert_watch")
+        # DriveWatch snapshots preferences at start. Keep an open drive in sync
+        # under the same lock order as list edits.
+        with watch._lock if watch is not None else nullcontext():
+            changes = {"quiet_hours": hours}
+            written = route_policy._write(field, call, changes, hours_subjects)
+            if watch is not None:
+                watch._settings = {**watch._settings, **changes}
         return dict(_hours_result(hours), written=written)
 
     save_hours.classify = classify_hours

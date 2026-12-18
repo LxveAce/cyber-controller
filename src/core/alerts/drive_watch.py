@@ -380,12 +380,15 @@ class DriveWatch:
         skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
                    or any(_matches(v, address, name) for v in lists["skip"]))
         priority = next((v["priority"] for v in load_categories() if v["key"] == verdict.category), 10)
+        from .quiet_hours import held
+
+        quiet = held(settings, self._quiet_until, time.time)
         hit = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
                     confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
                     key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=rssi,
                     count=1, first_seen=now, last_seen=now, sources=(source,) if source else (),
                     receiver=receiver, priority=priority,
-                    state="silenced" if skipped or time.time() < self._quiet_until else "new",
+                    state="silenced" if skipped or quiet else "new",
                     incident=incident or (verdict.category if verdict.category in INCIDENTS else ""),
                     session_id=self._session)
         original = replace(detector, session_id=self._session) if detector else hit

@@ -105,7 +105,7 @@ test("Local quiet hours show the next change and reject a stale review", async t
     }
   }
   await check(false, null, [0, 1, 2, 3, 4, 5, 6]);
-  await hours.getByText(/does not silence alerts automatically/).waitFor();
+  await hours.getByText(/stay in the feed/).waitFor();
   await use.check();
   for (const day of ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
     await hours.getByLabel(day, {exact: true}).uncheck();
@@ -118,7 +118,7 @@ test("Local quiet hours show the next change and reject a stale review", async t
   await hours.getByLabel("Mon").check();
   await save.click();
   await review.getByText(/the next day/).waitFor();
-  await review.getByText(/does not silence alerts automatically/).waitFor();
+  await review.getByText(/stay in the feed/).waitFor();
   await review.getByText("Cancel", {exact: true}).click();
   await hours.getByText(/Save cancelled/).waitFor();
   assert.equal(posts.at(-1).status, 428);
