@@ -60,9 +60,11 @@ def filter_reason(record: WifiSeen | BleSeen, air: bool, received_at: float) -> 
 
 
 class NodeFeed:
-    def __init__(self, hub, position):
+    def __init__(self, hub, position, *, scanner_hub=None, registry=None):
         self._hub = hub
         self._position = position
+        self._scanner_hub = scanner_hub
+        self._registry = registry
 
     def on_record(self, origin: SourceRef | str, record: Frame | WireRecord, received_at: float) -> None:
         frame = record if isinstance(record, Frame) else None
@@ -79,6 +81,11 @@ class NodeFeed:
         if not isinstance(record, (WifiSeen, BleSeen)):
             return
         if source.family != "qm_node" or not re.fullmatch(r"[0-9a-f]{12}", source.id or ""):
+            return
+        # Link delivery precedes hub listeners. Foreign reports belong only to the
+        # partner session, even when its receiver is stopped.
+        if source.air and ((self._scanner_hub and self._scanner_hub.foreign_source(source.id))
+                           or (self._registry and self._registry.firmware_status(source.id) == "foreign")):
             return
         if filter_reason(record, source.air, received_at):
             return
@@ -136,4 +143,5 @@ class NodeFeed:
 
 
 def build(ctx):
-    return NodeFeed(ctx.hub, ctx.service("position"))
+    return NodeFeed(ctx.hub, ctx.service("position"), scanner_hub=ctx.service("qm_hub"),
+                    registry=ctx.service("node_registry"))

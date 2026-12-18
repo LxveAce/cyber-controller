@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "scanner-nodes", "id": "partners.status", "handler": "partners.status", "classes": ["READ"]},
+    {"scope": "scanner-nodes", "id": "partners.start", "handler": "partners.start", "classes": ["WRITES"], "freeText": ["mode", "label"]},
+    {"scope": "scanner-nodes", "id": "partners.stop", "handler": "partners.stop", "classes": ["STOP"]}
+  ]
+}

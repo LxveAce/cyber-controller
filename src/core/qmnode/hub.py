@@ -14,6 +14,7 @@ from src.core.node_provision import VaultLockedError
 from src.core.qmnode import wire
 from src.core.qmnode.link import ANSWER_S
 from src.core.qmnode.link import RELAYED_COMMANDS
+from src.core.qmnode.partners import FORMATS, Partners
 from src.protocols.quartermaster_node import NAME
 
 
@@ -36,6 +37,7 @@ class Hub:
         self._accepted = set()
         self._identified = set()
         self._cluster = None
+        self._partners = Partners()
         self._unsubscribe = links.on_record(self._on_record) if links is not None else None
 
     def _registry(self):
@@ -50,8 +52,16 @@ class Hub:
                     self._hub_id, self._port = source.id, port
             if port != self._port or not self._hub_id or source is None:
                 return
-            if isinstance(record, wire.Relayed) and isinstance(record.record, wire.Hello):
-                if record.origin == source.id and record.origin in self._reported:
+            if isinstance(record, wire.Relayed):
+                if record.origin != source.id:
+                    return
+                member = self._reported.get(record.origin)
+                if record.origin in self._partners.foreign or isinstance(record.record, wire.Hello):
+                    linked = member is not None and member.link == "up" and self._hub_reach() is not None
+                    if self._partners.relay(record.origin, record.record, self._hub_id, linked, received_at):
+                        self._identified.discard(record.origin)
+                        return
+                if isinstance(record.record, wire.Hello) and member is not None:
                     self._identified.add(record.origin)
                     if record.origin in self._accepted:
                         self._save_member(record.origin)
@@ -68,11 +78,14 @@ class Hub:
                 self._candidates[record.node_id] = (received_at, record.firmware)
             elif isinstance(record, wire.Member):
                 self._reported[record.node_id] = record
+                if record.link != "up":
+                    self._partners.lost(record.node_id)
                 if record.node_id in self._accepted and record.node_id in self._identified and record.link != "lost":
                     self._save_member(record.node_id)
 
     def _clear_hub(self):
         self._registry().set_hub(None)
+        self._partners.disconnect()
         self._hub_id = ""
         self._port = ""
         self._reported.clear()
@@ -155,6 +168,7 @@ class Hub:
         if result["ok"]:
             with self._lock:
                 self._registry().set_hub(node_id)
+                self._partners.disconnect()
                 self._hub_id, self._port = node_id, port
                 self._reported.clear()
                 self._candidates.clear()
@@ -208,6 +222,7 @@ class Hub:
         if result["ok"]:
             with self._lock:
                 self._reported.pop(node_id, None)
+                self._partners.lost(node_id)
                 self._accepted.discard(node_id)
                 self._candidates.pop(node_id, None)
         self._record("hub_forget", result["state"], user=user)
@@ -266,7 +281,7 @@ class Hub:
                                       rssi=member.rssi if member and member.rssi is not None and -127 <= member.rssi <= 0 else None,
                                       via=member.via or self._hub_id if member else self._hub_id,
                                       hops=member.hops if member else None,
-                                      foreign=bool(candidate and candidate[1] in ("jcmk", "jcmk6g", "piglet")),
+                                      foreign=node_id in self._partners.foreign or bool(candidate and candidate[1] in FORMATS),
                                       requested_at=candidate[0] if candidate else None))
             if self._remembered_state(remembered) == "hub_not_linked":
                 rows.append(HubMember(id=remembered, state="lost", age_ms=None, rssi=None,
@@ -287,10 +302,47 @@ class Hub:
             rows.extend({"id": key, "kind": "not_saved_here"} for key in sorted(reported - saved))
             return rows
 
+    def foreign_source(self, origin):
+        with self._lock:
+            return origin in self._partners.foreign
+
+    def partner_status(self):
+        with self._lock:
+            state = self._partners.status(self._hub_reach() is not None)
+            nodes = {node.id: node for node in self._registry().snapshot() if node.wireless}
+            state["remembered"] = [{"id": node.id, "label": node.name}
+                                   for node in nodes.values() if node.saved]
+            for row in state["receivers"]:
+                node = nodes.get(row["origin"])
+                row["bad_lines"] = node.health.bad_lines if node else None
+            return state
+
+    def partner_subjects(self):
+        with self._lock:
+            return (f"partner-session:{self._partners.revision}",)
+
+    def start_partners(self, mode, label, subjects):
+        with self._lock:
+            if subjects != self.partner_subjects():
+                raise ValueError("Partner session changed. Refresh and review it again.")
+            self._partners.start(mode, label)
+            return self.partner_status()
+
+    def stop_partners(self):
+        with self._lock:
+            self.cancel_all()
+            return self.partner_status()
+
+    def running(self):
+        with self._lock:
+            return self._partners.active
+
     def cancel_all(self):
-        pass
+        with self._lock:
+            self._partners.stop()
 
     def close(self):
+        self.cancel_all()
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
