@@ -1,0 +1,8 @@
+{
+  "version": 1, "extends": "notifications", "name": "policy", "title": "Category policy",
+  "commands": [
+    {"id":"policy.load","label":"Load category policy","page":"notifications","menuPath":["Tools","Settings","Notifications","Load category policy"],"shortcut":null,"dangerClass":["READ"],"qualifiers":[],"prerequisites":[],"roles":["operator"],"hosts":["browser","webview","qtwebengine"],"context":["document"],"handler":"policy.load","requestSchema":{},"confirmation":"none","outputs":[{"type":"settings","redact":[]}]},
+    {"id":"policy.preview","label":"Preview category policy","page":"notifications","menuPath":["Tools","Settings","Notifications","Preview category policy"],"shortcut":null,"dangerClass":["READ"],"qualifiers":[],"prerequisites":[],"roles":["operator"],"hosts":["browser","webview","qtwebengine"],"context":["document"],"handler":"policy.preview","requestSchema":{"drive":"string","recon":"string","display":"string","notice":"string"},"confirmation":"none","outputs":[{"type":"settings","redact":[]}]},
+    {"id":"policy.save","label":"Save category policy","page":"notifications","menuPath":["Tools","Settings","Notifications","Save category policy · WRITES"],"shortcut":null,"dangerClass":["WRITES"],"qualifiers":[],"prerequisites":[],"roles":["operator"],"hosts":["browser","webview","qtwebengine"],"context":["document"],"handler":"policy.save","requestSchema":{"drive":"string","recon":"string","display":"string","notice":"string"},"confirmation":"required","outputs":[{"type":"settings","redact":[]}]}
+  ]
+}

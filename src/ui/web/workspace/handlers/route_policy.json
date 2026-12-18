@@ -1,0 +1,5 @@
+{"version":1,"bindings":[
+  {"scope":"notifications","id":"policy.load","handler":"policy.load","classes":["READ"]},
+  {"scope":"notifications","id":"policy.preview","handler":"policy.preview","classes":["READ"],"freeText":["drive","recon","display","notice"]},
+  {"scope":"notifications","id":"policy.save","handler":"policy.save","classes":["WRITES"],"freeText":["drive","recon","display","notice"]}
+]}

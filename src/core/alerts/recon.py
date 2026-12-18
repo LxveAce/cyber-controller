@@ -23,6 +23,21 @@ _DEFAULT_CATEGORIES = _RECON_CATEGORIES - {"ibeacon", "listener", "adult"}
 _SOURCES = ("hostradio", "boards", "scanners")
 
 
+def replay_policy(rows, drive_categories, recon_categories, display_min, notice_min):
+    """Project saved classifications under two independent category selections."""
+    drive = set(drive_categories)
+    recon = set(recon_categories)
+    display_grade = GRADES[display_min]
+    notice_grade = GRADES[notice_min]
+    return {
+        "drive": [row for row in rows if row["category"] in drive],
+        "recon_display": [row for row in rows if row["category"] in recon
+                          and GRADES[row["confidence"]] >= display_grade],
+        "recon_notice": [row for row in rows if row["category"] in recon
+                         and GRADES[row["confidence"]] >= max(display_grade, notice_grade)],
+    }
+
+
 def _retire_first(row):
     return (bool(row["flagged"]), row["last_seen"])
 

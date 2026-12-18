@@ -144,6 +144,7 @@ DEFAULTS: dict[str, Any] = {
         "skip": [],
         "recon_display_min": "low",
         "recon_alert_min": "medium",
+        "recon_categories": ["flock", "axon", "glasses", "skimmer", "raven", "airtag", "drone", "alpr", "camera", "samsung_tag", "google_tag", "tile", "ring", "hacker", "karr"],
     },
     "quartermaster": {
         "folder": "",
