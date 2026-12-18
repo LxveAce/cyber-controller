@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"listen","id":"listen.audioFiles","handler":"listen.audioFiles","classes":["READ"],"freeText":["runId"]},
+    {"scope":"listen","id":"listen.beginAudio","handler":"listen.beginAudio","classes":["WRITES"],"freeText":["runId"]},
+    {"scope":"listen","id":"listen.finishAudio","handler":"listen.finishAudio","classes":["STOP"],"freeText":["runId","record"]},
+    {"scope":"listen","id":"listen.removeAudio","handler":"listen.removeAudio","classes":["ERASES"],"freeText":["runId"]},
+    {"scope":"listen","id":"listen.restoreAudio","handler":"listen.restoreAudio","classes":["WRITES"],"freeText":["runId"]}
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "extends": "listen",
+  "name": "parity-audio-recording",
+  "title": "Session recordings",
+  "replaces": {"listen.beginAudio":"listen.record","listen.finishAudio":"listen.stopRecording","listen.removeAudio":"listen.delete"},
+  "commands": [
+    {
+      "id": "listen.audioFiles", "label": "Refresh audio files", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Refresh audio files"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.audioFiles",
+      "requestSchema": {"runId":"string"}, "confirmation": "none",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.beginAudio", "label": "Start recording", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Start recording · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.beginAudio",
+      "requestSchema": {"runId":"string","freq_hz":"integer"}, "confirmation": "required",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.finishAudio", "label": "Finish recording", "page": "listen",
+      "menuPath": ["Run", "Capture", "Listen", "Finish recording"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.finishAudio",
+      "requestSchema": {"runId":"string","record":"string"}, "confirmation": "none",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.removeAudio", "label": "Remove recording", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Remove recording · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.removeAudio",
+      "requestSchema": {"runId":"string","record":"string"}, "confirmation": "required",
+      "outputs": [{"type": "recordings", "redact": []}]
+    },
+    {
+      "id": "listen.restoreAudio", "label": "Undo removal", "page": "listen",
+      "menuPath": ["Tools", "Capture", "Listen", "Undo removal · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "localOnly", "equals": true, "reason": "Use local-only mode."},
+        {"capability": "madeHere", "equals": true, "reason": "Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "listen.restoreAudio",
+      "requestSchema": {"runId":"string","record":"string"}, "confirmation": "required",
+      "outputs": [{"type": "recordings", "redact": []}]
+    }
+  ]
+}
