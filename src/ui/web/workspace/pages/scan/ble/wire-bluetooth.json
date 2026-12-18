@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "extends": "ble",
+  "name": "wire-bluetooth",
+  "title": "Bluetooth controller log",
+  "commands": [
+    {
+      "id": "ble.readControllerLog", "label": "Read controller log", "page": "ble",
+      "menuPath": ["File", "Read controller log"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability": "local", "equals": true, "reason": "Read logs on this computer in local-only mode."}
+      ],
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["document"], "handler": "ble.readControllerLog",
+      "requestSchema": {"content": "string", "selection": "integer"},
+      "confirmation": "none",
+      "outputs": [{"type": "document", "redact": ["content", "address", "payload", "label"]}]
+    }
+  ]
+}

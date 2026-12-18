@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bindings": [
+    {
+      "scope": "ble", "id": "ble.readControllerLog", "handler": "ble.readControllerLog",
+      "classes": ["READ"], "freeText": ["content"]
+    }
+  ]
+}
