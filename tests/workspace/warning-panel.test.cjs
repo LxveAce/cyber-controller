@@ -7,9 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
-const {withOfflinePage} = require("./workspace/headless.cjs");
+const {withOfflinePage} = require("./headless.cjs");
 
-const workspace = path.resolve(__dirname, "../src/ui/web/workspace");
+const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 const read = name => fs.readFileSync(path.join(workspace, name), "utf8");
 const manifest = JSON.parse(read("pages/capture/drive/warning.json"));
 const proof = process.env.WARNING_PROOF;
