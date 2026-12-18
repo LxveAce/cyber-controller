@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "extends": "receivers",
+  "name": "wire-receivers",
+  "title": "Recorded load and sample loss",
+  "commands": [{
+    "id": "receivers.load",
+    "label": "Compare receiver load",
+    "page": "receivers",
+    "menuPath": ["Tools", "Devices", "Receivers", "Compare receiver load"],
+    "shortcut": null,
+    "dangerClass": ["READ"],
+    "qualifiers": [],
+    "prerequisites": [{"capability": "local", "equals": true, "reason": "Compare readings on this computer with remote access off."}],
+    "roles": ["operator"],
+    "hosts": ["browser", "webview", "qtwebengine"],
+    "context": ["document"],
+    "handler": "receivers.load",
+    "requestSchema": {"interface": "string", "readings": "string", "windowMs": "integer", "selection": "integer"},
+    "confirmation": "none",
+    "outputs": [{"type": "receiver-load", "redact": ["readings", "serial", "path"]}]
+  }]
+}
