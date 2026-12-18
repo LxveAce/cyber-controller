@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"receivers","id":"receivers.drive.check","handler":"receivers.drive.check","classes":["READ"],"freeText":[]},
+    {"scope":"receivers","id":"receivers.drive.start","handler":"receivers.drive.start","classes":["WRITES"],"freeText":["scope"]},
+    {"scope":"receivers","id":"receivers.drive.cancel","handler":"receivers.drive.cancel","classes":["STOP"],"freeText":[]}
+  ]
+}

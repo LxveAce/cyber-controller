@@ -1,0 +1,57 @@
+{
+  "version": 1, "extends": "receivers", "name": "parity-receiver-handoff",
+  "title": "Drive with radio inputs",
+  "commands": [
+    {
+      "id": "receivers.drive.check",
+      "label": "Check drive sources",
+      "page": "receivers",
+      "menuPath": ["Tools","Devices","Receivers","Check drive sources"],
+      "shortcut": null,
+      "dangerClass": ["READ"],
+      "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Manage receiver drives on this computer."}],
+      "roles": ["operator"],
+      "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"],
+      "handler": "receivers.drive.check",
+      "requestSchema": {"mesh":"boolean","aircraft":"boolean"},
+      "confirmation": "none",
+      "outputs": [{"type":"receiver-drive","redact":[]}]
+    },
+    {
+      "id": "receivers.drive.start",
+      "label": "Request receiver drive",
+      "page": "receivers",
+      "menuPath": ["Run","Devices","Receivers","Request receiver drive · WRITES"],
+      "shortcut": null,
+      "dangerClass": ["WRITES"],
+      "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Manage receiver drives on this computer."}],
+      "roles": ["operator"],
+      "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"],
+      "handler": "receivers.drive.start",
+      "requestSchema": {"mesh":"boolean","aircraft":"boolean","generation":"integer","scope":"string"},
+      "confirmation": "required",
+      "outputs": [{"type":"receiver-drive","redact":[]}]
+    },
+    {
+      "id": "receivers.drive.cancel",
+      "label": "Cancel receiver drive",
+      "page": "receivers",
+      "menuPath": ["Run","Devices","Receivers","Cancel receiver drive"],
+      "shortcut": null,
+      "dangerClass": ["STOP"],
+      "qualifiers": [],
+      "prerequisites": [{"capability":"local","equals":true,"reason":"Manage receiver drives on this computer."}],
+      "roles": ["operator"],
+      "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"],
+      "handler": "receivers.drive.cancel",
+      "requestSchema": {"generation":"integer"},
+      "confirmation": "none",
+      "outputs": [{"type":"receiver-drive","redact":[]}]
+    }
+  ]
+}
