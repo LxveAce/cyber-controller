@@ -1,6 +1,9 @@
+import gzip
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+
+import pytest
 
 import build
 from src.core.geo.pmtiles import reader, tile, writer
@@ -51,3 +54,40 @@ def test_round_trip():
     assert result.get(0, 0, 0) == result.get(1, 0, 0) == b"same"
     assert result.get(1, 0, 1) is None
     assert result.get(1, 1, 1) == b"other"
+
+
+def test_sparse_gzip_round_trip():
+    shared = gzip.compress(b"roads", mtime=0)
+    tiles = [
+        ((0, 0, 0), shared),
+        ((1, 1, 1), gzip.compress(b"water", mtime=0)),
+        ((19, 1234, 5678), shared),
+    ]
+    output = BytesIO()
+    pack = writer.Writer(output)
+    for xyz, payload in tiles:
+        pack.write_tile(tile.zxy_to_tileid(*xyz), payload)
+    pack.finalize(dict(tile_type=tile.TileType.MVT, tile_compression=tile.Compression.GZIP),
+                  {"attribution": "Synthetic example"})
+
+    source = reader.MemorySource(output.getvalue())
+    result = reader.Reader(source)
+    header = result.header()
+    assert header["tile_compression"] == tile.Compression.GZIP
+    assert (header["min_zoom"], header["max_zoom"]) == (0, 19)
+    assert header["addressed_tiles_count"] == 3
+    assert header["tile_contents_count"] == 2
+    assert result.metadata()["attribution"] == "Synthetic example"
+    assert list(reader.all_tiles(source)) == tiles
+    assert result.get(19, 1234, 5678) == shared
+    assert result.get(19, 1234, 5679) is None
+
+
+@pytest.mark.parametrize(("prefix", "error"), [
+    (b"Invalid\x03", tile.MagicNumberNotFound),
+    (b"PMTiles\x02", tile.SpecVersionUnsupported),
+])
+def test_rejects_invalid_header(prefix, error):
+    source = reader.MemorySource(prefix.ljust(127, b"\x00"))
+    with pytest.raises(error):
+        reader.Reader(source).header()
