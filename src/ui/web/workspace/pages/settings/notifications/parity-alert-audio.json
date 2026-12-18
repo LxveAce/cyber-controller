@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "extends": "notifications",
+  "name": "parity-alert-audio",
+  "title": "Alert audio",
+  "commands": [
+    {
+      "id": "alertAudio.load", "label": "Load alert audio", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Load alert audio"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.load",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    },
+    {
+      "id": "alertAudio.preview", "label": "Preview alert audio", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Preview alert audio"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.preview",
+      "requestSchema": {"stamp":"string","category":"string","choice":"string","level":"integer","muted":"boolean","survey":"boolean","enabled":"boolean","volume":"string","source":"string"}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    },
+    {
+      "id": "alertAudio.save", "label": "Save alert audio", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Save alert audio · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.save",
+      "requestSchema": {"stamp":"string","category":"string","choice":"string","level":"integer","muted":"boolean","survey":"boolean","enabled":"boolean","volume":"string"}, "confirmation": "required",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    },
+    {
+      "id": "alertAudio.notices", "label": "Play current notices", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Play current notices"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.notices",
+      "requestSchema": {}, "confirmation": "none",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    },
+    {
+      "id": "alertAudio.add", "label": "Add local clip", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Add local clip · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.add",
+      "requestSchema": {"stamp":"string","filename":"string","content":"string"}, "confirmation": "required",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    },
+    {
+      "id": "alertAudio.remove", "label": "Remove local clip", "page": "notifications",
+      "menuPath": ["Tools", "Settings", "Notifications", "Remove local clip · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [],
+      "prerequisites": [
+        {"capability":"localOnly","equals":true,"reason":"Use local-only mode."},
+        {"capability":"madeHere","equals":true,"reason":"Use this computer."}
+      ],
+      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
+      "context": ["document"], "handler": "alertAudio.remove",
+      "requestSchema": {"stamp":"string","clip":"string"}, "confirmation": "required",
+      "outputs": [{"type":"settings","redact":["content"]}]
+    }
+  ]
+}

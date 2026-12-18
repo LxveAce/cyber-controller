@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope":"notifications","id":"alertAudio.load","handler":"alertAudio.load","classes":["READ"]},
+    {"scope":"notifications","id":"alertAudio.preview","handler":"alertAudio.preview","classes":["READ"],"freeText":["stamp","category","choice","volume","source"]},
+    {"scope":"notifications","id":"alertAudio.save","handler":"alertAudio.save","classes":["WRITES"],"freeText":["stamp","category","choice","volume"]},
+    {"scope":"notifications","id":"alertAudio.notices","handler":"alertAudio.notices","classes":["READ"]},
+    {"scope":"notifications","id":"alertAudio.add","handler":"alertAudio.add","classes":["WRITES"],"freeText":["stamp","filename","content"]},
+    {"scope":"notifications","id":"alertAudio.remove","handler":"alertAudio.remove","classes":["ERASES"],"freeText":["stamp","clip"]}
+  ]
+}
