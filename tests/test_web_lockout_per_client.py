@@ -93,7 +93,7 @@ def test_addresses_past_the_table_share_one_count(state, monkeypatch):
     assert web_lockout.status("10.0.0.1")["locked"] is True
 
 
-def test_an_old_slip_below_the_limit_is_forgotten_to_make_room(state, monkeypatch):
+def test_counts_past_their_keeping_time_are_forgotten_and_make_room(state, monkeypatch):
     monkeypatch.setattr(web_lockout, "_MAX_CLIENTS", 2)
     now = 1_700_000_000.0
     monkeypatch.setattr(pk, "_now", lambda: now)
@@ -101,9 +101,13 @@ def test_an_old_slip_below_the_limit_is_forgotten_to_make_room(state, monkeypatc
     for _ in range(pk._LOCKOUT_AFTER):
         web_lockout.record_failure("10.0.0.2")
 
-    monkeypatch.setattr(pk, "_now", lambda: now + web_lockout._FORGET_SLIPS_AFTER + 1)
+    monkeypatch.setattr(pk, "_now", lambda: now + web_lockout._RETAIN_SECS - 1)
     web_lockout.record_failure("10.0.0.3")
+    assert web_lockout.status("10.0.0.4")["failed_attempts"] == 1, "the table was not full"
 
-    assert web_lockout.status("10.0.0.3")["failed_attempts"] == 1
-    assert web_lockout.status("10.0.0.2")["failed_attempts"] == pk._LOCKOUT_AFTER
+    monkeypatch.setattr(pk, "_now", lambda: now + web_lockout._RETAIN_SECS + 1)
+    web_lockout.record_failure("10.0.0.5")
+
+    assert web_lockout.status("10.0.0.5")["failed_attempts"] == 1
+    assert web_lockout.status("10.0.0.2")["failed_attempts"] == 0
     assert web_lockout.status("10.0.0.1")["failed_attempts"] == 0

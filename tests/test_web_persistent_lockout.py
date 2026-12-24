@@ -134,7 +134,7 @@ def test_a_count_file_that_is_not_one_reads_as_no_failures_and_is_replaced(state
 
 def test_the_web_count_stops_at_its_limit(state):
     (state / "web_lockout.json").write_bytes(
-        kept('{"failed_attempts": %d, "last_failure_ts": 0}' % pk._MAX_COUNTER))
+        kept('{"failed_attempts": %d, "last_failure_ts": %d}' % (pk._MAX_COUNTER, pk._now())))
 
     web_lockout.record_failure(HERE)
 
