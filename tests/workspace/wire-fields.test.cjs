@@ -38,7 +38,7 @@ async function viewer(t, ...args) {
   const posts = [];
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const address = url.pathname + url.search;

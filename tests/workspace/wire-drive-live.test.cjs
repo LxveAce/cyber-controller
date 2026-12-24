@@ -26,7 +26,7 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   let forwarded = false;
   let dropMonitor = false;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();

@@ -37,7 +37,7 @@ async function openDesktop(t) {
     navigator.permissions.query = value => value.name === "screen-wake-lock"
       ? Promise.resolve({state: window.screenPermission}) : query(value);
   });
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;

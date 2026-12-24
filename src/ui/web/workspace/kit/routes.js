@@ -684,7 +684,7 @@
     const host = get("document");
     const stage = catalog.stages.find(item => item.id === route.stage);
     const page = stage.pages.find(item => item.slug === route.slug);
-    let snapshot = {...identity, connected: true, safety: null, page: page.label,
+    let snapshot = {...identity, connected: true, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
       router, requests, invoke, attempt, emit, get: readReport, document: model, selectedRows,
@@ -781,7 +781,8 @@
       closeMap();
       wireRevision = state.revision;
       state.capabilities = capabilities(state.capabilities);
-      snapshot = {...snapshot, ...state, registry, revision: snapshot.revision + 1,
+      snapshot = {...snapshot, ...state, registry, safety: state.safety, readAt: state.readAt,
+        revision: snapshot.revision + 1,
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
       ++serial;
@@ -1293,12 +1294,23 @@
     }
 
     function pageEvent(event) {
+      if (event?.type === "refreshSafety") return frame.refreshSafety();
+      if (event?.type === "status") return gridEvent(event);
+      if (event?.type === "deviceChanged") return live.choose(event.deviceId);
+      if (event?.type === "refreshDevices") return live.refresh();
+      if (event?.type === "connectionError") {
+        status.textContent = event.message;
+        return;
+      }
       if (event?.type === "copy" || event?.type === "export") return selectedRows(event);
       if (event?.type === "document" && event.document) {
-        showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
+        return showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
           selected: event.document.selected, field: event.document.field});
       }
       if (event?.type === "invoke" && event.command) return emit(event, undefined, false);
+      const error = new Error("Unknown workspace page event: " + event?.type);
+      win.console.error(error);
+      throw error;
     }
 
     function rowIndex(view, key) {
@@ -1702,7 +1714,7 @@
         ++serial;
         closeMap();
         wireRevision = next.revision;
-        const updated = {...snapshot, ...next};
+        const updated = {...snapshot, ...next, safety: next.safety, readAt: next.readAt};
         for (const view of views) view.update(updated);
         snapshot = updated;
         return true;

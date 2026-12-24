@@ -46,7 +46,7 @@ test("review and inspect saved inputs through the signed-in offline workspace", 
   const origin = "http://localhost";
   let registry;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname + url.search;

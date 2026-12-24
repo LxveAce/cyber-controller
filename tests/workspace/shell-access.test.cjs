@@ -45,7 +45,7 @@ async function workspace(t) {
   const context = await browser.newContext({serviceWorkers: "block"});
   context.setDefaultTimeout(6000);
   context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
-  await context.route("**/*", async route => {
+  await require("./workspace-route.cjs")(context, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) {

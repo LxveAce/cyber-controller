@@ -75,7 +75,7 @@ test("keyboard and page reads reach the signed-in Flask app once per action", {t
   const errors = [];
   const posts = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, "http://localhost", async route => {
     const request = route.request();
     const {origin, pathname: path} = new URL(request.url());
     if (origin !== "http://localhost" || !(path.startsWith("/work/assets/") ||

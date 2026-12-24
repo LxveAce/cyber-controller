@@ -53,7 +53,7 @@ test("one local report per action, raw evidence first, changed, missing and stal
   const errors = [];
   const posts = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||

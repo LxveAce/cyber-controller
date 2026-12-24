@@ -36,7 +36,7 @@ async function shell(t) {
     viewport: {width: 1440, height: 960}});
   page.setDefaultTimeout(6000);
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;

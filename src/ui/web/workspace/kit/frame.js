@@ -28,13 +28,16 @@
   }
 
   async function readSafety(fetch) {
+    const unknown = words => ({not_known: [{words}]});
     try {
       const response = await fetch("/api/safety-state", {
         credentials: "same-origin", cache: "no-store",
       });
-      return response.status === 200 ? await response.json() : null;
-    } catch {
-      return null;
+      if (response.status !== 200) return unknown("Safety read failed (HTTP " + response.status + ").");
+      const state = await response.json();
+      return state ?? unknown("The app returned no safety reading.");
+    } catch (error) {
+      return unknown("Could not read safety state. " + error.message);
     }
   }
 
@@ -253,8 +256,7 @@
     let snapshot = { documentId: "inventory", revision: -1 };
     let boards = null;
     let online = false;
-    let safety = null;
-    let readAt;
+    let evidence = {reason: "Waiting for a safety reading."};
     let readId = 0;
     let review = null;
     let menu = null;
@@ -285,19 +287,23 @@
     }
 
     function drawLamp() {
+      const safety = evidence.value;
       const reading = lamp(safety, snapshot.consent === true
         || doc.querySelector("#bc-consent:checked, #macro-consent:checked") !== null);
+      const age = Math.max(0, Math.floor((now() - evidence.at) / 1000));
+      const origin = evidence.reason || evidence.source + " · " +
+        (Number.isFinite(age) ? age + " s ago" : "Time unknown");
       const button = get("lamp");
       button.textContent = reading.label;
       button.dataset.state = reading.label;
-      button.title = reading.reasons.join(" ");
+      button.title = [origin, ...reading.reasons].join(" ");
       if (!dialog.open || review) return;
-      const evidence = get("evidence");
-      evidence.replaceChildren(make("p", reading.label + " · " + (readAt || "Time unknown")));
-      for (const reason of reading.reasons) evidence.append(make("p", reason));
+      const details = get("evidence");
+      details.replaceChildren(make("p", reading.label + " · " + origin));
+      for (const reason of reading.reasons) details.append(make("p", reason));
       for (const device of list(picked().devices)) {
         const board = list(safety?.armed_boards).find(item => item?.port === device.port);
-        evidence.append(make("p", [device.label || device.id, device.link || "Unknown",
+        details.append(make("p", [device.label || device.id, device.link || "Unknown",
           board?.state, device.battery, device.sd, device.gps].filter(Boolean).join(" · ")));
       }
     }
@@ -306,8 +312,7 @@
       const id = ++readId;
       const state = await readSafety(adapters.fetch);
       if (readId === id && online) {
-        safety = state;
-        readAt = now().toLocaleString();
+        evidence = {value: state, at: now(), source: "/api/safety-state"};
         drawLamp();
       }
     }
@@ -468,8 +473,8 @@
     function update(next) {
       if (next.documentId === snapshot.documentId && next.revision <= snapshot.revision) return;
       if (review) closeDialog();
-      const connected = next.connected === true;
-      online = connected;
+      const wasOnline = online;
+      online = next.connected === true;
       if (online || snapshot.revision < 0) snapshot = next;
       else snapshot = { ...snapshot, revision: next.revision };
       get("connection").textContent = online ? "Connected" : "Offline · Snapshot frozen";
@@ -491,10 +496,16 @@
       get("field-banner-root").textContent = snapshot.alert || "";
       get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
       get("command-announcement").textContent = snapshot.notice || "";
-      ++readId;
-      safety = online ? next.safety : null;
-      readAt = safety ? next.readAt : null;
-      if (online && !Object.hasOwn(next, "safety") && adapters.fetch) refreshSafety();
+      if (!online) {
+        ++readId;
+        evidence = {reason: "Offline. No current safety reading."};
+      } else if (next.safety != null) {
+        ++readId;
+        evidence = {value: next.safety, source: "Workspace snapshot",
+          at: next.readAt == null ? now() : new Date(next.readAt)};
+      } else if (!wasOnline && adapters.fetch) {
+        refreshSafety();
+      }
       drawLamp();
       if (online && next.owed_stops) log.updateOwed(next.owed_stops);
     }
@@ -756,6 +767,7 @@
       get("history").focus();
     });
     listen(get("lamp"), "click", () => openDialog(null));
+    listen(get("lamp"), "pointerenter", drawLamp);
     listen(get("refresh"), "click", refreshSafety);
     listen(get("cancel"), "click", closeDialog);
     listen(dialog, "cancel", event => {

@@ -26,7 +26,7 @@ test("record, filter, stop and inspect a recording through the signed-in shell",
   const stopFailures = [409, 503];
   page.on("pageerror", error => errors.push(error.message));
   const origin = "http://localhost";
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin || !/^\/(work\/|api\/work\/)/.test(url.pathname)) {

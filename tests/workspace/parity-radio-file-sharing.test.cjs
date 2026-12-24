@@ -36,7 +36,7 @@ async function mount(t) {
   const page = await browser.newPage({serviceWorkers: "block"});
   page.setDefaultTimeout(8000);
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||

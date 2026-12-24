@@ -34,7 +34,7 @@ test("the desktop reads a controller log once per choice and refuses a closed do
   const errors = [], reads = [];
   let registry, expire = false;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const {origin: site, pathname: path} = new URL(req.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||

@@ -38,7 +38,7 @@ async function openPage(t, simulated) {
     request.url().endsWith("/api/work/invoke") && request.postDataJSON().id === id);
   page.on("pageerror", error => errors.push(error.message));
   const origin = "https://workspace.invalid";
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const {origin: site, pathname: path} = new URL(req.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||

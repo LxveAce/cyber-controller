@@ -40,7 +40,7 @@ async function inventoryPage(t, scenario) {
   let completed;
   const serverDone = new Promise(resolve => { completed = resolve; });
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
     if (site === origin && path === "/api/broadcast/intent") {

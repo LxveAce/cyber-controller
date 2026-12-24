@@ -47,7 +47,7 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   const errors = [];
   let dropNextRead = false;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||

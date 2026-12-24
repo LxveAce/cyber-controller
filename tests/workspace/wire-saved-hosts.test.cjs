@@ -59,7 +59,7 @@ test("keyboard and page read the signed-in document through Flask", {
   page.on("pageerror", error => errors.push(error.message));
   const origin = "https://workspace.invalid";
   const invoke = "/api/work/invoke";
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;

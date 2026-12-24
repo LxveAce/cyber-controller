@@ -52,7 +52,7 @@ test("Remote reads once per keyboard action and discards expired device status",
   const posts = [];
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||

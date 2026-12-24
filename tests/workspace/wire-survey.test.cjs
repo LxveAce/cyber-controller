@@ -30,7 +30,7 @@ test("the Wi-Fi picker and palette use one saved survey per summary", async t =>
   const calls = [], errors = [];
   let stale = false;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const {origin: site, pathname: path} = new URL(request.url());
     if (site !== origin || !(path.startsWith("/work/assets/") ||

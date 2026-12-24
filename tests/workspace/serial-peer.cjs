@@ -109,7 +109,7 @@ async function open(t, start) {
     return text("ok");
   }
 
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname + url.search;

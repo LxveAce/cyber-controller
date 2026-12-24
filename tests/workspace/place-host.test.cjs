@@ -364,7 +364,7 @@ test("the disconnected Map shell filters a recording and clears it after a revis
   const page = await browser.newPage({offline: true, serviceWorkers: "block"});
   page.setDefaultTimeout(12000);
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname + url.search;

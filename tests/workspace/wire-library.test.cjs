@@ -55,7 +55,7 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
   const posts = [];
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;

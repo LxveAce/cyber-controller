@@ -38,7 +38,7 @@ async function mount(t) {
   page.setDefaultTimeout(10000);
   const posts = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
