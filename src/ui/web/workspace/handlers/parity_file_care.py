@@ -230,6 +230,9 @@ def _log_change(store, choice, folder):
         notice = f"{action} the verified local copy of {target}."
     else:
         notice = f"Move {target} to local quarantine. Undo can restore it."
+        if log.group == "parts":
+            notice += (" Its rows stay in this drive's records and in every export. Deleting the"
+                       " whole drive removes them.")
     review = dict(filename=name, sha256=_digest(data), size=len(data), receipt=ref,
                   notice=f"{notice} {RETENTION}",
                   blocked="The original name is occupied. Nothing will be replaced."

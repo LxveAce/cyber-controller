@@ -11,7 +11,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The evil twin alert fires for an open copy of a protected network heard by the host Wi-Fi sweep, deep scan or a scanner node, not only by a board. A network whose security is unknown is never counted as open.
 - A later sighting with an unknown security label no longer replaces a known one in the WiGLE and summary files.
 - Scanner node sightings are placed only at a GPS fix from the last five seconds, like every other source.
-- A field subscriber that fails is logged with its cause and shown in the drive status.
+- A field subscriber that fails is logged with its cause, and the drive status names it and the type of its error.
+- Quarantining a saved drive part says that its rows stay in the drive's records and exports until the whole drive is deleted.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

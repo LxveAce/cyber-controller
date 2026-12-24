@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -5,8 +6,10 @@ import pytest
 from src.core.drive import board_feed, service
 from src.core.drive.exports import export
 from src.core.drive.store import SessionStore
+from src.core.field.drive import DrivePart
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
+from src.core.field.source import FileKind
 
 FIRST, SECOND, THIRD = "10:00:00:00:00:01", "10:00:00:00:00:02", "10:00:00:00:00:03"
 
@@ -79,3 +82,23 @@ def test_drive_state_shows_a_failing_field_subscriber(field):
     (failure,) = field.drive.state()["subscriber_errors"]
     assert failure["channel"] == "status" and failure["count"] == 1
     assert failure["error_type"] == "RuntimeError" and "cannot record" not in str(failure)
+
+
+def test_quarantine_review_says_the_part_rows_stay(tmp_path):
+    from hashlib import sha256
+
+    from src.ui.web.workspace.handlers import parity_file_care as care
+
+    store = SessionStore(tmp_path)
+    session = store.create("live", "Drive")
+    data = b'{"kind":"wifi"}\n'
+    part = DrivePart(1, "part-00001.jsonl", FileKind.CC_JSON, 1, len(data),
+                     sha256(data).hexdigest(), "complete", 10)
+    folder = store.session_dir(session.id)
+    (folder / part.filename).write_bytes(data)
+    session = replace(session, state="stopped", parts=(part,))
+    store.save(session)
+    (log,) = care._logs(session)
+    review, _ = care._log_change(store, care.Choice(care.HOLD, session, log), folder)
+    assert ("Its rows stay in this drive's records and in every export. Deleting the whole drive "
+            "removes them.") in review["notice"]
