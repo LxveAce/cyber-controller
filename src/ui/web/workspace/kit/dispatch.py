@@ -155,7 +155,8 @@ def _failure(call, error):
     reference = secrets.token_hex(4)
     # An exception may echo inputs. Scrub the formatted trace before any log sink sees it.
     inputs = tuple(value for value in call.request.values() if isinstance(value, str) and value)
-    known = replace(redaction.Known.here(), secrets=inputs)
+    # Looking up the platform name can launch a subprocess on Windows.
+    known = redaction.Known(secrets=inputs, user_names=(call.user,), homes=(str(Path.home()),))
     trace = redaction.redact("".join(traceback.format_exception(error)), known).text
     logging.getLogger(__name__).error("Workspace command %s failed [%s]\n%s",
                                       call.command["id"], reference, trace)
