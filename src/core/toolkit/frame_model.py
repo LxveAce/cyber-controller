@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
+
+from .block_file import Interface
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +17,7 @@ class FramePacket:
     link_type: int
     original_length: int
     captured: bytes
+    source_interfaces: tuple[Interface, ...] = field(default=(), compare=False, repr=False)
 
     def __post_init__(self) -> None:
         for name in ("section", "interface", "ordinal", "link_type", "original_length"):

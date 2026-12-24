@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from tempfile import SpooledTemporaryFile
 import shutil
 import struct
+from dataclasses import dataclass
+from tempfile import SpooledTemporaryFile
 from typing import BinaryIO, Iterable, Iterator
-
 
 MAX_RECORD_BYTES = 16 * 1024 * 1024
 _MAGIC = {
@@ -41,12 +40,16 @@ class ClassicRecord:
     offset: int = 0
 
 
+class IncompleteRecord(ClassicFileError):
+    """The stream ended inside a header or payload."""
+
+
 def _read_exact(stream: BinaryIO, count: int, offset: int) -> bytes:
     chunks = bytearray()
     while len(chunks) < count:
         part = stream.read(count - len(chunks))
         if not part:
-            raise ClassicFileError(f"incomplete PCAP data at offset {offset + len(chunks)}")
+            raise IncompleteRecord(f"incomplete PCAP data at offset {offset + len(chunks)}")
         chunks.extend(part)
     return bytes(chunks)
 
@@ -83,6 +86,14 @@ class ClassicFile:
         self.header = ClassicHeader(byte_order, precision, snaplen, link_type, major, minor)
         _validate_header(self.header)
         self._offset = 24
+
+    @staticmethod
+    def recognizes(magic: bytes) -> bool:
+        return magic in _MAGIC.values()
+
+    @property
+    def record_offset(self) -> int:
+        return self._offset
 
     def records(self) -> Iterator[ClassicRecord]:
         endian = "<" if self.header.byte_order == "little" else ">"

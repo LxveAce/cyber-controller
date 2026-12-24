@@ -72,12 +72,11 @@ def test_multilink_selection_jump_export_and_close(tmp_path):
         session.page()
 
 
-def test_unknown_file_remains_metadata_only(tmp_path):
+def test_unknown_file_has_no_session(tmp_path):
     source = tmp_path / "unknown.bin"
     source.write_bytes(b"unsupported capture")
-    with PacketSession.from_file(source, tmp_path / "unknown.sqlite") as session:
-        assert session.count() == 0
-        assert session.jump(1) is None
+    with pytest.raises(ValueError, match="unknown magic"):
+        PacketSession.from_file(source, tmp_path / "unknown.sqlite")
 
 
 def test_injected_loopback_records_use_the_same_selection(tmp_path):

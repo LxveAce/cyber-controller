@@ -98,7 +98,7 @@ def test_select_and_reopen_real_offsets(opened):
     assert post(request(ref=ref, row=21)).json["result"] == last
 
 
-def test_mixed_sections_loss_and_bad_tails(opened):
+def test_mixed_sections_loss_and_bad_tails(opened, caplog):
     _, post = opened
     data = sections()
     frames = list(block_frames(BytesIO(data)))
@@ -109,10 +109,14 @@ def test_mixed_sections_loss_and_bad_tails(opened):
     assert first["frames"][1]["offset"] == frames[1].source_offset
     second = post(request(ref=first["fileRef"], row=2)).json["result"]
     assert second["capturedHex"] == frames[1].captured.hex()
-    for bad in (data[:-1], classic(1) + b"\x02", b"unknown"):
-        result = post(request(bad)).json["result"]
-        assert "error" in result and "fileRef" not in result
+    result = post(request(b"unknown")).json["result"]
+    assert "error" in result and "fileRef" not in result
     assert dict(post({}, id="packets.view").json["result"], selectionId=1) == second
+    for cut in (data[:-1], classic(1) + b"\x02"):
+        caplog.clear()
+        result = post(request(cut)).json["result"]
+        assert len(result["frames"]) == 1
+        assert "truncated record at offset" in caplog.text
 
 
 def single_frame(payload):

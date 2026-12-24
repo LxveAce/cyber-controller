@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .app_fields import parse_dns
+from .block_file import SECTION
 from .capture_flow import CapturedFrame, block_frames, classic_frames
+from .classic_file import ClassicFile
 from .field_registry import DispatchKey, FieldRegistry, Opaque, ProtocolNode
 from .frame_model import FramePacket
 from .ip_tree import register_ip_decoders
@@ -83,6 +85,7 @@ class PacketSession:
         self.registry = registry
         self.filters = dict(filters)
         self.source_id = source_id
+        self.stop_reason: str | None = None
         self.display: str | None = None
         self._streams: StreamView | None = None
         self._closed = False
@@ -111,15 +114,19 @@ class PacketSession:
         with source.open("rb") as stream:
             magic = stream.read(4)
             stream.seek(0)
-            if magic == b"\x0a\x0d\x0d\x0a":
-                frames = tuple(block_frames(stream))
-            elif magic in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4",
-                           b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"):
-                frames = tuple(classic_frames(stream))
+            if magic == SECTION.to_bytes(4):
+                read = block_frames
+            elif ClassicFile.recognizes(magic):
+                read = classic_frames
             else:
-                frames = ()
-        return cls.from_frames(source, index_path, frames, filters=filters,
-                               colours=colours)
+                kind = f"unknown magic {magic.hex()}" if magic else "empty file"
+                raise ValueError(f"Cannot open capture: {kind}")
+            damage = []
+            frames = tuple(read(stream, on_damage=damage.append))
+        session = cls.from_frames(source, index_path, frames, filters=filters, colours=colours)
+        if damage:
+            session.stop_reason = damage[0]
+        return session
 
     def _ensure_open(self) -> None:
         if self._closed:

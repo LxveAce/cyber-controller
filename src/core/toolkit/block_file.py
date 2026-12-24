@@ -6,7 +6,7 @@ import io
 import struct
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 SECTION = 0x0A0D0D0A
 INTERFACE = 1
@@ -180,7 +180,8 @@ class BlockFile:
         return cls.read(io.BytesIO(data), max_block_size=max_block_size)
 
     @classmethod
-    def read(cls, stream: BinaryIO, *, max_block_size: int = DEFAULT_MAX_BLOCK) -> BlockFile:
+    def read(cls, stream: BinaryIO, *, max_block_size: int = DEFAULT_MAX_BLOCK,
+             on_damage: Callable[[str], None] | None = None) -> BlockFile:
         if max_block_size < 28:
             raise ValueError("maximum block size is too small")
         result = cls()
@@ -188,13 +189,19 @@ class BlockFile:
         current: Section | None = None
         section_end: int | None = None
         interfaces: list[Interface] = []
+        def truncated(message: str) -> BlockFile:
+            if on_damage is None or current is None:
+                raise BlockFileError(message)
+            on_damage(f"truncated record at offset {offset}")
+            return result
+
         while header := stream.read(8):
             if len(header) != 8:
-                raise BlockFileError("torn block header")
-            if header[:4] == b"\x0a\x0d\x0d\x0a":
+                return truncated("torn block header")
+            if header[:4] == SECTION.to_bytes(4):
                 magic = stream.read(4)
                 if len(magic) != 4:
-                    raise BlockFileError("torn section header")
+                    return truncated("torn section header")
                 if magic == b"\x4d\x3c\x2b\x1a":
                     endian = "<"
                 elif magic == b"\x1a\x2b\x3c\x4d":
@@ -216,7 +223,7 @@ class BlockFile:
                 raise BlockFileError("invalid block length")
             remainder = stream.read(length - 8 - len(prefix))
             if len(remainder) != length - 8 - len(prefix):
-                raise BlockFileError("torn block")
+                return truncated("torn block")
             if remainder[-4:] != struct.pack(endian + "I", length):
                 raise BlockFileError("block trailer mismatch")
             body = prefix + remainder[:-4]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import heapq
 import io
+import logging
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -11,8 +12,10 @@ from pathlib import Path
 from typing import BinaryIO, Callable, Iterable, Iterator
 
 from .block_file import BlockFile, Interface, Option, Packet, Section
-from .classic_file import ClassicFile, ClassicHeader, ClassicRecord
+from .classic_file import ClassicFile, ClassicHeader, ClassicRecord, IncompleteRecord
 from .frame_model import FramePacket
+
+_warn = logging.getLogger(__name__).warning
 
 
 class CaptureFlowError(ValueError):
@@ -45,19 +48,27 @@ class CaptureSource:
         self.reported_loss += count
 
 
-def classic_frames(stream: BinaryIO) -> Iterator[FramePacket]:
+def classic_frames(stream: BinaryIO, *, on_damage: Callable[[str], None] = _warn
+                   ) -> Iterator[FramePacket]:
     reader = ClassicFile(stream)
     scale = Fraction(1, 1_000_000 if reader.header.precision == "us" else 1_000_000_000)
     unit = 1000 if reader.header.precision == "us" else 1
-    for ordinal, record in enumerate(reader):
-        yield FramePacket(0, 0, ordinal, record.offset, record.timestamp_ns // unit,
-                          scale, record.link_type, record.original_length, record.data)
+    interfaces = (Interface(reader.header.link_type, reader.header.snaplen,
+                            (Option(9, bytes([6 if unit == 1000 else 9])),)),)
+    try:
+        for ordinal, record in enumerate(reader):
+            yield FramePacket(0, 0, ordinal, record.offset, record.timestamp_ns // unit,
+                              scale, record.link_type, record.original_length, record.data,
+                              interfaces)
+    except IncompleteRecord:
+        on_damage(f"truncated record at offset {reader.record_offset}")
 
 
-def block_frames(stream: BinaryIO, *, on_loss: Callable[[int], None] | None = None
-                 ) -> Iterator[FramePacket]:
+def block_frames(stream: BinaryIO, *, on_loss: Callable[[int], None] | None = None,
+                 on_damage: Callable[[str], None] = _warn) -> Iterator[FramePacket]:
     ordinal = 0
-    for section_id, section in enumerate(BlockFile.read(stream).sections):
+    for section_id, section in enumerate(BlockFile.read(stream, on_damage=on_damage).sections):
+        interfaces = tuple(section.interfaces)
         for record in section.packets:
             if record.drop_count is not None and on_loss is not None:
                 on_loss(record.drop_count)
@@ -73,7 +84,7 @@ def block_frames(stream: BinaryIO, *, on_loss: Callable[[int], None] | None = No
                 ticks = int(ticks)
             yield FramePacket(section_id, record.interface_id, ordinal, record.offset,
                               ticks, scale, interface.link_type, record.original_length,
-                              record.data)
+                              record.data, interfaces)
             ordinal += 1
 
 
@@ -191,29 +202,56 @@ class CaptureFlow:
         return output.getvalue()
 
     def encode_block(self) -> bytes:
-        sections: list[Section] = []
+        interfaces: dict[tuple[str, int, int], Interface] = {}
         for item in self.frames:
             frame = item.frame
-            scale = frame.timestamp_scale
-            if scale is None:
-                options = ()
+            key = item.source_id, frame.section, frame.interface
+            if key in interfaces:
+                continue
+            if frame.source_interfaces:
+                # Preserve unused slots too. Interface numbers are positions within a section.
+                for number, source in enumerate(frame.source_interfaces):
+                    options = tuple(o for o in source.options if o.code == 9)
+                    interfaces[item.source_id, frame.section, number] = Interface(
+                        source.link_type, source.snap_length, options)
             else:
-                options = None
-                for base, flag in ((10, 0), (2, 128)):
-                    for exponent in range(128):
-                        if scale == Fraction(1, base ** exponent):
-                            options = (Option(9, bytes([flag | exponent])),)
-                            break
-                    if options is not None:
-                        break
-                if options is None:
-                    raise CaptureFlowError("clock resolution cannot be encoded in block format")
-            interface = Interface(frame.link_type, max(1, frame.captured_length), options)
-            packet = Packet(frame.captured, frame.original_length,
-                            timestamp_ticks=frame.timestamp_ticks,
-                            simple=frame.timestamp_ticks is None)
-            sections.append(Section(blocks=[interface, packet]))
-        return BlockFile(sections).to_bytes()
+                interfaces[key] = Interface(frame.link_type, 0, _resolution(frame.timestamp_scale))
+
+        # Simple packets can refer only to the first interface in a section.
+        ordered = list(interfaces)
+        for item in self.frames:
+            if item.frame.timestamp_ticks is None:
+                key = item.source_id, item.frame.section, item.frame.interface
+                ordered.remove(key)
+                ordered.insert(0, key)
+                break
+        ids = {key: i for i, key in enumerate(ordered)}
+        section = Section(blocks=[interfaces[key] for key in ordered])
+        for item in self.frames:
+            frame = item.frame
+            key = item.source_id, frame.section, frame.interface
+            interface = interfaces[key]
+            if interface.link_type != frame.link_type:
+                raise CaptureFlowError("inconsistent link type on interface")
+            ticks = frame.timestamp_ticks
+            if ticks is not None:
+                exact = ticks * frame.timestamp_scale / interface.timestamp_resolution
+                if exact.denominator != 1:
+                    raise CaptureFlowError("timestamp cannot be represented on interface")
+                ticks = int(exact)
+            section.blocks.append(Packet(frame.captured, frame.original_length, ids[key],
+                                         ticks, simple=ticks is None))
+        return BlockFile([section]).to_bytes()
+
+
+def _resolution(scale: Fraction | None) -> tuple[Option, ...]:
+    if scale is None:
+        return ()
+    for base, flag in ((10, 0), (2, 128)):
+        for exponent in range(128):
+            if scale == Fraction(1, base ** exponent):
+                return (Option(9, bytes([flag | exponent])),)
+    raise CaptureFlowError("clock resolution cannot be encoded in block format")
 
 
 @dataclass(slots=True)
