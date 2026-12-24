@@ -23,7 +23,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Offline recordings keep the source interfaces and snapshot lengths in one PCAPNG section.
-- Packets opens complete frames before a cut record. The log gives the offset where reading stopped.
+- Packets opens complete frames before a cut record and shows the offset where reading stopped.
 - Capture history lists interrupted recordings after restart. Older files with no recorded owner stay unassigned.
 - Update checks read further release pages when needed and can report the latest installed version as up to date.
 - A failed configuration migration leaves the previous version recorded for a retry on the next start.
