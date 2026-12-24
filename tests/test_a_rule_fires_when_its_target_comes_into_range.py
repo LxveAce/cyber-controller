@@ -58,3 +58,51 @@ def test_a_fire_refused_because_the_port_was_busy_fires_on_the_next_sighting():
 
     _seen(pool, -50)
     assert len(tried) == 2, "a fire that went out starts the cooldown"
+
+
+def test_a_doubt_mark_or_a_dropped_number_on_a_target_in_range_fires_nothing():
+    pool, router, tried, fired, _ = _router([])
+    pool.add(Target(mac=MAC, target_type=TargetType.AP, ssid="Lab", rssi=-85, channel=6,
+                    device_source="COM3", extra={"index": 2, "run": 1}))
+    router.add_rule(RoutingRule(name="r", device_port="COM7", command_template="info",
+                                min_rssi=-90, cooldown=0.0))
+
+    pool.mark_doubt("COM3", 1, [{"why": "list changed"}])
+    pool.invalidate_index("COM3")
+
+    assert tried == [] and fired == []
+
+
+def test_a_second_sighting_without_a_signal_reading_is_not_taken_as_close():
+    pool, router, tried, _, _ = _router([])
+    _seen(pool, -40)
+    router.add_rule(RoutingRule(name="near", device_port="COM7", command_template="info",
+                                min_rssi=-60, cooldown=0.0))
+
+    _seen(pool, 0)
+
+    assert tried == []
+
+
+def test_a_hundred_refusals_keep_the_record_of_a_fire_and_make_few_records():
+    from src.core.cross_comm import EventHistory
+
+    bus = EventBus()
+    pool = TargetPool(bus)
+    history = EventHistory(lambda: 0.0)
+    for topic in EventHistory.TOPICS:
+        bus.subscribe(topic, history.record)
+    answers = [None] + ["COM7 is running another action."] * 200
+    router = AutoRouter(bus, lambda port, command: answers.pop(0))
+    router.add_rule(RoutingRule(name="r", device_port="COM7", command_template="info",
+                                cooldown=0.0))
+    router.add_rule(RoutingRule(name="armed", device_port="COM7",
+                                command_template="attack -t deauth", cooldown=0.0))
+    router._needs_confirm = lambda port, text: text.startswith("attack")
+
+    for _ in range(101):
+        _seen(pool, -50)
+
+    rules = [r for r in history.read(0)["records"] if r["topic"].startswith("route.")]
+    assert [r["topic"] for r in rules].count("route.fired") == 1
+    assert len([r for r in rules if r["topic"] == "route.refused"]) <= 2

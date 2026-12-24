@@ -61,6 +61,13 @@ class EventBus:
 # Rotating addresses and bursts of signals can exhaust memory. Evict the least recently seen
 # target so new sightings remain visible.
 _MAX_TARGETS = 5000
+#: Published, besides ``target.updated``, when a board reports a target already in the list, with
+#: that report's own values. ``target.updated`` also follows changes that are no report, such as
+#: a dropped scan number, so only this and ``target.added`` stand for a sighting.
+SEEN_AGAIN = "target.seen_again"
+#: The least time between two records of a rule refused for the same target. A rule refused
+#: because of what it would send is not tried again for the target within it either.
+REFUSAL_QUIET_SECONDS = 60.0
 TARGETS_FULL = ("The target list is full: it holds the {:,} targets seen most recently, and those "
                 "seen longest ago go from it.")
 
@@ -192,6 +199,7 @@ class TargetPool:
             self.bus.publish("target.removed", gone.to_dict())
         if updated_payload is not None:
             self.bus.publish("target.updated", updated_payload)
+            self.bus.publish(SEEN_AGAIN, target.to_dict())
             return False
         self.bus.publish("target.added", target.to_dict())
         return True
@@ -318,6 +326,9 @@ class RouteUncertain:
     reason: str
 
 
+_STANDING, _PASSING = "standing", "passing"
+
+
 class AutoRouter:
     """For each target event, call ``send_command`` for every matching enabled rule."""
 
@@ -329,7 +340,7 @@ class AutoRouter:
     ) -> None:
         """
         Args:
-            bus: EventBus whose ``target.added`` and ``target.updated`` events are tested
+            bus: EventBus whose sightings, ``target.added`` and :data:`SEEN_AGAIN`, are tested
                 against every rule: a target can come into a rule's range after it was first
                 seen.
             send_command: Callable(port, command) to execute matched rules. It may return a
@@ -346,12 +357,14 @@ class AutoRouter:
         # Fires being tried now. Two radios can report one target at once, and only one of
         # them tries the rule.
         self._trying: set[tuple[str, str]] = set()
+        # (rule.name, target_key) -> when its last refusal was recorded, and why.
+        self._refused: dict[tuple[str, str], tuple[float, str, str]] = {}
         self._lock = threading.Lock()
 
         from src.core.lifecycle import CallbackScope
 
         self._subscriptions = CallbackScope()
-        for topic in ("target.added", "target.updated"):
+        for topic in ("target.added", SEEN_AGAIN):
             self._subscriptions.register(
                 lambda cb, topic=topic: self._bus.subscribe(topic, cb),
                 lambda cb, topic=topic: self._bus.unsubscribe(topic, cb),
@@ -381,6 +394,7 @@ class AutoRouter:
                 self._cooldowns = {
                     k: t for k, t in self._cooldowns.items() if k[0] != name
                 }
+                self._refused = {k: t for k, t in self._refused.items() if k[0] != name}
             return removed
 
     def list_rules(self) -> list[RoutingRule]:
@@ -406,8 +420,11 @@ class AutoRouter:
             # Reader threads publish synchronously, so the check and the claim are one step.
             with self._lock:
                 last = self._cooldowns.get(cooldown_key)
+                refused = self._refused.get(cooldown_key)
                 if cooldown_key in self._trying or (
-                        last is not None and now - last < rule.cooldown):
+                        last is not None and now - last < rule.cooldown) or (
+                        refused is not None and refused[1] == _STANDING
+                        and now - refused[0] < REFUSAL_QUIET_SECONDS):
                     continue
                 self._trying.add(cooldown_key)
             try:
@@ -417,10 +434,33 @@ class AutoRouter:
                 with self._lock:
                     self._trying.discard(cooldown_key)
 
+    def _refuse(self, rule: RoutingRule, target_key: str, reason: str, kind: str) -> None:
+        """Record that *rule* did not fire for *target_key*, unless the same refusal was recorded
+        within :data:`REFUSAL_QUIET_SECONDS`: a board reports a target in range many times a
+        minute, and the rules' history must keep room for what rules sent. *kind* is
+        :data:`_STANDING` for a refusal of what the rule would send, which holds until the
+        rule changes, or :data:`_PASSING` for one of the moment, such as a busy port, which is
+        tried again on the next sighting."""
+        now = time.monotonic()
+        key = (rule.name, target_key)
+        with self._lock:
+            earlier = self._refused.get(key)
+            if earlier is not None and earlier[1:] == (kind, reason) and (
+                    now - earlier[0] < REFUSAL_QUIET_SECONDS):
+                return
+            self._refused[key] = (now, kind, reason)
+            if len(self._refused) > 4096:
+                self._refused = {k: t for k, t in self._refused.items()
+                                 if now - t[0] < REFUSAL_QUIET_SECONDS}
+        log.warning("AutoRouter: rule %r did not fire for %s: %s", rule.name, target_key, reason)
+        self._bus.publish("route.refused", {
+            "rule": rule.name, "port": rule.device_port, "reason": reason})
+
     def _stamp(self, cooldown_key: tuple[str, str], now: float) -> None:
         """Start the cooldown of a fire that went out, or may have."""
         with self._lock:
             self._cooldowns[cooldown_key] = now
+            self._refused.pop(cooldown_key, None)
             # Entries older than the longest cooldown have expired for every rule. Keeping
             # them would grow the map indefinitely.
             if len(self._cooldowns) > 4096:
@@ -436,15 +476,12 @@ class AutoRouter:
         # Some devices use the mac field for a frequency, UID or scan index. Only a MAC
         # placeholder requires an address. _safe_render still sanitizes every value.
         if "{mac}" in rule.command_template and mac and not _MAC_RE.match(str(mac)):
-            log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
+            self._refuse(rule, target_key, "the target's address is not a MAC address", _STANDING)
             return False
         cmd = _safe_render(rule.command_template, mac, ssid, channel)
         refusal = self._refusal(rule, ssid, cmd)
         if refusal:
-            log.warning("AutoRouter: rule %r did not fire for %s: %s",
-                        rule.name, target_key, refusal)
-            self._bus.publish("route.refused", {
-                "rule": rule.name, "port": rule.device_port, "reason": refusal})
+            self._refuse(rule, target_key, refusal, _STANDING)
             return False
         # INFO reaches the log file and the recent-log buffer. The target key is a MAC for a
         # Wi-Fi target, and the rendered command carries the SSID, so both are at DEBUG only.
@@ -457,8 +494,7 @@ class AutoRouter:
             log.exception("AutoRouter send_command raised; delivery is not known")
             unsent = RouteUncertain("the send raised")
         if isinstance(unsent, str) and unsent:
-            self._bus.publish("route.refused", {
-                "rule": rule.name, "port": rule.device_port, "reason": unsent})
+            self._refuse(rule, target_key, unsent, _PASSING)
             return False
         # A name from the air can forge a sighting. Rules still run unattended, so record
         # the source with each event.
