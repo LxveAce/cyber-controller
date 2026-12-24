@@ -384,12 +384,15 @@ class Device:
             "last_snapshot": dict(self.last_snapshot),
             # Copy the live link state so callers cannot change it through the serialized data.
             "link": dict(self.link),
-            "link_ts": self.link_ts,
+            # A reader can have a different monotonic clock origin. Send Unix seconds.
+            "link_ts": time.time() - (time.monotonic() - self.link_ts) if self.link_ts else 0.0,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> Device:
         data = dict(data)
+        if stamp := data.get("link_ts"):
+            data["link_ts"] = time.monotonic() - (time.time() - stamp)
         for fresh in ("arm_state_at", "arm_state_since", "attack_sent_at"):
             data.pop(fresh, None)
         data["protocol"] = Protocol(data.get("protocol", "unknown"))
