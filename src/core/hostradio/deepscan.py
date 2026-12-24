@@ -564,7 +564,7 @@ class DeepScan:
                     if worker.stop.is_set():
                         break
                 # A pipe cannot be given to select on Windows; the descriptor is nonblocking.
-                data = tool_process._bytes_from(worker.tree.output)
+                data = tool_process.bytes_from(worker.tree.output)
                 if not data:
                     time.sleep(0.05)
                     continue

@@ -1090,7 +1090,7 @@ def cancelled_before_the_app_read(monkeypatch, engine, words: str) -> list:
     """Hold back the output so cancellation falls between the tool printing the line and the
     runner reading it.
     """
-    read, held, answered = tool_process._bytes_from, [], []
+    read, held, answered = tool_process.bytes_from, [], []
 
     def bytes_from(output):
         if held:
@@ -1102,7 +1102,7 @@ def cancelled_before_the_app_read(monkeypatch, engine, words: str) -> list:
             return None
         return chunk
 
-    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    monkeypatch.setattr(tool_process, "bytes_from", bytes_from)
     return answered
 
 

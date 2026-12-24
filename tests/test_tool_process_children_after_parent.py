@@ -45,7 +45,7 @@ def test_child_after_parent_is_subject_to_limits(monkeypatch, kind, answer):
     monkeypatch.setattr(tool_process.time, "monotonic", clock.monotonic)
     monkeypatch.setattr(tool_process.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(tool_process, "stop_asked", lambda: kind == "stop")
-    monkeypatch.setattr(tool_process, "_bytes_from", lambda output: None)
+    monkeypatch.setattr(tool_process, "bytes_from", lambda output: None)
     cut, gone = tool_process._pass_on(tree, lambda line: None,
                                       silence=0.6 if kind == "silence" else 10,
                                       whole=0.6 if kind == "whole" else None)
@@ -57,7 +57,7 @@ def test_child_continuously_printing_after_parent_is_bounded(monkeypatch):
     tree = _Tree()
     monkeypatch.setattr(tool_process.time, "monotonic", clock.monotonic)
     chunks = iter([b"row\n"] * 20 + [b""])
-    monkeypatch.setattr(tool_process, "_bytes_from", lambda output: next(chunks))
+    monkeypatch.setattr(tool_process, "bytes_from", lambda output: next(chunks))
     monkeypatch.setattr(tool_process, "stop_asked", lambda: False)
     cut, gone = tool_process._pass_on(tree, lambda line: None, silence=10, whole=10)
     assert cut is tool_process.OUTPUT_HELD and gone and tree.ended

@@ -175,7 +175,7 @@ def cut_after(monkeypatch, clock):
     """Freeze time through startup. After the matching line, the next empty read advances the
     clock beyond the silence limit.
     """
-    read = tool_process._bytes_from
+    read = tool_process.bytes_from
 
     def after(pattern: str) -> None:
         heard = bytearray()
@@ -189,7 +189,7 @@ def cut_after(monkeypatch, clock):
                 clock.now += tool_process.TOOL_SILENCE
             return chunk
 
-        monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+        monkeypatch.setattr(tool_process, "bytes_from", bytes_from)
 
     return after
 
@@ -664,7 +664,7 @@ def passed_on(monkeypatch, *reads):
         return chunk
 
     monkeypatch.setattr(tool_process, "time", clock)
-    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    monkeypatch.setattr(tool_process, "bytes_from", bytes_from)
     tool_now = SimpleNamespace(output=None, gone=lambda: not left, end=lambda: True,
                                process=SimpleNamespace(poll=lambda: None if left else 0))
     lines: list = []
@@ -692,7 +692,7 @@ def test_a_tool_that_keeps_printing_reaches_its_whole_run_limit(monkeypatch):
             clock.now += 0.9
         return chunk
 
-    monkeypatch.setattr(tool_process, "_bytes_from", read)
+    monkeypatch.setattr(tool_process, "bytes_from", read)
     tree = SimpleNamespace(output=None, gone=lambda: True, end=lambda: True,
                            process=SimpleNamespace(poll=lambda: None if chunks else 0))
     lines = []
@@ -901,7 +901,7 @@ def test_a_tool_that_ended_by_itself_is_not_taken_for_one_the_app_ended(monkeypa
     stop, reads = threading.Event(), [b"done\n", b""]
     stop.set()
     monkeypatch.setattr(tool_process, "time", Clock())
-    monkeypatch.setattr(tool_process, "_bytes_from", lambda output: reads.pop(0))
+    monkeypatch.setattr(tool_process, "bytes_from", lambda output: reads.pop(0))
     ended = SimpleNamespace(output=None, gone=lambda: True, process=SimpleNamespace(poll=lambda: 0))
     lines: list = []
 
@@ -935,7 +935,7 @@ def test_a_tool_the_app_could_not_see_end_is_read_for_a_moment_at_most(monkeypat
         return b"Writing at 0x00001000... (3 %)\n"
 
     monkeypatch.setattr(tool_process, "time", clock)
-    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    monkeypatch.setattr(tool_process, "bytes_from", bytes_from)
     stop = threading.Event()
     stop.set()
     printing = SimpleNamespace(output=None, gone=lambda: False, end=lambda: False,
@@ -954,7 +954,7 @@ def test_what_a_tool_printed_before_the_app_ended_it_is_read_to_its_last_line(
     """A write notice may still be buffered after cancellation or timeout. Missing it could turn
     an interrupted write into a false report that nothing was written.
     """
-    stop, read, held = threading.Event(), tool_process._bytes_from, []
+    stop, read, held = threading.Event(), tool_process.bytes_from, []
     writing = "Writing at 0x00001000... (3 %)"
 
     def bytes_from(output):
@@ -971,7 +971,7 @@ def test_what_a_tool_printed_before_the_app_ended_it_is_read_to_its_last_line(
             return None
         return chunk
 
-    monkeypatch.setattr(tool_process, "_bytes_from", bytes_from)
+    monkeypatch.setattr(tool_process, "bytes_from", bytes_from)
 
     code = bounded(for_work(stop, lambda: flash_core._run_stream(
         starts_a_child(f"print({writing!r}, flush=True)\n" + SLEEPS), bounded.lines.append)))

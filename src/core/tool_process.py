@@ -339,7 +339,7 @@ class OwnedTree:
 _Tree = OwnedTree
 
 
-def _bytes_from(output: int) -> Optional[bytes]:
+def bytes_from(output: int) -> Optional[bytes]:
     """What the tool printed since the last look: bytes, b"" once its output is closed, or
     None when nothing came."""
     try:
@@ -395,7 +395,7 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             if any(stream["open"] for stream in streams) and now - ended_at >= LEFT_OPEN:
                 cut = OUTPUT_HELD
                 break
-        chunks = [(stream, _bytes_from(stream["output"])) for stream in streams if stream["open"]]
+        chunks = [(stream, bytes_from(stream["output"])) for stream in streams if stream["open"]]
         if any(chunk for _, chunk in chunks):
             for stream, chunk in chunks:
                 if chunk:
@@ -417,7 +417,7 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
         # that is gone has all it printed in the pipe; one that is not may go on printing.
         until = time.monotonic() + LEFT_OPEN
         while time.monotonic() < until:
-            chunks = [(stream, _bytes_from(stream["output"])) for stream in streams
+            chunks = [(stream, bytes_from(stream["output"])) for stream in streams
                       if stream["open"]]
             if not any(chunk for _, chunk in chunks):
                 break
