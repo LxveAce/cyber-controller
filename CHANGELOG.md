@@ -10,7 +10,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Deep scan reads captures on Windows. Every reader used to stop at once with "OSError".
 - The evil twin alert fires for an open copy of a protected network heard by the host Wi-Fi sweep, deep scan or a scanner node, not only by a board. A network whose security is unknown is never counted as open.
 - A later sighting with an unknown security label no longer replaces a known one in the WiGLE and summary files.
-- Removing a saved drive part removes its rows from every export, and files written after resuming that drive hold the right rows.
 - Scanner node sightings are placed only at a GPS fix from the last five seconds, like every other source.
 - A field subscriber that fails is logged with its cause and shown in the drive status.
 
