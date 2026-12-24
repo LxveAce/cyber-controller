@@ -240,6 +240,10 @@ STARTS = {
     "src/core/tool_process.py": {
         "<module>": Start(RUNNER, {"OwnedTree": 1}, "The tree the runner builds."),
     },
+    "src/core/uploads/connectivity.py": {
+        "_read": Start(READS, {"tool_process.capture": 1},
+                       "netsh or nmcli lists this computer's Wi-Fi interfaces and saved networks."),
+    },
     "src/ui/web/app.py": {
         "create_app.api_qflipper_control": Start(
             RESERVED, {"flash_core._run_stream": 1},
