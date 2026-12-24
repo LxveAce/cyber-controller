@@ -176,7 +176,7 @@ def test_ssh_listener(engine):
     assert callbacks["output"]
 
 
-def test_http_listener(engine):
+def test_http_listener(engine, monkeypatch):
     requests = []
 
     def http(client):
@@ -184,6 +184,7 @@ def test_http_listener(engine):
         client.sendall(b"HTTP/1.0 200 OK\r\nServer: nginx/1.26.2\r\n\r\n")
 
     with listener(http) as port:
+        monkeypatch.setattr(engine, "HTTP_PORTS", {port})
         result, _ = scan(engine, ports=(port,), connection=no_greeting_connection)
     service = result.hosts[0].ports[0].service
     assert (service.name, service.product, service.version) == ("http", "nginx", "1.26.2")
@@ -532,7 +533,8 @@ def test_resolution_failure_warns_and_continues(engine, monkeypatch, text):
         assert len(result.hosts) == 1
 
 
-def test_http_headers_can_arrive_in_separate_reads(engine):
+def test_http_headers_can_arrive_in_separate_reads(engine, monkeypatch):
+    monkeypatch.setattr(engine, "HTTP_PORTS", {12345})
     chunks = iter([b"", b"HTTP/1.0 200 OK\r\nSer", b"ver: fixture/2.0\r\n\r\n"])
 
     class Fragmented:
@@ -547,7 +549,8 @@ def test_http_headers_can_arrive_in_separate_reads(engine):
     assert (service.name, service.product, service.version) == ("http", "fixture", "2.0")
 
 
-def test_http_probe_keeps_headers_received_before_timeout(engine):
+def test_http_probe_keeps_headers_received_before_timeout(engine, monkeypatch):
+    monkeypatch.setattr(engine, "HTTP_PORTS", {12345})
     chunks = iter([b"", b"HTTP/1.0 200 OK\r\nServer: fixture/2.0\r\n"])
 
     class PartialResponse:

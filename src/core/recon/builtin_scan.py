@@ -42,6 +42,15 @@ TLS_PORTS = (
     443, 465, 563, 636, 853, 989, 990, 993, 995, 2376, 3269, 5061, 5671, 5986, 6443, 6514,
     6697, 8443, 8531, 8883
 )  # fmt: skip
+# Ports in COMMON_PORTS where a web server is the usual service. Only these get an unasked
+# HTTP request: a raw-print port (9100 to 9107) prints whatever it receives, as some other
+# services act on it.
+HTTP_PORTS = frozenset((
+    80, 443, 591, 2082, 2083, 2086, 2087, 3000, 3128, 4443, 4848, 5000, 5001, 5601, 5800, 5984,
+    5985, 5986, 6443, 7001, 7002, 7474, 8000, 8008, 8009, 8010, 8080, 8081, 8082, 8088, 8090,
+    8123, 8161, 8200, 8443, 8500, 8530, 8531, 8888, 9000, 9090, 9200, 15672, 28017
+))  # fmt: skip
+PRINTER_PORTS = range(9100, 9108)
 _DNS_SLOTS = threading.BoundedSemaphore(4)
 _MAX_CERTIFICATE_NAMES = 100
 _MAX_CERTIFICATE_NAME_LENGTH = 253
@@ -55,6 +64,9 @@ class BuiltinOptions:
     names: bool = True
     timeout_s: float = 1.0
     concurrency: int = 200
+    # Send the HTTP request to every silent open port, as Nmap's --allports does. A network
+    # printer on 9100 to 9107 prints the request.
+    probe_every_port: bool = False
 
     def __post_init__(self):
         if not self.ports or any(not 1 <= port <= 65535 for port in self.ports):
@@ -222,7 +234,11 @@ async def _read(reader, timeout):
         return b""
 
 
-async def _service(address, port, reader, writer, timeout, warnings):
+def _asks_http(port, greeting, every_port):
+    return every_port or port in HTTP_PORTS or greeting.startswith(b"HTTP/")
+
+
+async def _service(address, port, reader, writer, timeout, warnings, every_port):
     greeting = await _read(reader, min(timeout, 0.2))
     tls, response = None, None
     if not greeting:
@@ -246,7 +262,8 @@ async def _service(address, port, reader, writer, timeout, warnings):
                     warnings.append(
                         f"Certificate names from {address}:{port} were omitted or cleaned."
                     )
-        response = await _http(address, reader, writer, timeout)
+        if _asks_http(port, greeting, every_port):
+            response = await _http(address, reader, writer, timeout)
     return identify(port, greeting, response, tls), tls
 
 
@@ -299,12 +316,18 @@ def run_scan(
         engine="builtin",
         label="Built-in TCP scan",
         # -Pn, as in Nmap: every target is treated as up and its ports are tried.
-        command=(f"builtin{'' if options.discovery else ' -Pn'} -p {ports_text} "
+        command=(f"builtin{'' if options.discovery else ' -Pn'}"
+                 f"{' --allports' if options.probe_every_port else ''} -p {ports_text} "
                  f"{' '.join(targets.specs)}"),
         targets=list(targets.specs),
         started_at=datetime.fromtimestamp(started, timezone.utc).isoformat(),
         scanner=f"Cyber Controller {__version__}",
     )
+    if options.services and options.probe_every_port:
+        result.warnings.append(
+            "This scan sends an HTTP request to every silent open port (--allports); a network "
+            f"printer on {PRINTER_PORTS.start} to {PRINTER_PORTS.stop - 1} prints it."
+        )
     resolution_failed = False
     closing = set()
 
@@ -387,12 +410,24 @@ def run_scan(
                     if services and not stopped():
                         try:
                             service, tls = await _service(
-                                address, port, reader, writer, options.timeout_s, result.warnings
+                                address,
+                                port,
+                                reader,
+                                writer,
+                                options.timeout_s,
+                                result.warnings,
+                                options.probe_every_port,
                             )
-                        except (ssl.SSLError, TimeoutError):
+                        except (ssl.SSLError, TimeoutError) as error:
                             original, writer = writer, None
                             await close_connection(original)
                             if stopped():
+                                return found
+                            if not _asks_http(port, b"", options.probe_every_port):
+                                result.warnings.append(
+                                    f"TLS handshake failed on {address}:{port} "
+                                    f"({type(error).__name__})."
+                                )
                                 return found
                             reader, writer = await asyncio.wait_for(
                                 open_connection(address, port), options.timeout_s
