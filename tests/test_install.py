@@ -197,3 +197,20 @@ def test_a_folder_holding_only_the_vault_data_counts_as_existing_state(cfg):
     (cfg / "vault.enc").write_bytes(b"ciphertext")
     assert install.has_existing_state() is True
     assert "vault.dat" not in install._STATE_MARKERS
+
+
+def test_failed_migration_leaves_marker_for_retry(cfg, monkeypatch):
+    _seed_state(cfg, "1.4.0")
+    attempts = []
+
+    def migrate():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError("busy")
+
+    monkeypatch.setattr(install, "_MIGRATIONS", [("1.5.0", migrate)])
+    install.reconcile("1.5.0")
+    assert install.installed_version() == "1.4.0"
+    assert install.reconcile("1.5.0") == "upgrade"
+    assert install.installed_version() == "1.5.0"
+    assert len(attempts) == 2

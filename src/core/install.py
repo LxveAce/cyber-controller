@@ -52,6 +52,8 @@ class VersionState:
             return (f"This is version {self.current}, but existing state was written by "
                     f"{self.recorded}. The newer record was kept while this older build continues "
                     "against existing state.")
+        if self.outcome == "migration_failed":
+            return "A configuration migration failed. The app will retry it on the next start."
         if self.outcome == "unknown":
             return (f"This is version {self.current}, but the installed version record "
                     f"{self.recorded!r} could not be read as a version. The record was kept and "
@@ -254,7 +256,7 @@ def backup_config_dir() -> Path | None:
         return None
 
 
-def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
+def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str] | None:
     applied: list[str] = []
     prior = parse_recorded_version(from_v) if from_v else (0, 0, 0, 0, 0)
     current = parse_version(to_v)
@@ -265,6 +267,7 @@ def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str]:
                 applied.append(ver)
             except Exception:
                 log.exception("migration %s failed", ver)
+                return None
     return applied
 
 
@@ -276,9 +279,12 @@ def reconcile(current: str = __version__) -> str:
     prior = installed_version()
     status = classify(current, prior)
     if status in ("upgrade", "legacy"):
-        run_migrations(prior, current)
-        log.info("Cyber Controller config carried forward to v%s (was %s)", current, prior or "pre-1.4")
-        record_version(current)
+        if run_migrations(prior, current) is None:
+            status = "migration_failed"
+        else:
+            log.info("Cyber Controller config carried forward to v%s (was %s)",
+                     current, prior or "pre-1.4")
+            record_version(current)
     elif status in ("fresh", "same"):
         record_version(current)
     elif status == "downgrade":
