@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/setup_bundle_api.py",
+    "function": "prepare",
+    "receiver": "output",
+    "writer": "write",
+    "why": "Write a reviewed protection bundle to a new local JSON file in the app's storage."
+  }
+]

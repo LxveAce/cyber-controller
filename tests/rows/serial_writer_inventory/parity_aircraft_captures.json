@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/handlers/parity_aircraft_captures.py",
+    "function": "_recover",
+    "receiver": "writer",
+    "writer": "write",
+    "why": "Copy the readable rows of an interrupted aircraft capture to a new local staging file."
+  }
+]
