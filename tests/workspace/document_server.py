@@ -48,6 +48,15 @@ def storage_choices():
 
 
 @contextmanager
+def shell_failures(app):
+    manager = app.extensions["cc_field"].device_manager
+    with patch.object(manager, "scan_ports", return_value=[]), patch(
+        "src.ui.web.workspace.handlers.wire_display.evaluate", side_effect=RuntimeError("display failed")
+    ):
+        yield
+
+
+@contextmanager
 def limited_install():
     """Keep the recording readers but omit optional actions and their panels."""
     from src.ui.web.workspace.kit.bindings import Catalogue
@@ -79,7 +88,11 @@ if __name__ == "__main__":
         app.extensions["cc_field"]._services["drive_store"] = SessionStore(Path(root) / "recordings")
         app.config["WORKSPACE_ENABLED"] = True
         Thread(target=server.serve_forever, daemon=True).start()
-        fixture = {"held": lambda: held_board(app), "storage": storage_choices}
+        fixture = {
+            "held": lambda: held_board(app),
+            "storage": storage_choices,
+            "shell": lambda: shell_failures(app),
+        }
         with fixture.get(sys.argv[1] if len(sys.argv) > 1 else "", nullcontext)():
             print(server.server_port, flush=True)
             sys.stdin.readline()
