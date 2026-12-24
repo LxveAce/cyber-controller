@@ -23,6 +23,7 @@ from ..resources import resource_path
 from ..sdr.owner import Busy, Claim
 from . import recovery, service
 from .frame_rules import FrameRules
+from .wifi_sweep import security_from_elements
 
 _DRIVERS = frozenset({"mt7921u", "mt7925u", "mt76x2u", "mt76x0u",
                       "rtw88_8822bu", "rtw88_8821cu", "ath9k_htc"})
@@ -209,10 +210,16 @@ def _parse_line(line: str, interface: str) -> tuple[dict, float] | None:
         protected = parts[8] in ("1", "True", "true")
         if header[0] != subtype:
             return None
+        # Beacons and probe responses never set the Protected Frame bit; their privacy bit is in
+        # the capability field after the timestamp and beacon interval.
+        fixed = raw[radiotap + 24:radiotap + 36]
+        capability = (int.from_bytes(fixed[10:12], "little")
+                      if subtype in (0x80, 0x50) and len(fixed) == 12 else None)
         frame = {"subtype": subtype, "addr1": parts[2], "addr2": parts[3],
                  "addr3": parts[4], "freq_mhz": frequency,
                  "channel": mhz_to_channel(frequency), "rssi": rssi,
-                 "ssid": parts[7], "protected": protected, "ies": ies,
+                 "ssid": parts[7], "protected": protected, "capability": capability,
+                 "ies": ies,
                  "raw_hex": raw[:1024].hex(),
                  "source": SourceRef("deepscan", interface, "", None, True)}
         return frame, stamp
@@ -227,20 +234,8 @@ def _observation(frame: dict, stamp: float) -> Observation | None:
     if len(address) != 17:
         return None
     try:
-        elements = frame["ies"]
-        kinds = set()
-        offset = 0
-        while offset + 2 <= len(elements):
-            kind, size = elements[offset], elements[offset + 1]
-            offset += 2
-            if offset + size > len(elements):
-                break
-            payload = elements[offset:offset + size]
-            kinds.add(48 if kind == 48 else 221 if kind == 221 and payload.startswith(b"\x00\x50\xf2\x01") else kind)
-            offset += size
-        auth = "[ESS]"
-        if frame["protected"]:
-            auth = "[WPA2][ESS]" if 48 in kinds else "[WPA][ESS]" if 221 in kinds else "[WEP][ESS]"
+        capability = frame["capability"]
+        auth = "" if capability is None else security_from_elements(frame["ies"], capability)
         return Observation(kind="wifi", address=address.upper(), address_type="",
                            name=frame["ssid"][:32], name_hex=None,
                            auth=auth,

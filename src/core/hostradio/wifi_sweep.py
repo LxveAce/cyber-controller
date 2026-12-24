@@ -210,7 +210,8 @@ def _iw(batch, text):
                   age=age, stamp=stamp)
 
 
-def _ie_auth(data, flags):
+def security_from_elements(data, flags):
+    """The WiGLE label from a beacon's information elements and its capability field."""
     suites = []
     wps = False
     pos = 0
@@ -262,7 +263,7 @@ def _wlan(batch, data):
         ies = data[start + offset:start + offset + length_ie]
         # ullHostTimestamp is a Windows FILETIME, unlike the AP's own timestamp.
         age = batch.now - (host / 10_000_000 - 11644473600) if host else None
-        batch.add(address.hex(":"), name[:length], _ie_auth(ies, flags),
+        batch.add(address.hex(":"), name[:length], security_from_elements(ies, flags),
                   mhz=khz // 1000, rssi=rssi, age=age, stamp=host or None, flags=flags)
 
 

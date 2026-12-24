@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from src.core.field import codec
 from src.core.field.observation import Observation
+from src.core.field.security import keep_label
 from src.core.wardrive import csv_line, wigle_time
 
 
@@ -118,7 +119,7 @@ class _History:
             self.name = obs.name or self.name or obs.label or ""
         else:
             self.name = obs.label or obs.name
-        self.auth = obs.auth or self.auth
+        self.auth = keep_label(self.auth, obs.auth)
         self.channel = obs.channel or self.channel
         self.frequency = obs.frequency_mhz or self.frequency
         self.band = obs.band or self.band

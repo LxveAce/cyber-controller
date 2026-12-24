@@ -16,6 +16,7 @@ from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.codec import Page
 from src.core.field.files import BoundedTable, LiveRing
+from src.core.field.security import parse_security
 
 from .categories import load_categories
 from .classify import GRADES, Verdict, classify_ble, classify_frame, classify_operator, classify_wifi
@@ -284,11 +285,12 @@ class DriveWatch:
             if (other["address"] == item.address or other["name"] != item.name or other["count"] < 3
                     or now - other["last"] > 15 or now - other["first"] < 0.4):
                 continue
-            if (other["auth"].lower() in ("open", "none")) == (item.auth.lower() in ("open", "none")):
+            pair = (parse_security(other["auth"]), parse_security(item.auth))
+            if not any(s.is_open for s in pair) or not any(s.is_protected for s in pair):
                 continue
             if int(other["address"][:2], 16) & 3 or other["address"][:8] == item.address[:8]:
                 continue
-            open_ap = other if other["auth"].lower() in ("open", "none") else ap
+            open_ap = other if pair[0].is_open else ap
             self._consider("wifi", open_ap["address"], item.name, item.rssi, now, item.source,
                            [Verdict("eviltwin", "Evil twin AP", "high", "Same network name with open and protected access points; intent unverified")],
                            None, "", incident="eviltwin")

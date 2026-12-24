@@ -183,6 +183,9 @@ class ClashWatch:
         self._seen.put(bssid, {"channel": channel, "protected": protected, "at": now})
         if not old or now - old["at"] > 5:
             return None
+        # A beacon cut short before its capability field says nothing about privacy.
+        if old["channel"] == channel and None in (old["protected"], protected):
+            return None
         if old["channel"] == channel and old["protected"] == protected:
             return None
         last = self._last.get(bssid)
@@ -281,8 +284,9 @@ class FrameRules:
             if burst:
                 emit("deauth", addr2, burst, count=burst["count"])
         if subtype == 0x80 and addr3:
-            protected = bool(frame.get("protected", frame.get("privacy", False)))
-            evidence = self.clash.feed(addr3, channel, protected, now)
+            capability = frame.get("capability")
+            privacy = None if capability is None else bool(capability & 0x10)
+            evidence = self.clash.feed(addr3, channel, privacy, now)
             if evidence:
                 emit("clash", addr3, {"evidence": evidence}, gap=30)
         return events

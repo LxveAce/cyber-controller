@@ -22,6 +22,7 @@ from src.core.field.drive import DrivePart, DriveSession, DriveWarning
 from src.core.field.geo import TrackPoint, freshness, placement_accuracy
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
+from src.core.field.security import keep_label
 from src.core.field.source import FileKind
 
 from .store import SessionStore
@@ -78,7 +79,8 @@ class _Representative:
             elif obs.accuracy_m <= 25:
                 self.weak = obs if self.weak is None else min(self.weak, obs, key=weakest)
         if obs.name or obs.auth:
-            self.last = replace(obs, name=obs.name or self.last.name, auth=obs.auth or self.last.auth)
+            self.last = replace(obs, name=obs.name or self.last.name,
+                                auth=keep_label(self.last.auth, obs.auth))
 
     def selected(self):
         yield self.strong
