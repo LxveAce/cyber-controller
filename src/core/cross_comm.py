@@ -329,7 +329,9 @@ class AutoRouter:
     ) -> None:
         """
         Args:
-            bus: EventBus to subscribe to ``target.added`` events.
+            bus: EventBus whose ``target.added`` and ``target.updated`` events are tested
+                against every rule: a target can come into a rule's range after it was first
+                seen.
             send_command: Callable(port, command) to execute matched rules. It may return a
                 sentence saying why nothing was written or RouteUncertain when delivery is unknown.
             needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
@@ -341,16 +343,20 @@ class AutoRouter:
         self._needs_confirm = needs_confirm
         self._rules: list[RoutingRule] = []
         self._cooldowns: dict[tuple[str, str], float] = {}  # (rule.name, target_key) -> last_fire
+        # Fires being tried now. Two radios can report one target at once, and only one of
+        # them tries the rule.
+        self._trying: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
         from src.core.lifecycle import CallbackScope
 
         self._subscriptions = CallbackScope()
-        self._subscriptions.register(
-            lambda cb: self._bus.subscribe("target.added", cb),
-            lambda cb: self._bus.unsubscribe("target.added", cb),
-            self._on_target,
-        )
+        for topic in ("target.added", "target.updated"):
+            self._subscriptions.register(
+                lambda cb, topic=topic: self._bus.subscribe(topic, cb),
+                lambda cb, topic=topic: self._bus.unsubscribe(topic, cb),
+                self._on_target,
+            )
 
     def close(self, timeout: float | None = 5.0) -> None:
         """Stop receiving shared target events and drain an in-flight route."""
@@ -397,73 +403,89 @@ class AutoRouter:
             if not self._matches(rule, target_type, ssid, rssi):
                 continue
             cooldown_key = (rule.name, target_key)
-            # Reader threads publish synchronously. Two radios can report the same target at
-            # once, so check and stamp under one lock.
+            # Reader threads publish synchronously, so the check and the claim are one step.
             with self._lock:
-                last = self._cooldowns.get(cooldown_key, 0.0)
-                if now - last < rule.cooldown:
+                last = self._cooldowns.get(cooldown_key)
+                if cooldown_key in self._trying or (
+                        last is not None and now - last < rule.cooldown):
                     continue
-                self._cooldowns[cooldown_key] = now
-                # Entries older than the longest cooldown have expired for every rule. Keeping
-                # them would grow the map indefinitely.
-                if len(self._cooldowns) > 4096:
-                    # Disabled rules retain their cooldowns. Excluding them could let a rule
-                    # fire too soon when re-enabled.
-                    cutoff = now - max((r.cooldown for r in self._rules), default=60.0)
-                    self._cooldowns = {k: t for k, t in self._cooldowns.items() if t >= cutoff}
-
-            # Some devices use the mac field for a frequency, UID or scan index. Only a MAC
-            # placeholder requires an address. _safe_render still sanitizes every value.
-            if "{mac}" in rule.command_template and mac and not _MAC_RE.match(str(mac)):
-                log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
-                continue
-            cmd = _safe_render(rule.command_template, mac, ssid, channel)
-            refusal = self._refusal(rule, ssid, cmd)
-            if refusal:
-                log.warning("AutoRouter: rule %r did not fire for %s: %s",
-                            rule.name, target_key, refusal)
-                self._bus.publish("route.refused", {
-                    "rule": rule.name, "port": rule.device_port, "reason": refusal})
-                continue
-            # INFO reaches the log file and the recent-log buffer. The target key is a MAC for a
-            # Wi-Fi target, and the rendered command carries the SSID, so both are at DEBUG only.
-            log.info("AutoRouter: rule %r matched a target", rule.name)
-            log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key,
-                      without_secrets(cmd)[0])
+                self._trying.add(cooldown_key)
             try:
-                unsent = self._send(rule.device_port, cmd)
-            except Exception:
-                log.exception("AutoRouter send_command raised; delivery is not known")
-                unsent = RouteUncertain("the send raised")
-            if isinstance(unsent, str) and unsent:
-                self._bus.publish("route.refused", {
-                    "rule": rule.name, "port": rule.device_port, "reason": unsent})
-                continue
-            # A name from the air can forge a sighting. Rules still run unattended, so record
-            # the source with each event.
-            source = payload.get("device_source", "")
-            kind, key = _sanitize_value(target_type.value), _sanitize_value(mac)
-            if isinstance(unsent, RouteUncertain):
-                self._bus.publish("route.uncertain", {
-                    "rule": rule.name, "port": rule.device_port, "source": source,
-                    "target": {"type": kind, "key": key}, "reason": unsent.reason,
-                    "words": (
-                        f"Rule '{rule.name}' tried to send its command to {rule.device_port} for "
-                        f"a target that {source or 'a board'} reported. The send raised, "
-                        "so the command may have reached the board. A board that prints the names "
-                        "other devices send can be made to print such a row by a device nearby, so "
-                        "that target may not be there. "
-                        f"Target as reported: {kind} {key}")})
-                continue
-            self._bus.publish("route.fired", {
+                if self._try_rule(rule, payload, target_type, target_key, mac, ssid, channel):
+                    self._stamp(cooldown_key, now)
+            finally:
+                with self._lock:
+                    self._trying.discard(cooldown_key)
+
+    def _stamp(self, cooldown_key: tuple[str, str], now: float) -> None:
+        """Start the cooldown of a fire that went out, or may have."""
+        with self._lock:
+            self._cooldowns[cooldown_key] = now
+            # Entries older than the longest cooldown have expired for every rule. Keeping
+            # them would grow the map indefinitely.
+            if len(self._cooldowns) > 4096:
+                # Disabled rules retain their cooldowns. Excluding them could let a rule
+                # fire too soon when re-enabled.
+                cutoff = now - max((r.cooldown for r in self._rules), default=60.0)
+                self._cooldowns = {k: t for k, t in self._cooldowns.items() if t >= cutoff}
+
+    def _try_rule(self, rule: RoutingRule, payload: dict[str, Any], target_type: TargetType,
+                  target_key: str, mac: str, ssid: str, channel: Any) -> bool:
+        """Fire *rule* for one sighting. Gives whether its command went out or may have; a
+        fire refused before it was written gives False and is tried again on the next."""
+        # Some devices use the mac field for a frequency, UID or scan index. Only a MAC
+        # placeholder requires an address. _safe_render still sanitizes every value.
+        if "{mac}" in rule.command_template and mac and not _MAC_RE.match(str(mac)):
+            log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
+            return False
+        cmd = _safe_render(rule.command_template, mac, ssid, channel)
+        refusal = self._refusal(rule, ssid, cmd)
+        if refusal:
+            log.warning("AutoRouter: rule %r did not fire for %s: %s",
+                        rule.name, target_key, refusal)
+            self._bus.publish("route.refused", {
+                "rule": rule.name, "port": rule.device_port, "reason": refusal})
+            return False
+        # INFO reaches the log file and the recent-log buffer. The target key is a MAC for a
+        # Wi-Fi target, and the rendered command carries the SSID, so both are at DEBUG only.
+        log.info("AutoRouter: rule %r matched a target", rule.name)
+        log.debug("AutoRouter: rule %r matched target %s -> %s", rule.name, target_key,
+                  without_secrets(cmd)[0])
+        try:
+            unsent = self._send(rule.device_port, cmd)
+        except Exception:
+            log.exception("AutoRouter send_command raised; delivery is not known")
+            unsent = RouteUncertain("the send raised")
+        if isinstance(unsent, str) and unsent:
+            self._bus.publish("route.refused", {
+                "rule": rule.name, "port": rule.device_port, "reason": unsent})
+            return False
+        # A name from the air can forge a sighting. Rules still run unattended, so record
+        # the source with each event.
+        source = payload.get("device_source", "")
+        kind, key = _sanitize_value(target_type.value), _sanitize_value(mac)
+        if isinstance(unsent, RouteUncertain):
+            self._bus.publish("route.uncertain", {
                 "rule": rule.name, "port": rule.device_port, "source": source,
-                "target": {"type": kind, "key": key},
+                "target": {"type": kind, "key": key}, "reason": unsent.reason,
                 "words": (
-                    f"Rule '{rule.name}' sent its command to {rule.device_port} for a target that "
-                    f"{source or 'a board'} reported. A board that prints the names "
+                    f"Rule '{rule.name}' tried to send its command to {rule.device_port} for "
+                    f"a target that {source or 'a board'} reported. The send raised, "
+                    "so the command may have reached the board. A board that prints the names "
                     "other devices send can be made to print such a row by a device nearby, so "
                     "that target may not be there. "
                     f"Target as reported: {kind} {key}")})
+            return True
+        self._bus.publish("route.fired", {
+            "rule": rule.name, "port": rule.device_port, "source": source,
+            "target": {"type": kind, "key": key},
+            "words": (
+                f"Rule '{rule.name}' sent its command to {rule.device_port} for a target that "
+                f"{source or 'a board'} reported. A board that prints the names "
+                "other devices send can be made to print such a row by a device nearby, so "
+                "that target may not be there. "
+                f"Target as reported: {kind} {key}")})
+        return True
 
     def _refusal(self, rule: RoutingRule, ssid: str, cmd: str) -> str:
         """Why this fire must not go out, or ``""``.
