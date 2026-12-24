@@ -17,12 +17,13 @@
     ['03', 'Handshake', 'State unknown']
   ];
 
+  const accept = kind => formats[kind].map(ext => '.' + ext).join(',');
+  const offline = typeof module === 'object' && module.exports ? require('./offline.js') : null;
+
   function preview({ name, size }, kind) {
     const dot = name.lastIndexOf('.');
     const format = name.slice(dot + 1).toLowerCase();
-    if (dot < 1 || /[\\/:<>"|?*\p{C}]/u.test(name) ||
-        /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *\./i.test(name) ||
-        !formats[kind].includes(format)) {
+    if (!(offline || root.CCOffline).validFileName(name, accept(kind))) {
       return { error: 'Unsupported ' + kind + '. Choose ' + formats[kind].join(', ') + '.' };
     }
     if (!Number.isSafeInteger(size) || size <= 0) return { error: 'Choose a nonempty file.' };
@@ -296,7 +297,7 @@
     function picker(parent, kind, key, label, change) {
       const input = add(parent, 'input');
       input.type = 'file';
-      input.accept = formats[kind].map(ext => '.' + ext).join(',');
+      input.accept = accept(kind);
       input.hidden = true;
       input.setAttribute('aria-label', kind === 'capture' ? 'Capture' : 'Wordlist path');
       label.setAttribute('role', 'status');
@@ -304,8 +305,21 @@
         resetConsent();
         input.click();
       });
-      function choose(file) {
+      let selection = 0;
+      async function choose(file) {
+        const ticket = ++selection;
         if (!resolve(browse.dataset.command)) return;
+        if (file && !offline && !root.CCOffline) {
+          try {
+            await import('./offline.js');
+          } catch {
+            if (ticket !== selection) return;
+            label.textContent = 'Cannot check the file name. Reopen the page and try again.';
+            change(null);
+            return;
+          }
+          if (ticket !== selection) return;
+        }
         const result = file && preview(file, kind);
         label.textContent = !result ? 'Selection cancelled.' : result.error || describe(result);
         label.classList.toggle('ws-warning', !!result?.error);

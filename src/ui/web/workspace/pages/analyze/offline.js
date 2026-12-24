@@ -62,6 +62,12 @@
     return result;
   }
 
+  function validFileName(name, accept) {
+    return !/[\\/:<>"|?*\p{C}\u2028\u2029]/u.test(name) &&
+      !/^(?:con|conin\$|conout\$|aux|nul|prn|com[0-9¹²³]|lpt[0-9¹²³]) *\./i.test(name) &&
+      accept.split(',').some(ext => name.length > ext.length && name.toLowerCase().endsWith(ext));
+  }
+
   async function analyze(kind, text, files = []) {
     if (!Object.hasOwn(decoders, kind)) return unsupported('Choose a supported decoder.');
     const decoder = decoders[kind];
@@ -69,9 +75,7 @@
     const capture = kind === 'pcap';
     if (files.length > (kind === 'sigmf' ? 2 : 1)) return invalid('Choose one recording at a time.');
     for (const { name } of files) {
-      if (/[/\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(name) ||
-          /^(aux|con|nul|prn|com[0-9¹²³]|lpt[0-9¹²³]) *\./i.test(name) ||
-          !decoder.accept.split(',').some(ext => name.length > ext.length && name.toLowerCase().endsWith(ext))) {
+      if (!validFileName(name, decoder.accept)) {
         return unsupported('Unsupported file type or name. Choose ' + decoder.accept.split(',').join(' or ') + '.');
       }
     }
@@ -401,7 +405,7 @@
     return { update, destroy() { controller?.abort(); page.remove(); } };
   }
 
-  const api = { version: 1, catalog, mount, analyze };
+  const api = { version: 1, catalog, mount, analyze, validFileName };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CCOffline = api;
 })(globalThis);

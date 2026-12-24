@@ -61,9 +61,7 @@ WorkspaceRoutes.registerExtension("offline", "inspect", (root, initial) => {
     const sample = file.files[0];
     reset("Choose a capture to begin.");
     if (!sample) return;
-    if (!/^.+\.(?:pcap|cap|pcapng|sigmf-meta|json)$/i.test(sample.name) ||
-        /[\\/<>:"|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(sample.name) ||
-        /^(?:con|conin\$|conout\$|aux|nul|prn|com[0-9¹²³]|lpt[0-9¹²³]) *\./i.test(sample.name)) {
+    if (!globalThis.CCOffline.validFileName(sample.name, file.accept)) {
       status.textContent = "Choose a local .pcap, .cap, .pcapng, .sigmf-meta or .json file.";
       return;
     }

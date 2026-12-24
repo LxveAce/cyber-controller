@@ -63,9 +63,7 @@ WorkspaceRoutes.registerExtension("offline", "remote-id", (root, initial) => {
     const sample = file.files[0];
     reset("Choose a sample to decode.");
     if (!sample) return;
-    if (!/^.+\.(bin|hex|txt|json)$/i.test(sample.name) ||
-        /[/\\:\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(sample.name) ||
-        /^(aux|con|nul|prn|com[0-9¹²³]|lpt[0-9¹²³]) *\./i.test(sample.name)) {
+    if (!globalThis.CCOffline.validFileName(sample.name, file.accept)) {
       status.textContent = "Choose a .bin, .hex, .txt or .json sample with a valid name.";
       return;
     }

@@ -55,7 +55,7 @@ test('file preview accepts metadata only and never returns a name or path', () =
 
 function specimen() {
   const styles = ['kit/frame.css', 'kit/tokens.css', base + '.css'].map(read);
-  const scripts = ['kit/frame.js', 'kit/routes.js', 'kit/registry.js', base + '.js'].map(read);
+  const scripts = ['kit/frame.js', 'kit/routes.js', 'kit/registry.js', 'pages/analyze/offline.js', base + '.js'].map(read);
   const html = read('shell.html')
     .replace(/{% if boot %}[^]*?{% endif %}/, () => '<style>' + styles.join('\n') + '</style>')
     .replace('{{ frame | tojson }}', read('kit/frame.json'))
