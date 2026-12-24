@@ -34,7 +34,7 @@ def test_field_state_requires_sign_in():
         app.extensions["cc_finish_close"]()
 
 
-def test_services_build_once_and_close_after_their_users(monkeypatch):
+def test_services_build_once_and_close_after_their_users(monkeypatch, caplog):
     calls = []
     ctx = FieldContext(
         requires_auth=Mock(), requires_csrf=Mock(), requires_csrf_header=Mock(),
@@ -51,7 +51,10 @@ def test_services_build_once_and_close_after_their_users(monkeypatch):
 
     store = SimpleNamespace(cancel_all=lambda: calls.append("stop"),
                             close=lambda: calls.append("store"))
-    broken = Mock(side_effect=ValueError)
+    now = [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+    available = object()
+    broken = Mock(side_effect=[ValueError("driver missing"), available])
     builders = {"drive": Mock(side_effect=build_drive), "drive_store": lambda ctx: store,
                 "boards": lambda ctx: object(), "hostradio": broken}
     for name, build in builders.items():
@@ -64,6 +67,12 @@ def test_services_build_once_and_close_after_their_users(monkeypatch):
     assert ctx.service("hostradio") is None
     assert ctx.build_failures == 1
     broken.assert_called_once_with(ctx)
+    assert any("hostradio" in r.message and r.exc_info for r in caplog.records)
+    assert "driver missing" in ctx.service_error("hostradio")
+    now[0] += 60
+    assert ctx.service("hostradio") is available
+    assert ctx.service_error("hostradio") is None
+    assert ctx.service("hostradio") is available and broken.call_count == 2
     ctx.stop_all()
     ctx.close_all()
     assert calls == ["stop", "drive", "store"]

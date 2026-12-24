@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import import_module
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+RETRY_SECONDS = 30
 
 SERVICE_MODULES = {
     "receiver_owner": "src.core.sdr.owner",
@@ -73,11 +76,17 @@ class FieldContext:
     hub: Any = field(default_factory=_new_hub)
     build_failures: int = field(init=False, default=0)
     _services: dict[str, object] = field(init=False, default_factory=dict)
-    _attempted: set[str] = field(init=False, default_factory=set)
+    _building: set[str] = field(init=False, default_factory=set)
+    _failed: dict[str, tuple[float, str]] = field(init=False, default_factory=dict)
     _lock: threading.RLock = field(init=False, default_factory=threading.RLock)
     _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
     _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
     _before_uploads: object = field(init=False, default_factory=object)
+
+    def service_error(self, name: str) -> str | None:
+        with self._lock:
+            failure = self._failed.get(name)
+            return failure[1] if failure else None
 
     def service(self, name: str) -> object | None:
         module = SERVICE_MODULES.get(name)
@@ -86,18 +95,26 @@ class FieldContext:
         # A builder can request other services. Insert only after it returns so
         # dependencies precede their users in the shutdown order.
         with self._lock:
-            if name in self._attempted:
+            if name in self._services or name in self._building:
                 return self._services.get(name)
-            self._attempted.add(name)
-            try:
-                build = getattr(import_module(module), "build", None)
-                instance = build(self) if build else None
-            except Exception:
-                self.build_failures += 1
-                log.warning("Field service unavailable, failures %d", self.build_failures)
+            failure = self._failed.get(name)
+            if failure and time.monotonic() < failure[0]:
                 return None
-            if instance is not None:
-                self._services[name] = instance
+            self._building.add(name)
+            try:
+                instance = import_module(module).build(self)
+                if instance is None:
+                    raise RuntimeError("Builder returned no service")
+            except Exception as error:
+                self.build_failures += 1
+                reason = f"{name} unavailable: {type(error).__name__}: {error}"
+                self._failed[name] = time.monotonic() + RETRY_SECONDS, reason
+                log.exception("Cannot start field service %s", name)
+                return None
+            finally:
+                self._building.remove(name)
+            self._failed.pop(name, None)
+            self._services[name] = instance
             return instance
 
     def stop_all(self) -> None:
