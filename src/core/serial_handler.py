@@ -372,6 +372,8 @@ class SerialConnection:
         # The open handle and the DTR line set on it with success. pyserial keeps a value it
         # could not set, so the handle's own is no proof.
         self._dtr_set: tuple[object, bool] | None = None
+        #: When the reader last got bytes from the port, by ``time.monotonic``; ``None`` until then.
+        self.heard_at: float | None = None
 
         self._serial: serial.Serial | None = None
         self._state = ConnectionState.DISCONNECTED

@@ -2392,7 +2392,7 @@ class DeviceManager:
             try:
                 cb(device)
             except Exception:
-                log.error("on_arrived callback error")
+                log.exception("on_arrived callback error")
 
     def _fire_disconnected(self, device: Device) -> None:
         for cb in self._callback_snapshot(self._on_disconnected):

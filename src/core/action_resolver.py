@@ -48,6 +48,10 @@ log = logging.getLogger(__name__)
 # injection guard accepts the rendered line.
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
+#: How long the app listens for the answer to a firmware's ``NUMBER_CHECK`` when its protocol
+#: names no ``NUMBER_CHECK_WAIT_S`` of its own, in seconds.
+NUMBER_CHECK_WAIT_S = 1.5
+
 
 @dataclass(frozen=True)
 class OfferedAction:
@@ -877,7 +881,8 @@ def run_target_action(
             return ask(words)
         try:
             run = _checked_run(dm, binding, target, offered, port, origin=origin, hear=hear,
-                               wait=get_protocol_module(firmware).NUMBER_CHECK_WAIT_S,
+                               wait=getattr(get_protocol_module(firmware), "NUMBER_CHECK_WAIT_S",
+                                            NUMBER_CHECK_WAIT_S),
                                ask_doubt=ask_doubt,
                                acknowledged_doubt=accepted_doubt)
         except PortRunning as running:
