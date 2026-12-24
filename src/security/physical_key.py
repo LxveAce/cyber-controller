@@ -390,17 +390,29 @@ def record_failed_attempt(*, allow_wipe: bool = True) -> dict:
     The wipe is armed by a SEPARATE 'wipe_failures' counter that only local (allow_wipe) failures advance —
     the shared 'failed_attempts' lockout counter stays shared across all surfaces, but a network
     actor must not be able to pre-load the wipe counter so a later local slip trips it early."""
+    _locked_config_update(_count_attempt, skip_if_corrupt=True)
+    return _record_wrong_answer(allow_wipe=allow_wipe)
+
+
+def _count_attempt(cfg: dict) -> None:
+    cfg["failed_attempts"] = min(int(cfg.get("failed_attempts", 0) or 0) + 1, _MAX_COUNTER)
+    cfg["last_failure_ts"] = _now()
+
+
+def _record_wrong_answer(*, allow_wipe: bool) -> dict:
+    """The outcome of a wrong answer whose attempt is already counted: the wipe counter moves
+    on for a local failure, and the duress wipe runs at its threshold. Returns the lockout
+    status (+ 'wipe_triggered')."""
     def _inc(cfg):
-        cfg["failed_attempts"] = min(int(cfg.get("failed_attempts", 0) or 0) + 1, _MAX_COUNTER)
-        cfg["last_failure_ts"] = _now()
-        if allow_wipe:  # only LOCAL failures may arm the physical duress wipe
-            cfg["wipe_failures"] = min(int(cfg.get("wipe_failures", 0) or 0) + 1, _MAX_COUNTER)
+        if not allow_wipe:  # only LOCAL failures may arm the physical duress wipe
+            return False
+        cfg["wipe_failures"] = min(int(cfg.get("wipe_failures", 0) or 0) + 1, _MAX_COUNTER)
         return wipe_threshold(cfg), int(cfg.get("wipe_failures", 0) or 0)
     res = _locked_config_update(_inc, skip_if_corrupt=True)
     wiped = False
     # res is None when the config is present-but-corrupt: the counter is deliberately NOT written (the
     # gate stays fail-closed via config_is_corrupt), so there is no increment to evaluate for a wipe.
-    if res is not None:
+    if res:
         wipe_at, wipe_fails = res
         if allow_wipe and wipe_at > 0 and wipe_fails >= wipe_at:  # duress wipe outside the lock (may be slow)
             wiped = trigger_duress_wipe()
@@ -1205,6 +1217,36 @@ def recovery_match(typed, cfg: Optional[dict] = None) -> Optional[tuple[str, byt
                  if name in cfg and _check_verifier(code, cfg[name])), None)
 
 
+def _take_attempt() -> tuple[Optional[tuple[bool, str]], dict]:
+    """Take one attempt from the count before a secret is checked: ``(None, cfg)`` with the
+    attempt written, or ``(answer, cfg)`` when the gate answers without checking anything.
+
+    The cooldown test and the write of the attempt are one step under both locks. Checked
+    after the costly derivation, as it once was, answers sent together all passed the test
+    before the first failure was written, and the number of guesses was set by how many a
+    client sent at once. A right answer gives the attempt back when it resets the count."""
+    with _STATE_LOCK, _config_file_lock():
+        cfg = load_config()
+        if cfg.get("__corrupt__"):
+            # Present-but-unreadable config: fail closed rather than grant as "unconfigured".
+            return (False, "access denied — gate configuration is unreadable/corrupt "
+                           "(restore it or reset the gate)"), cfg
+        if cfg.get("wiped"):
+            # No factor is left to check anything against, and that is not a gate that asks nothing.
+            return (False, "access denied: this copy was wiped after failed unlocks"), cfg
+        if not (cfg.get("password") or cfg.get("key")):
+            return (True, "no gate configured"), cfg
+        rem = _lockout_remaining(cfg)
+        if rem == 0:
+            judged = dict(cfg)
+            _count_attempt(cfg)
+            save_config(cfg)
+            return None, judged
+    # Asking again while locked costs nothing, so these are counted and not written one by one.
+    audit_trail.note("access_gate_locked", {"remaining_secs": rem}, counted_for="gate")
+    return (False, f"locked: too many failed attempts — try again in {rem}s"), cfg
+
+
 def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = None, *,
                  allow_wipe: bool = True) -> tuple[bool, str]:
     """Evaluate the configured policy with persistent brute-force lockout + opt-in duress wipe.
@@ -1220,20 +1262,9 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     whoever is typing and would cost the owner everything.
     """
     _restart_a_lockout_from_the_future()
-    cfg = load_config()
-    if cfg.get("__corrupt__"):
-        # Present-but-unreadable config: fail closed rather than grant as "unconfigured".
-        return False, "access denied — gate configuration is unreadable/corrupt (restore it or reset the gate)"
-    if cfg.get("wiped"):
-        # No factor is left to check anything against, and that is not a gate that asks nothing.
-        return False, "access denied: this copy was wiped after failed unlocks"
-    if not (cfg.get("password") or cfg.get("key")):
-        return True, "no gate configured"
-    rem = _lockout_remaining(cfg)
-    if rem > 0:
-        # Asking again while locked costs nothing, so these are counted and not written one by one.
-        audit_trail.note("access_gate_locked", {"remaining_secs": rem}, counted_for="gate")
-        return False, f"locked: too many failed attempts — try again in {rem}s"
+    answered, cfg = _take_attempt()
+    if answered is not None:
+        return answered
     granted, reason, wrong_secret = _evaluate_policy(cfg, password, drives)
     slip = False
     if not granted and password is not None and any(name in cfg for name in _RECOVERY_FIELDS):
@@ -1252,7 +1283,7 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     # slip there must not bring the owner closer to destroying their own data.
     # Toward the wipe counts only a secret that was presented and is wrong. An owner who left
     # the stick at home must not destroy their own data by trying the right password a few times.
-    st = record_failed_attempt(allow_wipe=allow_wipe and wrong_secret and not slip)
+    st = _record_wrong_answer(allow_wipe=allow_wipe and wrong_secret and not slip)
     if slip:
         reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):

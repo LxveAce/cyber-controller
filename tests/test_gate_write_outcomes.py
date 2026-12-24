@@ -64,7 +64,10 @@ def test_surface_reports_complete_removal_after_gate_replace(home, monkeypatch, 
 
     def fail_after_replace(cfg):
         save(cfg)
-        raise StorageUnavailable("post-replace check failed")
+        # Only the write that takes the code away fails. The gate's own count of the attempt
+        # made to prove the owner is written as well, and that write is not the one tested.
+        if not any(name in cfg for name in pk._RECOVERY_FIELDS):
+            raise StorageUnavailable("post-replace check failed")
 
     if surface == "cli":
         access_gate._CURRENT_VAULT = opened
