@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from dataclasses import replace
 
 from flask import abort, session
@@ -105,7 +106,8 @@ class FieldDocuments:
             if state["state"] == "configured" and self.field.vault() is not None:
                 return "operator"
         except Exception:
-            return "viewer"
+            logging.getLogger(__name__).exception("Could not read workspace access state")
+            abort(503, description="Access state could not be read. Try again.")
         return "viewer"
 
     def _devices(self):

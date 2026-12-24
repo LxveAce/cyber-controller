@@ -166,6 +166,32 @@ def test_opening_a_page_carries_the_saved_display(tmp_path):
             "theme": "light", "density": "touch", "layouts": {"inventory": layout}}
 
 
+def test_gate_read_failure_explains_the_refusal(caplog):
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        boot = bootstrap(client)[1]
+        event = dict(id="context.filter", documentId=boot["documentId"],
+                     revision=boot["revision"], registryRevision=client.get(COMMANDS).json["revision"],
+                     request={"expression": "connected == true"})
+        with patch("src.ui.web.gate_api.state", side_effect=OSError("gate read failed")):
+            reply = client.post(INVOKE, headers=headers, json=event)
+            assert reply.status_code == 503 and reply.json["refused"]
+            assert "Access state could not be read" in reply.json["error"]
+            page = client.get(HOME)
+            assert page.status_code == 503 and b"Access state could not be read" in page.data
+        assert "gate read failed" in caplog.text and "Traceback" in caplog.text
+
+
+def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):
+    (tmp_path / "workspace.sqlite3").write_bytes(b"damaged database")
+    with patch.object(dispatch.persistence, "config_dir", return_value=tmp_path), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(app)
+        assert bootstrap(client)[1]["display"] is None
+        assert "file is not a database" in caplog.text and "Traceback" in caplog.text
+
+
 def test_gate_and_desktop_host_are_server_owned():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True

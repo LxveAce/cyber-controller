@@ -1,6 +1,7 @@
 """Per-user workspace preferences and read-only recovery summaries."""
 
 import json
+import logging
 import sqlite3
 from contextlib import closing
 
@@ -142,8 +143,8 @@ def display(user, page, authorize, root=None):
 
     Reads without creating the store. None means the settings could not be read.
     """
-    path = (config_dir() if root is None else root) / "workspace.sqlite3"
     try:
+        path = (config_dir() if root is None else root) / "workspace.sqlite3"
         row = None
         if path.exists():
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -155,6 +156,7 @@ def display(user, page, authorize, root=None):
             return None
         state = _available(_saved(version, body), authorize)
     except (OSError, sqlite3.Error, ValueError, RecursionError, HTTPException):
+        logging.getLogger(__name__).exception("Could not read saved workspace layout")
         return None
     layouts = {page: state["layouts"][page]} if page in state["layouts"] else {}
     return dict(theme=state["theme"], density=state["density"], layouts=layouts)
