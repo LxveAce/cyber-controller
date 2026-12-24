@@ -335,6 +335,22 @@ WorkspaceRoutes.registerExtension("notifications", "parity-alert-audio", (root, 
           muted: muted.checked, level: Number(level.value), enabled: enabled.checked,
           volume: volume.value, survey: survey.checked};
         if (key === "preview") request.source = source.value;
+        else {
+          const latest = await current.attempt("alertAudio.load", {});
+          if (ticket !== generation) return;
+          if (latest.state !== "done") throw Error("Cannot check saved audio. Load it again.");
+          const saved = latest.result;
+          const categoryRow = data => data.categories.find(row => row.category === request.category);
+          const before = categoryRow(state), after = categoryRow(saved);
+          if (!after) throw Error("Audio categories changed. Load them again.");
+          for (const field of ["enabled", "volume", "survey"]) {
+            if (request[field] === state[field]) request[field] = saved[field];
+          }
+          for (const field of ["choice", "muted", "level"]) {
+            if (request[field] === before[field]) request[field] = after[field];
+          }
+          request.stamp = saved.stamp;
+        }
       } else if (key === "add") request = await importClip();
       else if (key === "remove") request = {stamp: state.stamp, clip: clip.value};
       if (ticket !== generation) return;

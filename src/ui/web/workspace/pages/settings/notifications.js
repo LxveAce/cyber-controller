@@ -328,7 +328,7 @@
         recon_alert_min: field(gradesLine, "Alert", prefs.recon_alert_min, grades)
       };
       const actions = add(settings, "div", "", "notice-line");
-      command(actions, "save", save);
+      command(actions, "save", () => run(save, true));
       const state = add(actions, "span", "Changes apply on the next drive or Recon session.", "ws-secondary ws-status");
       const categories = group(parent, "Categories");
       const header = add(categories, "div", "", "notice-category notice-labels ws-secondary");
@@ -354,30 +354,52 @@
       panels.saved = state;
     }
 
-    function save() {
-      const categories = rows.filter(row => row.selected.checked).map(row => row.key);
-      if (fields.enabled.checked && !categories.length) return report("Choose a category or turn off drive alerts.", true);
-      const mute = rows.filter(row => row.muted.checked).map(row => row.key);
-      const sounds = Object.fromEntries(rows.filter(row => row.tone.value).map(row => [row.key, row.tone.value]));
-      const scalar = Object.fromEntries(Object.entries(fields).map(([name, control]) =>
-        [name, control.type === "checkbox" ? control.checked : control.value]));
+    async function save() {
+      const latest = await api("prefs");
+      if (!validPreferences(latest)) throw Error();
+      const saved = latest.prefs;
+      const scalar = {};
+      for (const [name, control] of Object.entries(fields)) {
+        const value = control.type === "checkbox" ? control.checked : control.value;
+        scalar[name] = value === prefs[name] ? saved[name] : value;
+      }
+      const categories = [], mute = [], sounds = {...saved.sounds};
+      const selected = (list, row) => list.length ? list.includes(row.key) : row.default;
+      for (const [index, row] of rows.entries()) {
+        const {key} = row;
+        const wasSelected = selected(prefs.categories, kinds[index]);
+        const active = row.selected.checked === wasSelected ?
+          selected(saved.categories, kinds[index]) : row.selected.checked;
+        if (active) categories.push(key);
+        const muted = row.muted.checked === prefs.mute.includes(key) ?
+          saved.mute.includes(key) : row.muted.checked;
+        if (muted) mute.push(key);
+        if (row.tone.value !== (prefs.sounds[key] || "")) {
+          if (row.tone.value) sounds[key] = row.tone.value;
+          else delete sounds[key];
+        }
+      }
+      if (scalar.enabled && !categories.length) return report("Choose a category or turn off drive alerts.", true);
       const request = { ...scalar, categories: JSON.stringify(categories), mute: JSON.stringify(mute),
         sounds: JSON.stringify(sounds) };
       const summary = [
         "Drive alerts " + (scalar.enabled ? "on" : "off") + " · " + placements[scalar.placement],
         "Sounds " + (scalar.tones ? "on" : "off") + " · Volume " + volumes[scalar.volume],
         "Display " + scalar.recon_display_min + " · Alert " + scalar.recon_alert_min,
-        ...rows.map(row => row.label + " · " + (row.selected.checked ? "Notify" : "Off") +
-          " · " + row.tone.selectedOptions[0].text + (row.muted.checked ? " · Muted" : ""))
+        ...rows.map(row => row.label + " · " + (categories.includes(row.key) ? "Notify" : "Off") +
+          " · " + (sounds[row.key] || "Default") + (mute.includes(row.key) ? " · Muted" : ""))
       ];
       review("save", request, "Save preferences?", summary.join("\n"), async () => {
+        const current = await api("prefs");
+        if (JSON.stringify(current.prefs) !== JSON.stringify(saved)) {
+          return report("Preferences changed during review. Save again to review the latest choices.", true);
+        }
         const data = await api("prefs", "POST", { ...scalar, categories, mute, sounds });
         if (data?.ok !== true) throw Error();
-        dirty = false;
+        await load();
         panels.saved.textContent = "Saved. Detection changes apply on the next drive or Recon session.";
         panels.saved.className = "ws-valid ws-status";
         banner?.refresh?.();
-        await refreshSounds();
         report("Preferences saved.");
       });
     }
