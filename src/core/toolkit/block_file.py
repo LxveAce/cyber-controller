@@ -189,6 +189,7 @@ class BlockFile:
         current: Section | None = None
         section_end: int | None = None
         interfaces: list[Interface] = []
+
         def truncated(message: str) -> BlockFile:
             if on_damage is None or current is None:
                 raise BlockFileError(message)

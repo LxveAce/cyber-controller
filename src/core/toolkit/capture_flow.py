@@ -34,6 +34,7 @@ class CaptureSource:
     frames: Iterable[FramePacket]
     reported_loss: int = 0
     limit_loss: int = 0
+    damage: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.source_id or not isinstance(self.source_id, str):
@@ -115,13 +116,15 @@ class CaptureFlow:
         self.sources[source.source_id] = source
 
     def add_classic(self, source_id: str, stream: BinaryIO) -> CaptureSource:
-        source = CaptureSource(source_id, classic_frames(stream))
+        source = CaptureSource(source_id, ())
+        source.frames = classic_frames(stream, on_damage=source.damage.append)
         self.add_source(source)
         return source
 
     def add_block(self, source_id: str, stream: BinaryIO) -> CaptureSource:
         source = CaptureSource(source_id, ())
-        source.frames = block_frames(stream, on_loss=source.report_loss)
+        source.frames = block_frames(stream, on_loss=source.report_loss,
+                                     on_damage=source.damage.append)
         self.add_source(source)
         return source
 
@@ -171,7 +174,9 @@ class CaptureFlow:
             self.captured_bytes += frame.captured_length
             advance(name, sequence + 1)
         if self.stop_reason is None:
-            self.stop_reason = "exhausted"
+            reasons = [f"{source.source_id}: {reason}" for source in self.sources.values()
+                       for reason in source.damage]
+            self.stop_reason = ", ".join(reasons) or "exhausted"
         return tuple(self.frames)
 
     @property

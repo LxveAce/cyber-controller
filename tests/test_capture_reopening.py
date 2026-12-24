@@ -53,3 +53,17 @@ def test_non_capture_is_identified_before_indexing(tmp_path):
     with pytest.raises(ValueError, match="unknown.*706c6169"):
         with PacketSession.from_file(source, tmp_path / "index"):
             pytest.fail("opened an unknown file")
+
+
+@pytest.mark.parametrize("kind", ["pcap", "pcapng"])
+def test_flow_reports_damage_instead_of_exhaustion(kind):
+    flow = CaptureFlow(4096, 10)
+    if kind == "pcap":
+        stream = BytesIO()
+        ClassicFile.write(stream, ClassicHeader("little", "us", 512, 1),
+                          [ClassicRecord(0, b"aa", 2, 1), ClassicRecord(1000, b"bb", 2, 1)])
+        flow.add_classic("source", BytesIO(stream.getvalue()[:-1]))
+    else:
+        flow.add_block("source", BytesIO(blocks(2).to_bytes()[:-1]))
+    assert len(flow.run()) == 1
+    assert "truncated record at offset" in flow.stop_reason

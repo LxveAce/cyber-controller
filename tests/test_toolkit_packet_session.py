@@ -7,8 +7,7 @@ import struct
 import pytest
 
 from src.core.toolkit.block_file import BlockFile, Interface, Packet, Section
-from src.core.toolkit.capture_flow import block_frames
-from src.core.toolkit.capture_flow import loopback_frames
+from src.core.toolkit.capture_flow import block_frames, loopback_frames
 from src.core.toolkit.packet_session import PacketSession
 from src.core.toolkit.rule_book import ColourRule, RuleBook
 
