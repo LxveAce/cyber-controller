@@ -34,13 +34,17 @@ def test_failing_subscriber_is_logged_once_and_counted(caplog):
     def broken(item):
         raise RuntimeError("cannot record")
 
-    hub.subscribe("status", broken)
+    unsubscribe = hub.subscribe("status", broken)
     with caplog.at_level(logging.ERROR, logger="src.core.field.hub"):
         hub.publish("status", {})
         hub.publish("status", {})
     logged = [record for record in caplog.records if record.name == "src.core.field.hub"]
     assert len(logged) == 1 and logged[0].exc_info is not None
     assert "broken" in logged[0].getMessage() and "status" in logged[0].getMessage()
+    assert "cannot record" in caplog.text
     (error,) = hub.errors()
-    assert (error.channel, error.count, error.error) == ("status", 2, "RuntimeError: cannot record")
+    assert (error.channel, error.count, error.error_type) == ("status", 2, "RuntimeError")
     assert "broken" in error.subscriber
+    assert "cannot record" not in repr(error)
+    unsubscribe()
+    assert hub.errors() == []

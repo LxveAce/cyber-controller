@@ -208,7 +208,7 @@ def test_wifi_centers_and_transition_mode():
     assert wigle_auth(7, 4, 2) == "[WPA2-PSK-CCMP][RSN-SAE-CCMP][WPS][ESS]"
 
 
-def test_hub_delivers_to_remaining_subscribers_after_failure():
+def test_hub_delivers_to_remaining_subscribers_after_failure(caplog):
     hub = FieldHub()
     received = []
 
@@ -222,6 +222,7 @@ def test_hub_delivers_to_remaining_subscribers_after_failure():
     unsubscribe()
     hub.publish("frame", FRAME)
     assert received == [FRAME, FRAME]
-    assert hub.callback_errors == 1
+    assert "fail_once failed on frame" in caplog.text
+    assert hub.callback_errors == 0
     with pytest.raises(ValueError):
         hub.publish("observation", FRAME)

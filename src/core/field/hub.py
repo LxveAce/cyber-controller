@@ -30,7 +30,7 @@ class SubscriberError:
     channel: str
     subscriber: str
     count: int
-    error: str
+    error_type: str
 
 
 class FieldHub:
@@ -44,7 +44,11 @@ class FieldHub:
         return sum(error.count for error in self.errors())
 
     def errors(self) -> list[SubscriberError]:
-        """Each subscriber that raised, with how often and its latest error."""
+        """Each current subscriber that raised, with how often and its latest error's type.
+
+        The message and traceback go to the log only: an exception's text can hold a path or a
+        value that must not reach a page or an export.
+        """
         with self._lock:
             return list(self._errors.values())
 
@@ -59,6 +63,7 @@ class FieldHub:
         def unsubscribe():
             with self._lock:
                 self._listeners[channel].pop(token, None)
+                self._errors.pop(token, None)
 
         return unsubscribe
 
@@ -75,10 +80,12 @@ class FieldHub:
 
     def _failed(self, channel, token, callback, exc) -> None:
         name = getattr(callback, "__qualname__", None) or repr(callback)
-        text = f"{type(exc).__name__}: {exc}"[:300]
         with self._lock:
             prior = self._errors.get(token)
-            self._errors[token] = SubscriberError(channel, name, prior.count + 1 if prior else 1, text)
+            # A publication still running after its listener left must not bring the entry back.
+            if token in self._listeners[channel]:
+                count = prior.count + 1 if prior else 1
+                self._errors[token] = SubscriberError(channel, name, count, type(exc).__name__)
         # Every later failure of the same subscriber is counted, not logged, so a subscriber
         # that raises on every sighting cannot flood the log.
         if prior is None:

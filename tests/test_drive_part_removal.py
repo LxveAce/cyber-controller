@@ -78,3 +78,4 @@ def test_drive_state_shows_a_failing_field_subscriber(field):
     field.hub.publish("status", {})
     (failure,) = field.drive.state()["subscriber_errors"]
     assert failure["channel"] == "status" and failure["count"] == 1
+    assert failure["error_type"] == "RuntimeError" and "cannot record" not in str(failure)
