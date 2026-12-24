@@ -256,7 +256,8 @@ def backup_config_dir() -> Path | None:
         return None
 
 
-def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str] | None:
+def run_migrations(from_v: str | None, to_v: str = __version__, *,
+                   failed: list[str] | None = None) -> list[str]:
     applied: list[str] = []
     prior = parse_recorded_version(from_v) if from_v else (0, 0, 0, 0, 0)
     current = parse_version(to_v)
@@ -267,7 +268,8 @@ def run_migrations(from_v: str | None, to_v: str = __version__) -> list[str] | N
                 applied.append(ver)
             except Exception:
                 log.exception("migration %s failed", ver)
-                return None
+                if failed is not None:
+                    failed.append(ver)
     return applied
 
 
@@ -279,7 +281,9 @@ def reconcile(current: str = __version__) -> str:
     prior = installed_version()
     status = classify(current, prior)
     if status in ("upgrade", "legacy"):
-        if run_migrations(prior, current) is None:
+        failed = []
+        run_migrations(prior, current, failed=failed)
+        if failed:
             status = "migration_failed"
         else:
             log.info("Cyber Controller config carried forward to v%s (was %s)",
