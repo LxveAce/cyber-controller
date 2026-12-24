@@ -76,7 +76,7 @@ class FieldContext:
     hub: Any = field(default_factory=_new_hub)
     build_failures: int = field(init=False, default=0)
     _services: dict[str, object] = field(init=False, default_factory=dict)
-    _building: set[str] = field(init=False, default_factory=set)
+    _attempted: set[str] = field(init=False, default_factory=set)
     _failed: dict[str, tuple[float, str]] = field(init=False, default_factory=dict)
     _lock: threading.RLock = field(init=False, default_factory=threading.RLock)
     _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
@@ -95,24 +95,23 @@ class FieldContext:
         # A builder can request other services. Insert only after it returns so
         # dependencies precede their users in the shutdown order.
         with self._lock:
-            if name in self._services or name in self._building:
+            if name in self._attempted:
                 return self._services.get(name)
             failure = self._failed.get(name)
             if failure and time.monotonic() < failure[0]:
                 return None
-            self._building.add(name)
+            self._attempted.add(name)
             try:
                 instance = import_module(module).build(self)
                 if instance is None:
                     raise RuntimeError("Builder returned no service")
             except Exception as error:
+                self._attempted.remove(name)
                 self.build_failures += 1
                 reason = f"{name} unavailable: {type(error).__name__}: {error}"
                 self._failed[name] = time.monotonic() + RETRY_SECONDS, reason
                 log.exception("Cannot start field service %s", name)
                 return None
-            finally:
-                self._building.remove(name)
             self._failed.pop(name, None)
             self._services[name] = instance
             return instance
