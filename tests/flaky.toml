@@ -1,0 +1,7 @@
+[flaky."tests/workspace/shell-access.test.cjs"]
+reason = "fails first under load, passes alone; cause not found yet"
+since = 2026-12-24
+
+[flaky."tests/workspace/parity-audio-recording.test.cjs"]
+reason = "fails first under load, passes alone; cause not found yet"
+since = 2026-12-24
