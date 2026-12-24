@@ -201,13 +201,13 @@ class CrossCommHub:
             self.bus.publish(arm_gate.SAID, {"port": port})
 
     def _attach_ingestor(self, port: str, conn) -> None:
-        """Feed *conn* to the shared ingestor with its firmware protocol, defaulting to
-        marauder as in the Devices tab.
-        """
+        """Feed *conn* to the shared ingestor with its firmware's parser. A board whose firmware
+        is not named gets the raw passthrough until it is: reading its lines with one firmware's
+        parser would make targets out of whatever it prints."""
         from src.protocols import get_protocol, resolve_protocol_name
 
         dev = self.dm.get_device(port)
-        fw = (getattr(dev, "firmware", "") if dev else "") or "marauder"
+        fw = (getattr(dev, "firmware", "") if dev else "") or ""
         canonical = resolve_protocol_name(fw)
 
         def is_current() -> bool:
@@ -215,7 +215,7 @@ class CrossCommHub:
             # no lock of the registry, so nothing delays the port's shutting.
             device, held = self.dm.held_as_it_stands(port)
             return (device is dev and held is conn and getattr(conn, "is_connected", False)
-                    and resolve_protocol_name(getattr(dev, "firmware", "") or "marauder")
+                    and resolve_protocol_name(getattr(dev, "firmware", "") or "")
                     == canonical)
 
         try:
