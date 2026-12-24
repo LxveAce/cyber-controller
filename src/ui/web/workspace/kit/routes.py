@@ -56,6 +56,9 @@ KIT_METADATA = {
     "startup": "",
     "terminal": "adapters aliases entry identity inputs kind uses",
     "host-adapters": "entry inputs picker",
+    "development": "",
+    "detach": "",
+    "layouts": "",
 }
 
 
@@ -88,7 +91,7 @@ def _read_manifest(path, slug, page):
         raise ValueError("Invalid workspace manifest")
 
     if page is None:
-        allowed = {"version", "slug", "commands", *KIT_METADATA.get(slug, "").split()}
+        allowed = {"version", "slug", "commands", *KIT_METADATA[slug].split()}
         if data.keys() - allowed:
             raise ValueError("Invalid workspace manifest")
 
@@ -327,9 +330,9 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
     def show(route):
         if not open_document:
             return private(render(route, catalog))
-        from .frame import render_shell
-
         from src.core import safety
+
+        from .frame import render_shell
 
         context = {}
         app.update_template_context(context)

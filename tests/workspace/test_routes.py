@@ -59,6 +59,10 @@ def client(enabled=True, *, root=routes.ROOT):
 MEMBER = {"X-Fixture": "member"}
 
 
+def test_every_kit_module_has_an_explicit_metadata_policy():
+    assert routes.KIT_METADATA.keys() == set(routes.MANIFEST["kit"])
+
+
 def test_auth_covers_pages_discovery_and_assets():
     browser = client()
     for path in (HOME, "/api/work/routes", "/work/assets/kit/routes.js",
