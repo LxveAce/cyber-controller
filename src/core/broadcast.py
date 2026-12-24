@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
-from enum import Enum
+from enum import Enum, StrEnum
 from threading import Event, Lock
 from typing import Any
 
@@ -169,6 +169,24 @@ class BroadcastPlan:
         }
 
 
+class BroadcastStatus(StrEnum):
+    """What became of one board's lines in a broadcast."""
+    #: Every line was written.
+    SENT = "sent"
+    #: A line was refused or not written, or STOP ALL found the port held to the end of its wait.
+    FAILED = "failed"
+    #: STOP ALL held back at a gate in doubt; nothing was written.
+    HELD = "held"
+    #: A write that may have reached the board.
+    UNKNOWN = "unknown"
+    #: Another run holds the port, or the board has nothing to send for this verb.
+    SKIPPED = "skipped"
+    #: The broadcast waits for a person to confirm it; nothing was sent.
+    NEEDS_CONFIRM = "needs-confirm"
+    #: STOP ALL is owed: it goes the moment the action that holds the port lets go.
+    OWED = "owed"
+
+
 @dataclass
 class BroadcastResult:
     """Outcome of dispatching one device's concrete command. *written* counts the lines the app
@@ -176,11 +194,7 @@ class BroadcastResult:
     port: str
     firmware: str
     command: str
-    #: "sent", "failed" (a line was refused or not written, or STOP ALL found the port held to
-    #: the end of its wait), "held" (STOP ALL held back at a gate in doubt, nothing written),
-    #: "unknown" (a write that may have reached the board), "skipped" (another run holds the
-    #: port), or "needs-confirm".
-    status: str
+    status: BroadcastStatus
     detail: str = ""
     written: int = 0
     of: int = 0
@@ -242,8 +256,9 @@ WAIT_SECONDS = 10.0
 ANSWER_SECONDS = 2.0
 
 #: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
-_STATUS = {"sent": "sent", "refused": "failed", "partly": "failed", "unknown": "unknown",
-           "busy": "skipped"}
+_STATUS = {"sent": BroadcastStatus.SENT, "refused": BroadcastStatus.FAILED,
+           "partly": BroadcastStatus.FAILED, "unknown": BroadcastStatus.UNKNOWN,
+           "busy": BroadcastStatus.SKIPPED}
 
 
 _I_SCAN, _I_STA, _I_BLE, _I_SUB = "\U0001F4E1", "\U0001F465", "\U0001F537", "\U0001F4FB"
@@ -343,22 +358,8 @@ class BroadcastEngine:
         state = {"sent": "sent", "refused": "not_sent", "partly": "not_sent",
                  "unknown": "unknown", "busy": "not_sent"}[sent.outcome]
         detail = sent.detail
-        if state == "sent" and listen and not detail:
-            if answer:
-                said, meaning = answer[0]
-                detail = module.STOP_ALL_PRINTED.format(
-                    port=port, meaning=meaning, air=module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
-                if self._dm.bind(port) == binding:
-                    from src.core import arm_gate
-                    device = self._dm.get_device(port)
-                    if device is not None:
-                        arm_gate.note_stop_answered(device)
-            else:
-                detail = module.STOP_ALL_PRINTED_NOTHING.format(
-                    port=port, n=self._answer_seconds)
-        elif state == "sent":
-            detail = getattr(module, "STOP_ALL_LINE_LOW" if detail else
-                             "STOP_ALL_SENT", "").format(port=port)
+        if state == "sent":
+            detail = self._stop_sent_words(module, port, binding, detail, listen, answer)
         if sent.outcome == "refused" and not detail:
             detail = "STOP ALL was refused. Nothing was sent."
         result = {"state": state, "detail": detail, "written": sent.written,
@@ -372,6 +373,26 @@ class BroadcastEngine:
                                         "command": as_shown(owed["lines"][-1]),
                                         "status": state, "detail": detail, "source": "broadcast"})
         return result
+
+    def _stop_sent_words(self, module: Any, port: str, binding: ConnectionBinding, detail: str,
+                         listened: bool, answer: list[tuple[str, str]]) -> str:
+        """What a STOP ALL whose every line went says of *port*, whether it went at once or was
+        owed until the port was let go. *detail* is what the send said of the line, *answer*
+        the first line the board printed that its firmware reads as an answer to a stop."""
+        if listened and not detail:
+            if not answer:
+                return module.STOP_ALL_PRINTED_NOTHING.format(port=port, n=self._answer_seconds)
+            if self._dm.bind(port) == binding:
+                from src.core import arm_gate
+                device = self._dm.get_device(port)
+                if device is not None:
+                    arm_gate.note_stop_answered(device)
+            air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR
+                   if self._prints_from_air is not None and self._prints_from_air(port) == ()
+                   else module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
+            return module.STOP_ALL_PRINTED.format(port=port, meaning=answer[0][1], air=air)
+        return getattr(module, "STOP_ALL_LINE_LOW" if detail else "STOP_ALL_SENT",
+                       "").format(port=port)
 
     def plan(self, verb: BroadcastVerb, ports: Collection[str] | None = None) -> BroadcastPlan:
         """Plan *verb* once per port, or for every connected board if *ports* is None.
@@ -564,7 +585,8 @@ class BroadcastEngine:
         from src.core.command_secrets import lines_without_secrets
         from src.protocols import get_protocol_module
         if plan.worst_danger and confirmed is not True:
-            return [BroadcastResult("", "", plan.action.label, "needs-confirm", plan.worst_danger)]
+            return [BroadcastResult("", "", plan.action.label, BroadcastStatus.NEEDS_CONFIRM,
+                                    plan.worst_danger)]
         stop = plan.action.verb is BroadcastVerb.STOP_ALL
         wait = WAIT_SECONDS if stop else 0.0
 
@@ -593,15 +615,16 @@ class BroadcastEngine:
             try:
                 if owed_id is not None:
                     kind = KIND_OWED
-                    status, written, detail = "owed", 0, ALREADY_OWED.format(port=cc.port)
+                    status, written, detail = (BroadcastStatus.OWED, 0,
+                                               ALREADY_OWED.format(port=cc.port))
                 elif cc.binding is None:
                     if stop:
                         kind = KIND_NOT_CONNECTED
-                    status, written, detail = "failed", 0, "no live connection"
+                    status, written, detail = BroadcastStatus.FAILED, 0, "no live connection"
                 elif self._dm.bind(cc.port) != cc.binding:
                     if stop:
                         kind = KIND_NOT_CONNECTED
-                    status, written, detail = "failed", 0, (
+                    status, written, detail = BroadcastStatus.FAILED, 0, (
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
@@ -685,46 +708,31 @@ class BroadcastEngine:
                             conn.remove_line_callback(on_line)
                     status = _STATUS[outcome]
                     if stop and not selected_lines:
-                        status = "skipped"
+                        status = BroadcastStatus.SKIPPED
                         kind = kind or KIND_NOT_CONNECTED
                     if stopping.held and not written:
-                        status, detail = "held", stop_held(cc.port, stopping.held)
+                        status, detail = BroadcastStatus.HELD, stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
-                        if listen and not detail:
-                            if answer:
-                                said, meaning = answer[0]
-                                if self._dm.bind(cc.port) == cc.binding:
-                                    from src.core import arm_gate
-                                    device = self._dm.get_device(cc.port)
-                                    if device is not None:
-                                        arm_gate.note_stop_answered(device)
-                                air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR
-                                       if self._prints_from_air is not None
-                                       and self._prints_from_air(cc.port) == () else
-                                       module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
-                                detail = module.STOP_ALL_PRINTED.format(
-                                    port=cc.port, meaning=meaning, air=air)
-                            else:
-                                detail = module.STOP_ALL_PRINTED_NOTHING.format(
-                                    port=cc.port, n=self._answer_seconds)
-                        else:
-                            detail = getattr(module, "STOP_ALL_LINE_LOW" if detail else
-                                             "STOP_ALL_SENT", "").format(port=cc.port)
+                        if listen and not detail and answer:
+                            said = answer[0][0]
+                        detail = self._stop_sent_words(module, cc.port, cc.binding, detail,
+                                                       listen, answer)
                     elif outcome == "busy" and stop:
                         if owed_id is not None:
                             kind = KIND_OWED
-                            status = "owed"
+                            status = BroadcastStatus.OWED
                             detail = (OWED_STOP if owed_created else ALREADY_OWED).format(
                                 port=cc.port)
                         elif self._dm.bind(cc.port) != cc.binding:
                             kind = KIND_NOT_CONNECTED
-                            status, detail = "failed", "The connection changed. Nothing was sent."
+                            status, detail = (BroadcastStatus.FAILED,
+                                              "The connection changed. Nothing was sent.")
                         elif (gate := self._dm.gate(cc.port)) is not None:
                             kind = KIND_AT_GATE
-                            status, detail = "held", stop_held(cc.port, gate.doubt)
+                            status, detail = BroadcastStatus.HELD, stop_held(cc.port, gate.doubt)
                         else:
                             kind = KIND_BUSY
-                            status, detail = "failed", (
+                            status, detail = BroadcastStatus.FAILED, (
                                 f"STOP ALL did not go to {cc.port}: another action held it for the "
                                 f"whole {wait:g} seconds. Send it again.")
                     elif outcome == "busy":
@@ -732,23 +740,24 @@ class BroadcastEngine:
                         detail = "running another action"
                     if stop and forced:
                         detail += " " + (CHOSEN_STOP_IDENTIFIED if identified else CHOSEN_STOP)
-                    unproven = stop and status == "sent" and not forced and not identified
+                    unproven = (stop and status is BroadcastStatus.SENT and not forced
+                                and not identified)
                     if unproven:
                         from src.protocols import PROTOCOL_DISPLAY_NAMES
                         shown = PROTOCOL_DISPLAY_NAMES.get(actual.firmware, actual.firmware)
                         detail = (detail + " " if detail else "") + UNPROVEN_STOP.format(
                             port=cc.port, firmware=shown)
-                    if stop and status == "skipped":
+                    if stop and status is BroadcastStatus.SKIPPED:
                         detail = (detail.rstrip() + " " if detail else "") + STOP_ALL_NOT_SENT
             except Exception as failure:  # noqa: BLE001 - every board gives its own account
                 reason = str(failure).rstrip(".")
                 kind = ""
                 if sending:
-                    status, written, detail = "unknown", 0, (
+                    status, written, detail = BroadcastStatus.UNKNOWN, 0, (
                         f"The app failed while sending to {cc.port}: {reason}. It cannot tell "
                         "which commands reached the board.")
                 else:
-                    status, written, detail = "failed", 0, (
+                    status, written, detail = BroadcastStatus.FAILED, 0, (
                         f"The app failed before sending to {cc.port}: {reason}. Nothing was sent.")
             res = BroadcastResult(cc.port, actual.firmware, actual.command, status, detail,
                                   written, len(selected_lines), said, selected_lines, unproven,
@@ -781,7 +790,7 @@ class BroadcastEngine:
         with lock:
             finalized = True
             done = [res or BroadcastResult(
-                        cc.port, cc.firmware, cc.command, "unknown",
+                        cc.port, cc.firmware, cc.command, BroadcastStatus.UNKNOWN,
                         f"the write had not finished after {limit:g} s and may still "
                         "reach the board", 0, len(cc.lines))
                     for res, cc in zip(results, plan.concrete)]
