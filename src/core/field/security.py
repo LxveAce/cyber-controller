@@ -37,7 +37,7 @@ _ENTERPRISE = {"EAP", "ENTERPRISE", "ENT", "802.1X", "MGT"}
 _WPA3 = {"WPA3", "SAE", "OWE", "DPP"}
 _WPA2 = {"WPA2", "RSN"}
 _WPA = {"WPA", "WPA1"}
-_OPEN = {"OPEN", "NONE", "OPN"}
+_OPEN = {"OPEN", "NONE"}
 # A WiGLE label of an open network carries only its network type and WPS.
 _BARE = {"ESS", "IBSS", "WPS"}
 
@@ -46,8 +46,6 @@ def parse_security(text) -> Security:
     if not isinstance(text, str) or not text.strip():
         return Security.UNKNOWN
     label = text.strip().upper()
-    if label == "-":
-        return Security.OPEN
     words = set(re.split(r"[^A-Z0-9.]+", label)) - {""}
     if words & _ENTERPRISE:
         return Security.ENTERPRISE

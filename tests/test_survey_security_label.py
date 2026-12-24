@@ -201,3 +201,8 @@ def test_unknown_label_on_the_sighting_that_completes_the_pair_still_raises(tmp_
         assert rows[0]["key"] == "10:20:30:40:50:60"
     finally:
         watch.stop()
+
+
+@pytest.mark.parametrize("text", ["-", "OPN"])
+def test_labels_no_source_is_known_to_write_for_open_stay_unknown(text):
+    assert parse_security(text) is Security.UNKNOWN
