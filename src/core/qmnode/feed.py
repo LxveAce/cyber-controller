@@ -2,7 +2,7 @@
 
 import re
 
-from ..field.geo import placement_accuracy
+from ..field.geo import freshness, placement_accuracy
 from ..field.observation import Observation
 from ..field.source import SourceRef
 from .wire import BleSeen, Frame, Relayed, WifiSeen, WireRecord, decode
@@ -92,7 +92,7 @@ class NodeFeed:
 
         heard_at = received_at - record.age_ms / 1000
         fix = self._position.nearest(heard_at) if self._position is not None else None
-        if fix and (not fix.sure or fix.quality == "none" or fix.lat is None or fix.lon is None):
+        if freshness(fix, heard_at) != "fresh":
             fix = None
 
         if isinstance(record, WifiSeen):
