@@ -54,7 +54,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   let last;
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const pagePath = url.pathname + url.search;
@@ -76,18 +76,9 @@ test("review current work and request one safe stop through the mounted Jobs pan
     await route.fulfill(response);
   });
 
-  // Transport stays in memory. Flask authenticates the peer and emits each progress event.
-  let peer;
-  await page.routeWebSocket("**/*", socket => {
-    assert.equal(new URL(socket.url()).pathname, "/socket.io/");
-    socket.onMessage(async message => {
-      if (!message.startsWith("40")) return;
-      await app.request({auth: JSON.parse(message.slice(2))});
-      peer = socket;
-      socket.send('40{"sid":"offline"}');
-    });
-    socket.send('0{"sid":"offline","upgrades":[],"pingInterval":60000,"pingTimeout":60000}');
-  });
+  const peer = await require("./jobs-peer.cjs")(page, origin, app);
+  page.setDefaultNavigationTimeout(45000);
+  page.setDefaultTimeout(10000);
   async function progress(percent) {
     const event = await app.request({progress: percent});
     peer.send("42" + JSON.stringify([event.name, ...event.args]));
@@ -103,6 +94,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   const hint = page.getByRole("status").filter({hasText: /Progress connected/});
   await report.waitFor();
   await hint.first().waitFor();
+  assert.equal(peer.connections, 1);
   assert.equal(await report.count(), 1);
   assert.equal(posts.length, 1);
   // The panel that starts work reads the boards and firmware beside this one. The raw reply
@@ -163,6 +155,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.deepEqual(kept.slice(2).map(frame => frame.data), burst.map(event => event.args[0]));
   await peer.close();
   await page.getByText(/Progress lost/).first().waitFor();
+  await hint.first().waitFor();
+  assert.equal(peer.connections, 2);
   await app.request({replace: true});
   await page.getByRole("button", {name: "Refresh jobs"}).click();
   await raw.filter({hasText: /observed_at/}).waitFor();

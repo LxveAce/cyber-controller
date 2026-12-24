@@ -361,6 +361,7 @@
     const watchers = new Set();
     const listeners = new Map();
     const follows = new Map();
+    const subscriptions = new Set();
     let boards = (Array.isArray(devices) ? devices : []).filter(valid);
     let chosen = null;
     let stream = "Stream not started";
@@ -523,13 +524,19 @@
         script = doc.createElement("script");
         script.src = "/static/vendor/socket.io.min.js";
         script.addEventListener("load", start);
-        script.addEventListener("error", () => said("Stream unavailable. Reopen the page."));
+        script.addEventListener("error", () => {
+          said("Stream unavailable. Reopen the page.");
+          for (const events of subscriptions) events.connect_error?.();
+        });
         doc.head.append(script);
         said("Stream connecting");
         return;
       }
       // Polling only: the app's server is pinned to it.
       socket = win.io({ transports: ["polling"], upgrade: false, auth: { csrf } });
+      for (const events of subscriptions) {
+        for (const [name, handle] of Object.entries(events)) socket.on(name, handle);
+      }
       socket.on("connect", () => {
         for (const port of listeners.keys()) join(port);
         said("Stream connected");
@@ -574,6 +581,17 @@
 
     return {
       state, choose, refresh, subscribe, door: lineDoor(win.document),
+      on(events) {
+        subscriptions.add(events);
+        if (socket) {
+          for (const [name, handle] of Object.entries(events)) socket.on(name, handle);
+          if (socket.connected) events.connect?.();
+        } else start();
+        return () => {
+          subscriptions.delete(events);
+          for (const [name, handle] of Object.entries(events)) socket?.off(name, handle);
+        };
+      },
       watch(watcher) {
         watchers.add(watcher);
         watcher(state());
@@ -585,6 +603,7 @@
         follows.clear();
         watchers.clear();
         listeners.clear();
+        subscriptions.clear();
         socket?.disconnect();
       }
     };

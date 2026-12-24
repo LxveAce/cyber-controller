@@ -54,7 +54,7 @@ async function jobs(t) {
   const posts = [];
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const pagePath = url.pathname + url.search;
@@ -74,15 +74,8 @@ async function jobs(t) {
     }
     await route.fulfill(response);
   });
-  await page.routeWebSocket("**/*", socket => {
-    socket.onMessage(async message => {
-      if (!message.startsWith("40")) return;
-      await app.request({auth: JSON.parse(message.slice(2))});
-      socket.send('40{"sid":"offline"}');
-    });
-    socket.send('0{"sid":"offline","upgrades":[],"pingInterval":60000,"pingTimeout":60000}');
-  });
-
+  await require("./jobs-peer.cjs")(page, origin, app);
+  page.setDefaultNavigationTimeout(90000);
   await page.goto(origin + path);
   const panel = page.locator(".firmware-jobs").filter({has: page.getByLabel("Board", {exact: true})});
   const board = page.getByLabel("Board", {exact: true});

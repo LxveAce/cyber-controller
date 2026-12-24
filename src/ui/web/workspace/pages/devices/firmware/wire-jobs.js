@@ -71,7 +71,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
 
   const BOOT = "Check the board before retrying. If it did not enter the bootloader, hold BOOT, " +
     "tap EN/RST once, then release BOOT when the board connects, or reconnect the cable.";
-  let socket, script;
+  let unsubscribe;
   let pending;
   let receipt;
   // The job this page started last, selected once the job list includes its port.
@@ -161,16 +161,16 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   }
 
   function connect() {
-    if (life.signal.aborted || socket || !context.connected ||
+    if (life.signal.aborted || unsubscribe || !context.connected ||
         context.registry.reason(refreshId, context)) return;
-    const config = doc.getElementById("workspace-config");
-    const [boot] = JSON.parse(config.textContent);
-    socket = window.io({auth: {csrf: boot.csrf}, transports: ["websocket"], reconnection: false});
-    socket.on("connect", () => { connection.textContent = "Progress connected"; });
-    const lost = () => { connection.textContent = "Progress lost. Board state unknown. Reopen Jobs."; };
-    socket.on("disconnect", lost);
-    socket.on("connect_error", lost);
-    for (const name of progress) socket.on(name, data => receive(name, data));
+    const lost = () => { connection.textContent = "Progress lost. Board state unknown."; };
+    const events = {
+      connect() { connection.textContent = "Progress connected"; },
+      disconnect: lost,
+      connect_error: lost
+    };
+    for (const name of progress) events[name] = data => receive(name, data);
+    unsubscribe = context.live.on(events);
   }
 
   function result({detail}) {
@@ -215,16 +215,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       }
       if (!port.value) work.value = "";
       showProgress();
-      if (window.io) connect();
-      else if (!script) {
-        script = doc.createElement("script");
-        script.src = "/static/vendor/socket.io.min.js";
-        script.addEventListener("load", connect, options);
-        script.addEventListener("error", () => {
-          connection.textContent = "Progress unavailable.";
-        }, options);
-        doc.head.append(script);
-      }
+      connect();
     } else return;
     controls();
   }
@@ -255,8 +246,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     context.requests[refreshId] = {};
     controls();
     if (refresh.disabled) {
-      socket?.disconnect();
-      socket = null;
+      unsubscribe?.();
+      unsubscribe = null;
       connection.textContent = context.registry.reason(refreshId, context) || "Offline.";
       return;
     }
@@ -277,8 +268,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     update,
     unmount() {
       life.abort();
-      socket?.off();
-      socket?.disconnect();
+      unsubscribe?.();
       for (const id of [refreshId, stopId, cancelId]) delete context.requests[id];
       if (raw) Object.assign(raw.style, previous);
       root.replaceChildren();
