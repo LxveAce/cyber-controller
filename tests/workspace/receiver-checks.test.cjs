@@ -32,7 +32,8 @@ test("Receivers shows measured results, refuses stale input and stops on request
 
   const origin = "https://workspace.invalid";
   const page = await browser.newPage({serviceWorkers: "block"});
-  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(90000);
+  page.setDefaultTimeout(15000);
   page.on("pageerror", error => errors.push(error.message));
   const invoke = "/api/work/invoke";
   const home = "/work/devices/receivers";
@@ -145,7 +146,21 @@ test("Receivers shows measured results, refuses stale input and stops on request
   assert.equal(released.state, "released");
   assert.equal(released.cancelled, true);
   await page.reload();
+  assert.doesNotMatch(await page.locator("body").innerText(), /Receiver stop/);
   await find.click();
   await visible(/serial number/);
   assert.equal(calls.at(-1).reply.result.state, "ready");
+  await page.route("**/api/work/invoke", route => {
+    if (route.request().postDataJSON().id !== "receivers.checks.stop") return route.fallback();
+    return route.fulfill({status: 503, json: {refused: true}});
+  });
+  const refused = page.waitForResponse(response => response.status() === 503);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  await refused;
+  await page.reload();
+  await panel.waitFor();
+  assert.match(await page.locator("body").innerText(), /Receiver stop.*not confirmed/);
+  await page.reload();
+  await panel.waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), /Receiver stop/);
 });

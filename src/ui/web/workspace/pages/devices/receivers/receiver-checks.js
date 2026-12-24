@@ -174,15 +174,9 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
   function leave() {
     ++generation;
     if (!ticket || !["ready", "starting", "running", "stopping"].includes(state)) return;
-    // The shell aborts its normal requests before unmount. Send the same STOP event with keepalive.
-    const [boot] = JSON.parse(doc.getElementById("workspace-config").textContent);
-    const event = {id: stop, request: {ticket}, documentId: context.documentId,
-      revision: context.revision, registryRevision: context.registry.revision};
-    doc.defaultView.fetch("/api/work/invoke", {
-      method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error",
-      keepalive: true, headers: {"Content-Type": "application/json", "X-CSRF-Token": boot.csrf,
-        "X-Workspace-Document": context.documentId}, body: JSON.stringify(event)
-    }).catch(() => {});
+    const leaving = ticket;
+    context.stopOnLeave(stop, {ticket}, result => result?.ticket === leaving &&
+      (result.state === "released" || result.cancelled === true));
   }
 
   function update(next) {

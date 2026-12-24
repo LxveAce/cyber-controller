@@ -706,7 +706,7 @@
     let snapshot = {...identity, connected: true, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
-      router, requests, invoke, attempt, emit, get: readReport, document: model, selectedRows,
+      router, requests, invoke, attempt, stopOnLeave, emit, get: readReport, document: model, selectedRows,
       request: command => requests[command.id] || {}, inputHint};
 
     // Menus and the palette have no line editor or board checklist of their own.
@@ -726,11 +726,27 @@
     let detacher;
     // The boards of the device picker and the serial stream the terminal and Console read.
     let storage = null;
-    try { storage = win.sessionStorage; } catch { storage = null; }
+    try { storage = win.sessionStorage; }
+    catch (error) { win.console.error("Workspace session storage unavailable.", error); }
     const live = createLive(win, {csrf, devices: boards, storage,
       fetch: path => win.fetch(path,
         {credentials: "same-origin", cache: "no-store", headers, signal})});
     snapshot.live = live;
+    const stopKey = "workspace.pendingStop";
+    let stopSequence = 0;
+    function warnStop() {
+      const warning = add(get("announcements"), "div",
+        "Receiver stop was not confirmed. Check Receivers before starting another check.");
+      warning.className = "ws-warning";
+    }
+    try {
+      if (storage?.getItem(stopKey)) {
+        warnStop();
+        storage.removeItem(stopKey);
+      }
+    } catch (error) {
+      win.console.error("Could not read the previous stop status.", error);
+    }
 
     let mapRead, viewport;
     let resources = new AbortController();
@@ -909,6 +925,37 @@
       return deliver(addressed(id, data));
     }
 
+    function postCommand(body, options, extra) {
+      return win.fetch("/api/work/invoke", {
+        method: "POST", credentials: "same-origin", cache: "no-store", body, ...options,
+        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
+      });
+    }
+
+    async function stopOnLeave(id, data, confirmed) {
+      const event = {...addressed(id, data), revision: wireRevision};
+      const marker = event.documentId + "." + ++stopSequence;
+      // A navigation can discard the response even when the keepalive request is sent.
+      try {
+        storage?.setItem(stopKey, marker);
+      } catch (error) {
+        win.console.error("Could not save the pending stop.", error);
+      }
+      try {
+        const response = await postCommand(JSON.stringify(event),
+          {keepalive: true, mode: "same-origin", redirect: "error"});
+        if (!response.ok) throw new Error("Stop returned HTTP " + response.status);
+        const reply = await response.json();
+        if (reply.id !== id || reply.documentId !== event.documentId || !confirmed(reply.result)) {
+          throw new Error("Missing stop confirmation.");
+        }
+        if (storage?.getItem(stopKey) === marker) storage.removeItem(stopKey);
+      } catch (error) {
+        win.console.error("Stop on leaving was not confirmed.", error);
+        if (!signal.aborted) warnStop();
+      }
+    }
+
     function attempt(id, data = requests[id] || {}) {
       // The storage panel consumes its own startup read. It must not replace the
       // display settings in Raw when its reply arrives second.
@@ -980,12 +1027,8 @@
       const active = mapRead.signal;
       const revision = wireRevision;
       try {
-        const response = await win.fetch("/api/work/invoke", {
-          method: "POST", credentials: "same-origin", cache: "no-store",
-          mode: "same-origin", redirect: "error", signal: active,
-          body: JSON.stringify({...event, revision}),
-          headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf}
-        });
+        const response = await postCommand(JSON.stringify({...event, revision}),
+          {mode: "same-origin", redirect: "error", signal: active});
         const reply = await response.json();
         if (active.aborted || reply.stale || (response.ok && reply.revision !== revision)) {
           return {state: "stale"};
@@ -1103,10 +1146,7 @@
         snapshot.revision === event.revision;
       const revision = wireRevision;
       const body = JSON.stringify({...event, revision});
-      const send = extra => win.fetch("/api/work/invoke", {
-        method: "POST", credentials: "same-origin", cache: "no-store", body, signal,
-        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
-      });
+      const send = extra => postCommand(body, {signal}, extra);
       const reviewed = command.confirmation === "required";
       // A reviewed command cannot run before its review is confirmed, and a READ changes
       // nothing. Any other command may run as soon as its request arrives, and so may a line
