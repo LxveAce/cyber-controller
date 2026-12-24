@@ -73,7 +73,7 @@ def wired():
 @pytest.mark.parametrize("firmware", BLE_LINES)
 def test_detection_after_open_reconciles_real_ble_parser(wired, firmware):
     dm, hub, conn, _ = wired
-    assert hub.ingestor.parser_for(conn.port).protocol_name == "marauder"
+    assert hub.ingestor.parser_for(conn.port).protocol_name == "generic"
     dm.set_firmware(conn.port, firmware)
     conn.feed(BLE_LINES[firmware])
     assert hub.pool.count == 1
@@ -103,6 +103,7 @@ def test_real_probe_publishes_detection_and_reconciles_parser(wired, monkeypatch
 
 def test_same_protocol_notifications_preserve_parser_ordinals_and_history(wired):
     dm, hub, conn, _ = wired
+    dm.set_firmware(conn.port, "marauder")
     parser = start_scanall(hub.ingestor.parser_for(conn.port))
     conn.feed("-60 Ch: 1 02:00:00:00:00:01 ESSID: First 31 04")
     conn.feed("-60 Device: Watch")
@@ -124,6 +125,7 @@ def test_same_protocol_notifications_preserve_parser_ordinals_and_history(wired)
 
 def test_text_switch_retains_reports_and_rejects_old_copied_callback(wired):
     dm, hub, conn, _ = wired
+    dm.set_firmware(conn.port, "marauder")
     old = conn.lines[0]
     conn.feed("-60 Device: Before switch")
     dm.set_firmware(conn.port, "ghost-esp")
@@ -152,7 +154,7 @@ def test_replacement_connection_and_device_ignore_old_callbacks(wired):
 def test_same_connection_rebound_to_new_device_replaces_stale_identity(wired):
     dm, hub, conn, _ = wired
     old = conn.lines[0]
-    dm.attach_connection(Device(port=conn.port), conn)
+    dm.attach_connection(Device(port=conn.port, firmware="marauder"), conn)
     assert conn.lines[0] is not old
     old("-60 Device: Stale")
     conn.feed("-60 Device: Current")
@@ -253,7 +255,7 @@ def test_stale_probe_cannot_publish_over_current_binding(wired, monkeypatch, sup
         finally:
             resume.set()
         assert old.result(timeout=3).stale
-    expected = "marauder" if supersede == "rebind-same" else "halehound"
+    expected = "generic" if supersede == "rebind-same" else "halehound"
     assert hub.ingestor.parser_for(conn.port).protocol_name == expected
     assert device.fw_banner != "old"
     assert device.firmware != "ghost-esp"
@@ -337,7 +339,7 @@ def test_probe_state_events_belong_to_current_connection(monkeypatch, binding, c
             result = pending.result(timeout=3)
         if change == "same-object-reconnect":
             assert result.stale and device.firmware == ""
-            assert hub.ingestor.parser_for(conn.port).protocol_name == "marauder"
+            assert hub.ingestor.parser_for(conn.port).protocol_name == "generic"
         else:
             assert not result.stale and device.firmware == "ghost-esp"
             assert hub.ingestor.parser_for(conn.port).protocol_name == "ghost-esp"

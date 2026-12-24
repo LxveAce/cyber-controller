@@ -297,9 +297,8 @@ def test_only_a_board_known_to_run_marauder_is_offered(bench):
     refused = rig.post("/api/recon/scans", {**WIFI, "board": "SIM8"})
 
     assert [board["port"] for board in offered] == ["SIM7"]
-    assert rig.hub.ingestor.parser_for("SIM8").protocol_name == "marauder", (
-        "the hub reads a board of unknown firmware as a Marauder, which is why the list must "
-        "not go by the parser alone")
+    assert rig.hub.ingestor.parser_for("SIM8").protocol_name == "generic", (
+        "the hub reads a board of unknown firmware as raw lines, not as a Marauder")
     assert refused.status_code == 409 and refused.get_json()["error"] == "board"
     assert rig.conns["SIM8"].written == [] and rig.service.list() == []
 
