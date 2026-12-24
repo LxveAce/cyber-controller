@@ -14,7 +14,6 @@ redirect restrictions. DNS and transport teardown depend on socket timeouts.
 
 from __future__ import annotations
 
-import json
 import math
 import socket
 import threading
@@ -47,7 +46,7 @@ ERR_RATE_LIMITED = "rate_limited"   # GitHub refused the request under its rate 
 ERR_WORKER_EXIT = "worker_exit"   # Unexpected scheduler exit
 
 MAX_JSON_BYTES = 4 * 1024 * 1024     # Maximum buffered response
-MAX_RELEASE_ITEMS = 300              # GitHub normally returns 30 releases per page.
+MAX_RELEASE_ITEMS = updater.MAX_RELEASE_ITEMS
 _READ_CHUNK = 1 << 16
 MAX_TAG_CHARS = 120
 MAX_URL_CHARS = 400
@@ -313,6 +312,18 @@ def fetch_releases_bounded(deadline_seconds: float = DEFAULT_FETCH_DEADLINE_SECO
     def remaining() -> float:
         return deadline_seconds - (monotonic() - start)
 
+    def fetch(page_url, budget):
+        return _fetch_page(page_url, budget, remaining)
+
+    try:
+        return updater.release_pages(url, fetch, MAX_JSON_BYTES, MAX_RELEASE_ITEMS)
+    except updater.ReleaseLimitExceeded as exc:
+        raise _FetchError(ERR_TOO_LARGE) from exc
+    except (ValueError, RecursionError) as exc:
+        raise _FetchError(ERR_PAYLOAD) from exc
+
+
+def _fetch_page(url: str, budget: int, remaining: Callable[[], float]) -> tuple[bytes, str]:
     try:
         flash_core._require_allowed_url(url)
     except Exception as exc:  # noqa: BLE001 — a disallowed URL is an offline/unreachable outcome
@@ -374,34 +385,25 @@ def fetch_releases_bounded(deadline_seconds: float = DEFAULT_FETCH_DEADLINE_SECO
             if not chunk:
                 break
             buf += chunk
-            if len(buf) > MAX_JSON_BYTES:   # Count actual bytes regardless of Content-Length.
+            if len(buf) > budget:   # Count actual bytes regardless of Content-Length.
                 raise _FetchError(ERR_TOO_LARGE)
         # read1 can reach EOF without raising IncompleteRead. A positive remaining length
         # still means the body is incomplete under RFC 9112 section 6.3.
         declared_remaining = getattr(resp, "length", None)
         if isinstance(declared_remaining, int) and declared_remaining > 0:
             raise _FetchError(ERR_OFFLINE)
+        return bytes(buf), getattr(resp, "headers", {}).get("Link", "")
     finally:
         try:
             resp.close()
         except Exception:  # noqa: BLE001
             pass
-    try:
-        data = json.loads(bytes(buf).decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001 — malformed body
-        raise _FetchError(ERR_PAYLOAD) from exc
-    if not isinstance(data, list):
-        raise _FetchError(ERR_PAYLOAD)
-    if len(data) > MAX_RELEASE_ITEMS:
-        # A truncated list could omit a newer release and make the running build look current.
-        raise _FetchError(ERR_TOO_LARGE)
-    return data
 
 
 def classify_releases(current_version: str, releases: Sequence[dict]) -> "tuple[str, Optional[str], Optional[str]]":
     """Pure classification of releases eligible for the running version.
 
-    Invalid version data and a full page with no eligible newer release yield ERROR.
+    Invalid version data yields ERROR.
     """
     state, tag, url, _, _ = _classify_releases_with_count(current_version, releases)
     return state, tag, url
@@ -416,8 +418,6 @@ def _classify_releases_with_count(current_version: str, releases: Sequence[dict]
         tag, url = updater._newest(rels, current_version)
         newest = updater._newest_release(rels, current_version)
     except ValueError:
-        return ERROR, None, None, 0, None
-    if behind == 0 and len(rels) >= updater.RELEASES_PAGE_SIZE:
         return ERROR, None, None, 0, None
     tag_out = _cap(tag, MAX_TAG_CHARS) if tag else None
     # Validate the entire URL before applying the length limit. Use the known releases page if

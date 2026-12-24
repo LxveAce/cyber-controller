@@ -76,7 +76,6 @@ def test_check_respects_the_running_release_channel(monkeypatch, running, releas
     ("2.1.0", [_rel("vnot-a-version")]),
     ("2.1.0", [{"tag_name": ""}]),
     ("2.1.0", [None]),
-    ("2.1.0", [_rel("v1.0.0") for _ in range(30)]),
 ])
 def test_check_does_not_call_unknown_release_data_up_to_date(monkeypatch, running, releases):
     _patch_releases(monkeypatch, releases)

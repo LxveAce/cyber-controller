@@ -11,11 +11,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from src.core import flash_core
 from src.version import parse_recorded_version, parse_version
@@ -28,6 +29,7 @@ RELEASES_API = "https://api.github.com/repos/LxveAce/cyber-controller/releases"
 RELEASES_PAGE = "https://github.com/LxveAce/cyber-controller/releases"
 # The releases endpoint returns 30 rows unless asked for another page size.
 RELEASES_PAGE_SIZE = 30
+MAX_RELEASE_ITEMS = 300
 # The only release links the desktop update dialog and its browser handoff are ever handed:
 # the repository releases page itself, or one of its tag pages. Anything else in the metadata
 # falls back to RELEASES_PAGE. The character policy is checked on the ORIGINAL string before
@@ -72,6 +74,31 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+class ReleaseLimitExceeded(ValueError):
+    """The release list cannot be checked within the transfer limits."""
+
+
+def release_pages(url: str, fetch: Callable[[str, int], tuple[bytes, str]],
+                  budget: int, max_items: int) -> list[dict]:
+    releases = []
+    for page in range(1, 1 + (max_items + RELEASES_PAGE_SIZE - 1) // RELEASES_PAGE_SIZE):
+        query = urllib.parse.urlencode({"per_page": RELEASES_PAGE_SIZE, "page": page})
+        raw, links = fetch(f"{url}?{query}", budget)
+        budget -= len(raw)
+        if budget < 0:
+            raise ReleaseLimitExceeded("releases payload exceeds byte limit")
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, list):
+            raise ValueError("unexpected releases payload (not a list)")
+        releases.extend(data)
+        if len(releases) > max_items:
+            raise ReleaseLimitExceeded("release count limit exceeded")
+        # Use the relation only. Build every request from the same trusted endpoint.
+        if not re.search(r';\s*rel="next"', links):
+            return releases
+    raise ReleaseLimitExceeded("release page limit exceeded")
+
+
 def latest_releases(timeout: float = DEFAULT_TIMEOUT) -> list[dict]:
     """GET the GitHub releases list for the repo. Raise :class:`UpdaterOffline` on any failure.
 
@@ -79,21 +106,23 @@ def latest_releases(timeout: float = DEFAULT_TIMEOUT) -> list[dict]:
     can only ever reach the trusted GitHub host set. At most :data:`MAX_RELEASES_BYTES` plus one
     byte are ever read; a longer document is refused as offline, never parsed.
     """
+    deadline = time.monotonic() + timeout
+
+    def fetch(url, budget):
+        flash_core._require_allowed_url(url)
+        req = urllib.request.Request(url, headers=flash_core._UA)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise UpdaterOffline("release check timed out")
+        with flash_core._OPENER.open(req, timeout=remaining) as resp:
+            return resp.read(budget + 1), getattr(resp, "headers", {}).get("Link", "")
+
     try:
-        flash_core._require_allowed_url(RELEASES_API)
-        req = urllib.request.Request(RELEASES_API, headers=flash_core._UA)
-        with flash_core._OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read(MAX_RELEASES_BYTES + 1)
-        if len(raw) > MAX_RELEASES_BYTES:
-            raise UpdaterOffline(f"releases payload exceeds {MAX_RELEASES_BYTES} bytes")
-        data = json.loads(raw.decode("utf-8"))
+        return release_pages(RELEASES_API, fetch, MAX_RELEASES_BYTES, MAX_RELEASE_ITEMS)
     except UpdaterOffline:
         raise
-    except Exception as exc:  # noqa: BLE001 — any failure is "offline" for our purposes
+    except Exception as exc:
         raise UpdaterOffline(str(exc)) from exc
-    if not isinstance(data, list):
-        raise UpdaterOffline("unexpected releases payload (not a list)")
-    return data
 
 
 def _published_releases(releases: list[dict], installed: str = "0.0.0") -> list[dict]:
@@ -205,8 +234,6 @@ def check(installed: str, settings_updates: Mapping[str, Any] | None = None,
         behind = behind_count(installed, tags)
         latest_tag, latest_url = _newest(releases, installed)
     except ValueError:
-        return CheckResult(status=OFFLINE)
-    if behind == 0 and len(releases) >= RELEASES_PAGE_SIZE:
         return CheckResult(status=OFFLINE)
     status = NEWER if behind >= 1 else UP_TO_DATE
     return CheckResult(status=status, latest_tag=latest_tag, latest_url=latest_url,

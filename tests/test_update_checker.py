@@ -3,11 +3,13 @@ GitHub.
 """
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
 import urllib.error
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -141,7 +143,6 @@ def test_an_old_bare_beta_tag_is_ordered_as_beta_zero():
     ("2.1.0", [_release("vbad")]),
     ("2.1.0", [{"tag_name": ""}]),
     ("2.1.0", [None]),
-    ("2.1.0", [_release("v1.0.0") for _ in range(30)]),
 ])
 def test_ambiguous_release_data_is_an_error(running, releases):
     assert uc.classify_releases(running, releases)[0] == uc.ERROR
@@ -370,6 +371,36 @@ class _FakeResp:
 
     def close(self):
         pass
+
+
+@pytest.mark.parametrize("desktop", [True, False])
+@pytest.mark.parametrize("last, newer", [("v1.0.0", False), ("v3.0.0", True)])
+def test_release_pages_decide_whether_to_update(monkeypatch, desktop, last, newer):
+    rows = [_release(f"v2.0.{n}") for n in reversed(range(30))]
+    requests = []
+
+    class Response(_FakeResp):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    def open_page(req, timeout):
+        requests.append(parse_qs(urlsplit(req.full_url).query))
+        first = len(requests) == 1
+        response = Response(json.dumps(rows if first else [_release(last)]).encode())
+        response.headers = {"Link": '<https://api.github.com/releases?page=2>; rel="next"'} if first else {}
+        return response
+
+    monkeypatch.setattr(uc.flash_core._OPENER, "open", open_page)
+    if desktop:
+        status = uc.updater.check("2.0.29").status
+        assert status == (uc.updater.NEWER if newer else uc.updater.UP_TO_DATE)
+    else:
+        status = uc.classify_releases("2.0.29", uc.fetch_releases_bounded())[0]
+        assert status == (uc.AVAILABLE if newer else uc.UP_TO_DATE)
+    assert requests == [{"per_page": ["30"], "page": [p]} for p in ("1", "2")]
 
 
 class _FakeOpener:
