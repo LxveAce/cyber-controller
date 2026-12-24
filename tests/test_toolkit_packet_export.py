@@ -39,7 +39,9 @@ def test_filtered_block_file_reopens_with_order_and_clock_scales():
     assert [(frame.timestamp_ticks, frame.timestamp_scale) for frame in reopened] == [
         (17, Fraction(1, 1_000_000)), (23, Fraction(1, 1_000_000_000))]
     assert (result.selected, result.omitted_frames) == (2, 1)
-    assert len(BlockFile.from_bytes(result.data).sections) == 2
+    section, = BlockFile.from_bytes(result.data).sections
+    assert len(section.interfaces) == 2
+    assert [packet.interface_id for packet in section.packets] == [0, 1]
 
 
 def test_mixed_links_refuse_classic_file():
