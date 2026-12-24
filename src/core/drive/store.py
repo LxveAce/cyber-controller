@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import count, islice
 from pathlib import Path, PureWindowsPath
+from tempfile import NamedTemporaryFile
 from threading import RLock
 
 from src.core import install
@@ -51,6 +53,14 @@ def _torn_tail(path: Path) -> bool:
     with path.open("rb") as stream:
         stream.seek(-1, 2)
         return stream.read(1) != b"\n"
+
+
+def _placed(line: bytes) -> bool:
+    try:
+        row = json.loads(line.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(row, dict) and row.get("lat") is not None and row.get("rssi") is not None
 
 
 def _read_page(path: Path, cursor: int, limit: int) -> Page:
@@ -212,11 +222,51 @@ class SessionStore:
                 raise ValueError("finish recording before removing a file")
             path = self._saved_file(session, group, name)
             if group == "parts":
-                updated = replace(session, parts=tuple(part for part in session.parts if part.filename != name))
+                dropped = self._drop_part_rows(session, name)
+                counts = dict(session.counts, rows=max(0, session.counts.get("rows", 0) - dropped))
+                updated = replace(session, counts=counts,
+                                  parts=tuple(part for part in session.parts if part.filename != name))
             else:
                 updated = replace(session, files=tuple(source for source in session.files if source.name != name))
             files.remove_file(path, reason="confirmed removal of saved drive file")
             self.save(updated)
+
+    def _drop_part_rows(self, session: DriveSession, name: str) -> int:
+        """Remove a part's rows from the observation stream and return how many went.
+
+        Every reader finds a part's rows by position: a recorder part holds the next
+        ``rows`` lines after the parts before it, and a WiGLE part the next ``rows`` placed
+        lines after the WiGLE parts before it.
+        """
+        removed = next(part for part in session.parts if part.filename == name)
+        wigle = removed.kind == FileKind.WIGLE
+        start = 0
+        for part in session.parts:
+            if part is removed:
+                break
+            if (part.kind == FileKind.WIGLE) == wigle:
+                start += part.rows
+        source = self._stream(session.id, "observations", _APPEND)
+        if not removed.rows or not source.exists():
+            return 0
+        temp = NamedTemporaryFile(dir=source.parent, delete=False)
+        dropped = position = 0
+        try:
+            with temp, source.open("rb") as lines:
+                for line in lines:
+                    counted = not wigle or _placed(line)
+                    if counted and start <= position < start + removed.rows:
+                        dropped += 1
+                    else:
+                        temp.write(line)
+                    position += counted
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temp.name, source)
+        except BaseException:
+            Path(temp.name).unlink(missing_ok=True)
+            raise
+        return dropped
 
     def delete(self, id: str, *, confirm: bool = False) -> None:
         if confirm is not True:
