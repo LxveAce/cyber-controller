@@ -64,7 +64,7 @@ def _arm_flashable(tab):
     """Select a resolved image and drive so the flash request reaches confirmation."""
     tab._current_entry = lambda: SimpleNamespace(name="Kali", id="kali")   # type: ignore[assignment]
     tab._resolved = SimpleNamespace(version="2025.1")
-    tab._drive_combo.addItem("USB (8 GB removable)", "/dev/fakeusb")
+    tab._drive_combo.addItem("USB (8 GB removable)", SimpleNamespace(device="/dev/fakeusb"))
     tab._drive_combo.setCurrentIndex(tab._drive_combo.count() - 1)
 
 

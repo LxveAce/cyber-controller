@@ -50,7 +50,7 @@ class Drive:
         monkeypatch.setattr(sd_backend, "detect_sd_cards", self.step("detect", cards))
         monkeypatch.setattr(sd_backend, "raw_write_permission_reason", lambda: None)
         monkeypatch.setattr(sd_backend, "_write_windows", self.step("write", 0))
-        monkeypatch.setattr(sd_backend, "_write_dd", self.step("write", 0))
+        monkeypatch.setattr(sd_backend, "_write_posix", self.step("write", 0))
         monkeypatch.setattr(sd_backend, "verify_write", self.step("verify", True))
 
     def step(self, name: str, answer):
@@ -74,7 +74,8 @@ def stopped_on_purpose():
 def write_an_image(engine: FlashEngine, said: list[str], device: str = MEDIA) -> bool:
     """The engine writes the test's image to *device*, and *said* takes each line."""
     return engine.flash_sd_image("pwnagotchi", ASSET, device,
-                                 lambda pct, line: said.append(line), confirmed=True)
+                                 lambda pct, line: said.append(line), confirmed=True,
+                                 expected_target=a_card(device=device))
 
 
 def the_close_sees(writing: bool) -> tuple:
@@ -126,15 +127,17 @@ def test_the_mark_comes_after_the_drive_is_checked_again(monkeypatch, tmp_path):
     assert drive.done == ["download", "decompress", "detect"]
 
 
-@pytest.mark.parametrize("by_identity", [False, True], ids=["by its path", "by its identity"])
+def the_picked(card: dict | None = None) -> sd_backend.DriveTarget:
+    return sd_backend.DriveTarget.from_card(card or a_card())
+
+
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_before_open_comes_between_the_check_of_the_drive_and_its_writer(
-        monkeypatch, tmp_path, system, by_identity):
+        monkeypatch, tmp_path, system):
     drive = Drive(monkeypatch, tmp_path, system)
 
     written = sd_backend.write_image(
-        str(drive.image), MEDIA, lambda line: None, confirmed=True,
-        expected_target=a_card() if by_identity else None,
+        str(drive.image), the_picked(), lambda line: None, confirmed=True,
         before_open=lambda: drive.done.append("before_open"))
 
     assert written == 0
@@ -151,42 +154,41 @@ def test_a_drive_the_check_refuses_is_never_asked_before_open(monkeypatch, tmp_p
     drive = Drive(monkeypatch, tmp_path, system, cards=[card])
 
     with pytest.raises(ValueError, match=refused):
-        sd_backend.write_image(str(drive.image), MEDIA, lambda line: None, confirmed=True,
+        sd_backend.write_image(str(drive.image), the_picked(card), lambda line: None,
+                               confirmed=True,
                                before_open=lambda: drive.done.append("before_open"))
 
     assert drive.done == ["detect"]
 
 
-@pytest.mark.parametrize("by_identity", [False, True], ids=["by its path", "by its identity"])
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_what_before_open_raises_ends_the_write_before_the_drive_is_touched(
-        monkeypatch, tmp_path, system, by_identity):
+        monkeypatch, tmp_path, system):
     drive = Drive(monkeypatch, tmp_path, system)
 
     with pytest.raises(StoppedOnPurpose):
-        sd_backend.write_image(str(drive.image), MEDIA, lambda line: None, confirmed=True,
-                               expected_target=a_card() if by_identity else None,
-                               before_open=stopped_on_purpose)
+        sd_backend.write_image(str(drive.image), the_picked(), lambda line: None,
+                               confirmed=True, before_open=stopped_on_purpose)
 
     assert drive.done == ["detect"]
 
 
-def test_flash_sd_hands_before_open_on_to_the_write_only_when_it_is_given(monkeypatch,
-                                                                            tmp_path):
+def test_flash_sd_hands_the_drive_and_before_open_on_to_the_write(monkeypatch, tmp_path):
     Drive(monkeypatch, tmp_path, "Linux")
     handed = []
     monkeypatch.setattr(sd_backend, "write_image",
-                        lambda image, device, on_line, on_progress=None, **how:
-                        handed.append(how) or 0)
+                        lambda image, target, on_line, on_progress=None, **how:
+                        handed.append((target, how)) or 0)
 
     def mark():
         pass
 
-    sd_backend.flash_sd("pwnagotchi", ASSET, MEDIA, lambda line: None, confirmed=True,
+    sd_backend.flash_sd("pwnagotchi", ASSET, the_picked(), lambda line: None, confirmed=True,
                         before_open=mark)
-    sd_backend.flash_sd("pwnagotchi", ASSET, MEDIA, lambda line: None, confirmed=True)
+    sd_backend.flash_sd("pwnagotchi", ASSET, the_picked(), lambda line: None, confirmed=True)
 
-    assert handed == [{"confirmed": True, "before_open": mark}, {"confirmed": True}]
+    assert handed == [(the_picked(), {"confirmed": True, "before_open": mark}),
+                      (the_picked(), {"confirmed": True, "before_open": None})]
 
 
 def test_what_before_open_raises_passes_up_out_of_flash_sd_with_nothing_written(monkeypatch,
@@ -194,7 +196,7 @@ def test_what_before_open_raises_passes_up_out_of_flash_sd_with_nothing_written(
     drive, lines = Drive(monkeypatch, tmp_path, "Linux"), []
 
     with pytest.raises(StoppedOnPurpose):
-        sd_backend.flash_sd("pwnagotchi", ASSET, MEDIA, lines.append, confirmed=True,
+        sd_backend.flash_sd("pwnagotchi", ASSET, the_picked(), lines.append, confirmed=True,
                             before_open=stopped_on_purpose)
 
     assert drive.done == ["download", "decompress", "detect"]

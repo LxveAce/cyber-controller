@@ -113,10 +113,13 @@ REMOVALS = {
                                    "moved back."),
     },
     "src/core/backends/sd_backend.py": {
-        "download_image": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
-                                  "An image downloaded whole and moved over the cached one of "
-                                  "its name. The part file goes when the download failed or "
-                                  "came short."),
+        "_publish": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
+                            "A downloaded or unpacked image written whole beside the cached one "
+                            "of its name and moved over it. The part file goes when the "
+                            "download or unpacking failed or came short."),
+        "decompress": Removal(WRITES_ITS_NEW_COPY, {"unlink": 1},
+                              "The note naming the archive an unpacked image came from, taken "
+                              "away before that image is unpacked again."),
     },
     "src/core/backup.py": {
         "let_go": Removal(NEVER_FINISHED, {"os.remove": 1},

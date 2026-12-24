@@ -1,0 +1,387 @@
+"""A card or disk write refuses the disk the computer runs from and never goes on after a
+failed step.
+
+Disk listing, unmounting and the raw device are fakes: the device layer records what would
+be written, and no real disk is listed, opened or written.
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import plistlib
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from src.core import os_catalog, tails
+from src.core.backends import sd_backend as sd
+
+# The suite's guard replaces the platform detectors with ones that list nothing; these tests
+# put the real ones back so the record shapes come from the detectors themselves.
+DETECTORS = {name: getattr(sd, name)
+             for name in ("_detect_sd_windows", "_detect_sd_linux", "_detect_sd_macos")}
+
+LSBLK_SYSTEM_USB = {"blockdevices": [{
+    "name": "sdb", "size": "32000000000", "rm": False, "type": "disk", "tran": "usb",
+    "model": "External SSD", "serial": "SERIAL-1", "wwn": None, "ptuuid": "1a2b3c4d",
+    "mountpoints": [None],
+    "children": [{"name": "sdb1", "size": "32000000000", "rm": False, "type": "part",
+                  "partuuid": "1a2b3c4d-01", "uuid": "UUID-1", "label": "root",
+                  "fstype": "ext4", "mountpoints": ["/"]}],
+}]}
+
+LSBLK_CARD = {"blockdevices": [{
+    "name": "sdc", "size": "16000000000", "rm": True, "type": "disk", "tran": "usb",
+    "model": "Card Reader", "serial": "SERIAL-2", "wwn": None, "ptuuid": "5e6f7a8b",
+    "mountpoints": [None],
+    "children": [{"name": "sdc1", "size": "16000000000", "rm": True, "type": "part",
+                  "partuuid": "5e6f7a8b-01", "uuid": "UUID-2", "label": "DATA",
+                  "fstype": "vfat", "mountpoints": ["/media/user/DATA"]}],
+}]}
+
+DISKUTIL_LIST_SYSTEM = {
+    "WholeDisks": ["disk4"],
+    "AllDisksAndPartitions": [{"DeviceIdentifier": "disk4", "Partitions": [
+        {"DeviceIdentifier": "disk4s1", "Content": "Apple_HFS", "MountPoint": "/",
+         "VolumeName": "External Mac", "VolumeUUID": "VOLUME-1"}]}],
+}
+DISKUTIL_INFO_SYSTEM = {"TotalSize": 64_000_000_000, "Removable": False, "Internal": False,
+                        "MediaName": "External Mac", "BusProtocol": "USB",
+                        "SerialNumber": "SERIAL-3", "DiskUUID": "DISK-UUID-3",
+                        "MediaUUID": "MEDIA-3"}
+
+DISKUTIL_LIST_CARD = {
+    "WholeDisks": ["disk5"],
+    "AllDisksAndPartitions": [{"DeviceIdentifier": "disk5", "Partitions": [
+        {"DeviceIdentifier": "disk5s1", "Content": "DOS_FAT_32", "MountPoint": "/Volumes/DATA",
+         "VolumeName": "DATA", "VolumeUUID": "VOLUME-2"}]}],
+}
+DISKUTIL_INFO_CARD = {"TotalSize": 16_000_000_000, "Removable": True, "Internal": False,
+                      "MediaName": "Card", "BusProtocol": "USB", "SerialNumber": "SERIAL-4",
+                      "DiskUUID": "DISK-UUID-4", "MediaUUID": "MEDIA-4"}
+
+
+class Device:
+    """Stands in for every program the backend starts and for the raw device. ``written``
+    records each raw write that would have reached a disk."""
+
+    def __init__(self, monkeypatch, system: str, *, lsblk=None, diskutil=None,
+                 unmount_fails: str = ""):
+        self.system = system
+        self.lsblk = lsblk
+        self.diskutil = diskutil or (None, None)
+        self.unmount_fails = unmount_fails
+        self.started: list[list[str]] = []
+        self.written: list[str] = []
+        monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: system))
+        for name, detector in DETECTORS.items():
+            monkeypatch.setattr(sd, name, detector)
+        monkeypatch.setattr(sd, "subprocess", SimpleNamespace(
+            run=self.run, Popen=self.popen, PIPE=-1, STDOUT=-2, DEVNULL=-3))
+        monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+        monkeypatch.setattr(sd, "_write_direct", self.raw_write)
+        monkeypatch.setattr(sd, "_write_windows", self.raw_write)
+        monkeypatch.setattr(sd, "verify_write", lambda *_a, **_k: True)
+
+    def raw_write(self, _image, device, *_a, **_k):
+        self.written.append(device)
+        return 0
+
+    def popen(self, argv, *_a, **_k):
+        self.started.append(list(argv))
+        self.written.append(argv[-4] if "dd" in argv else " ".join(argv))
+        return SimpleNamespace(stdout=iter(()), wait=lambda *a, **k: 0, returncode=0,
+                               kill=lambda: None)
+
+    def run(self, argv, *_a, **kwargs):
+        self.started.append(list(argv))
+        text = kwargs.get("text")
+        out, err, code = "", "", 0
+        if argv[0] == "lsblk" and "-b" in argv:
+            out = json.dumps(self.lsblk)
+        elif argv[0] == "lsblk":
+            disk = self.lsblk["blockdevices"][0]
+            if "-J" in argv:
+                out = json.dumps({"blockdevices": [{
+                    "name": disk["name"], "mountpoint": None,
+                    "children": [{"name": c["name"], "mountpoint": c["mountpoints"][0]}
+                                 for c in disk["children"]]}]})
+            else:
+                out = "\n".join(c["mountpoints"][0] for c in disk["children"]) + "\n"
+        elif argv[0] == "umount" and self.unmount_fails:
+            err, code = self.unmount_fails, 32
+        elif argv[:2] == ["diskutil", "list"]:
+            out = plistlib.dumps(self.diskutil[0]).decode()
+        elif argv[:2] == ["diskutil", "info"]:
+            out = plistlib.dumps(self.diskutil[1]).decode()
+        elif argv[:2] == ["diskutil", "unmountDisk"] and self.unmount_fails:
+            out, code = self.unmount_fails, 1
+        if not text:
+            out, err = out.encode(), err.encode()
+        return SimpleNamespace(returncode=code, stdout=out, stderr=err)
+
+
+def the_picked_drive(system: str) -> sd.DriveTarget:
+    """The record the drive picker returns, built by the platform's own detector."""
+    card, = sd.detect_sd_cards(lambda _line: None)
+    return sd.DriveTarget.from_card(card)
+
+
+def an_image(tmp_path):
+    image = tmp_path / "an-image.img"
+    image.write_bytes(b"\x5a" * 4096)
+    return image
+
+
+SYSTEM_DISKS = [
+    pytest.param("Linux", {"lsblk": LSBLK_SYSTEM_USB}, id="linux"),
+    pytest.param("Darwin", {"diskutil": (DISKUTIL_LIST_SYSTEM, DISKUTIL_INFO_SYSTEM)},
+                 id="macos"),
+]
+
+
+def write_through_os_catalog(image, target):
+    entry = os_catalog.get_image("arch")
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    resolved = os_catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+                                   "image_sig", sha256=digest, source="pinned")
+    return os_catalog.flash_os_image(entry, resolved, str(image), target, lambda _l: None,
+                                     confirmed=True)
+
+
+def write_through_tails(image, target):
+    return tails.flash_local_image(str(image), target, lambda _l: None,
+                                   expected_sha256=hashlib.sha256(image.read_bytes()).hexdigest(),
+                                   confirmed=True)
+
+
+def write_through_pi_image(image, target, monkeypatch):
+    monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
+    asset = {"name": image.name, "url": "https://example.invalid/an-image.img"}
+    return sd.flash_sd("pwnagotchi", asset, target, lambda _l: None, confirmed=True)
+
+
+@pytest.mark.parametrize("system, listing", SYSTEM_DISKS)
+@pytest.mark.parametrize("caller", ["os_catalog", "tails", "pi image"])
+def test_the_disk_the_computer_runs_from_is_refused_through_every_caller(
+        monkeypatch, tmp_path, system, listing, caller):
+    device = Device(monkeypatch, system, **listing)
+    target = the_picked_drive(system)
+    assert target.system is True
+    image = an_image(tmp_path)
+
+    with pytest.raises(ValueError, match="system or boot"):
+        if caller == "os_catalog":
+            write_through_os_catalog(image, target)
+        elif caller == "tails":
+            write_through_tails(image, target)
+        else:
+            write_through_pi_image(image, target, monkeypatch)
+
+    assert device.written == []
+
+
+@pytest.mark.parametrize("system, listing", SYSTEM_DISKS)
+def test_the_engine_refuses_the_disk_the_computer_runs_from(monkeypatch, tmp_path, system,
+                                                             listing):
+    from src.core.flash_engine import FlashEngine
+
+    device = Device(monkeypatch, system, **listing)
+    target = the_picked_drive(system)
+    image = an_image(tmp_path)
+    monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
+    said = []
+
+    ok = FlashEngine().flash_sd_image(
+        "pwnagotchi", {"name": image.name, "url": "https://example.invalid/an-image.img"},
+        target.device, lambda _pct, line: said.append(line), confirmed=True,
+        expected_target=target)
+
+    assert ok is False
+    assert any("system or boot" in line for line in said)
+    assert device.written == []
+
+
+def test_a_write_needs_the_record_the_picker_returned(monkeypatch, tmp_path):
+    device = Device(monkeypatch, "Linux", lsblk=LSBLK_CARD)
+    with pytest.raises(TypeError, match="DriveTarget"):
+        sd.write_image(str(an_image(tmp_path)), "/dev/sdc", lambda _l: None, confirmed=True)
+    assert device.written == []
+
+
+def test_a_card_the_picker_returned_is_written(monkeypatch, tmp_path):
+    device = Device(monkeypatch, "Linux", lsblk=LSBLK_CARD)
+    target = the_picked_drive("Linux")
+
+    assert sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True) == 0
+    assert device.written == ["/dev/sdc"]
+
+
+@pytest.mark.parametrize("system, listing, held", [
+    pytest.param("Linux", {"lsblk": LSBLK_CARD},
+                 "umount: /media/user/DATA: target is busy.", id="linux"),
+    pytest.param("Darwin", {"diskutil": (DISKUTIL_LIST_CARD, DISKUTIL_INFO_CARD)},
+                 "Unmount of disk5 failed: at least one volume could not be unmounted\n"
+                 "Unmount was dissented by PID 412 (/usr/bin/indexer)", id="macos"),
+])
+def test_a_write_after_a_failed_unmount_is_refused(monkeypatch, tmp_path, system, listing,
+                                                    held):
+    device = Device(monkeypatch, system, unmount_fails=held, **listing)
+    target = the_picked_drive(system)
+
+    with pytest.raises(ValueError, match="could not unmount") as refused:
+        sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True)
+
+    said = str(refused.value)
+    assert ("/dev/sdc1" if system == "Linux" else "/dev/disk5") in said
+    assert held.splitlines()[-1] in said
+    assert device.written == []
+
+
+def test_a_failed_mount_listing_is_refused(monkeypatch, tmp_path):
+    device = Device(monkeypatch, "Linux", lsblk=LSBLK_CARD)
+    target = the_picked_drive("Linux")
+    run = device.run
+
+    def listing_fails(argv, *a, **k):
+        if argv[0] == "lsblk" and "-b" not in argv:
+            return SimpleNamespace(returncode=1, stdout="", stderr="lsblk: not a block device")
+        return run(argv, *a, **k)
+
+    monkeypatch.setattr(sd.subprocess, "run", listing_fails)
+    with pytest.raises(ValueError, match="not a block device"):
+        sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True)
+    assert device.written == []
+
+
+IMAGE_BYTES = bytes(range(256)) * 2048
+
+
+class Paused:
+    """gzip.open whose reader stops after its first chunk until released, so one job's
+    decompression can be caught half done while another job reads the result."""
+
+    def __init__(self):
+        self.midway = threading.Event()
+        self.go = threading.Event()
+        self.pause_next = False
+
+    def open(self, path, mode="rb"):
+        reader = gzip.open(path, mode)
+        if not self.pause_next:
+            return reader
+        self.pause_next = False
+        paused = self
+        first = [True]
+
+        class Reader:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                reader.close()
+
+            def read(self, size=-1):
+                if not first[0]:
+                    paused.midway.set()
+                    paused.go.wait(10)
+                first[0] = False
+                return reader.read(size)
+
+        return Reader()
+
+
+@pytest.fixture()
+def an_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(sd, "_CHUNK", 4096)
+    archive = tmp_path / "image.img.gz"
+    archive.write_bytes(gzip.compress(IMAGE_BYTES))
+    return archive
+
+
+def test_a_second_decompression_never_truncates_the_image_a_first_job_reads(
+        tmp_path, monkeypatch, an_archive):
+    paused = Paused()
+    monkeypatch.setattr(sd, "gzip", SimpleNamespace(open=paused.open))
+    cache = tmp_path / "cache"
+    first = sd.decompress(str(an_archive), str(cache), lambda _l: None)
+    second = {}
+
+    paused.pause_next = True
+    job = threading.Thread(target=lambda: second.update(
+        path=sd.decompress(str(an_archive), str(cache), lambda _l: None)))
+    job.start()
+    paused.midway.wait(2)
+    with open(first, "rb") as fh:
+        read_by_the_first_job = fh.read()
+    paused.go.set()
+    job.join(10)
+
+    assert read_by_the_first_job == IMAGE_BYTES
+    with open(second["path"], "rb") as fh:
+        assert fh.read() == IMAGE_BYTES
+
+
+def test_two_concurrent_decompressions_of_one_image_both_end_complete(
+        tmp_path, monkeypatch, an_archive):
+    paused = Paused()
+    monkeypatch.setattr(sd, "gzip", SimpleNamespace(open=paused.open))
+    cache = tmp_path / "cache"
+    results = {}
+
+    def job(name):
+        results[name] = sd.decompress(str(an_archive), str(cache), lambda _l: None)
+
+    paused.pause_next = True
+    first = threading.Thread(target=job, args=("first",))
+    first.start()
+    paused.midway.wait(2)
+    second = threading.Thread(target=job, args=("second",))
+    second.start()
+    second.join(0.5)
+    paused.go.set()
+    first.join(10)
+    second.join(10)
+
+    for name in ("first", "second"):
+        with open(results[name], "rb") as fh:
+            assert fh.read() == IMAGE_BYTES, name
+    assert [p.name for p in cache.iterdir() if p.suffix == ".part"] == []
+
+
+def test_a_changed_archive_is_decompressed_again(tmp_path, monkeypatch, an_archive):
+    cache = tmp_path / "cache"
+    sd.decompress(str(an_archive), str(cache), lambda _l: None)
+    an_archive.write_bytes(gzip.compress(b"new" * 1000))
+    out = sd.decompress(str(an_archive), str(cache), lambda _l: None)
+    with open(out, "rb") as fh:
+        assert fh.read() == b"new" * 1000
+
+
+def _response(chunks, declared):
+    return SimpleNamespace(
+        is_redirect=False, is_permanent_redirect=False,
+        headers={"content-length": str(declared)}, raise_for_status=lambda: None,
+        iter_content=lambda chunk_size=1: iter(chunks), close=lambda: None)
+
+
+def test_a_short_tails_download_fails_with_both_counts(tmp_path, monkeypatch):
+    monkeypatch.setattr(tails.requests, "get", lambda *_a, **_k: _response([b"abc"], 6))
+    with pytest.raises(ValueError, match="got 3 of 6 bytes"):
+        tails.download_image("https://download.tails.net/tails/tails-amd64-6.0.img",
+                             str(tmp_path), lambda _l: None)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_complete_tails_download_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(tails.requests, "get",
+                        lambda *_a, **_k: _response([b"abc", b"def"], 6))
+    out = tails.download_image("https://download.tails.net/tails/tails-amd64-6.0.img",
+                               str(tmp_path), lambda _l: None)
+    with open(out, "rb") as fh:
+        assert fh.read() == b"abcdef"

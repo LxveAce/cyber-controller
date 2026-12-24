@@ -1,5 +1,7 @@
 """SD safety checks use temporary files and never write to a card."""
 
+import os
+
 import pytest
 
 sd = pytest.importorskip("src.core.backends.sd_backend")
@@ -49,58 +51,71 @@ def _noline(_l):
     pass
 
 
+def _card(device="/dev/sdb", **changed):
+    return {"device": device, "name": "TestCard", "removable": True, "size": 16 * 10**9,
+            "identity": "SERIAL", "system": False, "boot": False, **changed}
+
+
+def _check(card, cards=None):
+    return sd._validate_write_target(sd.DriveTarget.from_card(card),
+                                     [card] if cards is None else cards)
+
+
 def test_validate_write_target_returns_matching_removable_card():
-    card = {"device": "/dev/sdb", "removable": True, "size": 16 * 10**9}
-    assert sd._validate_write_target("/dev/sdb", [card], _noline) is card
+    card = _card()
+    assert _check(card) is card
 
 
 def test_validate_write_target_refuses_non_removable():
-    card = {"device": "/dev/sda", "removable": False, "size": 500 * 10**9}
-    with pytest.raises(ValueError):
-        sd._validate_write_target("/dev/sda", [card], _noline)
+    with pytest.raises(ValueError, match="non-removable"):
+        _check(_card("/dev/sda", removable=False, size=500 * 10**9))
 
 
 def test_validate_write_target_refuses_at_or_over_cap():
-    card = {"device": "/dev/sdb", "removable": True, "size": sd._MAX_SD_BYTES}
-    with pytest.raises(ValueError):
-        sd._validate_write_target("/dev/sdb", [card], _noline)
+    with pytest.raises(ValueError, match="256 GB"):
+        _check(_card(size=sd._MAX_SD_BYTES))
 
 
 def test_validate_write_target_allows_just_under_cap():
-    card = {"device": "/dev/sdb", "removable": True, "size": sd._MAX_SD_BYTES - 1}
-    assert sd._validate_write_target("/dev/sdb", [card], _noline) is card
+    card = _card(size=sd._MAX_SD_BYTES - 1)
+    assert _check(card) is card
 
 
 def test_validate_write_target_zero_size_skips_cap_check():
-    card = {"device": "/dev/sdb", "removable": True, "size": 0}
-    assert sd._validate_write_target("/dev/sdb", [card], _noline) is card
+    card = _card(size=0)
+    assert _check(card) is card
 
 
 def test_validate_write_target_device_not_found():
-    cards = [{"device": "/dev/sdb", "removable": True, "size": 0}]
-    with pytest.raises(ValueError):
-        sd._validate_write_target("/dev/sdz", cards, _noline)
+    with pytest.raises(ValueError, match="not found"):
+        _check(_card("/dev/sdz"), [_card()])
+
+
+@pytest.mark.parametrize("flag", ["system", "boot"])
+def test_validate_write_target_refuses_a_system_or_boot_drive(flag):
+    with pytest.raises(ValueError, match="system or boot"):
+        _check(_card(**{flag: True}))
 
 
 def test_write_image_refuses_image_larger_than_card(tmp_path, monkeypatch):
     img = tmp_path / "big.img"
     img.write_bytes(b"\x00" * 4096)
-    dev = r"\\.\PhysicalDrive9"
-    monkeypatch.setattr(sd, "detect_sd_cards",
-                        lambda on_line: [{"device": dev, "name": "TestCard", "removable": True, "size": 1024}])
+    card = _card(r"\\.\PhysicalDrive9", size=1024)
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda on_line: [card])
+    monkeypatch.setattr(sd, "raw_write_permission_reason", lambda: None)
     with pytest.raises(ValueError, match="will not fit"):
-        sd.write_image(str(img), dev, _noline, confirmed=True)
+        sd.write_image(str(img), sd.DriveTarget.from_card(card), _noline, confirmed=True)
 
 
 def test_write_image_allows_image_that_fits(tmp_path, monkeypatch):
     img = tmp_path / "ok.img"
     img.write_bytes(b"\x00" * 512)
-    dev = "/dev/sdX"
-    monkeypatch.setattr(sd, "detect_sd_cards",
-                        lambda on_line: [{"device": dev, "name": "TestCard", "removable": True, "size": 4096}])
+    card = _card("/dev/sdX", size=4096)
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda on_line: [card])
+    monkeypatch.setattr(sd, "raw_write_permission_reason", lambda: None)
     monkeypatch.setattr(sd.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(sd, "_write_dd", lambda *a, **k: 0)
-    assert sd.write_image(str(img), dev, _noline, confirmed=True) == 0
+    monkeypatch.setattr(sd, "_write_posix", lambda *a, **k: 0)
+    assert sd.write_image(str(img), sd.DriveTarget.from_card(card), _noline, confirmed=True) == 0
 
 
 def test_configure_kernel32_marshals_handle_without_overflow():
@@ -142,9 +157,12 @@ def test_decompress_xz_dispatch_and_name(tmp_path, monkeypatch):
         return dest
 
     monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
+    (tmp_path / "kali.img.xz").write_bytes(b"archive")
     out = sd.decompress(str(tmp_path / "kali.img.xz"), str(tmp_path / "out"), lambda _l: None)
     assert out.endswith("kali.img")
-    assert calls["dest"].endswith("kali.img")
+    # The image is unpacked beside its final name and moved there whole.
+    assert calls["dest"] != out
+    assert os.path.dirname(calls["dest"]) == os.path.dirname(out)
 
 
 def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
@@ -157,9 +175,10 @@ def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
         return dest
 
     monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
+    (tmp_path / "Raspyjack-v2.0.IMG.XZ").write_bytes(b"archive")
     out = sd.decompress(str(tmp_path / "Raspyjack-v2.0.IMG.XZ"), str(tmp_path / "out"), lambda _l: None)
     assert out.endswith("Raspyjack-v2.0.IMG")
-    assert routed["dest"].endswith("Raspyjack-v2.0.IMG")
+    assert "dest" in routed
 
 
 def test_decompress_uppercase_img_passthrough(tmp_path):

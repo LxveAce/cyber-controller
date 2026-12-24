@@ -12,6 +12,9 @@ import pytest
 
 from src.core import flash_core, tool_process
 from src.core import os_catalog as oc
+from src.core.backends import sd_backend as sd
+
+_DRIVE = sd.DriveTarget.from_card({"device": r"\\.\PhysicalDrive9"})
 
 
 def _silent(_):
@@ -163,7 +166,7 @@ def test_flash_requires_confirmation(img):
     path, sha = img
     with pytest.raises(ValueError, match="confirmed=True"):
         oc.flash_os_image(oc.get_image("arch"), _resolved_image_sig("arch", sha), path,
-                          r"\\.\PhysicalDrive9", _silent, confirmed=False)
+                          _DRIVE, _silent, confirmed=False)
 
 
 def test_flash_image_sig_success_with_sha(img, monkeypatch):
@@ -171,7 +174,7 @@ def test_flash_image_sig_success_with_sha(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: 0)
     monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
     rc = oc.flash_os_image(oc.get_image("arch"), _resolved_image_sig("arch", sha), path,
-                           r"\\.\PhysicalDrive9", _silent, confirmed=True)
+                           _DRIVE, _silent, confirmed=True)
     assert rc == 0
 
 
@@ -181,7 +184,7 @@ def test_flash_rejects_sha_mismatch(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: wrote.__setitem__("x", True) or 0)
     with pytest.raises(ValueError, match="SHA-256"):
         oc.flash_os_image(oc.get_image("arch"), _resolved_image_sig("arch", "0" * 64), path,
-                          r"\\.\PhysicalDrive9", _silent, confirmed=True)
+                          _DRIVE, _silent, confirmed=True)
     assert wrote["x"] is False
 
 
@@ -191,7 +194,7 @@ def test_flash_bad_signature_refuses(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: 0)
     r = _resolved_image_sig("arch", sha)
     with pytest.raises(ValueError, match="signature is NOT valid"):
-        oc.flash_os_image(oc.get_image("arch"), r, path, r"\\.\PhysicalDrive9", _silent,
+        oc.flash_os_image(oc.get_image("arch"), r, path, _DRIVE, _silent,
                           sig_path=path + ".sig", confirmed=True)
 
 
@@ -204,7 +207,7 @@ def test_flash_no_anchor_warns_unverified_before_writing(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
     lines: list = []
     r = _resolved_image_sig("arch", None)
-    rc = oc.flash_os_image(oc.get_image("arch"), r, path, r"\\.\PhysicalDrive9",
+    rc = oc.flash_os_image(oc.get_image("arch"), r, path, _DRIVE,
                            lines.append, confirmed=True)
     assert any("UNVERIFIED" in ln for ln in lines), lines
     assert rc == 0 and wrote["x"] is True
@@ -217,7 +220,7 @@ def test_flash_checksums_sig_kali_success(img, monkeypatch):
     monkeypatch.setattr(oc, "verify_gpg_detached", lambda *a, **k: True)
     r = oc.Resolved(image_id="kali", version="2026.2", image_url="https://x", image_type="iso",
                     verify_model="checksums_sig", sha256=sha)
-    rc = oc.flash_os_image(oc.get_image("kali"), r, path, r"\\.\PhysicalDrive9", _silent,
+    rc = oc.flash_os_image(oc.get_image("kali"), r, path, _DRIVE, _silent,
                            checksums_path=_sha256sums_beside(path, sha),
                            checksums_sig_path=path + ".gpg", confirmed=True)
     assert rc == 0
@@ -230,7 +233,7 @@ def test_flash_checksums_sig_bad_sig_refuses(img, monkeypatch):
     r = oc.Resolved(image_id="kali", version="2026.2", image_url="https://x", image_type="iso",
                     verify_model="checksums_sig", sha256=sha)
     with pytest.raises(ValueError, match="SHA256SUMS signature"):
-        oc.flash_os_image(oc.get_image("kali"), r, path, r"\\.\PhysicalDrive9", _silent,
+        oc.flash_os_image(oc.get_image("kali"), r, path, _DRIVE, _silent,
                           checksums_path=path, checksums_sig_path=path + ".gpg", confirmed=True)
 
 
@@ -366,7 +369,7 @@ def test_flash_kali_missing_pubkey_falls_to_sha_with_note(img, monkeypatch):
     r = oc.Resolved(image_id="kali", version="2026.2", image_url="https://x", image_type="iso",
                     verify_model="checksums_sig", sha256=sha, gpg_fingerprint=_PARROT_FPR)
     msgs: list[str] = []
-    rc = oc.flash_os_image(oc.get_image("kali"), r, path, r"\\.\PhysicalDrive9", msgs.append,
+    rc = oc.flash_os_image(oc.get_image("kali"), r, path, _DRIVE, msgs.append,
                            checksums_path=path, checksums_sig_path=path + ".gpg", confirmed=True)
     assert rc == 0
     assert any("was not verified" in m for m in msgs), msgs
@@ -402,7 +405,7 @@ def test_flash_parrot_good_clearsign_writes(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: 0)
     monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
     rc = oc.flash_os_image(oc.get_image("parrot"), _resolved_parrot(sha), path,
-                           r"\\.\PhysicalDrive9", _silent,
+                           _DRIVE, _silent,
                            checksums_path=_sha256sums_beside(path, sha), confirmed=True)
     assert rc == 0
 
@@ -414,7 +417,7 @@ def test_flash_parrot_bad_clearsign_refuses_without_writing(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "write_image", lambda *a, **k: wrote.__setitem__("x", True) or 0)
     with pytest.raises(ValueError, match="Clearsigned hashes are NOT valid"):
         oc.flash_os_image(oc.get_image("parrot"), _resolved_parrot(sha), path,
-                          r"\\.\PhysicalDrive9", _silent, checksums_path=path, confirmed=True)
+                          _DRIVE, _silent, checksums_path=path, confirmed=True)
     assert wrote["x"] is False
 
 
@@ -425,7 +428,7 @@ def test_flash_parrot_no_gpg_falls_to_sha_with_note(img, monkeypatch):
     monkeypatch.setattr(oc.sd, "verify_write", lambda *a, **k: True)
     msgs: list[str] = []
     rc = oc.flash_os_image(oc.get_image("parrot"), _resolved_parrot(sha), path,
-                           r"\\.\PhysicalDrive9", msgs.append, checksums_path=path, confirmed=True)
+                           _DRIVE, msgs.append, checksums_path=path, confirmed=True)
     assert rc == 0
     assert any("was not verified" in m for m in msgs), msgs
 

@@ -21,7 +21,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 from shutil import which
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import requests
 
@@ -448,22 +448,8 @@ def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = Non
                 current = _require_os_url(resp.headers.get("Location", ""))
                 continue
             resp.raise_for_status()
-            total = int(resp.headers.get("content-length", 0) or 0)
-            if require_length and total <= 0:
-                raise ValueError("image download has no known content length")
-            written = 0
-            with open(dest, "wb") as fh:
-                for chunk in resp.iter_content(chunk_size=1 << 20):
-                    if cancelled and cancelled():
-                        raise RuntimeError("OS download cancelled before writing")
-                    fh.write(chunk)
-                    written += len(chunk)
-                    if on_progress and total:
-                        on_progress(min(written / total, 1.0))
-            # iter_content can end early without raising. Check the advertised size before
-            # making a partial image available for flashing.
-            if total and written != total:
-                raise ValueError(f"incomplete download: got {written} of {total} bytes")
+            written = sd.save_download(resp, dest, on_progress, require_length=require_length,
+                                       cancelled=cancelled)
             on_line(f"[os] downloaded {written} bytes -> {dest}")
             return dest
         finally:
@@ -556,11 +542,12 @@ def check_os_image(entry: OSImage, resolved: Resolved, image_path: str, on_line:
     return "signature" if signed else "sha256" if verified else "unverified"
 
 
-def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: str, on_line: Line,
-                   on_progress: Progress = None, sig_path: Optional[str] = None,
+def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, target: sd.DriveTarget,
+                   on_line: Line, on_progress: Progress = None, sig_path: Optional[str] = None,
                    checksums_path: Optional[str] = None, checksums_sig_path: Optional[str] = None,
                    confirmed: bool = False) -> int:
-    """Check and write a local OS image through the existing CLI and Qt path."""
+    """Check a local OS image and write it to the drive *target*, the record the picker
+    returned."""
     if not confirmed:
         raise ValueError("flash requires confirmed=True — the entire target USB will be erased")
     verification = check_os_image(entry, resolved, image_path, on_line, on_progress, sig_path,
@@ -571,15 +558,21 @@ def flash_os_image(entry: OSImage, resolved: Resolved, image_path: str, device: 
             digest.update(chunk)
     prepared = PreparedImage(entry, resolved, image_path, digest.hexdigest(),
                              os.path.getsize(image_path), verification)
-    return write_prepared_image(prepared, device, on_line, on_progress)
+    return write_prepared_image(prepared, target.device, on_line, on_progress,
+                                expected_target=target)
 
 
 def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
                          on_progress: Progress = None, *,
-                         expected_target: Optional[Dict] = None,
+                         expected_target: Mapping,
                          on_phase: Optional[Callable[[str], None]] = None,
                          on_open: Optional[Callable[[], None]] = None) -> int:
-    """Write bytes that still match the checked image, then read them back."""
+    """Write bytes that still match the checked image to *device*, then read them back.
+    *expected_target* is the picker's record for *device*."""
+    target = sd.DriveTarget.from_card(expected_target)
+    if target.device != device:
+        raise ValueError(f"the chosen drive is {target.device!r}, not {device!r}; "
+                         "nothing was written")
     digest = hashlib.sha256()
     with open(prepared.image_path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -587,12 +580,8 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
     if (digest.hexdigest() != prepared.digest
             or os.path.getsize(prepared.image_path) != prepared.size):
         raise ValueError("image changed after verification; prepare it again")
-    kwargs = {"confirmed": True}
-    if expected_target is not None:
-        kwargs["expected_target"] = expected_target
-    if on_open is not None:
-        kwargs["on_open"] = on_open
-    rc = sd.write_image(prepared.image_path, device, on_line, on_progress, **kwargs)
+    rc = sd.write_image(prepared.image_path, target, on_line, on_progress, confirmed=True,
+                        on_open=on_open)
     if rc != 0:
         on_line(f"[os] write FAILED (exit {rc})")
         return rc
@@ -743,7 +732,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
         selected = [card for card in cards if card["device"] == dev]
         if len(selected) != 1:
             raise ValueError("select one drive from the current list")
-        card = sd._validate_write_target(dev, sd.detect_sd_cards(on), on, selected[0])
+        picked = sd.DriveTarget.from_card(selected[0])
+        card = sd._validate_write_target(picked, sd.detect_sd_cards(on))
         if card.get("labels_known") is not True:
             raise ValueError("drive or volume labels could not be read")
     except ValueError as exc:
@@ -763,7 +753,7 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
             return 2
 
     try:
-        return write_prepared_image(prepared, dev, on, expected_target=card)
+        return write_prepared_image(prepared, dev, on, expected_target=picked)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1

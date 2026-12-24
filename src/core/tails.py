@@ -209,14 +209,7 @@ def download_image(url: str, dest_dir: str, on_line: Line,
                 current = _require_tails_url(resp.headers.get("Location", ""))
                 continue
             resp.raise_for_status()
-            total = int(resp.headers.get("content-length", 0) or 0)
-            written = 0
-            with open(dest, "wb") as fh:
-                for chunk in resp.iter_content(chunk_size=1 << 20):
-                    fh.write(chunk)
-                    written += len(chunk)
-                    if on_progress and total:
-                        on_progress(min(written / total, 1.0))
+            written = sd.save_download(resp, dest, on_progress)
             on_line(f"[tails] downloaded {written} bytes -> {dest}")
             return dest
         finally:
@@ -224,11 +217,12 @@ def download_image(url: str, dest_dir: str, on_line: Line,
     raise ValueError("too many redirects fetching the Tails image")
 
 
-def flash_local_image(img_path: str, device: str, on_line: Line,
+def flash_local_image(img_path: str, target: sd.DriveTarget, on_line: Line,
                       on_progress: Optional[Callable[[float], None]] = None,
                       expected_sha256: Optional[str] = None, sig_path: Optional[str] = None,
-                      confirmed: bool = False, expected_target: Optional[dict] = None) -> int:
-    """Verify then write a local Tails *img_path* to a removable *device*. Returns 0 on success.
+                      confirmed: bool = False) -> int:
+    """Verify then write a local Tails *img_path* to the removable drive *target*, the record
+    the drive picker returned. Returns 0 on success.
 
     Verification precedence: a detached signature (if ``sig_path`` + gpg) OR the published SHA-256
     (``expected_sha256``). If neither is available the image is written only after an explicit
@@ -259,13 +253,12 @@ def flash_local_image(img_path: str, device: str, on_line: Line,
         on_line("[tails] WARNING: image is UNVERIFIED (no valid signature or --tails-sha256 given). "
                 "Strongly verify against the official Tails checksum/signature before writing.")
 
-    kwargs = {"expected_target": expected_target} if expected_target is not None else {}
-    rc = sd.write_image(img_path, device, on_line, on_progress, confirmed=True, **kwargs)
+    rc = sd.write_image(img_path, target, on_line, on_progress, confirmed=True)
     if rc != 0:
         on_line(f"[tails] write FAILED (exit {rc})")
         return rc
     on_line("[tails] verifying write (read-back)...")
-    if sd.verify_write(img_path, device, on_line, on_progress):
+    if sd.verify_write(img_path, target.device, on_line, on_progress):
         on_line("[tails] done — Tails USB is ready. Boot the target machine from this USB.")
         return 0
     on_line("[tails] read-back verification FAILED — the USB may be bad; re-flash.")
@@ -326,7 +319,8 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
         selected = [card for card in cards if card["device"] == dev]
         if len(selected) != 1:
             raise ValueError("select one drive from the current list")
-        card = sd._validate_write_target(dev, sd.detect_sd_cards(on), on, selected[0])
+        picked = sd.DriveTarget.from_card(selected[0])
+        card = sd._validate_write_target(picked, sd.detect_sd_cards(on))
         if card.get("labels_known") is not True:
             raise ValueError("drive or volume labels could not be read")
     except ValueError as exc:
@@ -345,8 +339,8 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
             return 2
 
     try:
-        return flash_local_image(img, dev, on, expected_sha256=expected, sig_path=sig,
-                                 confirmed=True, expected_target=card)
+        return flash_local_image(img, picked, on, expected_sha256=expected, sig_path=sig,
+                                 confirmed=True)
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Flash aborted: {exc}", file=sys.stderr)
         return 1

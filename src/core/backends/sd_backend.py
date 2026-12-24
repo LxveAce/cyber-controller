@@ -3,10 +3,12 @@ SD-card imaging backend for Raspberry Pi-based devices (Pwnagotchi, RaspyJack, K
 
 Downloads compressed .img archives from GitHub releases, decompresses them in a streaming
 fashion (never loads the full image into RAM), and writes block-level to a removable SD card.
-Cross-platform: Windows via ctypes PhysicalDriveN, Linux/macOS via dd subprocess.
+Cross-platform: Windows via ctypes PhysicalDriveN, Linux/macOS by opening the device node.
 
 Safety invariants enforced BEFORE any write:
-  * Target must be a removable drive (never a fixed/system disk).
+  * The write takes the DriveTarget the drive picker returned; the drive is listed again and
+    must still match it.
+  * Target must be a removable drive, never a system or boot disk.
   * Target must be < 256 GB (SD card sanity check).
   * Caller must pass confirmed=True (no accidental writes).
 """
@@ -15,20 +17,25 @@ import ctypes
 import gzip
 import hashlib
 import json
+import logging
 import lzma
 import os
 import platform
 import re
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 import uuid
 import zipfile
 from contextlib import ExitStack
-from typing import Callable, Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from subprocess import TimeoutExpired
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
 
+log = logging.getLogger(__name__)
 Line = Callable[[str], None]
 
 # A 1 MiB chunk keeps progress updates frequent without slowing the transfer.
@@ -184,34 +191,59 @@ def download_image(url: str, dest_dir: str, on_line: Line,
         if resp.is_redirect or resp.is_permanent_redirect:
             raise ValueError(f"too many redirects (>{max_redirects}) downloading {url!r}")
     resp.raise_for_status()
-    total = int(resp.headers.get("content-length", 0))
-    written = 0
-    # Concurrent downloads share a cache path. Publish each complete image atomically from its
-    # own temporary file. A torn image could pass verification because the card is checked
-    # against that same file.
-    fd, tmp = tempfile.mkstemp(dir=real_dir, prefix=name + ".", suffix=".part")
+    written = save_download(resp, dest, on_progress)
+    on_line(f"[download] {written} bytes -> {dest}")
+    return dest
+
+
+def _publish(dest: str, fill: Callable[[str], None]) -> None:
+    """Have *fill* write a temporary file beside *dest*, then move it to *dest* whole.
+
+    Another job may be reading *dest*; it never sees a truncated or half-written file. What
+    *fill* raises leaves *dest* as it was."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or ".",
+                               prefix=os.path.basename(dest) + ".", suffix=".part")
+    os.close(fd)
     try:
-        with os.fdopen(fd, "wb") as f:
+        fill(tmp)
+        os.replace(tmp, dest)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError as exc:
+            log.warning("could not remove the unfinished file %s: %s", tmp, exc)
+        raise
+
+
+def save_download(resp, dest: str, on_progress: Optional[Callable[[float], None]] = None, *,
+                  require_length: bool = False,
+                  cancelled: Optional[Callable[[], bool]] = None) -> int:
+    """Save the body of the streamed response *resp* to *dest* and return its byte count.
+
+    *dest* appears only once the whole body is in. A body whose length differs from its
+    content-length fails with both numbers: iter_content can stop early without raising."""
+    total = int(resp.headers.get("content-length", 0) or 0)
+    if require_length and total <= 0:
+        raise ValueError("download has no known content length")
+    written = 0
+
+    def fill(path: str) -> None:
+        nonlocal written
+        with open(path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=_CHUNK):
+                if cancelled and cancelled():
+                    raise RuntimeError("download cancelled before writing")
                 f.write(chunk)
                 written += len(chunk)
                 if on_progress and total > 0:
                     on_progress(min(written / total, 1.0))
             f.flush()
             os.fsync(f.fileno())
-        # iter_content can stop early without raising. Check the declared length before
-        # replacing the cached image.
         if total and written != total:
             raise ValueError(f"incomplete download: got {written} of {total} bytes")
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    on_line(f"[download] {written} bytes -> {dest}")
-    return dest
+
+    _publish(dest, fill)
+    return written
 
 
 def _decompress_xz(src: str, dest: str, on_line: Line,
@@ -230,7 +262,6 @@ def _decompress_xz(src: str, dest: str, on_line: Line,
             if on_progress and src_size > 0:
                 # compressed-read position is approximate; clamp to 1.0
                 on_progress(min(read_total / (src_size * 3), 1.0))
-    on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
     return dest
 
 
@@ -249,7 +280,6 @@ def _decompress_gz(src: str, dest: str, on_line: Line,
             read_total += len(chunk)
             if on_progress and src_size > 0:
                 on_progress(min(read_total / (src_size * 3), 1.0))
-    on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
     return dest
 
 
@@ -275,7 +305,6 @@ def _decompress_zip(src: str, dest: str, on_line: Line,
                 written += len(chunk)
                 if on_progress and total > 0:
                     on_progress(min(written / total, 1.0))
-    on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
     return dest
 
 
@@ -300,12 +329,56 @@ def decompress(src: str, dest_dir: str, on_line: Line,
         raise ValueError(f"unsupported archive format: {base}")
     dest = os.path.join(dest_dir, _safe_filename(img_name))
     if low.endswith(".img.xz"):
-        return _decompress_xz(src, dest, on_line, on_progress)
+        unpack = _decompress_xz
     elif low.endswith(".img.gz"):
-        return _decompress_gz(src, dest, on_line, on_progress)
-    elif low.endswith(".zip"):
-        return _decompress_zip(src, dest, on_line, on_progress)
-    raise ValueError(f"unsupported archive format: {base}")
+        unpack = _decompress_gz
+    else:
+        unpack = _decompress_zip
+    # Jobs on different cards can write the same image at once. One unpacks while the other
+    # waits, then finds the finished image and reads it as it is.
+    with _image_lock(dest):
+        source = _sha256_of(src)
+        stamp = dest + ".source"
+        if os.path.isfile(dest) and _read_stamp(stamp) == source:
+            on_line(f"[decompress] {os.path.basename(dest)} is already unpacked from this archive")
+            return dest
+        if os.path.exists(stamp):
+            os.unlink(stamp)
+        _publish(dest, lambda tmp: unpack(src, tmp, on_line, on_progress))
+        _publish(stamp, lambda tmp: _write_text(tmp, source))
+    on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
+    return dest
+
+
+_IMAGE_LOCKS: Dict[str, threading.Lock] = {}
+_IMAGE_LOCKS_GUARD = threading.Lock()
+
+
+def _image_lock(path: str) -> threading.Lock:
+    key = os.path.normcase(os.path.realpath(path))
+    with _IMAGE_LOCKS_GUARD:
+        return _IMAGE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(_CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_stamp(path: str) -> str:
+    try:
+        with open(path, "r", encoding="ascii") as fh:
+            return fh.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def _write_text(path: str, text: str) -> None:
+    with open(path, "w", encoding="ascii") as fh:
+        fh.write(text)
 
 
 def _medium_id(disk_id, volumes) -> str:
@@ -594,28 +667,71 @@ def detect_sd_cards(on_line: Line) -> List[Dict]:
     return cards
 
 
-def _validate_write_target(device: str, cards: List[Dict], on_line: Line,
-                           expected_target: Optional[Dict] = None) -> Dict:
-    """Confirm device is in the detected-removable list. Returns the card dict or raises."""
-    if expected_target and sum(c["device"] == device for c in cards) != 1:
-        raise ValueError("drive path is absent or ambiguous")
-    for c in cards:
-        if c["device"] == device:
-            if expected_target:
-                if not c.get("identity"):
-                    raise ValueError("drive identity is unavailable")
-                for field in ("identity", "medium_id", "disk_id", "size", "bus",
-                              "system", "boot", "fixed", "labels", "labels_known"):
-                    if c.get(field) != expected_target.get(field):
-                        raise ValueError(f"drive {field} changed since selection")
-                if c.get("system") or c.get("boot"):
-                    raise ValueError("refusing a system or boot drive")
-            if not c.get("removable"):
-                raise ValueError(f"refusing to write to non-removable drive: {device}")
-            if c["size"] and c["size"] >= _MAX_SD_BYTES:
-                raise ValueError(f"refusing to write: drive size {c['size']} exceeds 256 GB limit")
-            return c
-    raise ValueError(f"device {device!r} not found in detected removable drives — re-scan first")
+@dataclass(frozen=True)
+class DriveTarget:
+    """A drive as the picker listed it when the person chose it. A raw write takes one of
+    these: the drive is listed again and must still match it before anything is opened."""
+
+    device: str
+    name: str
+    size: int
+    bus: str
+    removable: bool
+    identity: str
+    medium_id: str
+    disk_id: str
+    system: bool
+    boot: bool
+    fixed: Optional[bool]
+    labels: Tuple[str, ...]
+    labels_known: bool
+
+    @classmethod
+    def from_card(cls, card: Mapping) -> "DriveTarget":
+        """The record for one entry of :func:`detect_sd_cards`."""
+        if isinstance(card, cls):
+            return card
+        return cls(
+            device=str(card["device"]),
+            name=str(card.get("name") or ""),
+            size=int(card.get("size") or 0),
+            bus=str(card.get("bus") or ""),
+            removable=bool(card.get("removable")),
+            identity=str(card.get("identity") or ""),
+            medium_id=str(card.get("medium_id") or ""),
+            disk_id=str(card.get("disk_id") or ""),
+            system=bool(card.get("system")),
+            boot=bool(card.get("boot")),
+            fixed=card.get("fixed"),
+            labels=tuple(str(label) for label in card.get("labels") or ()),
+            labels_known=card.get("labels_known") is True,
+        )
+
+
+_SAME_DRIVE_FIELDS = ("identity", "medium_id", "disk_id", "size", "bus", "system", "boot",
+                      "fixed", "labels", "labels_known")
+
+
+def _validate_write_target(target: DriveTarget, cards: List[Dict]) -> Dict:
+    """Return the listed card that is still the drive *target* names, or raise."""
+    listed = [c for c in cards if c.get("device") == target.device]
+    if len(listed) != 1:
+        raise ValueError(f"device {target.device!r} not found once among detected removable "
+                         "drives — re-scan first")
+    card = listed[0]
+    now = DriveTarget.from_card(card)
+    if target.system or target.boot or now.system or now.boot:
+        raise ValueError(f"refusing a system or boot drive: {target.device}")
+    if not now.identity:
+        raise ValueError("drive identity is unavailable")
+    for field in _SAME_DRIVE_FIELDS:
+        if getattr(now, field) != getattr(target, field):
+            raise ValueError(f"drive {field} changed since selection")
+    if not now.removable:
+        raise ValueError(f"refusing to write to non-removable drive: {target.device}")
+    if now.size and now.size >= _MAX_SD_BYTES:
+        raise ValueError(f"refusing to write: drive size {now.size} exceeds 256 GB limit")
+    return card
 
 
 def _write_direct(img_path: str, device: str, on_line: Line, *,
@@ -645,77 +761,65 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
     return 0
 
 
-def _write_dd(img_path: str, device: str, on_line: Line,
-              on_progress: Optional[Callable[[float], None]] = None,
-              on_open: Optional[Callable[[], None]] = None,
-              expected_disk_id: Optional[str] = None) -> int:
-    """Write img to device using dd (Linux/macOS). Returns exit code."""
-    img_size = os.path.getsize(img_path)
-    system = platform.system()
-    if system == "Darwin":
+def _unmount_or_refuse(device: str, on_line: Line) -> None:
+    """Unmount every volume on *device*. Raise, naming what is still mounted and what the
+    system said holds it, when any volume stays mounted: a raw write under a mounted volume
+    is overwritten by the system's own writes afterwards."""
+    if platform.system() == "Darwin":
         on_line(f"[sd] unmounting {device}...")
-        subprocess.run(["diskutil", "unmountDisk", device],
-                       capture_output=True, timeout=15)
-        # macOS: use rdiskN for raw (unbuffered) write
-        raw_dev = device.replace("/dev/disk", "/dev/rdisk")
-    else:
-        raw_dev = device
-        on_line(f"[sd] unmounting partitions on {device}...")
         try:
-            r = subprocess.run(["lsblk", "-n", "-o", "MOUNTPOINT", device],
-                               capture_output=True, text=True, timeout=10)
-            for mp in r.stdout.strip().splitlines():
-                mp = mp.strip()
-                if mp:
-                    subprocess.run(["umount", mp], capture_output=True, timeout=10)
-        except Exception:
-            pass
-
-    if expected_disk_id is not None:
-        return _write_direct(img_path, raw_dev, on_line, expected_disk_id=expected_disk_id,
-                             on_progress=on_progress, on_open=on_open)
-
-    on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {raw_dev}...")
-    bs = "4m" if platform.system() == "Darwin" else "4M"
-    argv = ["dd", f"if={img_path}", f"of={raw_dev}", f"bs={bs}", "conv=fsync", "status=progress"]
-    # dd requires root on Linux/macOS
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
-        argv = ["sudo"] + argv
-
+            r = subprocess.run(["diskutil", "unmountDisk", device],
+                               capture_output=True, text=True, timeout=15)
+        except (OSError, TimeoutExpired) as exc:
+            raise ValueError(f"could not unmount {device}: {exc}; nothing was written") from exc
+        if r.returncode != 0:
+            said = " ".join(f"{r.stdout or ''} {r.stderr or ''}".split())
+            raise ValueError(f"could not unmount {device}: {said or 'diskutil failed'}; "
+                             "nothing was written")
+        return
+    on_line(f"[sd] unmounting partitions on {device}...")
     try:
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, text=True, bufsize=1)
-    except FileNotFoundError as e:
-        on_line(f"[error] {e}")
-        return 127
-    if on_open:
-        on_open()
-
+        r = subprocess.run(["lsblk", "-J", "-o", "NAME,MOUNTPOINT", device],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, TimeoutExpired) as exc:
+        raise ValueError(f"could not list the mounts on {device}: {exc}; "
+                         "nothing was written") from exc
+    if r.returncode != 0:
+        raise ValueError(f"could not list the mounts on {device}: "
+                         f"{(r.stderr or '').strip() or 'lsblk failed'}; nothing was written")
     try:
-        for line in proc.stdout:  # type: ignore[union-attr]
-            line = line.rstrip("\n")
-            on_line(line)
-            # parse dd progress: "123456789 bytes (123 MB, 117 MiB) copied"
-            m = re.search(r"(\d+)\s+bytes", line)
-            if m and on_progress and img_size > 0:
-                on_progress(min(int(m.group(1)) / img_size, 1.0))
-        proc.wait()
-    except Exception as e:
-        on_line(f"[error] {e}")
+        nodes = list(json.loads(r.stdout).get("blockdevices") or [])
+    except ValueError as exc:
+        raise ValueError(f"could not read the mounts on {device}: {exc}; "
+                         "nothing was written") from exc
+    for node in nodes:
+        nodes.extend(node.get("children") or [])
+    for node in nodes:
+        mount = node.get("mountpoint")
+        if not mount:
+            continue
+        part = f"/dev/{node.get('name')}"
         try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        return -1
-    finally:
-        try:
-            if proc.stdout:
-                proc.stdout.close()
-        except Exception:
-            pass
-    on_line(f"[sd] dd finished with exit code {proc.returncode}")
-    return proc.returncode
+            u = subprocess.run(["umount", mount], capture_output=True, text=True, timeout=10)
+        except (OSError, TimeoutExpired) as exc:
+            raise ValueError(f"could not unmount {part} at {mount}: {exc}; "
+                             "nothing was written") from exc
+        if u.returncode != 0:
+            said = (u.stderr or u.stdout or "").strip() or f"umount exited {u.returncode}"
+            raise ValueError(f"could not unmount {part} at {mount}: {said}; "
+                             "nothing was written")
+
+
+def _write_posix(img_path: str, device: str, on_line: Line,
+                 on_progress: Optional[Callable[[float], None]] = None,
+                 on_open: Optional[Callable[[], None]] = None, *,
+                 expected_disk_id: str) -> int:
+    """Unmount *device* and write img to it on Linux or macOS. Returns exit code."""
+    _unmount_or_refuse(device, on_line)
+    # macOS: rdiskN is the raw (unbuffered) device.
+    raw_dev = device.replace("/dev/disk", "/dev/rdisk") if platform.system() == "Darwin" else device
+    return _write_direct(img_path, raw_dev, on_line, expected_disk_id=expected_disk_id,
+                         on_progress=on_progress, on_open=on_open)
 
 
 def _configure_kernel32(k) -> None:
@@ -759,8 +863,8 @@ def _windows_disk_id(handle, kernel32, expected_disk_id: Optional[str] = None) -
 
 def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                                       on_progress: Optional[Callable[[float], None]] = None,
-                                      on_open: Optional[Callable[[], None]] = None,
-                                      expected_disk_id: Optional[str] = None) -> int:
+                                      on_open: Optional[Callable[[], None]] = None, *,
+                                      expected_disk_id: str) -> int:
     """Write img to PhysicalDriveN on Windows using ctypes CreateFile + WriteFile."""
     img_size = os.path.getsize(img_path)
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {device}...")
@@ -790,8 +894,7 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
         return 1
 
     try:
-        if expected_disk_id is not None and _windows_disk_id(
-                handle, kernel32, expected_disk_id) != expected_disk_id:
+        if _windows_disk_id(handle, kernel32, expected_disk_id) != expected_disk_id:
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
         if on_open:
@@ -838,8 +941,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
 def _write_windows(img_path: str, device: str, on_line: Line,
                    on_progress: Optional[Callable[[float], None]] = None,
                    on_open: Optional[Callable[[], None]] = None,
-                   volume_paths: Optional[List[str]] = None,
-                   expected_disk_id: Optional[str] = None) -> int:
+                   volume_paths: Optional[List[str]] = None, *,
+                   expected_disk_id: str) -> int:
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
     _configure_kernel32(kernel32)
     invalid = ctypes.c_void_p(-1).value
@@ -861,31 +964,32 @@ def _write_windows(img_path: str, device: str, on_line: Line,
                                                  expected_disk_id=expected_disk_id)
 
 
-def write_image(img_path: str, device: str, on_line: Line,
-                on_progress: Optional[Callable[[float], None]] = None,
-                confirmed: bool = False, expected_target: Optional[Dict] = None,
+def write_image(img_path: str, target: DriveTarget, on_line: Line,
+                on_progress: Optional[Callable[[float], None]] = None, *,
+                confirmed: bool = False,
                 on_open: Optional[Callable[[], None]] = None,
                 before_open: Optional[Callable[[], None]] = None) -> int:
-    """Write a raw .img to an SD card device. Returns 0 on success.
+    """Write a raw .img to the drive *target* names. Returns 0 on success.
 
-    Safety: device MUST have been returned by detect_sd_cards(). The confirmed
-    parameter must be True — this is a destructive operation that overwrites the
-    entire drive.
+    Safety: *target* is the record the drive picker returned. The drive is listed again and
+    must still be that drive, removable, and neither a system nor a boot disk. The confirmed
+    parameter must be True — this is a destructive operation that overwrites the entire drive.
 
     *before_open* is called once the drive is checked again and takes the image, before
     anything on it is unmounted, locked, opened or started. What it raises ends the write
     with the drive untouched."""
+    if not isinstance(target, DriveTarget):
+        raise TypeError("write_image takes the DriveTarget the drive picker returned, "
+                        f"not {type(target).__name__}")
     if not confirmed:
         raise ValueError("write_image requires confirmed=True — data on the target will be destroyed")
     if not os.path.isfile(img_path):
         raise FileNotFoundError(f"image not found: {img_path}")
-    if expected_target is not None:
-        reason = raw_write_permission_reason()
-        if reason:
-            raise PermissionError(reason)
+    reason = raw_write_permission_reason()
+    if reason:
+        raise PermissionError(reason)
 
-    cards = detect_sd_cards(on_line)
-    card = _validate_write_target(device, cards, on_line, expected_target)
+    card = _validate_write_target(target, detect_sd_cards(on_line))
     on_line(f"[sd] target confirmed: {card['name']} ({card['device']})")
 
     # Check capacity before opening the device. A partial write would destroy the start of the
@@ -901,28 +1005,14 @@ def write_image(img_path: str, device: str, on_line: Line,
 
     system = platform.system()
     if system == "Windows":
-        kwargs = {}
-        if on_open is not None:
-            kwargs["on_open"] = on_open
-        if card.get("volume_paths"):
-            kwargs["volume_paths"] = card["volume_paths"]
-        if expected_target is not None:
-            kwargs["expected_disk_id"] = card.get("disk_id", "")
-        if kwargs:
-            return _write_windows(img_path, device, on_line, on_progress, **kwargs)
-        return _write_windows(img_path, device, on_line, on_progress)
-    elif system in ("Linux", "Darwin"):
-        kwargs = {}
-        if on_open is not None:
-            kwargs["on_open"] = on_open
-        if expected_target is not None:
-            kwargs["expected_disk_id"] = card.get("disk_id", "")
-        if kwargs:
-            return _write_dd(img_path, device, on_line, on_progress, **kwargs)
-        return _write_dd(img_path, device, on_line, on_progress)
-    else:
-        on_line(f"[error] unsupported platform for SD write: {system}")
-        return 1
+        return _write_windows(img_path, target.device, on_line, on_progress, on_open=on_open,
+                              volume_paths=card.get("volume_paths") or [],
+                              expected_disk_id=target.disk_id)
+    if system in ("Linux", "Darwin"):
+        return _write_posix(img_path, target.device, on_line, on_progress, on_open=on_open,
+                            expected_disk_id=target.disk_id)
+    on_line(f"[error] unsupported platform for SD write: {system}")
+    return 1
 
 
 def sha256_file(path: str, on_line: Line,
@@ -1079,11 +1169,10 @@ def sd_cache_dir() -> str:
     return d
 
 
-def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
-             on_progress: Optional[Callable[[float], None]] = None,
+def flash_sd(profile_id: str, asset: Dict, target: DriveTarget, on_line: Line,
+             on_progress: Optional[Callable[[float], None]] = None, *,
              confirmed: bool = False, verify: bool = True,
-             before_open: Optional[Callable[[], None]] = None,
-             expected_target: Optional[Dict] = None) -> int:
+             before_open: Optional[Callable[[], None]] = None) -> int:
     """Full pipeline: download -> decompress -> write -> verify. Returns 0 on success.
     *before_open* is handed to :func:`write_image`."""
     if not confirmed:
@@ -1097,18 +1186,16 @@ def flash_sd(profile_id: str, asset: Dict, device: str, on_line: Line,
     on_line("[sd] decompressing image...")
     img_path = decompress(archive_path, cache, on_line, on_progress)
 
-    on_line(f"[sd] writing to {device}...")
-    kwargs = {"before_open": before_open} if before_open is not None else {}
-    if expected_target is not None:
-        kwargs["expected_target"] = expected_target
-    rc = write_image(img_path, device, on_line, on_progress, confirmed=True, **kwargs)
+    on_line(f"[sd] writing to {target.device}...")
+    rc = write_image(img_path, target, on_line, on_progress, confirmed=True,
+                     before_open=before_open)
     if rc != 0:
         on_line(f"[sd] write FAILED (exit {rc})")
         return rc
 
     if verify:
         on_line("[sd] verifying write...")
-        ok = verify_write(img_path, device, on_line, on_progress)
+        ok = verify_write(img_path, target.device, on_line, on_progress)
         if not ok:
             on_line("[sd] verification FAILED — the SD card may be corrupted")
             return 1

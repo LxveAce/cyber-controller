@@ -26,7 +26,7 @@ def no_real_drive(monkeypatch):
         pytest.fail("a real drive path was reached")
 
     for name in ("detect_sd_cards", "_write_windows", "_write_windows_after_volume_locks",
-                 "_write_dd", "_write_direct", "verify_write", "_verify_read_via_sudo_dd"):
+                 "_write_posix", "_write_direct", "verify_write", "_verify_read_via_sudo_dd"):
         monkeypatch.setattr(sd, name, refuse)
     monkeypatch.setattr(sd, "subprocess", SimpleNamespace(run=refuse, Popen=refuse))
 
@@ -308,5 +308,5 @@ def test_bound_linux_writer_refuses_nonroot_before_disk_scan(tmp_path, monkeypat
     monkeypatch.setattr(sd.platform, "system", lambda: "Linux")
     monkeypatch.setattr(sd.os, "geteuid", lambda: 1000, raising=False)
     with pytest.raises(PermissionError, match="administrator rights"):
-        sd.write_image(str(image), "fake-drive", lambda _line: None,
-                       confirmed=True, expected_target=card())
+        sd.write_image(str(image), sd.DriveTarget.from_card(card()), lambda _line: None,
+                       confirmed=True)

@@ -1,12 +1,11 @@
 """The SD workspace asks for a local, reviewed drive and a current image release."""
 
-from flask import Flask, request
 import pytest
+from flask import Flask, request
 
 from src.core.backends import sd_backend
 from src.core.flash_engine import FlashEngine
 from src.ui.web import board_api
-
 
 DRIVE = {
     "device": "/dev/card", "name": "Test card", "size": 16_000_000_000,
@@ -167,8 +166,8 @@ def test_failed_job_keeps_engine_reason_in_final_event(workspace):
 def test_engine_passes_reviewed_target_to_backend(monkeypatch):
     received = {}
 
-    def flash(_profile, _asset, _device, _line, _progress, **options):
-        received.update(options)
+    def flash(_profile, _asset, target, _line, _progress, **options):
+        received.update(options, target=target)
         options["before_open"]()
         return 0
 
@@ -176,5 +175,5 @@ def test_engine_passes_reviewed_target_to_backend(monkeypatch):
     engine = FlashEngine()
     assert engine.flash_sd_image("pwnagotchi", IMAGE, DRIVE["device"], confirmed=True,
                                  expected_target=DRIVE, work_id="job") is True
-    assert received["expected_target"] == DRIVE
+    assert received["target"] == sd_backend.DriveTarget.from_card(DRIVE)
     assert received["verify"] is True

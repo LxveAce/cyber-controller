@@ -7,6 +7,7 @@ import hashlib
 import pytest
 
 from src.core import tails
+from src.core.backends import sd_backend as sd
 
 
 @pytest.fixture()
@@ -15,6 +16,9 @@ def img(tmp_path):
     p.write_bytes(b"TAILS-IMAGE-CONTENT" * 1000)
     sha = hashlib.sha256(p.read_bytes()).hexdigest()
     return p, sha
+
+
+_DRIVE = sd.DriveTarget.from_card({"device": r"\\.\PhysicalDrive9"})
 
 
 def _silent(_):
@@ -32,14 +36,14 @@ def test_verify_sha256(img):
 def test_flash_requires_confirmation(img):
     p, sha = img
     with pytest.raises(ValueError, match="confirmed=True"):
-        tails.flash_local_image(str(p), r"\\.\PhysicalDrive9", _silent, expected_sha256=sha, confirmed=False)
+        tails.flash_local_image(str(p), _DRIVE, _silent, expected_sha256=sha, confirmed=False)
 
 
 def test_flash_rejects_iso(tmp_path):
     iso = tmp_path / "tails.iso"
     iso.write_bytes(b"x" * 100)
     with pytest.raises(ValueError, match="WRONG file|\\.img"):
-        tails.flash_local_image(str(iso), r"\\.\PhysicalDrive9", _silent, confirmed=True)
+        tails.flash_local_image(str(iso), _DRIVE, _silent, confirmed=True)
 
 
 def test_flash_rejects_sha_mismatch(img, monkeypatch):
@@ -47,7 +51,7 @@ def test_flash_rejects_sha_mismatch(img, monkeypatch):
     called = {"write": False}
     monkeypatch.setattr(tails.sd, "write_image", lambda *a, **k: called.__setitem__("write", True) or 0)
     with pytest.raises(ValueError, match="SHA-256"):
-        tails.flash_local_image(str(p), r"\\.\PhysicalDrive9", _silent, expected_sha256="0" * 64, confirmed=True)
+        tails.flash_local_image(str(p), _DRIVE, _silent, expected_sha256="0" * 64, confirmed=True)
     assert called["write"] is False
 
 
@@ -55,7 +59,7 @@ def test_flash_success_with_sha(img, monkeypatch):
     p, sha = img
     monkeypatch.setattr(tails.sd, "write_image", lambda *a, **k: 0)
     monkeypatch.setattr(tails.sd, "verify_write", lambda *a, **k: True)
-    rc = tails.flash_local_image(str(p), r"\\.\PhysicalDrive9", _silent, expected_sha256=sha, confirmed=True)
+    rc = tails.flash_local_image(str(p), _DRIVE, _silent, expected_sha256=sha, confirmed=True)
     assert rc == 0
 
 
@@ -64,7 +68,7 @@ def test_flash_unverified_warns_but_writes(img, monkeypatch):
     lines = []
     monkeypatch.setattr(tails.sd, "write_image", lambda *a, **k: 0)
     monkeypatch.setattr(tails.sd, "verify_write", lambda *a, **k: True)
-    rc = tails.flash_local_image(str(p), r"\\.\PhysicalDrive9", lines.append, confirmed=True)
+    rc = tails.flash_local_image(str(p), _DRIVE, lines.append, confirmed=True)
     assert rc == 0
     assert any("UNVERIFIED" in ln for ln in lines)
 
@@ -72,13 +76,13 @@ def test_flash_unverified_warns_but_writes(img, monkeypatch):
 def test_flash_write_failure_propagates(img, monkeypatch):
     p, sha = img
     monkeypatch.setattr(tails.sd, "write_image", lambda *a, **k: 5)
-    rc = tails.flash_local_image(str(p), r"\\.\PhysicalDrive9", _silent, expected_sha256=sha, confirmed=True)
+    rc = tails.flash_local_image(str(p), _DRIVE, _silent, expected_sha256=sha, confirmed=True)
     assert rc == 5
 
 
 def test_missing_image(tmp_path):
     with pytest.raises(FileNotFoundError):
-        tails.flash_local_image(str(tmp_path / "nope.img"), r"\\.\PhysicalDrive9", _silent, confirmed=True)
+        tails.flash_local_image(str(tmp_path / "nope.img"), _DRIVE, _silent, confirmed=True)
 
 
 def test_host_allowlist():

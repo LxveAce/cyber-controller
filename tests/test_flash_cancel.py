@@ -510,12 +510,13 @@ def test_the_qt_tabs_own_work_holds_its_port_with_its_kind(monkeypatch, tmp_path
 
     monkeypatch.setattr(flash_core, "read_board", read_board)
     monkeypatch.setattr("src.core.cyd_detect.detect_cyd", lambda port, **how: kind_of(port))
-    monkeypatch.setattr(sd_backend, "flash_sd", lambda profile_id, asset, device, *rest, **how: (
-        kind_of(device), 0)[1])
+    monkeypatch.setattr(sd_backend, "flash_sd", lambda profile_id, asset, target, *rest, **how: (
+        kind_of(target.device), 0)[1])
 
     engine.backup(PORT, tmp_path / "the backup.bin")
     engine.detect_cyd(PORT)
-    engine.flash_sd_image("pwnagotchi", {}, "E:", confirmed=True)
+    engine.flash_sd_image("pwnagotchi", {}, "E:", confirmed=True,
+                          expected_target={"device": "E:"})
 
     assert kinds == ["backup", "detect", "sd-image"]
 

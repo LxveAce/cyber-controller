@@ -393,8 +393,9 @@ def test_an_image_is_written_to_no_drive_the_backend_did_not_find(tmp_path):
     image = tmp_path / "an.img"
     image.write_bytes(b"\0" * 512)
 
-    with pytest.raises(ValueError, match="not found in detected removable drives"):
-        sd_backend.write_image(str(image), DRIVE, lambda line: None, confirmed=True)
+    with pytest.raises(ValueError, match="not found once among detected removable drives"):
+        sd_backend.write_image(str(image), sd_backend.DriveTarget.from_card({"device": DRIVE}),
+                               lambda line: None, confirmed=True)
 
 
 def test_a_write_from_inside_the_process_is_refused(_no_card_of_this_machine, tmp_path):
@@ -402,7 +403,8 @@ def test_a_write_from_inside_the_process_is_refused(_no_card_of_this_machine, tm
     from src.core.backends import sd_backend
 
     with pytest.raises(OSError, match="writes to no drive of this machine"):
-        sd_backend._write_windows(str(tmp_path / "an.img"), DRIVE, lambda line: None)
+        sd_backend._write_windows(str(tmp_path / "an.img"), DRIVE, lambda line: None,
+                                  expected_disk_id="")
 
     assert _no_card_of_this_machine == [DRIVE]
     _no_card_of_this_machine.clear()

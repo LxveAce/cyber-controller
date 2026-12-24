@@ -79,12 +79,12 @@ class _OSFlashWorker(QThread):
     progress = pyqtSignal(int, str)  # pct (-1 = log only), message
     finished = pyqtSignal(bool)
 
-    def __init__(self, entry: oc.OSImage, resolved: oc.Resolved, device: str,
+    def __init__(self, entry: oc.OSImage, resolved: oc.Resolved, target: sd.DriveTarget,
                  local_image: str | None = None, local_sig: str | None = None) -> None:
         super().__init__()
         self._entry = entry
         self._resolved = resolved
-        self._device = device
+        self._target = target
         self._local_image = local_image
         self._local_sig = local_sig
 
@@ -122,7 +122,7 @@ class _OSFlashWorker(QThread):
                             sums_sig = oc.download(r.checksums_sig_url, cache, on)
                         except Exception as exc:  # noqa: BLE001
                             on(f"[os] SHA256SUMS signature fetch failed ({exc}).")
-            rc = oc.flash_os_image(entry, r, img, self._device, on, prog, sig_path=sig,
+            rc = oc.flash_os_image(entry, r, img, self._target, on, prog, sig_path=sig,
                                    checksums_path=sums, checksums_sig_path=sums_sig, confirmed=True)
             self.finished.emit(rc == 0)
         except Exception as exc:  # noqa: BLE001
@@ -309,7 +309,8 @@ class SoftwareTab(QWidget):
             self._log(f"Drive scan failed: {error}")
         for c in (drives or []):
             gb = (c.get("size") or 0) / (1 << 30)
-            self._drive_combo.addItem(f"{c['device']}  {c.get('name', '')}  {gb:.1f} GB", c["device"])
+            self._drive_combo.addItem(f"{c['device']}  {c.get('name', '')}  {gb:.1f} GB",
+                                      sd.DriveTarget.from_card(c))
         if self._drive_combo.count() == 0:
             self._drive_combo.addItem("No removable drives found", None)
         self._btn_refresh_drives.setEnabled(True)
@@ -376,8 +377,8 @@ class SoftwareTab(QWidget):
         e = self._current_entry()
         if not e:
             return
-        device = self._drive_combo.currentData()
-        if not device:
+        target = self._drive_combo.currentData()
+        if not target:
             self._log("No removable drive selected.")
             return
         if self._resolved is None:
@@ -394,8 +395,8 @@ class SoftwareTab(QWidget):
             return
         self._btn_flash.setEnabled(False)
         self._progress.setValue(0)
-        self._log(f"Flashing {e.name} {self._resolved.version} -> {device} …")
-        self._worker = _OSFlashWorker(e, self._resolved, device, local_image=self._local_image)
+        self._log(f"Flashing {e.name} {self._resolved.version} -> {target.device} …")
+        self._worker = _OSFlashWorker(e, self._resolved, target, local_image=self._local_image)
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_done)
         self._worker.start()

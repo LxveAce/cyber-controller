@@ -10,7 +10,7 @@ import pytest
 
 from src.core import os_catalog as oc
 
-_DRIVE = r"\\.\PhysicalDrive9"
+_DRIVE = oc.sd.DriveTarget.from_card({"device": r"\\.\PhysicalDrive9"})
 
 
 @pytest.fixture()

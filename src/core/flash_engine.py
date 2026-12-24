@@ -31,7 +31,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, Mapping, NamedTuple, Optional
 
 from src.core import backup as flash_backups
 from src.core import (
@@ -2783,15 +2783,16 @@ class FlashEngine:
         *,
         confirmed: bool = False,
         verify: bool = True,
-        expected_target: dict | None = None,
+        expected_target: Mapping,
         work_id: str = "",
     ) -> bool:
         """Image a Raspberry-Pi SD firmware to a removable *device*: download -> decompress ->
         block-write -> read-back verify, via the hardened :mod:`sd_backend` pipeline.
 
         This is the real "SD flow" the serial Flash path can't drive (it only has a port). *device*
-        must be a removable target from ``sd_backend.detect_sd_cards`` — the writer re-validates that
-        and refuses fixed/system disks. Returns True on success.
+        must be a removable target from ``sd_backend.detect_sd_cards`` and *expected_target* its
+        record from that listing — the writer lists the drive again, compares it with the record
+        and refuses fixed, system and boot disks. Returns True on success.
 
         Raises :class:`ValueError` unless ``confirmed=True``: the ENTIRE target drive is erased, so
         nothing is written without an explicit confirmation (mirrors ``sd_backend.flash_sd`` and
@@ -2814,10 +2815,13 @@ class FlashEngine:
                 with self._lock:
                     self._status = FlashStatus.FLASHING
                 try:
-                    kwargs = {"expected_target": expected_target} if expected_target is not None else {}
-                    rc = sd_backend.flash_sd(profile_id, asset, device, on_line, on_progress,
+                    target = sd_backend.DriveTarget.from_card(expected_target)
+                    if target.device != device:
+                        raise ValueError(f"the chosen drive is {target.device!r}, "
+                                         f"not {device!r}")
+                    rc = sd_backend.flash_sd(profile_id, asset, target, on_line, on_progress,
                                              confirmed=True, verify=verify,
-                                             before_open=before_open, **kwargs)
+                                             before_open=before_open)
                     ok = rc == 0
                 except _StoppedBeforeTheDrive:
                     on_line(_cancelled("flash"))

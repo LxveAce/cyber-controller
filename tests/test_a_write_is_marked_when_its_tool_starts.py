@@ -289,7 +289,7 @@ COPIES = {(ENGINE, "FlashEngine._flash_uf2"): Row(
             **{way: a_copy_to_a_uf2_drive("") for way, backend in NO_PORT.items()
                if backend == "uf2"}},
     NOTHING_WRITTEN)}
-#: Drive images bypass the app's runners. The writer starts dd itself on Linux and macOS.
+#: Drive images bypass the app's runners. The writer opens the device itself on Linux and macOS.
 #: Cancellation is unsafe once marked.
 SD_BACKEND = "src/core/backends/sd_backend.py"
 COPIES[(SD_BACKEND, "write_image")] = Row(
@@ -298,7 +298,7 @@ COPIES[(SD_BACKEND, "write_image")] = Row(
     ("Cancelled. Nothing was written.", False, ""))
 #: What each write that starts no tool is done by.
 DONE_BY = {(ENGINE, "FlashEngine._flash_uf2"): "shutil.copyfile",
-           (SD_BACKEND, "write_image"): "sd_backend._write_dd"}
+           (SD_BACKEND, "write_image"): "sd_backend._write_posix"}
 
 #: Count references by caller, including functions passed as values. Follow callers back to the
 #: engine where work is reserved and marked. Method lookup uses the first match by name.
@@ -358,7 +358,8 @@ RUNNER_AT = {
     "rtl8720_backend._run_stream": (rtl8720_backend, "_run_stream", lambda argv, on_line, limit: (
         rtl8720_backend.RunResult(0, True, limit))),
     "shutil.copyfile": (shutil, "copyfile", lambda source, target: target),
-    "sd_backend._write_dd": (sd_backend, "_write_dd", lambda image, device, on_line, *how: 0),
+    "sd_backend._write_posix": (sd_backend, "_write_posix",
+                                lambda image, device, on_line, *how, **more: 0),
 }
 
 
@@ -374,13 +375,13 @@ def port_named(argv) -> str | None:
 
 #: How the board a write goes to is read out of what each runner is started with. The AmebaD
 #: ImageTool is handed its bundle and then the port (``rtl8720_backend.flash_ambd``), a copy
-#: goes into the drive's folder, and dd is handed the device.
+#: goes into the drive's folder, and the image writer is handed the device.
 TOLD_BY = {
     "flash_core._run_stream": lambda argv, on_line, **how: port_named(argv),
     "tool_process.run": lambda argv, on_line, **how: port_named(argv),
     "rtl8720_backend._run_stream": lambda argv, on_line, limit: str(argv[2]),
     "shutil.copyfile": lambda source, target: str(Path(target).parent),
-    "sd_backend._write_dd": lambda image, device, *how, **more: device,
+    "sd_backend._write_posix": lambda image, device, *how, **more: device,
 }
 
 

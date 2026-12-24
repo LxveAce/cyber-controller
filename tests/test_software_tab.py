@@ -37,7 +37,7 @@ def test_software_tab_lists_oses_and_drives(qapp, monkeypatch):
     assert tab._os_desc.text()
 
     assert tab._drive_combo.count() == 1
-    assert tab._drive_combo.itemData(0) == r"\\.\PhysicalDrive9"
+    assert tab._drive_combo.itemData(0).device == r"\\.\PhysicalDrive9"
 
     tab._resolved = object()
     tab._os_combo.setCurrentIndex((tab._os_combo.currentIndex() + 1) % tab._os_combo.count())
@@ -150,4 +150,4 @@ def test_drive_scan_runs_off_the_gui_thread(qapp, monkeypatch):
 
     assert seen.get("ident") is not None
     assert seen["ident"] != gui_ident
-    assert tab._drive_combo.itemData(0) == r"\\.\PhysicalDrive9"
+    assert tab._drive_combo.itemData(0).device == r"\\.\PhysicalDrive9"

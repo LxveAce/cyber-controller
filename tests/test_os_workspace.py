@@ -80,11 +80,14 @@ def test_checked_bytes_and_target_facts_reach_the_writer(tmp_path, monkeypatch):
     target = {"device": "fake-disk", "identity": "unique"}
     calls = []
     monkeypatch.setattr(catalog.sd, "write_image",
-                        lambda *_a, **kwargs: calls.append(kwargs) or 0)
+                        lambda _image, drive, *_a, **_k: calls.append(drive) or 0)
     monkeypatch.setattr(catalog.sd, "verify_write", lambda *_a, **_k: True)
     assert catalog.write_prepared_image(prepared, "fake-disk", lambda _line: None,
                                         expected_target=target) == 0
-    assert calls[0]["expected_target"] is target
+    assert calls[0] == sd.DriveTarget.from_card(target)
+    with pytest.raises(ValueError, match="chosen drive"):
+        catalog.write_prepared_image(prepared, "another-disk", lambda _line: None,
+                                     expected_target=target)
     image.write_bytes(b"changed!!!x")
     with pytest.raises(ValueError, match="image changed"):
         catalog.write_prepared_image(prepared, "fake-disk", lambda _line: None,
@@ -116,7 +119,7 @@ def test_cli_uses_the_preparation_flow(tmp_path, monkeypatch):
                                     assume_yes=True, offline=True) == 0
     assert calls[0][1]["local_image"] == str(image)
     assert writes[0].get("expected_target") is not None
-    assert writes[0]["expected_target"]["identity"] == "fake-medium"
+    assert writes[0]["expected_target"].identity == "fake-medium"
 
 
 def test_cli_erase_question_names_fixed_disk_and_volumes(tmp_path, monkeypatch, capsys):
@@ -390,8 +393,8 @@ def test_writer_refuses_a_reused_disk_path_before_raw_open(tmp_path, monkeypatch
     monkeypatch.setattr(sd, "_write_windows", lambda *_a, **_k: pytest.fail("raw open"))
 
     with pytest.raises(ValueError, match="identity"):
-        sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True,
-                       expected_target=selected)
+        sd.write_image(str(image), sd.DriveTarget.from_card(selected), lambda _line: None,
+                       confirmed=True)
 
 
 def test_writer_refuses_same_reader_with_changed_medium_before_raw_open(tmp_path, monkeypatch):
@@ -406,8 +409,8 @@ def test_writer_refuses_same_reader_with_changed_medium_before_raw_open(tmp_path
     monkeypatch.setattr(sd, "_write_windows", lambda *_a, **_k: pytest.fail("raw open"))
 
     with pytest.raises(ValueError, match="medium_id"):
-        sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True,
-                       expected_target=selected)
+        sd.write_image(str(image), sd.DriveTarget.from_card(selected), lambda _line: None,
+                       confirmed=True)
 
 
 def test_windows_locks_volume_before_opening_its_disk(tmp_path, monkeypatch):
@@ -431,7 +434,7 @@ def test_windows_locks_volume_before_opening_its_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(sd.ctypes, "windll", SimpleNamespace(kernel32=Kernel()), raising=False)
     monkeypatch.setattr(sd, "_configure_kernel32", lambda _kernel: None)
     assert _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
-                        volume_paths=[volume]) == 1
+                        volume_paths=[volume], expected_disk_id="") == 1
     assert opened == [volume]
 
 
@@ -447,7 +450,9 @@ def test_windows_writer_receives_detected_volume_paths(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(sd, "_write_windows",
                         lambda *_a, **kwargs: seen.append(kwargs["volume_paths"]) or 0)
-    assert sd.write_image(str(image), "fake-disk", lambda _line: None, confirmed=True) == 0
+    monkeypatch.setattr(sd, "raw_write_permission_reason", lambda: None)
+    assert sd.write_image(str(image), sd.DriveTarget.from_card(disk), lambda _line: None,
+                          confirmed=True) == 0
     assert seen == [["\\\\.\\X:"]]
 
 

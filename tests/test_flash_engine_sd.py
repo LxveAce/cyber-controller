@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.flash_engine import FlashEngine, FirmwareProfile, FlashStatus
+from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashStatus
 
 sd_backend = pytest.importorskip("src.core.backends.sd_backend")
 
@@ -16,12 +16,15 @@ _ASSET = {"name": "pwnagotchi.img.xz",
           "size": 10}
 
 
+_DRIVE = {"device": "/dev/sdb"}
+
+
 def test_flash_sd_image_delegates_to_backend_with_confirm(monkeypatch):
     rec = {}
 
-    def fake_flash_sd(profile_id, asset, device, on_line, on_progress=None,
+    def fake_flash_sd(profile_id, asset, target, on_line, on_progress=None,
                       confirmed=False, verify=True, before_open=None):
-        rec.update(profile_id=profile_id, asset=asset, device=device,
+        rec.update(profile_id=profile_id, asset=asset, device=target.device,
                    confirmed=confirmed, verify=verify)
         # The engine's mark of the write, made as the drive is about to be opened.
         before_open()
@@ -36,7 +39,8 @@ def test_flash_sd_image_delegates_to_backend_with_confirm(monkeypatch):
     lines = []
     eng = FlashEngine()
     ok = eng.flash_sd_image("pwnagotchi", _ASSET, "/dev/sdb",
-                            lambda pct, msg: lines.append((pct, msg)), confirmed=True)
+                            lambda pct, msg: lines.append((pct, msg)), confirmed=True,
+                            expected_target=_DRIVE)
     assert ok is True
     assert rec == {"profile_id": "pwnagotchi", "asset": _ASSET, "device": "/dev/sdb",
                    "confirmed": True, "verify": True, "marked": True}
@@ -52,7 +56,8 @@ def test_flash_sd_image_requires_confirmation(monkeypatch):
 
     eng = FlashEngine()
     with pytest.raises(ValueError):
-        eng.flash_sd_image("pwnagotchi", _ASSET, "/dev/sdb", confirmed=False)
+        eng.flash_sd_image("pwnagotchi", _ASSET, "/dev/sdb", confirmed=False,
+                           expected_target=_DRIVE)
     # Without confirmation the backend must never attempt a write.
     assert called["flash"] is False
 
@@ -60,7 +65,8 @@ def test_flash_sd_image_requires_confirmation(monkeypatch):
 def test_flash_sd_image_returns_false_on_nonzero_rc(monkeypatch):
     monkeypatch.setattr(sd_backend, "flash_sd", lambda *a, **k: 1)
     eng = FlashEngine()
-    assert eng.flash_sd_image("raspyjack", _ASSET, "/dev/sdb", confirmed=True) is False
+    assert eng.flash_sd_image("raspyjack", _ASSET, "/dev/sdb", confirmed=True,
+                              expected_target=_DRIVE) is False
     assert eng.status is FlashStatus.ERROR
 
 
@@ -71,7 +77,8 @@ def test_flash_sd_image_false_on_backend_exception(monkeypatch):
     monkeypatch.setattr(sd_backend, "flash_sd", boom)
     eng = FlashEngine()
     # A backend blow-up is caught and reported as failure, never a false success.
-    assert eng.flash_sd_image("kali-arm", _ASSET, "/dev/sdb", confirmed=True) is False
+    assert eng.flash_sd_image("kali-arm", _ASSET, "/dev/sdb", confirmed=True,
+                              expected_target=_DRIVE) is False
     assert eng.status is FlashStatus.ERROR
 
 
