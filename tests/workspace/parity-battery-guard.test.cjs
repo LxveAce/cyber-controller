@@ -26,7 +26,7 @@ test("Drive shows charge, reviews both policies and refuses a changed power sour
   const writes = [];
   const health = {battery_percent: 3, charging: false};
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();

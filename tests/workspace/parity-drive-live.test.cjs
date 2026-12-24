@@ -34,7 +34,7 @@ async function workspace(t, conflicts = false) {
     return JSON.parse(line.value);
   }
   const origin = "https://workspace.invalid";
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();

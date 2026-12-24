@@ -49,7 +49,7 @@ async function open(t, options = {}) {
   page.setDefaultTimeout(10000);
   const seen = {stops: [], accepts: [], existing: [], policies: [], unexpected: [], errors: []};
   page.on("pageerror", error => seen.errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const address = url.pathname + url.search;

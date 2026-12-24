@@ -38,7 +38,7 @@ test("Drive alerts in the signed-in Notifications shell", async t => {
 
   let changeOnConfirm = false, interrupt = false;
   const origin = "http://localhost";
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
