@@ -254,8 +254,6 @@ class SecureStorage:
         self._passphrase = passphrase
         log.info("SecureStorage: AES-256-GCM (scrypt KDF) initialised")
 
-    # ── Encrypt / Decrypt ────────────────────────────────────────────
-
     def encrypt(self, data: dict[str, Any]) -> bytes:
         """Serialize *data* to JSON and encrypt it with AES-256-GCM.
 
@@ -320,8 +318,6 @@ class SecureStorage:
             return AESGCM(key).decrypt(nonce, ct, None)
         except Exception as exc:  # InvalidTag etc. — never leak which
             raise ValueError("Decryption failed — wrong passphrase or tampered data") from exc
-
-    # ── File operations ──────────────────────────────────────────────
 
     def save(self, data: dict[str, Any], path: str | Path) -> None:
         """Encrypt and write *data* to *path* with owner-only (0600) permissions."""

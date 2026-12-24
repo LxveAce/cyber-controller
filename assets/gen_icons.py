@@ -53,9 +53,7 @@ def chip_pins(cx, cy, half, stub):
     return "".join(out)
 
 
-# ---- icon geometry (inner markup only) -------------------------------------
 ICONS: dict[str, str] = {
-    # --- CC feature / tab icons ---
     "connect": '<path d="M10 14a3.2 3.2 0 0 1 0-4.5l2-2a3.2 3.2 0 0 1 4.5 4.5l-1 1"/>'
                '<path d="M14 10a3.2 3.2 0 0 1 0 4.5l-2 2a3.2 3.2 0 0 1-4.5-4.5l1-1"/>',
     "operate": '<line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/>'
@@ -115,7 +113,6 @@ ICONS: dict[str, str] = {
     "console": '<rect x="3.5" y="5" width="17" height="14" rx="2" fill="none"/>'
                '<path d="M7 10l2.6 2-2.6 2"/><line x1="11.8" y1="15" x2="16.5" y2="15"/>',
 
-    # --- brand / product marks ---
     "cybercontroller": '<rect x="3" y="5" width="18" height="14" rx="2.2" fill="none"/>'
                        '<path d="M7 10l3 2.5-3 2.5"/><line x1="12.5" y1="15" x2="16.5" y2="15"/>',
     "lxvelabs": '<path d="M12 3l7.5 4.3v9.4L12 21l-7.5-4.3V7.3z" fill="none"/>'

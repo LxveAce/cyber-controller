@@ -39,7 +39,7 @@ window.CCViews["map-offline"] = function (ctx) {
     wireBtn("mapo-retry", function () { ctl.retry(); });
   })();
 
-  // ── MAP ▸ Offline maps ▸ Cached tiles mode ─────────────────────────────────
+  // ── MAP ▸ Offline maps ▸ Cached tiles mode
   // Show reads the local tile cache. Opening the tab or switching modes
   // needs no request, download or location fix. The renderer already
   // knows the providers. Only decoded images count as cache hits.

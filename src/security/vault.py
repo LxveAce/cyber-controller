@@ -177,8 +177,6 @@ def _unwrap(slot: dict, kek: bytes) -> Optional[bytes]:
         return None
 
 
-# ── header / status ──────────────────────────────────────────────────
-
 def exists() -> bool:
     """True if a vault (header or data) is present — used by the gate's tamper fail-closed check."""
     return _hdr_path().exists() or _data_path().exists()
@@ -406,8 +404,6 @@ def _replace_header(candidate: dict, dek: bytes, joint: bytes) -> None:
         raise JoinInDoubt("the header could not be read after its replace failed") from failed
 
 
-# ── provisioning ─────────────────────────────────────────────────────
-
 def set_factor(name: str, secret: bytes, unlock_with: Optional[dict] = None) -> None:
     """Create the vault (first factor) or add/replace a keyslot for *name*.
 
@@ -476,8 +472,6 @@ def remove_factor(name: str) -> None:
             del slots[name]
             _save_hdr(hdr)
 
-
-# ── open / use ───────────────────────────────────────────────────────
 
 class Vault:
     """Decrypted handle over the vault data (AES-256-GCM under the DEK). Data on disk is ciphertext."""
@@ -578,7 +572,6 @@ class Vault:
                 pass
             restrict_to_current_user(p)
 
-    # ── changing a factor's secret ────────────────────────────────────
     # The gate's verifier, a key file on a stick and this vault's slot all have to agree on a
     # factor's secret, and they cannot be written together. So a change is made in two steps.
     # The new secret gets a second slot (stage). When the rest of the change is done, that slot
@@ -664,7 +657,6 @@ class Vault:
             return False
         return self._edit_slots(lambda slots, wrap: slots.__setitem__(name, wrap(secret)))
 
-    # ── the recovery code's proof ─────────────────────────────────────
     # A code is the way out of a vault that needs the password and the key together only when
     # it opens this vault. A verifier in the gate file and a slot with the right name prove
     # nothing: the slot can wrap another key, and the gate can have taken another code since.

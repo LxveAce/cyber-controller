@@ -26,8 +26,6 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
-# ── rows ─────────────────────────────────────────────────────────────────────
-
 
 @dataclass(frozen=True)
 class Text:
@@ -82,8 +80,6 @@ class Button:
 
 
 Row = Text | Edit | Radio | Status | Button
-
-# ── Win32 ─────────────────────────────────────────────────────────────────────
 
 LRESULT = ctypes.c_ssize_t
 INT_PTR = ctypes.c_ssize_t

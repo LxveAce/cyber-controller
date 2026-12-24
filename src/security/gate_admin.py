@@ -497,8 +497,6 @@ def remove_gate(authority: Optional["vault.Vault"]) -> bool:
     return True
 
 
-# ── the recovery code ────────────────────────────────────────────────
-
 def _in_hand(authority: Optional["vault.Vault"]) -> "vault.Vault":
     if authority is None:
         raise Refused(
@@ -671,8 +669,6 @@ def remove_recovery_code(authority: Optional["vault.Vault"] = None, *,
                          {"vault_slot_kept": True} if authority is None and vault.exists() else {})
     return had
 
-
-# ── what the gate asks for ───────────────────────────────────────────
 
 @_alone
 def set_policy(policy: str, authority: Optional["vault.Vault"] = None, *,
@@ -883,8 +879,6 @@ def set_duress_wipe(threshold: int) -> None:
     pk.set_wipe_on_failures(threshold)
     audit_trail.note("access_gate_duress_wipe_set", {"after_failures": threshold})
 
-
-# ── at every unlock ──────────────────────────────────────────────────
 
 def settle(password: Optional[str] = None,
            drives: Optional[list[Path]] = None) -> Optional["vault.Vault"]:

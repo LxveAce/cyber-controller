@@ -560,8 +560,6 @@ class AuditTrail:
         if self._persist_path is not None:
             self._init_persistence()
 
-    # ── the files ────────────────────────────────────────────────────
-
     @staticmethod
     def _harden_perms(path: Path) -> None:
         """POSIX 0600 for the owner-only promise (a no-op on Windows, where the ACL does it).
@@ -990,8 +988,6 @@ class AuditTrail:
         with self._lock:
             return self._unconfirmed
 
-    # ── recording ────────────────────────────────────────────────────
-
     def record(self, action: str, details: dict[str, Any] | None = None) -> AuditEntry:
         """Append a record and return it. A record that is not written, because the log is full
         or because the system refused a call on its way, is counted, and given back all the
@@ -1107,8 +1103,6 @@ class AuditTrail:
         """Write the counts that :meth:`record_repeat` still holds. Called when the app closes."""
         with self._lock:
             self._settle(float("inf"))
-
-    # ── reading ──────────────────────────────────────────────────────
 
     def _lines(self) -> Iterator[bytes]:
         for path in self.files():

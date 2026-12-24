@@ -246,7 +246,7 @@ class _WardriveCapture(QObject):
         self.line.emit(f"Wardrive stopped — {count} APs logged to {self._out_path}")
         self.stopped.emit()
 
-    # -- line callbacks (fire on the DeviceManager reader threads) --
+    # Line callbacks fire on the DeviceManager reader threads.
     def _on_gps_line(self, ln: str) -> None:
         if not ln:
             return

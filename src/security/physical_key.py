@@ -76,14 +76,10 @@ _COUNTERS = ("failed_attempts", "wipe_failures", "wipe_on_failures")
 _OPEN_BYTES = 32
 
 
-# ── config location (overridable for tests) ──────────────────────────
-
 def _config_path() -> Path:
     override = os.environ.get("CC_GATE_CONFIG")
     return Path(override) if override else (_CONFIG_DIR / _CONFIG_NAME)
 
-
-# ── scrypt verifier helpers ──────────────────────────────────────────
 
 def _scrypt(data: bytes, salt: bytes) -> bytes:
     return hashlib.scrypt(data, salt=salt, n=_N, r=_R, p=_P, dklen=_DKLEN, maxmem=_MAXMEM)
@@ -106,8 +102,6 @@ def _check_verifier(data: bytes, ver) -> bool:
         return False
     return hmac.compare_digest(_scrypt(data, salt), want)
 
-
-# ── admission: is this a file this app wrote ─────────────────────────
 
 def _is_int(value, low: int, high: int) -> bool:
     return type(value) is int and low <= value <= high
@@ -217,8 +211,6 @@ def _read_config() -> tuple[str, dict]:
         return "corrupt", {**_defaults(), "__corrupt__": True}
 
 
-# ── config persistence ───────────────────────────────────────────────
-
 def load_config() -> dict:
     """The gate's configuration. A file that is there and is not a gate file gives the defaults
     with ``__corrupt__`` set: the gate is then closed, never open."""
@@ -276,7 +268,6 @@ def save_config(cfg: dict) -> None:
     restrict_to_current_user(path)
 
 
-# ── atomic read-modify-write of the gate config ──────────────────────
 # The failure counter is the backbone of the brute-force lockout, so incrementing it must be
 # atomic. A bare load_config()→mutate→save_config() is a lost-update race: two concurrent unlock
 # attempts (threads OR separate "relaunch and keep guessing" processes) both read N and both write
@@ -314,8 +305,6 @@ def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
                 save_config(cfg)
     return result
 
-
-# ── status ───────────────────────────────────────────────────────────
 
 def _now() -> float:
     import time
@@ -679,8 +668,6 @@ def set_policy(policy: str) -> None:
     _locked_config_update(_set)
 
 
-# ── admin password factor ────────────────────────────────────────────
-
 def password_bytes(password) -> bytes:
     """*password* as the bytes its verifier and its vault slot are made from.
 
@@ -724,8 +711,6 @@ def verify_admin_password(password: str) -> bool:
     except ValueError:
         return False
 
-
-# ── physical USB key factor ──────────────────────────────────────────
 
 def _new_key_id() -> str:
     alphabet = string.ascii_uppercase + string.digits
@@ -1096,8 +1081,6 @@ def settle_key(drives: Optional[list[Path]] = None) -> Optional[bytes]:
     return None
 
 
-# ── policy evaluation ────────────────────────────────────────────────
-
 class _Verdict(NamedTuple):
     granted: bool
     reason: str
@@ -1142,7 +1125,6 @@ def key_alone_suffices(drives: Optional[list[Path]] = None) -> bool:
             and _evaluate_policy(cfg, None, drives)[0])
 
 
-# ── the recovery code ────────────────────────────────────────────────
 # A recovery code is typed where the password is and stands in for every factor, whatever the
 # policy: it is for the day the password is forgotten or the key is lost.
 #

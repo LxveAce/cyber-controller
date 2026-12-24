@@ -134,8 +134,6 @@ def adopt_vault(password: Optional[str] = None) -> bool:
         return _CURRENT_VAULT is not None
 
 
-# ── after a duress wipe ──────────────────────────────────────────────
-
 #: What a change of the gate is answered with on a copy that was wiped.
 WIPED_NO_CHANGE = gate_admin.WIPED
 
@@ -222,8 +220,6 @@ def reset_after_wipe_cli() -> int:
           "and no encrypted vault.")
     return 0
 
-
-# ── enforcement (startup) ────────────────────────────────────────────
 
 def _uses_gui_unlock(ui: str | None) -> bool:
     """Whether a dialog is the unlock prompt.
@@ -500,8 +496,6 @@ def _unlock_console() -> Tuple[bool, Optional[str]]:
             break   # nothing is left to check another answer against
     return False, None
 
-
-# ── setup / management (CLI) ─────────────────────────────────────────
 
 def gate_state() -> dict:
     """The gate as every surface shows it: the command line, the workspace and the dialogs.
