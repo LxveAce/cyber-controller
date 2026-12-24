@@ -665,7 +665,7 @@
     const fileHref = ref => "/work/analyze/packets?file=" + encodeURIComponent(ref);
     const allowedFiles = new Set((initial.openFiles || []).map(fileHref));
     const nonce = doc.querySelector("script[nonce]")?.nonce;
-    const legacy = new Set(initial.legacyReports);
+    const legacy = new Set(initial.legacyPages);
     const router = createRouter(catalog, {
       available: catalog.modules.filter(item => !legacy.has(item.slug)).map(item => item.slug),
       nonce,

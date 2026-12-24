@@ -207,6 +207,17 @@ def test_calculator_uses_the_browser_without_opening_a_server_command():
         assert reply.status_code == 403 and "Local action only" in reply.json["error"]
 
 
+def test_preview_only_monitoring_pages_use_their_installed_legacy_view():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(app)
+        boot = bootstrap(client)[1]
+        for page in ("sensing", "followers", "history", "incidents"):
+            assert page not in boot["disconnected"]
+            assert page in boot["legacyPages"]
+        assert "calculator" not in boot["legacyPages"]
+
+
 def test_gate_and_desktop_host_are_server_owned():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True
