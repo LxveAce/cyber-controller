@@ -6,7 +6,7 @@ window.CCViews["device-fw"] = function (ctx) {
     notifyDesktop
   } = ctx;
 
-  // ── firmware card: how a flash ended ──
+  // Firmware card: how a flash ended.
   // The final event decides the card's words. `note` is the desktop notification title.
   function flashEnding(d) {
     if (d.success === true && d.wrote === true) {

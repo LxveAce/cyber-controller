@@ -8,7 +8,7 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const views = require("./reform_views.cjs");
 const source = views.source(), markup = views.template();
 const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("),
-  source.indexOf("  // ── SETTINGS:"));
+  source.indexOf("  // Settings:"));
 const start = source.indexOf("// Every chip is a keyboard-operable switch");
 const end = source.indexOf("    // Updates card", start);
 assert(start >= 0 && end > start, "settings block markers not found");

@@ -39,7 +39,7 @@ window.CCViews["settings"] = function (ctx) {
     status.setAttribute("data-run-only", String(runOnly));
   }
 
-  // ── SETTINGS: live read + owner write-back to the real settings store
+  // Settings: live read + owner write-back to the real settings store
   // Hydrates every control from /api/settings, then Save posts the whole form back (secret-free:
   // the WiGLE token only leaves the box when the user types a NEW one). Gate status stays read-only.
   function chipOn(el) { return !!(el && el.classList.contains("on")); }

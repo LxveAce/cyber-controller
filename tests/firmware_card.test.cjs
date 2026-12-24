@@ -8,7 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = require("./reform_views.cjs").source();
-const start = source.indexOf('  // ── firmware card: how a flash ended ──');
+const start = source.indexOf('  // Firmware card: how a flash ended.');
 const end = source.indexOf('  initFirmware();', start);
 assert(start >= 0 && end > start);
 const template = require("./reform_views.cjs").template();

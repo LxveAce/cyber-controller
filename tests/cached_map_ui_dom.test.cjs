@@ -15,7 +15,7 @@ function slice(startsWith, endStartsWith) {
   return lines.slice(s, e).join("\n");
 }
 const wireBtnSrc = SRC.match(/  function wireBtn\(id, fn\) \{[\s\S]*?\n  \}/)[0];
-const initSrc = slice("  // ── MAP ▸ Offline maps ▸ Cached tiles mode", "};");
+const initSrc = slice("  // Map: offline maps, cached tiles mode.", "};");
 
 // Page and loader doubles
 function harness(ignoreAbort = false) {
