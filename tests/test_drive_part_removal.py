@@ -87,3 +87,13 @@ def test_removed_wigle_part_takes_its_placed_rows(tmp_path):
     left = store.read(session.id, "observations", 0, 10).rows
     assert [(row["address"], row["lat"]) for row in left] == [(SECOND, None), (THIRD, 1)]
     assert store.load(session.id).counts["rows"] == 2
+
+
+def test_drive_state_shows_a_failing_field_subscriber(field):
+    def broken(item):
+        raise RuntimeError("cannot record")
+
+    field.hub.subscribe("status", broken)
+    field.hub.publish("status", {})
+    (failure,) = field.drive.state()["subscriber_errors"]
+    assert failure["channel"] == "status" and failure["count"] == 1

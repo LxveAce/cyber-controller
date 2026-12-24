@@ -1,6 +1,8 @@
 """Synchronous delivery of field events on the publishing thread."""
 
+import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from threading import Lock
 
 from .aircraft import Aircraft
@@ -20,11 +22,31 @@ _CHANNELS = {
 }
 
 
+_log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SubscriberError:
+    channel: str
+    subscriber: str
+    count: int
+    error: str
+
+
 class FieldHub:
     def __init__(self):
         self._lock = Lock()
         self._listeners = {name: {} for name in _CHANNELS}
-        self.callback_errors = 0
+        self._errors: dict[object, SubscriberError] = {}
+
+    @property
+    def callback_errors(self) -> int:
+        return sum(error.count for error in self.errors())
+
+    def errors(self) -> list[SubscriberError]:
+        """Each subscriber that raised, with how often and its latest error."""
+        with self._lock:
+            return list(self._errors.values())
 
     def subscribe(self, channel: str, callback: Callable) -> Callable[[], None]:
         """Callbacks must not block. Unsubscribing affects the next publication."""
@@ -44,10 +66,20 @@ class FieldHub:
         if channel not in _CHANNELS or not isinstance(item, _CHANNELS[channel]):
             raise ValueError("invalid field event")
         with self._lock:
-            callbacks = tuple(self._listeners[channel].values())
-        for callback in callbacks:
+            callbacks = tuple(self._listeners[channel].items())
+        for token, callback in callbacks:
             try:
                 callback(item)
-            except Exception:
-                with self._lock:
-                    self.callback_errors += 1
+            except Exception as exc:
+                self._failed(channel, token, callback, exc)
+
+    def _failed(self, channel, token, callback, exc) -> None:
+        name = getattr(callback, "__qualname__", None) or repr(callback)
+        text = f"{type(exc).__name__}: {exc}"[:300]
+        with self._lock:
+            prior = self._errors.get(token)
+            self._errors[token] = SubscriberError(channel, name, prior.count + 1 if prior else 1, text)
+        # Every later failure of the same subscriber is counted, not logged, so a subscriber
+        # that raises on every sighting cannot flood the log.
+        if prior is None:
+            _log.error("Field subscriber %s failed on %s", name, channel, exc_info=exc)

@@ -576,15 +576,18 @@ class DriveService:
         uploads = self._uploads.status() if self._uploads else None
         position = self._ctx.service("position")
         gps = position.status() if position is not None else {"usable": False, "state": "missing"}
+        failures = [vars(error) for error in self._ctx.hub.errors()]
         if drive is None:
-            return dict(active=False, state="stopped", session=None, position=gps, uploads=uploads)
+            return dict(active=False, state="stopped", session=None, position=gps, uploads=uploads,
+                        subscriber_errors=failures)
         recorder = drive.recorder
         counts = recorder.counters()
         state = "running" if gps.get("usable") or counts["placed"] else "waiting"
         return dict(active=True, state="stopping" if drive.stopping else state,
                     session=recorder.session.to_json(), position=gps, counts=counts, uploads=uploads,
                     boards=recorder.boards() if isinstance(recorder, _BoardRecorder) else [],
-                    warnings=[warning.to_json() for warning in recorder.warnings()])
+                    warnings=[warning.to_json() for warning in recorder.warnings()],
+                    subscriber_errors=failures)
 
     def live(self, cursor, limit) -> dict:
         drive = self._active
