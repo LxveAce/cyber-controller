@@ -964,6 +964,10 @@
         if (active.aborted || reply.stale || (response.ok && reply.revision !== revision)) {
           return {state: "stale"};
         }
+        if (reply.reference) {
+          status.textContent = reply.error;
+          return UNKNOWN;
+        }
         if (reply.interrupted) return UNKNOWN;
         if (!response.ok || reply.id !== event.id || reply.documentId !== event.documentId) {
           return REFUSED;
@@ -1114,6 +1118,10 @@
       if (!ran && !current()) return REFUSED;
       if (!response.ok) {
         const given = typeof reply?.error === "string" && reply.error;
+        if (given && reply.reference) {
+          status.textContent = given;
+          return UNKNOWN;
+        }
         // A command that may have run did not only when the door refused it, marked "refused",
         // or the app asked for a sign-in or a review instead. Anything else, such as a gateway's
         // timeout with a reason of its own, is unknown.

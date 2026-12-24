@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import secrets
+import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from io import BytesIO
@@ -13,6 +14,7 @@ from typing import Callable
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
+from src.core import redaction
 from src.ui.web.gate_api import made_here
 
 from . import persistence, query
@@ -147,6 +149,17 @@ def redact(value, withheld):
     if isinstance(value, (list, tuple)):
         return [redact(item, withheld) for item in value]
     return value
+
+
+def _failure(call, error):
+    reference = secrets.token_hex(4)
+    # An exception may echo inputs. Scrub the formatted trace before any log sink sees it.
+    inputs = tuple(value for value in call.request.values() if isinstance(value, str) and value)
+    known = replace(redaction.Known.here(), secrets=inputs)
+    trace = redaction.redact("".join(traceback.format_exception(error)), known).text
+    logging.getLogger(__name__).error("Workspace command %s failed [%s]\n%s",
+                                      call.command["id"], reference, trace)
+    return f"Command failed. Reference {reference}.", reference
 
 
 def register(app, bp, book, services, requires_auth, authorize):
@@ -405,9 +418,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         except HTTPException:
             raise
         except Exception as error:
-            logging.getLogger(__name__).warning("Workspace checks refused %s (%s)",
-                                                call.command["id"], type(error).__name__)
-            return refused(call, "Could not verify command inputs or targets.")
+            message, _ = _failure(call, error)
+            return refused(call, message + " Could not verify command inputs or targets.")
         if not isinstance(prepared, Invocation):
             return prepared
         call = prepared
@@ -420,10 +432,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         except HTTPException:
             raise
         except Exception as error:
-            # Exception messages and request values can contain credentials.
-            logging.getLogger(__name__).error("Workspace command %s interrupted (%s)",
-                                              call.command["id"], type(error).__name__)
+            message, reference = _failure(call, error)
             audit("workspace_failed", call)
-            return jsonify(error="Interrupted. State unknown.", interrupted=True), 503
+            return jsonify(error=message + " State unknown.", reference=reference), 503
 
     return open_document

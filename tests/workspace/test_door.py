@@ -244,9 +244,16 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert post(post().json["decision"]).status_code == 503
         handler.assert_not_called()
         field.starting = lambda: nullcontext(True)
-        handler.side_effect = RuntimeError("private")
+        handler.side_effect = RuntimeError("read failed for USB-A password=private")
         with caplog.at_level(logging.ERROR):
-            assert post(post().json["decision"]).status_code == 503
+            failed = post(post().json["decision"])
+        assert failed.status_code == 503
+        assert failed.json["error"].startswith("Command failed.")
+        assert failed.json["reference"] in failed.json["error"]
+        assert failed.json["reference"] in caplog.text
+        assert not failed.json.get("interrupted") and b"read failed" not in failed.data
+        assert "Traceback" in caplog.text and "read failed" in caplog.text
+        assert "USB-A" not in caplog.text
         assert "RuntimeError" in caplog.text and "private" not in caplog.text
         actions = {entry.args[0] for entry in field.audit.call_args_list}
         assert {"workspace_review", "workspace_accepted", "workspace_refused",
