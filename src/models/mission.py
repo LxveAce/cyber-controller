@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
+
+log = logging.getLogger(__name__)
+
+#: What the log says of a saved step that still carries the timeout earlier versions wrote.
+TIMEOUT_NOT_USED = ("Mission step {index} sets a timeout of {value!r}. A mission step has no "
+                    "timeout and the value is not used.")
 
 
 class StepCondition(Enum):
@@ -32,8 +39,7 @@ class MissionStatus(Enum):
 @dataclass
 class MissionStep:
     """Send the command to device_port only when the condition passes with
-    condition_args. timeout limits the step in seconds. delay_after is the wait in
-    seconds after sending.
+    condition_args. delay_after is the wait in seconds after sending.
     """
 
     device_port: str
@@ -41,7 +47,6 @@ class MissionStep:
     delay_after: float = 0.0
     condition: StepCondition = StepCondition.ALWAYS
     condition_args: dict[str, Any] = field(default_factory=dict)
-    timeout: float = 30.0
     description: str = ""
 
     def to_dict(self) -> dict:
@@ -51,13 +56,14 @@ class MissionStep:
             "delay_after": self.delay_after,
             "condition": self.condition.value,
             "condition_args": self.condition_args,
-            "timeout": self.timeout,
             "description": self.description,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> MissionStep:
+    def from_dict(cls, data: dict, index: int = 0) -> MissionStep:
         data = dict(data)
+        if "timeout" in data:
+            log.warning(TIMEOUT_NOT_USED.format(index=index + 1, value=data.pop("timeout")))
         data["condition"] = StepCondition(data.get("condition", "always"))
         return cls(**data)
 
@@ -128,7 +134,8 @@ class Mission:
     @classmethod
     def from_dict(cls, data: dict) -> Mission:
         data = dict(data)
-        data["steps"] = [MissionStep.from_dict(s) for s in data.get("steps", [])]
+        data["steps"] = [MissionStep.from_dict(s, index)
+                         for index, s in enumerate(data.get("steps", []))]
         data["status"] = MissionStatus(data.get("status", "draft"))
         if isinstance(data.get("created_at"), str):
             data["created_at"] = datetime.fromisoformat(data["created_at"])
