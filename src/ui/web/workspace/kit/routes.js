@@ -646,7 +646,9 @@
     const fileHref = ref => "/work/analyze/packets?file=" + encodeURIComponent(ref);
     const allowedFiles = new Set((initial.openFiles || []).map(fileHref));
     const nonce = doc.querySelector("script[nonce]")?.nonce;
+    const legacy = new Set(initial.legacyReports);
     const router = createRouter(catalog, {
+      available: catalog.modules.filter(item => !legacy.has(item.slug)).map(item => item.slug),
       nonce,
       authorize: (slug, refs) => !Object.keys(refs).length ||
         (slug === "packets" && Object.keys(refs).length === 1 &&
@@ -659,6 +661,10 @@
         win.location.replace(target.fallback || target.href);
         return;
       }
+    }
+    if (legacy.has(route.slug)) {
+      win.location.replace(router.resolve(route.href).fallback);
+      return;
     }
     const headers = {"X-Workspace-Document": initial.documentId};
     let wireRevision = initial.revision;

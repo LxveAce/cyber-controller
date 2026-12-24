@@ -36,6 +36,8 @@ class Catalogue:
     declarations: dict
     owners: dict
     free_text: dict
+    browser: frozenset = frozenset()
+    fixture_only: frozenset = frozenset()
 
     def bind(self, services):
         bound = {}
@@ -181,6 +183,9 @@ def catalogue(root, *, preview=False, required=()):
             raise ValueError(f"{new}: weaker fixture replacement")
         replaced.add(old)
     production = {key: item for key, item in all_commands.items() if key not in fixtures}
+    browser = frozenset(key for key, item in production.items() if item["handler"] == "browser")
+    fixture_only = {all_commands[key]["page"] for key in fixtures} - {
+        item["page"] for item in production.values()}
     sample = [item for key, item in all_commands.items() if key not in replacements]
     sample_registry = Registry([{"version": 1, "commands": sample}], **names)
     registry = Registry([{"version": 1, "commands": list(production.values())}], **names)
@@ -189,4 +194,5 @@ def catalogue(root, *, preview=False, required=()):
     if missing:
         raise ValueError(f"Missing required bindings: {sorted(missing)}")
     return Catalogue(modules, sample_registry if preview else registry,
-                     {k: sorted(v) for k, v in names.items()}, declarations, owners, free_text)
+                     {k: sorted(v) for k, v in names.items()}, declarations, owners, free_text,
+                     browser, frozenset(fixture_only) if not preview else frozenset())

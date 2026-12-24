@@ -192,6 +192,21 @@ def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):
         assert "file is not a database" in caplog.text and "Traceback" in caplog.text
 
 
+def test_calculator_uses_the_browser_without_opening_a_server_command():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        boot = bootstrap(client, "/work/operate/calculator")[1]
+        assert "calculator" not in boot["disconnected"]
+        registry = client.get(COMMANDS).json
+        name = "calculator.calculate"
+        assert name not in registry["disabled"]
+        event = dict(id=name, documentId=boot["documentId"], revision=boot["revision"],
+                     registryRevision=registry["revision"], request=dict(freq=433, unit="mhz", vf=1))
+        reply = client.post(INVOKE, headers=headers, json=event)
+        assert reply.status_code == 403 and "Local action only" in reply.json["error"]
+
+
 def test_gate_and_desktop_host_are_server_owned():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True

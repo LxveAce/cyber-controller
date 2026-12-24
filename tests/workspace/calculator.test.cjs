@@ -12,11 +12,11 @@ const manifest = require("../../src/ui/web/workspace/pages/operate/calculator.js
 const { parseInputs } = require("../../src/ui/web/workspace/pages/operate/calculator.js");
 
 const catalog = {
-  pages: ["calculator"], contexts: ["calculator"], handlers: ["calculator.calculate"],
+  pages: ["calculator"], contexts: ["document"], handlers: ["browser"],
   roles: ["operator", "viewer"], capabilities: [],
 };
 const snapshot = { version: 1, revision: "example", commands: manifest.commands, disabled: {} };
-const access = { role: "viewer", context: "calculator", host: "browser", capabilities: {} };
+const access = { role: "viewer", context: "document", host: "browser", capabilities: {} };
 
 test("the Antenna tab resolves to the registered read-only calculator without a device", () => {
   const router = createRouter(routes);

@@ -164,8 +164,10 @@ def _failure(call, error):
 
 def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
-    connected = {book.owners[name] for name in bound}.union(services.table_pages)
-    disconnected = sorted(PAGES.keys() - connected)
+    connected = {book.owners[name] for name in bound.keys() | book.browser}.union(services.table_pages)
+    legacy_reports = sorted(page for page in book.fixture_only - connected
+                            if page in PAGES and PAGES[page][0] == "reports" and PAGES[page][1].get("legacy"))
+    disconnected = sorted(PAGES.keys() - connected - set(legacy_reports))
     # Indexing only previews local files. READ also covers actions such as connecting a board.
     actions = {book.owners[name] for name in bound if name != "library.index"}
     read_only_tables = sorted(set(services.table_pages) - actions)
@@ -219,7 +221,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         for name, slot in book.owners.items():
             if name in LOCAL:
                 continue
-            if name not in bound:
+            if name not in bound and name not in book.browser:
                 disabled[name] = unavailable + "No installed handler."
             elif name == "withdraw":
                 if not owed:
@@ -259,7 +261,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         receipt_key = hashlib.sha256(session["csrf"].encode()).hexdigest()
         opened = current(key)
         return dict(**describe(*opened), readOnly="file" in route["refs"],
-                    disconnected=disconnected, readOnlyTables=read_only_tables,
+                    disconnected=disconnected, readOnlyTables=read_only_tables, legacyReports=legacy_reports,
                     names=book.names, route=route, csrf=session["csrf"], receiptKey=receipt_key,
                     display=persistence.display(user(), route["slug"], authorize,
                                                 services.storage),
