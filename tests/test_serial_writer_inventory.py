@@ -82,6 +82,8 @@ ALLOWED = {
     ("core/log_files.py", "KeptLogHandler._put"):
         "a line of the app's own log, to its log file on disk",
     # Match the file, enclosing function, receiver and writer together.
+    ("core/netscan/probes.py", "_tcp", "writer", "write"):
+        "the HTTP or PING request on an asyncio TCP stream the network scanner opened",
     ("core/action_resolver.py", "_write_lines", "dm", "send_interrupt"):
         "DeviceManager.send_interrupt, the manager's own press of Ctrl+C in a run, which admits "
         "it as send_text admits a line",
@@ -89,8 +91,6 @@ ALLOWED = {
 
 
 TWO_WRITES = {
-    ("core/netscan/probes.py", "_tcp", "writer", "write"):
-        "HTTP and PING requests on an asyncio TCP stream",
     ("core/toolkit/classic_file.py", "ClassicFile.write", "staged", "write"):
         "stage a record header and payload in a temporary file",
 }
