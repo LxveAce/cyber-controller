@@ -37,6 +37,15 @@ DeviceCallback = Callable[[Device], None]
 # Check immediately before delivery and return the callback for a completed write.
 BeforeWrite = Callable[[], Callable[[], None]]
 
+
+def _confirmed(before_write: BeforeWrite | None, deliver: Callable[..., bool], *args) -> bool:
+    """Call *deliver* with *args* after *before_write*, and confirm the write once it was made."""
+    confirm_write = before_write() if before_write is not None else None
+    written = deliver(*args)
+    if written and confirm_write is not None:
+        confirm_write()
+    return written
+
 #: How long after a port opens, or after its gate lifts, a Dead Man's Switch prompt is given to
 #: show before the port is reported or probed. A board prints the prompt as it boots.
 GATE_SETTLE_SECONDS = 1.5
@@ -1973,11 +1982,8 @@ class DeviceManager:
                     log.exception("on_command_writing callback error")
             written = False
             try:
-                driver = driver_for(dev)
-                confirm_write = before_write() if before_write is not None else None
-                written = bool(driver.deliver_text(conn, dev, command))
-                if written and confirm_write is not None:
-                    confirm_write()
+                written = bool(_confirmed(before_write, driver_for(dev).deliver_text,
+                                          conn, dev, command))
             finally:
                 if not written:
                     for undo in take_back:
@@ -2027,16 +2033,10 @@ class DeviceManager:
         if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
             raise ValueError(
                 f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
-
-        def interrupt(conn, dev):
-            driver = driver_for(dev)
-            confirm_write = before_write() if before_write is not None else None
-            written = driver.deliver_interrupt(conn, dev, presses)
-            if written and confirm_write is not None:
-                confirm_write()
-            return written
-
-        heard = self._deliver(port, origin, bound, interrupt, stop)
+        # A lambda, not a nested function, so the inventory of presses finds this one write
+        # in send_interrupt itself.
+        heard = self._deliver(port, origin, bound, lambda conn, dev: _confirmed(
+            before_write, driver_for(dev).deliver_interrupt, conn, dev, presses), stop)
         if stop is not None:
             with self._lock:
                 device = self._devices.get(port)
