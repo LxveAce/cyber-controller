@@ -13,6 +13,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Scanner node sightings are placed only at a GPS fix from the last five seconds, like every other source.
 - A field subscriber that fails is logged with its cause, and the drive status names it and the type of its error.
 - Quarantining a saved drive part says that its rows stay in the drive's records and exports until the whole drive is deleted.
+- The network scanner reports a port as open when its service resets or closes the connection after accepting it, and counts a host that refuses connections as up and a host that gives no answer as down.
+- UDP scans accept any port, so `--udp top:20` and lists such as `snmp` work. Ports without a known request get an empty datagram, and each result says which probe produced it.
+- A host scanned for the first time gets its hardware address, and MySQL on port 3306 is named.
+- The built-in scan sends its HTTP request only to web ports, so a network printer on 9100 no longer prints it. An option still sends it to every open port, with a warning.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
