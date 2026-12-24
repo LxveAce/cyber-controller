@@ -39,7 +39,8 @@ BeforeWrite = Callable[[], Callable[[], None]]
 
 
 def _confirmed(before_write: BeforeWrite | None, deliver: Callable[..., bool], *args) -> bool:
-    """Call *deliver* with *args* after *before_write*, and confirm the write once it was made."""
+    """Call *deliver* with *args* after *before_write*, and confirm the write once it was made.
+    For a Ctrl+C press, which has no take-back to guard."""
     confirm_write = before_write() if before_write is not None else None
     written = deliver(*args)
     if written and confirm_write is not None:
@@ -1982,8 +1983,12 @@ class DeviceManager:
                     log.exception("on_command_writing callback error")
             written = False
             try:
-                written = bool(_confirmed(before_write, driver_for(dev).deliver_text,
-                                          conn, dev, command))
+                driver = driver_for(dev)
+                confirm_write = before_write() if before_write is not None else None
+                # Recorded before the confirmation runs: a line that went is never taken back.
+                written = bool(driver.deliver_text(conn, dev, command))
+                if written and confirm_write is not None:
+                    confirm_write()
             finally:
                 if not written:
                     for undo in take_back:

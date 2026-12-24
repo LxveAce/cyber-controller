@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 import serial
 
-from src.core import action_resolver
+from src.core import action_resolver, device_manager
 from src.core.action_resolver import FailedWrite, _not_written, failed_write
 from src.core.device_manager import PortGated, SendRefused
 from src.core.serial_handler import (
@@ -20,6 +20,7 @@ from src.core.serial_handler import (
     WriteReceipt,
     nothing_written,
 )
+from tests.ports import PERSON
 from tests.test_serial_write_receipt import _FakeSerial, _make_conn
 from tests.test_web_send_gate import (  # noqa: F401
     PROMPT_LINE,
@@ -829,6 +830,34 @@ def test_a_whole_write_is_not_taken_back(rig, monkeypatch):
     response = rig.post("/api/command", {"port": "COM3", "command": "help"})
 
     assert (response.status_code, conn.wire, taken_back) == (200, ["help\n"], [])
+
+
+class _ConfirmFailed(Exception):
+    pass
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_delivered_line_is_not_taken_back_when_its_confirmation_fails(
+        rig, monkeypatch, delivered):
+    rig.open("COM3", firmware="marauder")
+    rig.start()
+    monkeypatch.setattr(device_manager, "driver_for", lambda _dev: SimpleNamespace(
+        deliver_text=lambda _conn, _dev, _line: delivered))
+    taken_back, confirmed = [], []
+    _taking_back(rig, taken_back.append)
+
+    def confirm():
+        confirmed.append(True)
+        raise _ConfirmFailed
+
+    if delivered:
+        with pytest.raises(_ConfirmFailed):
+            rig.dm.send_text("COM3", "help", origin=PERSON, before_write=lambda: confirm)
+        assert (taken_back, confirmed) == ([], [True])
+    else:
+        with pytest.raises(SendRefused):
+            rig.dm.send_text("COM3", "help", origin=PERSON, before_write=lambda: confirm)
+        assert (taken_back, confirmed) == (["help"], [])
 
 
 #: What stands where the serial layer puts a receipt, set on the failure as the layer sets it.
