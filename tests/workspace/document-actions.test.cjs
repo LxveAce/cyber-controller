@@ -278,8 +278,11 @@ test("a selected inventory row copies as text and downloads as CSV", async t => 
 test("export includes the selected decoded frame", async t => {
   const page = await workspace(t);
   if (!page) return;
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
   await openCapture(page);
   await page.locator(".cc-grid [role=gridcell]").first().click();
+  assert.deepEqual(errors, []);
   const [download] = await Promise.all([
     page.waitForEvent("download"), page.getByRole("button", {name: "Export", exact: true}).last().click()
   ]);

@@ -1355,6 +1355,11 @@
     function pageEvent(event) {
       if (event?.type === "refreshSafety") return frame.refreshSafety();
       if (event?.type === "status") return gridEvent(event);
+      if (event?.type === "select") return showStatus({selected: event.keys.length});
+      if (event?.type === "field") return showStatus({field: event.field});
+      if (event?.type === "sort" || event?.type === "columns") {
+        return host.dispatchEvent(new win.CustomEvent("workspace-" + event.type, {detail: event}));
+      }
       if (event?.type === "deviceChanged") return live.choose(event.deviceId);
       if (event?.type === "refreshDevices") return live.refresh();
       if (event?.type === "connectionError") {
