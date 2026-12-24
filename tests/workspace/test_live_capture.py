@@ -212,3 +212,36 @@ def test_optional_library_and_receive_only_driver(monkeypatch):
     with pytest.raises(live.Unavailable, match="refused"), source.open(adapter, "udp"):
         pytest.fail("An invalid filter must never fall back to unfiltered capture")
     assert lib.pcap_close.call_count == 2
+
+
+def test_interrupted_run_keeps_owner_and_rechecks_contents(tmp_path, monkeypatch):
+    source = Source()
+    service = live.Captures(tmp_path, source)
+    run = service.start("operator", source.adapter, "")
+    source.ready.wait()
+    try:
+        recovered = live.Captures(tmp_path, Source())
+        entry, = recovered.history("operator")
+        assert entry["recovered"] and entry["created"] == run.created
+        assert not recovered.history("another")
+        name, = entry["files"]
+        assert recovered.file("operator", run.id, name) == (run.folder / name).read_bytes()
+        monkeypatch.setattr(live, "RUN_LIMIT", 1)
+        with pytest.raises(live.Busy):
+            recovered.start("operator", source.adapter, "")
+    finally:
+        service.close()
+    assert not live.Captures(tmp_path, Source()).history("operator")[0].get("recovered")
+
+
+def test_legacy_unindexed_file_is_listed_without_assigning_an_owner(tmp_path):
+    folder = tmp_path / ("a" * 32)
+    folder.mkdir()
+    name = "frames-1.pcap"
+    (folder / name).write_bytes(classic(1))
+    service = live.Captures(tmp_path, Source())
+    entry, = service.history("operator")
+    assert entry["recovered"] and entry["ownerUnknown"]
+    assert entry["files"] == [name]
+    with pytest.raises(live.Unavailable):
+        service.file("operator", folder.name, name)

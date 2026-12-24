@@ -3,6 +3,7 @@
 import ctypes as c
 import hashlib
 import json
+import logging
 import os
 import re
 import socket
@@ -20,8 +21,11 @@ from time import time
 from . import install
 from .toolkit.classic_file import ClassicFile, ClassicHeader, ClassicRecord
 
+log = logging.getLogger(__name__)
+
 FILE_SIZE = 2 * 1024 * 1024
 FILE_COUNT = 4
+FRAME_NAMES = tuple(f"frames-{i}.pcap" for i in range(1, FILE_COUNT + 1))
 RUN_LIMIT = 32
 SNAPLEN = 65535
 MISSING = "Install Npcap on Windows or libpcap on this computer to list capture interfaces."
@@ -254,8 +258,9 @@ class _Reader:
 class _Ring:
     """Only reuse slots created exclusively for this run, through their original handles."""
 
-    def __init__(self, folder, size, count, stack):
-        self.folder, self.size, self.count = folder, size, count
+    def __init__(self, recording, size, count, stack):
+        self.recording = recording
+        self.folder, self.size, self.count = recording.folder, size, count
         self.stack = stack
         self.files = {}
         self.frames = 0
@@ -265,6 +270,8 @@ class _Ring:
     def rotate(self):
         if not self.files:
             self.folder.mkdir(mode=0o700)
+            with (self.folder / "recording.json").open("xb") as stream:
+                stream.write(self.recording.encode())
         if len(self.files) == self.count:
             name = next(iter(self.files))
             stream, frames, _ = self.files.pop(name)
@@ -272,7 +279,7 @@ class _Ring:
             stream.seek(0)
             stream.truncate()
         else:
-            name = f"frames-{len(self.files) + 1}.pcap"
+            name = FRAME_NAMES[len(self.files)]
             stream = self.stack.enter_context((self.folder / name).open("xb"))
         self.current = stream
         self.frames = 0
@@ -316,21 +323,42 @@ def _regular(path):
 @dataclass(frozen=True)
 class Recording:
     folder: Path
-    owner: str
+    owner: str | None
     created: int
     files: dict[str, str]
+    recovered: bool = False
 
     def encode(self):
-        return json.dumps(dict(runId=self.folder.name, owner=self.owner, created=self.created,
-                               files=self.files)).encode()
+        data = dict(runId=self.folder.name, owner=self.owner, created=self.created, files=self.files)
+        if not self.files:
+            data["state"] = "recording"
+        return json.dumps(data).encode()
 
     @classmethod
-    def load(cls, folder):
+    def recover(cls, folder, size, owner=None, created=None):
+        files = {}
+        for name in FRAME_NAMES:
+            path = folder / name
+            if not _regular(path) or path.stat().st_nlink != 1:
+                continue
+            with path.open("rb") as stream:
+                data = stream.read(size + 1)
+            if len(data) > size or not ClassicFile.recognizes(data[:4]):
+                continue
+            files[path.name] = hashlib.sha256(data).hexdigest()
+            if created is None:
+                created = int(path.stat().st_mtime)
+        return cls(folder, owner, created, files, recovered=True) if files else None
+
+    @classmethod
+    def load(cls, folder, size=FILE_SIZE):
         index = folder / "recording.json"
         if (not re.fullmatch(r"[0-9a-f]{32}", folder.name) or folder.is_symlink()
-                or folder.is_junction() or not folder.is_dir() or not _regular(index)):
+                or folder.is_junction() or not folder.is_dir()):
             return None
-        if index.stat().st_nlink != 1:
+        if not os.path.lexists(index):
+            return cls.recover(folder, size)
+        if not _regular(index) or index.stat().st_nlink != 1:
             return None
         with index.open("rb") as stream:
             raw = stream.read(4097)
@@ -340,14 +368,16 @@ class Recording:
         owner, created, files = data.get("owner"), data.get("created"), data.get("files")
         if (not isinstance(owner, str) or not re.fullmatch(r"[0-9a-f]{64}", owner)
                 or type(created) is not int or not 0 <= created < 253402300800
-                or not isinstance(files, dict) or not 1 <= len(files) <= FILE_COUNT):
+                or not isinstance(files, dict) or len(files) > FILE_COUNT):
             return None
         for name, digest in files.items():
-            if (not re.fullmatch(r"frames-[1-4]\.pcap", name) or not isinstance(digest, str)
+            if (name not in FRAME_NAMES or not isinstance(digest, str)
                     or not re.fullmatch(r"[0-9a-f]{64}", digest)):
                 return None
         entry = cls(folder, owner, created, files)
-        return entry if raw == entry.encode() else None
+        if raw != entry.encode():
+            return None
+        return entry if files else cls.recover(folder, size, owner, created)
 
     def read(self, name, size):
         if name not in self.files:
@@ -403,7 +433,8 @@ class Run:
                 service.root.mkdir(mode=0o700, parents=True, exist_ok=True)
                 if service.root.is_symlink() or service.root.is_junction():
                     raise Unavailable("Use an unlinked live capture folder.")
-                ring = _Ring(self.folder, service.size, service.count, stack)
+                recording = Recording(self.folder, _owner(self.owner), self.created, {})
+                ring = _Ring(recording, service.size, service.count, stack)
                 if self.stop.is_set():
                     return
                 source = stack.enter_context(service.source.open(self.adapter, self.expression))
@@ -464,8 +495,9 @@ class Captures:
         if root.is_dir() and not root.is_symlink() and not root.is_junction():
             for folder in root.iterdir():
                 try:
-                    recording = Recording.load(folder)
+                    recording = Recording.load(folder, self.size)
                 except (ValueError, OSError, RecursionError):
+                    log.exception("Cannot read recording index in %s", folder.name)
                     continue
                 if recording:
                     self.saved[folder.name] = recording
@@ -488,16 +520,19 @@ class Captures:
         return run.status() if run and run.owner == owner else None
 
     def remember(self, recording):
-        with (recording.folder / "recording.json").open("xb") as stream:
+        pending = recording.folder / "recording.tmp"
+        with pending.open("xb") as stream:
             stream.write(recording.encode())
+        pending.replace(recording.folder / "recording.json")
         with self.lock:
             self.saved[recording.folder.name] = recording
 
     def history(self, owner):
         identity = _owner(owner)
         with self.lock:
-            items = [item for item in self.saved.values() if item.owner == identity]
-        return [dict(runId=item.folder.name, created=item.created, files=list(item.files))
+            items = [item for item in self.saved.values() if item.owner in (None, identity)]
+        return [dict(runId=item.folder.name, created=item.created, files=list(item.files),
+                     recovered=item.recovered, ownerUnknown=item.owner is None)
                 for item in sorted(items, key=lambda item: item.created, reverse=True)]
 
     def _recording(self, owner, run_id):
@@ -506,7 +541,7 @@ class Captures:
             if not item or item.owner != _owner(owner):
                 raise Unavailable("Choose one of your saved recordings.")
         if (self.root.is_symlink() or self.root.is_junction()
-                or Recording.load(item.folder) != item):
+                or Recording.load(item.folder, self.size) != item):
             raise Unavailable("The recording index changed.")
         return item
 
