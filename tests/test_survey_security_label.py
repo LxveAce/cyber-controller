@@ -181,3 +181,23 @@ def test_unknown_label_on_a_later_sighting_keeps_the_access_point_protected(tmp_
         assert [row["incident"] for row in watch.feed().rows] == ["eviltwin"]
     finally:
         watch.stop()
+
+
+def test_unknown_label_on_the_sighting_that_completes_the_pair_still_raises(tmp_path):
+    hub = FieldHub()
+    watch = DriveWatch(hub, lambda: {"alerts": {"categories": ["eviltwin"]}}, tmp_path)
+    watch.start("session")
+    try:
+        for when in (100.0, 100.3):
+            hub.publish("observation", wifi("20:30:40:50:60:70", "WPA2_PSK", when, "board"))
+        for when in (100.4, 100.7, 101.0):
+            hub.publish("observation", wifi("10:20:30:40:50:60", "OPEN", when, "board"))
+        hub.publish("observation", wifi("20:30:40:50:60:70", "unknown", 101.1, "board"))
+        until = time.monotonic() + 1
+        while time.monotonic() < until and not watch.feed().rows:
+            time.sleep(0.01)
+        rows = watch.feed().rows
+        assert [row["incident"] for row in rows] == ["eviltwin"]
+        assert rows[0]["key"] == "10:20:30:40:50:60"
+    finally:
+        watch.stop()

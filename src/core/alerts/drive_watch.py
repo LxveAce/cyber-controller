@@ -286,7 +286,7 @@ class DriveWatch:
             if (other["address"] == item.address or other["name"] != item.name or other["count"] < 3
                     or now - other["last"] > 15 or now - other["first"] < 0.4):
                 continue
-            pair = (parse_security(other["auth"]), parse_security(item.auth))
+            pair = (parse_security(other["auth"]), parse_security(ap["auth"]))
             if not any(s.is_open for s in pair) or not any(s.is_protected for s in pair):
                 continue
             if int(other["address"][:2], 16) & 3 or other["address"][:8] == item.address[:8]:
