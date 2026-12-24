@@ -77,12 +77,12 @@ def test_change_revokes_other_session_401_and_no_lockout_bump():
     assert victim_gen == gen0
     assert victim.get("/api/health").status_code == 200
 
-    before = web_lockout.status()["failed_attempts"]
+    before = web_lockout.status("127.0.0.1")["failed_attempts"]
     assert _change(actor, actor_csrf).status_code == 200
 
     assert victim.get("/api/health").status_code == 401
     # A cookie-only retry must never count as a failed password attempt.
-    assert web_lockout.status()["failed_attempts"] == before
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == before
 
 
 def test_acting_operator_keeps_working_session_after_change():

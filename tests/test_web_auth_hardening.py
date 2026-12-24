@@ -34,14 +34,14 @@ def test_no_credentials_does_not_increment_lockout(tmp_path, monkeypatch):
     client = _make_client(monkeypatch)
     for _ in range(4):
         assert client.get("/").status_code == 401  # no Authorization header
-    assert web_lockout.status()["failed_attempts"] == 0, "a no-credential request must not count"
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0, "a no-credential request must not count"
 
 
 def test_presented_wrong_credentials_still_counts(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     client = _make_client(monkeypatch)
     assert client.get("/", headers=_basic("admin", "wrong")).status_code == 401
-    assert web_lockout.status()["failed_attempts"] == 1, "a wrong password was not counted"
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 1, "a wrong password was not counted"
     assert pk.lockout_status()["failed_attempts"] == 0, "and it is no failure at the access gate"
 
 

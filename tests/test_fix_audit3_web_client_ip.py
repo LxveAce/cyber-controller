@@ -65,7 +65,8 @@ def _client_trusting_localhost(monkeypatch, tmp_path, clock):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     # Take that count out of the decision, so that only the limiter per address is at work.
     monkeypatch.setattr(app_mod.web_lockout, "status",
-                        lambda: {"locked": False, "remaining_secs": 0, "failed_attempts": 0})
+                        lambda _address: {"locked": False, "remaining_secs": 0,
+                                                 "failed_attempts": 0})
     dm, fe = DeviceManager(), FlashEngine()
     bus = EventBus()
     pool = TargetPool(bus)

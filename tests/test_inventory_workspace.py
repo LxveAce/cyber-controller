@@ -61,7 +61,7 @@ def desktop(monkeypatch, tmp_path, request):
     monkeypatch.setattr(web, "load_or_create_secret_key", lambda: "fixture")
     monkeypatch.setattr(web, "resolve_web_credentials",
                         lambda *_: (SimpleNamespace(generation="sample"), False))
-    monkeypatch.setattr(web.web_lockout, "status", lambda: {"locked": False})
+    monkeypatch.setattr(web.web_lockout, "status", lambda _address: {"locked": False})
     if hasattr(request, "param"):
         settings.SETTINGS_PATH.write_bytes(request.param)
         monkeypatch.setattr(settings, "_set_aside", Mock(

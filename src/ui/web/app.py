@@ -486,7 +486,8 @@ def create_app(
                 return Response("Too many attempts. Try again later.\n", 429)
             # Restarting resets the per-IP limiter. The web login has a separate persistent
             # lockout so failed guesses here can't lock the local access gate or vice versa.
-            lockout = web_lockout.status()
+            # It is kept per address: a guesser's failures refuse only the guesser.
+            lockout = web_lockout.status(ip)
             if lockout["locked"]:
                 _audit_counted("web_auth_locked", remaining=lockout["remaining_secs"])
                 return Response(
@@ -498,7 +499,7 @@ def create_app(
             # stamp a session for the new password after verifying the old one.
             login_generation = creds.verify_generation(auth.username, auth.password) if auth else None
             if auth and login_generation is not None:
-                web_lockout.record_success()
+                web_lockout.record_success(ip)
                 # Discard any session or CSRF token an attacker could have set before sign-in.
                 session.clear()
                 session["authenticated"] = True
@@ -510,7 +511,7 @@ def create_app(
             # Browsers often send a first request without credentials. Counting it would
             # let anyone lock the login just by linking to the page.
             if auth:
-                web_lockout.record_failure()
+                web_lockout.record_failure(ip)
             # A mistyped username could be a password. Record only a known name.
             named = bool(auth) and hmac.compare_digest(
                 (auth.username or "").encode("utf-8"), creds.username.encode("utf-8"))
@@ -3404,7 +3405,8 @@ def create_app(
                             + " Nothing was changed."}), 403
         from src.security import web_auth
         data = _json_body()
-        lockout = web_lockout.status()
+        ip = _client_ip()
+        lockout = web_lockout.status(ip)
         if lockout["locked"]:
             _audit_counted("web_password_refused", why="locked",
                            remaining=lockout["remaining_secs"])
@@ -3416,11 +3418,11 @@ def create_app(
             return jsonify({"error": "Type the current web login password to change it. "
                                      "Nothing was changed."}), 403
         if not creds.verify(creds.username, current):
-            web_lockout.record_failure()
+            web_lockout.record_failure(ip)
             _audit_counted("web_password_refused", user=session.get("user"), why="wrong")
             return jsonify({"error": "That is not the current web login password. "
                                      "Nothing was changed."}), 403
-        web_lockout.record_success()
+        web_lockout.record_success(ip)
         if bool(data.get("reset")):
             try:
                 # Deletion and rotation share the writer lock. If deletion fails, all current

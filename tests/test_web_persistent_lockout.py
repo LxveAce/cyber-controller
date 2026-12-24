@@ -45,7 +45,7 @@ def test_wrong_web_passwords_lock_the_web_login_and_a_restart_does_not_clear_it(
 
     after_a_restart = server().get("/", headers=signing_in("test-pass-123"))
     assert after_a_restart.status_code == 429 and b"Locked" in after_a_restart.data
-    assert web_lockout.status()["failed_attempts"] == pk._LOCKOUT_AFTER
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == pk._LOCKOUT_AFTER
 
 
 def test_wrong_web_passwords_do_not_lock_the_gate(state):
@@ -74,11 +74,11 @@ def test_a_web_sign_in_starts_the_web_count_again(state):
     client = server()
     for _ in range(2):
         assert client.get("/", headers=signing_in("wrong")).status_code == 401
-    assert web_lockout.status()["failed_attempts"] == 2
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 2
 
     assert client.get("/", headers=signing_in("test-pass-123")).status_code == 302
 
-    assert web_lockout.status()["failed_attempts"] == 0
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
 
 
 def test_a_request_that_presents_no_password_is_not_counted(state):
@@ -86,7 +86,7 @@ def test_a_request_that_presents_no_password_is_not_counted(state):
     for _ in range(pk._LOCKOUT_AFTER + 2):
         assert client.get("/").status_code == 401
 
-    assert web_lockout.status()["failed_attempts"] == 0
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
     assert not (state / "web_lockout.json").exists()
 
 
@@ -94,38 +94,48 @@ def test_a_web_lockout_dated_in_the_future_lasts_one_cooldown(state, monkeypatch
     now = 1_700_000_000.0
     monkeypatch.setattr(pk, "_now", lambda: now + 365 * 86400)
     for _ in range(pk._LOCKOUT_AFTER):
-        web_lockout.record_failure()
+        web_lockout.record_failure("127.0.0.1")
 
     monkeypatch.setattr(pk, "_now", lambda: now)        # the clock went back a year
-    assert web_lockout.status()["remaining_secs"] == pk._LOCKOUT_BASE_SECS
+    assert web_lockout.status("127.0.0.1")["remaining_secs"] == pk._LOCKOUT_BASE_SECS
 
     monkeypatch.setattr(pk, "_now", lambda: now + pk._LOCKOUT_BASE_SECS + 1)
-    assert web_lockout.status()["locked"] is False
+    assert web_lockout.status("127.0.0.1")["locked"] is False
+
+
+HERE = "127.0.0.1"
+
+
+def kept(count: str) -> bytes:
+    return ('{"clients": {"%s": %s}}' % (HERE, count)).encode()
 
 
 @pytest.mark.parametrize("written", [
-    b"{", b"[]", b'{"failed_attempts": "9", "last_failure_ts": 0}',
-    b'{"failed_attempts": true, "last_failure_ts": 0}',
-    b'{"failed_attempts": 1000001, "last_failure_ts": 0}',
-    b'{"failed_attempts": -1, "last_failure_ts": 0}',
-    b'{"failed_attempts": 9, "last_failure_ts": -1}',
-    b'{"failed_attempts": 9, "last_failure_ts": 0}' + b" " * 5000],
-    ids=["not JSON", "a list", "a count that is text", "a count that is true",
-         "a count beyond the limit", "a count below zero", "a time before time",
-         "a file too large"])
+    b"{", b"[]", b'{"clients": []}',
+    b'{"failed_attempts": 9, "last_failure_ts": 0}',
+    kept('{"failed_attempts": "9", "last_failure_ts": 0}'),
+    kept('{"failed_attempts": true, "last_failure_ts": 0}'),
+    kept('{"failed_attempts": 1000001, "last_failure_ts": 0}'),
+    kept('{"failed_attempts": -1, "last_failure_ts": 0}'),
+    kept('{"failed_attempts": 9, "last_failure_ts": -1}'),
+    kept('{"failed_attempts": 9, "last_failure_ts": 0}') + b" " * 40000],
+    ids=["not JSON", "a list", "a table that is a list", "the one count of an older version",
+         "a count that is text", "a count that is true", "a count beyond the limit",
+         "a count below zero", "a time before time", "a file too large"])
 def test_a_count_file_that_is_not_one_reads_as_no_failures_and_is_replaced(state, written):
     (state / "web_lockout.json").write_bytes(written)
 
-    assert web_lockout.status() == {"failed_attempts": 0, "locked": False, "remaining_secs": 0}
+    assert web_lockout.status(HERE) == {"failed_attempts": 0, "locked": False,
+                                        "remaining_secs": 0}
 
-    web_lockout.record_failure()
-    assert web_lockout.status()["failed_attempts"] == 1
+    web_lockout.record_failure(HERE)
+    assert web_lockout.status(HERE)["failed_attempts"] == 1
 
 
 def test_the_web_count_stops_at_its_limit(state):
-    (state / "web_lockout.json").write_text(
-        '{"failed_attempts": %d, "last_failure_ts": 0}' % pk._MAX_COUNTER, encoding="utf-8")
+    (state / "web_lockout.json").write_bytes(
+        kept('{"failed_attempts": %d, "last_failure_ts": 0}' % pk._MAX_COUNTER))
 
-    web_lockout.record_failure()
+    web_lockout.record_failure(HERE)
 
-    assert web_lockout.status()["failed_attempts"] == pk._MAX_COUNTER
+    assert web_lockout.status(HERE)["failed_attempts"] == pk._MAX_COUNTER
