@@ -150,3 +150,34 @@ def test_open_twin_after_protected_network_raises_incident_from_each_source(fami
 
 def test_unknown_label_is_not_taken_for_open_or_protected(tmp_path):
     assert incidents("[ESS]", "", "host_wifi", tmp_path) == []
+
+
+def test_truncated_beacon_does_not_hide_a_privacy_clash():
+    rules = FrameRules(())
+    events = []
+    for raw, stamp in ((beacon(PRIVACY), 1.0), (beacon(body=False), 2.0), (beacon(OPEN), 3.0)):
+        frame, _ = deepscan._parse_line(tshark_line(raw), "wlan1")
+        events += rules.feed(frame, stamp)
+    assert [event.rule for event in events] == ["clash"]
+
+
+def test_wapi_is_protected():
+    assert parse_security("WAPI_PSK").is_protected
+    assert parse_security("WAPI_CERT").is_protected
+
+
+def test_unknown_label_on_a_later_sighting_keeps_the_access_point_protected(tmp_path):
+    hub = FieldHub()
+    watch = DriveWatch(hub, lambda: {"alerts": {"categories": ["eviltwin"]}}, tmp_path)
+    watch.start("session")
+    try:
+        for when, auth in ((100.0, "WPA2_PSK"), (100.3, "WPA2_PSK"), (100.6, "unknown")):
+            hub.publish("observation", wifi("20:30:40:50:60:70", auth, when, "board"))
+        for when in (100.7, 101.0, 101.3):
+            hub.publish("observation", wifi("10:20:30:40:50:60", "OPEN", when, "board"))
+        until = time.monotonic() + 1
+        while time.monotonic() < until and not watch.feed().rows:
+            time.sleep(0.01)
+        assert [row["incident"] for row in watch.feed().rows] == ["eviltwin"]
+    finally:
+        watch.stop()

@@ -18,6 +18,7 @@ class Security(enum.Enum):
     WPA2 = "wpa2"
     WPA3 = "wpa3"
     ENTERPRISE = "enterprise"
+    WAPI = "wapi"
 
     @property
     def known(self) -> bool:
@@ -56,6 +57,8 @@ def parse_security(text) -> Security:
         return Security.WPA2
     if words & _WPA:
         return Security.WPA
+    if "WAPI" in words:
+        return Security.WAPI
     if "WEP" in words:
         return Security.WEP
     if words & _OPEN:

@@ -16,7 +16,7 @@ from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.codec import Page
 from src.core.field.files import BoundedTable, LiveRing
-from src.core.field.security import parse_security
+from src.core.field.security import keep_label, parse_security
 
 from .categories import load_categories
 from .classify import GRADES, Verdict, classify_ble, classify_frame, classify_operator, classify_wifi
@@ -278,6 +278,7 @@ class DriveWatch:
         if prior and now - prior["last"] <= 30 and prior["name"] == item.name:
             ap["first"] = prior["first"]
             ap["count"] = prior["count"] + 1
+            ap["auth"] = keep_label(prior["auth"], item.auth)
         self._aps.put(item.address, ap)
         if ap["count"] < 3 or now - ap["first"] < 0.4:
             return

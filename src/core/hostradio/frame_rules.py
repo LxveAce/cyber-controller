@@ -180,19 +180,23 @@ class ClashWatch:
         if bssid is None:
             return None
         old = self._seen.get(bssid)
-        self._seen.put(bssid, {"channel": channel, "protected": protected, "at": now})
-        if not old or now - old["at"] > 5:
+        row = {"channel": channel, "at": now, "protected": protected, "protected_at": now}
+        # A beacon cut short before its capability field keeps the last privacy it was heard with.
+        if protected is None and old and old["protected"] is not None:
+            row["protected"], row["protected_at"] = old["protected"], old["protected_at"]
+        self._seen.put(bssid, row)
+        if not old:
             return None
-        # A beacon cut short before its capability field says nothing about privacy.
-        if old["channel"] == channel and None in (old["protected"], protected):
-            return None
-        if old["channel"] == channel and old["protected"] == protected:
+        moved = old["channel"] != channel and now - old["at"] <= 5
+        flipped = (protected is not None and old["protected"] not in (None, protected)
+                   and now - old["protected_at"] <= 5)
+        if not moved and not flipped:
             return None
         last = self._last.get(bssid)
         if last and now - last["at"] < 30:
             return None
         self._last.put(bssid, {"at": now})
-        if old["channel"] != channel:
+        if moved:
             return f"Same access point {bssid} on channels {old['channel']} and {channel}"
         return f"Same access point {bssid} both open and protected within 5 s"
 
