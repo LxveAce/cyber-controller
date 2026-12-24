@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 from base64 import b64decode
 from collections import OrderedDict
@@ -17,7 +18,7 @@ from time import monotonic
 
 from flask import abort, request
 
-from src.core.toolkit.block_file import BlockFileError
+from src.core.toolkit.block_file import SECTION, BlockFileError
 from src.core.toolkit.capture_flow import block_frames, classic_frames
 from src.core.toolkit.classic_file import ClassicFileError
 from src.core.toolkit.field_registry import DispatchKey, FieldRegistry, Opaque
@@ -84,24 +85,32 @@ class Capture:
     byte_offset: int = 0
     last_used: float = 0
     fields_unavailable: str = ""
+    stop_reason: str = ""
     _typed: tuple | None = field(default=None, repr=False)
 
     @classmethod
     def build(cls, data):
         stream = BytesIO(data)
         drops = []
-        block = data.startswith(b"\x0a\x0d\x0d\x0a")
-        records = block_frames(stream, on_loss=drops.append) if block else classic_frames(stream)
+        damage = []
+        block = data.startswith(SECTION.to_bytes(4))
+        if block:
+            records = block_frames(stream, on_loss=drops.append, on_damage=damage.append)
+        else:
+            records = classic_frames(stream, on_damage=damage.append)
         frames = tuple(islice(records, MAX_ROWS + 1))
         if len(frames) > MAX_ROWS:
             raise ValueError("Too many frames")
+        if damage:
+            logging.getLogger(__name__).warning("Capture stopped at a %s", damage[0])
         folder = TemporaryDirectory()
         root = Path(folder.name)
         source = root / "capture"
         source.write_bytes(data)
         with PacketSession.from_frames(source, root / "index", frames) as capture:
             return cls(folder, "PCAPNG" if block else "PCAP", frames, capture.registry,
-                       sum(drops) if drops else None, hashlib.sha256(data).hexdigest())
+                       sum(drops) if drops else None, hashlib.sha256(data).hexdigest(),
+                       stop_reason=damage[0] if damage else "")
 
     def table(self, ref):
         """One row per frame with its index columns and every decoded field the registry typed.
@@ -154,8 +163,11 @@ class Capture:
             data = detail.captured[byte_offset:byte_offset + WINDOW] if detail else b""
             self.row, self.byte_offset = row, byte_offset
             self.last_used = monotonic()
+            label = self.format
+            if self.stop_reason:
+                label += f" · Showing complete frames before a {self.stop_reason}"
             return dict(
-                kind="capture", readOnly=True, fileRef=ref, format=self.format,
+                kind="capture", readOnly=True, fileRef=ref, format=label,
                 total=capture.count(), fieldsUnavailable=self.fields_unavailable,
                 reportedDrops=None if self.drops is None else str(self.drops),
                 selected=row if detail else None, byteOffset=byte_offset,

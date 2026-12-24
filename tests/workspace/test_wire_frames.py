@@ -112,11 +112,20 @@ def test_mixed_sections_loss_and_bad_tails(opened, caplog):
     result = post(request(b"unknown")).json["result"]
     assert "error" in result and "fileRef" not in result
     assert dict(post({}, id="packets.view").json["result"], selectionId=1) == second
-    for cut in (data[:-1], classic(1) + b"\x02"):
+    cuts = (
+        (data[:-1], frames[1].source_offset),
+        (classic(1) + b"\x02", len(classic(1))),
+        (classic(1, 2)[:-1], len(classic(1))),
+    )
+    for cut, offset in cuts:
         caplog.clear()
         result = post(request(cut)).json["result"]
         assert len(result["frames"]) == 1
-        assert "truncated record at offset" in caplog.text
+        reason = f"truncated record at offset {offset}"
+        assert reason in caplog.text
+        assert reason in result["format"]
+        assert "complete frames" in result["format"]
+        assert post({}, id="packets.view").json["result"]["format"] == result["format"]
 
 
 def single_frame(payload):
