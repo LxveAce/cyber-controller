@@ -3,7 +3,6 @@
 import json
 import math
 import os
-import select
 import shutil
 import socket
 import sys
@@ -564,11 +563,10 @@ class DeepScan:
                     self._load(worker, now)
                     if worker.stop.is_set():
                         break
-                ready, _, _ = select.select([worker.tree.output], [], [], 0.25)
-                if not ready:
-                    continue
-                data = os.read(worker.tree.output, 65536)
+                # A pipe cannot be given to select on Windows; the descriptor is nonblocking.
+                data = tool_process._bytes_from(worker.tree.output)
                 if not data:
+                    time.sleep(0.05)
                     continue
                 pending += data
                 if len(pending) > 262144:

@@ -59,9 +59,8 @@ def run_program(argv, *, on_line, on_bytes=None, should_cancel,
             active = []
             received = False
             for fd, binary in streams:
-                try:
-                    chunk = os.read(fd, 65536)
-                except BlockingIOError:
+                chunk = tool_process._bytes_from(fd)
+                if chunk is None:
                     active.append((fd, binary))
                     continue
                 if chunk:
