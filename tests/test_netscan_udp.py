@@ -38,7 +38,10 @@ def test_udp_response_has_evidence(monkeypatch):
         assert finding.protocol == "udp"
         assert finding.state == "open"
         assert finding.service.name == "dns"
-        assert finding.scripts[0].data["bytes_hex"].startswith(b"reply:".hex())
+        evidence = [script for script in finding.scripts if script.id == "netscan-evidence"]
+        assert evidence[0].data["bytes_hex"].startswith(b"reply:".hex())
+        probe = [script for script in finding.scripts if script.id == "netscan-udp-probe"]
+        assert probe[0].data["probe"] == "dns"
 
     asyncio.run(check())
 

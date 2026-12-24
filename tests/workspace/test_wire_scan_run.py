@@ -236,7 +236,7 @@ def test_two_inputs_bind_two_decisions(hosts):
     ("127.0.0.1", f"netscan 127.0.0.1 127.0.0.2 {QUIET}", 400, "one word"),
     ("127.0.0.1", f"netscan 127.0.0.1 --ports 0 {QUIET}", 400, "1 to 65535"),
     ("127.0.0.1", "netscan 127.0.0.1 --profile insane", 400, "profile"),
-    ("127.0.0.1", f"netscan 127.0.0.1 --udp 22 {QUIET}", 400, "UDP probes"),
+    ("127.0.0.1", f"netscan 127.0.0.1 --udp 0 {QUIET}", 400, "1 to 65535"),
     ("127.0.0.1", f"netscan 127.0.0.1 --ports {QUIET}", 400, "--ports needs a value"),
     ("fe80::1%eth0", f"netscan 127.0.0.1 {QUIET}", 400, "Scope entry"),
     ("", f"netscan 127.0.0.1 {QUIET}", 400, "Set the scope"),

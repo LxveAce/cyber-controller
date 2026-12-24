@@ -4,8 +4,6 @@ import re
 
 from src.core.recon.model import Script, Service
 
-from .ports import _GREETING_PORTS
-
 
 def _evidence(kind: str, raw: bytes) -> Script:
     return Script(
@@ -15,7 +13,8 @@ def _evidence(kind: str, raw: bytes) -> Script:
     )
 
 
-def _stated_service(port: int, greeting: bytes, response: bytes, hint: str = "") -> Service | None:
+def _stated_service(greeting: bytes, response: bytes, hint: str) -> Service | None:
+    """Name the service from what it sent; ``hint`` is the service its port is expected to carry."""
     raw = greeting or response
     text = raw.decode("latin1", "replace")
     name = ""
@@ -25,11 +24,11 @@ def _stated_service(port: int, greeting: bytes, response: bytes, hint: str = "")
         name = "http"
     elif hint == "mysql" and len(greeting) > 5 and greeting[3] == 0 and greeting[4] == 10:
         name = "mysql"
-    elif (hint == "redis" or port == 6379) and response.startswith((b"+PONG", b"-NOAUTH")):
+    elif hint == "redis" and response.startswith((b"+PONG", b"-NOAUTH")):
         name = "redis"
     elif greeting.startswith(b"RFB "):
         name = "vnc"
-    elif (hint == "telnet" or port == 23) and greeting.startswith(b"\xff"):
+    elif hint == "telnet" and greeting.startswith(b"\xff"):
         name = "telnet"
     elif hint in {"smtp", "ftp"} and greeting.startswith((b"220 ", b"220-")):
         name = hint
@@ -37,13 +36,6 @@ def _stated_service(port: int, greeting: bytes, response: bytes, hint: str = "")
         name = hint
     elif hint == "imap" and greeting.startswith(b"* OK"):
         name = hint
-    elif port in _GREETING_PORTS and (
-        greeting.startswith(b"220 ")
-        or greeting.startswith(b"220-")
-        or greeting.startswith(b"+OK")
-        or greeting.startswith(b"* OK")
-    ):
-        name = _GREETING_PORTS[port]
     else:
         return None
     product = version = ""

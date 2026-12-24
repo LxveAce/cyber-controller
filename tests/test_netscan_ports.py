@@ -14,6 +14,7 @@ def test_estimated_port_tables_and_named_lists():
     assert len(parse_ports("top:100", protocol="udp")) == 100
 
 
-def test_inventory_udp_probe_list_stays_protocol_bounded():
-    with pytest.raises(ValueError, match="UDP probes"):
-        Options(ports=(), udp_ports=(9,))
+def test_udp_ports_are_bounded_by_range_not_by_named_probe():
+    assert Options(ports=(), udp_ports=parse_ports("top:100", "udp")).udp_ports == TOP_UDP[:100]
+    with pytest.raises(ValueError, match="1 to 65535"):
+        Options(ports=(), udp_ports=(0,))

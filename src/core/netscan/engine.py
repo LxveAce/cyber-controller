@@ -24,6 +24,27 @@ from .scope import classify_address as classify_address
 from .scope import parse_scope as parse_scope
 from .timing import _PROFILES, AdaptiveTimeout, Control, Progress, _Rate, preview
 
+# A port in one of these states answered, which proves its host is up.
+_ANSWERED = {"open", "closed"}
+
+
+class _NeighbourTable:
+    """The system neighbour table, read again when a host's probes ended after the last read.
+
+    A host the computer has never talked to has no entry until a probe reaches it."""
+
+    def __init__(self) -> None:
+        self._lock = asyncio.Lock()
+        self._read_at = float("-inf")
+        self._entries: dict[str, str] = {}
+
+    async def lookup(self, address: str, probed_at: float) -> str:
+        async with self._lock:
+            if self._read_at < probed_at:
+                self._read_at = asyncio.get_running_loop().time()
+                self._entries = await asyncio.to_thread(read_neighbours)
+            return self._entries.get(address, "")
+
 
 async def scan(
     scope: Scope,
@@ -89,7 +110,7 @@ async def scan(
         f"Started by: {started_by}; danger: {safety.LAB_ONLY}; "
         f"address classes: {json.dumps(scope.classes, sort_keys=True)}"
     )
-    neighbours = await asyncio.to_thread(read_neighbours) if options.discover else {}
+    neighbours = _NeighbourTable()
     rate = _Rate(per_second)
     adaptive = AdaptiveTimeout(timeout)
     sem = asyncio.Semaphore(parallel)
@@ -117,9 +138,6 @@ async def scan(
         host.started_at = int(time.time())
         learned = []
         if options.discover:
-            if address in neighbours:
-                learned.append("neighbour-table")
-                host.addresses.append(Address(addr=neighbours[address], type="mac"))
             if options.icmp and await _icmp(address, timeout):
                 learned.append("icmp-echo")
             for port in (80, 443, 22):
@@ -136,6 +154,9 @@ async def scan(
                     )
                 if finding.state == "open":
                     learned.append(f"tcp-connect:{port}")
+                    break
+                if finding.state == "closed":
+                    learned.append(f"tcp-refused:{port}")
                     break
 
         async def check(protocol: str, port: int) -> None:
@@ -172,9 +193,18 @@ async def scan(
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
         host.ports.sort(key=lambda item: (item.protocol, item.port or 0))
-        host.status = (
-            "up" if learned or any(port.state == "open" for port in host.ports) else "unknown"
-        )
+        if options.discover:
+            mac = await neighbours.lookup(address, asyncio.get_running_loop().time())
+            if mac:
+                learned.append("neighbour-table")
+                host.addresses.append(Address(addr=mac, type="mac"))
+        answered = next((port for port in host.ports if port.state in _ANSWERED), None)
+        if answered is not None and not learned:
+            learned.append(f"{answered.protocol}-{answered.reason}:{answered.port}")
+        if learned:
+            host.status = "up"
+        else:
+            host.status = "down" if options.discover else "unknown"
         host.reason = ",".join(dict.fromkeys(learned)) or "no-response"
         host.ended_at = int(time.time())
         emit("host", address, detail=host.status)

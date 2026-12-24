@@ -22,6 +22,12 @@ _GREETING_PORTS = {
 }
 _TLS_PORTS = {443, 465, 636, 853, 993, 995, 8443, 8883}
 _HTTP_PORTS = {80, 443, 8000, 8080, 8081, 8443}
+_REGISTRY_NAMES = {port: name for name, port in reversed(SERVICE_PORTS.items())}
+
+
+def port_hint(port: int, hints: dict[int, str]) -> str:
+    """The service a port is expected to carry: the caller's hint, else its registered name."""
+    return hints.get(port) or _GREETING_PORTS.get(port) or _REGISTRY_NAMES.get(port, "")
 
 
 def parse_ports(spec: str, protocol: str = "tcp") -> tuple[int, ...]:
@@ -66,5 +72,5 @@ class Options:
             raise ValueError("Unknown timing profile.")
         if any(not 1 <= port <= 65535 for port in self.ports):
             raise ValueError("TCP ports must be within 1 to 65535.")
-        if any(port not in _UDP_PORTS for port in self.udp_ports):
-            raise ValueError("UDP probes are available only for DNS, NTP, mDNS, SSDP and NetBIOS.")
+        if any(not 1 <= port <= 65535 for port in self.udp_ports):
+            raise ValueError("UDP ports must be within 1 to 65535.")

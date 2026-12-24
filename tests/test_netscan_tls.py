@@ -57,7 +57,7 @@ def test_tls_handshake_metadata_retains_der_evidence(monkeypatch):
 
     class Reader:
         async def read(self, _size):
-            return b""
+            await asyncio.sleep(3600)
 
     class Tls:
         def getpeercert(self, binary_form):
