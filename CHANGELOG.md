@@ -18,6 +18,18 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - UDP scans accept any port, so `--udp top:20` and lists such as `snmp` work. Ports without a known request get an empty datagram, and each result says which probe produced it.
 - A host scanned for the first time gets its hardware address, and MySQL on port 3306 is named.
 - The built-in scan sends its HTTP request only to web ports, so a network printer on 9100 no longer prints it. The scan request's `probe_every_port` option still sends it to every silent open port, and the review of the scan says a printer will print it.
+## [Unreleased]
+
+### Fixed
+
+- Offline recordings keep the source interfaces and snapshot lengths in one PCAPNG section.
+- Packets opens complete frames before a cut record. The log gives the offset where reading stopped.
+- Capture history lists interrupted recordings after restart. Older files with no recorded owner stay unassigned.
+- Update checks read further release pages when needed and can report the latest installed version as up to date.
+- A failed configuration migration leaves the previous version recorded for a retry on the next start.
+- An unavailable field service logs its name and cause and retries on the first request after 30 seconds.
+- Saving notification preferences keeps other changes made in Alert audio, and vice versa.
+- The analyzer file pickers now reject the same reserved Windows names.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
