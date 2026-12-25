@@ -1266,8 +1266,10 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     try:
         _restart_a_lockout_from_the_future()
         answered, cfg = _take_attempt()
-    except LockNotHeld as exc:
-        return False, f"access denied: the attempt could not be counted, because {exc}"
+    except LockNotHeld:
+        # The lock file's path and the system's words are in the log; they name the account.
+        return False, ("access denied: the gate's settings are in use by another program; "
+                       "try again in a moment")
     if answered is not None:
         return answered
     granted, reason, wrong_secret = _evaluate_policy(cfg, password, drives)

@@ -33,7 +33,8 @@ def test_a_gate_change_without_the_lock_is_not_written(gate):
         pk.set_admin_password("a second password")
 
     assert gate.read_bytes() == before
-    assert "access_gate.lock" in str(refused.value)
+    assert refused.value.path == gate.with_suffix(".lock")
+    assert str(gate.parent) not in str(refused.value)
 
 
 def test_clearing_a_wipe_mark_without_the_lock_does_not_happen(gate):
@@ -52,7 +53,10 @@ def test_an_answer_that_cannot_be_counted_is_refused_with_the_reason(gate):
 
     granted, why = pk.check_access(password="the password", drives=[])
 
-    assert granted is False and "could not be locked" in why
+    assert granted is False
+    assert why == ("access denied: the gate's settings are in use by another program; "
+                   "try again in a moment")
+    assert str(gate.parent) not in why and "lock" not in why
 
 
 def test_a_lock_that_comes_free_while_waiting_is_taken(gate, monkeypatch):

@@ -8,11 +8,14 @@ second window). The lock is advisory, which is enough between copies of this app
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import time
 from pathlib import Path
 
 from src.security.win_acl import secure_dir
+
+log = logging.getLogger(__name__)
 
 #: How long :func:`required_lock` keeps trying, about as long as the system's own wait.
 _REQUIRED_WAIT_SECS = 10.0
@@ -20,7 +23,15 @@ _RETRY_SECS = 0.1
 
 
 class LockNotHeld(OSError):
-    """The lock could not be taken within the wait, and why."""
+    """The lock could not be taken within the wait. Its words name no file: they can reach a
+    person who is not let in yet, and the path holds the account's name. The path and the
+    system's cause are in :attr:`path` and :attr:`cause`, and in the log."""
+
+    WORDS = "The file is in use by another program of this app. Try again in a moment."
+
+    def __init__(self, path: Path, cause: OSError):
+        super().__init__(self.WORDS)
+        self.path, self.cause = path, cause
 
 
 def _lock(fh, *, wait: bool) -> None:
@@ -74,7 +85,8 @@ def required_lock(lock_path: Path):
             break
         except OSError as exc:
             if time.monotonic() >= deadline:
-                raise LockNotHeld(f"{lock_path} could not be locked: {exc}") from exc
+                log.warning("%s could not be locked: %s", lock_path, exc)
+                raise LockNotHeld(lock_path, exc) from exc
             time.sleep(_RETRY_SECS)
     try:
         yield
