@@ -198,11 +198,8 @@ def capabilities_for(name: str) -> "frozenset[str]":
         return frozenset()
 
 
-# Keep this list in sync with core.device_detect.NON_SERIAL_CLI_FIRMWARE. Devices controlled by
-# BLE or a separate app must not default to a serial CLI.
-_DETECTED_NO_CLI_DRIVER_TYPE = {
-    "biscuit": "controlmap",   # Biscuit Pro/Ultra: BLE-app-driven, no USB serial CLI
-}
+# These devices use a separate app and must not default to a serial CLI.
+NON_SERIAL_CLI_FIRMWARE = frozenset({"biscuit"})
 
 
 def driver_type_for(name: str) -> str:
@@ -210,9 +207,8 @@ def driver_type_for(name: str) -> str:
     carries binary frames without a text channel. A controlmap device such as BlueJammer
     or the Biscuit uses its own controls and has no serial command channel.
     """
-    override = _DETECTED_NO_CLI_DRIVER_TYPE.get(name)
-    if override:
-        return override
+    if name in NON_SERIAL_CLI_FIRMWARE:
+        return "controlmap"
     try:
         return getattr(get_protocol(name), "driver_type", "text-cli") or "text-cli"
     except Exception:  # noqa: BLE001
