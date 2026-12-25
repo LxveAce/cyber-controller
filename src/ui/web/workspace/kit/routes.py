@@ -28,6 +28,7 @@ KIT_METADATA = {
     "frame": "menus receipts",
     "registry": "",
     "tickets": "",
+    "outcomes": "",
     "query": (
         "authentication comparisons contract corpus csrfHeader field id ip limits method "
         "numberUnit ordered path precedence predicates request response sort timestamp "

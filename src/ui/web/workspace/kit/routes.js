@@ -1,9 +1,9 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./tickets.js"));
+    module.exports = factory(require("./tickets.js"), require("./outcomes.js"));
   } else {
-    root.WorkspaceRoutes = factory(root.CCTickets);
+    root.WorkspaceRoutes = factory(root.CCTickets, root.CCOutcomes);
     root.document?.addEventListener?.("DOMContentLoaded", async () => {
       const config = root.document.getElementById("workspace-config");
       if (!config) return;
@@ -15,7 +15,7 @@
       }
     }, {once: true});
   }
-})(globalThis, function (CCTickets) {
+})(globalThis, function (CCTickets, CCOutcomes) {
   "use strict";
 
   class LocationError extends Error {}
@@ -845,8 +845,6 @@
     }
     let pending;
     const reads = CCTickets.createReads();
-    const unseenKey = "workspace.unseen";
-    let unseenSequence = 0;
     // Only the act that is asking or reviewing can be ended, and the open dialog is its own.
     const gate = CCTickets.createGate({ended: () => pending?.close()});
     // The panel each command was sent from. The event's own shape is fixed by the registry.
@@ -858,6 +856,10 @@
     let storage = null;
     try { storage = win.sessionStorage; }
     catch (error) { win.console.error("Workspace session storage unavailable.", error); }
+    const outcomes = CCOutcomes.mount(get("announcements"), {
+      storage, session: initial.receiptKey, signal,
+      announce: message => { status.textContent = message; }
+    });
     const live = createLive(win, {csrf, devices: boards, storage,
       fetch: path => win.fetch(path,
         {credentials: "same-origin", cache: "no-store", headers, signal})});
@@ -979,7 +981,7 @@
         // The frame draws this result, and says so by calling shown.
         const unseen = {};
         const outcome = await settle(event, true, false, access, unseen);
-        const shown = () => seen(unseen.key);
+        const shown = () => outcomes.shown(unseen);
         if (outcome.state === "done") return {...outcome.result, shown};
         if (outcome === UNKNOWN) return {status: 0, shown};
         return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}, shown};
@@ -1089,10 +1091,16 @@
     }
     panelSenders.set(invoke, {sender, retire: panel => reads.retire(panel)});
 
-    function postCommand(body, options, extra) {
+    function requestId() {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    }
+
+    function postCommand(body, options, extra, id = requestId()) {
       return win.fetch("/api/work/invoke", {
         method: "POST", credentials: "same-origin", cache: "no-store", body, ...options,
-        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf, ...extra}
+        headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf,
+          "X-Workspace-Request": id, ...extra}
       });
     }
 
@@ -1327,38 +1335,11 @@
       const unseen = drawnElsewhere || {};
       try {
         outcome = await exchange(event, command, quiet, own, ticket, act, unseen);
+        if (!drawnElsewhere && unseen.requestId) outcomes.shown(unseen);
         return outcome;
       } finally {
         act?.settle(outcome);
-        if (!drawnElsewhere) seen(unseen.key);
       }
-    }
-
-    // An act that may have run is written down when it is sent and crossed out once this page
-    // shows its outcome. A reload, a crash or a kill fires no pagehide, so the entry cannot wait
-    // for one; the frame shows what is left on the next document.
-    function unseenSent(command, event) {
-      const port = event.request?.port;
-      const entry = {key: event.documentId + "." + Date.now() + "." + ++unseenSequence,
-        label: command.label, page: page.label, ...(typeof port === "string" && port ? {port} : {}),
-        time: Date.now()};
-      try {
-        if (!initial.receiptKey) throw new Error("No session to keep the entry under.");
-        win.sessionStorage.setItem(unseenKey, JSON.stringify({session: initial.receiptKey,
-          items: [...readSaved(unseenKey), entry]}));
-      } catch (error) {
-        win.console?.error("Could not keep the sent act for the next page.", error);
-        status.textContent = "The result of " + command.label +
-          " can only be shown on this page. Stay on it until it ends.";
-      }
-      return entry.key;
-    }
-
-    // The only remover. Once the page is going away nothing it holds can be shown, so the entry
-    // stays for the next page however late its outcome arrives.
-    function seen(key) {
-      if (!key || signal.aborted) return;
-      save(unseenKey, readSaved(unseenKey).filter(entry => entry?.key !== key));
     }
 
     async function exchange(event, command, quiet, own, ticket, act, unseen) {
@@ -1373,9 +1354,15 @@
       // past 64 KiB of bodies in flight; a larger request is sent plainly.
       const keepalive = new TextEncoder().encode(body).length <= 60000;
       const send = extra => {
-        if (act?.phase !== "committed") return postCommand(body, {signal}, extra);
-        unseen.key = unseenSent(command, event);
-        return postCommand(body, keepalive ? {keepalive: true} : {}, extra);
+        const id = requestId();
+        if (ran()) {
+          unseen.requestId = id;
+          unseen.heard = false;
+        }
+        if (act?.phase !== "committed") return postCommand(body, {signal}, extra, id);
+        unseen.key = outcomes.sent({requestId: id, label: command.label, page: page.label,
+          port: event.request?.port});
+        return postCommand(body, keepalive ? {keepalive: true} : {}, extra, id);
       };
       const reviewed = command.confirmation === "required";
       // A reviewed command cannot run before its review is confirmed, and a read changes
@@ -1413,7 +1400,11 @@
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
       if (!ran() && !current()) return REFUSED;
+      const heard = ran() && reply?.requestId === unseen.requestId;
       if (!response.ok) {
+        unseen.heard = heard && (reply.id === undefined || reply.id === event.id) &&
+          (reply.documentId === undefined || reply.documentId === event.documentId) &&
+          !!(reply.refused || reply.interrupted || reply.reference);
         const given = typeof reply?.error === "string" && reply.error;
         if (given && reply.reference) {
           status.textContent = given;
@@ -1438,7 +1429,7 @@
         }
         return REFUSED;
       }
-      if (reply.documentId !== event.documentId || reply.id !== event.id ||
+      if (reply?.documentId !== event.documentId || reply.id !== event.id ||
           (reviewed && reply.revision !== revision)) return ran() ? interrupted() : REFUSED;
       if (event.id === "inventory.owners" && route.slug === "inventory") {
         snapshot = {...snapshot, devices: reply.result.devices};
@@ -1450,6 +1441,7 @@
         }
       }
       if (!quiet) render(reply.result, event.id, own);
+      unseen.heard = heard;
       return {state: "done", result: reply.result};
     }
 
