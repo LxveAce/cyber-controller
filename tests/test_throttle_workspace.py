@@ -52,7 +52,7 @@ class Radio:
             self.channel = 1
             during()
             assert listener.stop.is_set()
-            return b""
+            return None
 
         tree = SimpleNamespace(gone=lambda: False, end=lambda: self.gone, close=close,
                                output=0, process=SimpleNamespace(pid=12))
