@@ -294,9 +294,10 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert failed.status_code == 503
         assert failed.json["error"].startswith("Command failed.")
         assert failed.json["reference"] in failed.json["error"]
-        assert failed.json["reference"] in caplog.text
         assert not failed.json.get("interrupted") and b"read failed" not in failed.data
-        logged = caplog.text
+        logged = "".join(record.getMessage() for record in caplog.records
+                         if record.name == dispatch.__name__)
+        assert failed.json["reference"] in logged
         assert logged.index("RuntimeError") < logged.index("ValueError")
         assert logged.count(f"  {__name__}:") == 2 and "fail\n" not in logged
         assert str(Path.home()) not in logged and Path(__file__).name not in logged

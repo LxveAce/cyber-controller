@@ -25,6 +25,7 @@ from src.core.toolkit.event_review import build_event_review
 from src.core.toolkit.reference_index import ReferenceIndex
 from src.protocols.dragon_detector import DragonDetectorProtocol
 from src.ui.web.workspace.handlers import wire_evidence
+from src.ui.web.workspace.kit import dispatch
 from tests.test_alert_classify import observation
 from tests.test_field_scaffold import assert_owner_only
 from tests.test_log_files import _a_link_to_a_folder
@@ -377,7 +378,7 @@ def export_event(client, headers, record):
 
 
 @pytest.mark.parametrize("error", [OSError, ValueError])
-def test_history_failure_has_a_scrubbed_trace_and_reference(tmp_path, caplog, error):
+def test_history_failure_logs_where_it_failed_and_a_reference(tmp_path, caplog, error):
     with workspace(tmp_path) as (client, headers, field, engine, records):
         message = event(client, records[0])
         failure = error(f"Read failed for {records[0]} password=private-value")
@@ -385,9 +386,11 @@ def test_history_failure_has_a_scrubbed_trace_and_reference(tmp_path, caplog, er
             reply = client.post(INVOKE, headers=headers, json=message)
         assert reply.status_code == 503
         reference = reply.json["reference"]
-        assert reference in reply.json["error"] and reference in caplog.text
-        assert "Traceback" in caplog.text and error.__name__ in caplog.text and COMMAND in caplog.text
-        assert "Read failed" not in reply.text
+        logged = "".join(record.getMessage() for record in caplog.records
+                         if record.name == dispatch.__name__)
+        assert reference in reply.json["error"] and reference in logged and COMMAND in logged
+        assert f"\n{error.__name__}\n" in logged and f"  {wire_evidence.__name__}:" in logged
+        assert "Read failed" not in reply.text and "Read failed" not in logged
         for value in (records[0], "private-value"):
             assert value not in caplog.text and value not in reply.text
 
