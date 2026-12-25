@@ -53,20 +53,20 @@ from src.ui.qt.health_tab import HealthTab
 from src.ui.qt.icons import label_icon
 from src.ui.qt.macro_tab import MacroTab
 from src.ui.qt.nodes_tab import NodesTab
-from src.ui.qt.plain_text import escaped
-from src.ui.qt.screen import (
+from src.ui.qt.settings_tab import SettingsTab
+from src.ui.qt.software_tab import SoftwareTab
+from src.ui.qt.targets_tab import TargetsTab
+from src.ui.qt.wardrive_tab import WardriveTab
+from src.ui.qt.widgets.command_palette import CommandPalette
+from src.ui.qtshell.cc_icon import create_cc_icon
+from src.ui.qtshell.plain_text import escaped
+from src.ui.qtshell.screen import (
     adaptive_launch_size,
     adaptive_minimum_size,
     enable_high_dpi,
     recommended_ui_mode,
 )
-from src.ui.qt.settings_tab import SettingsTab
-from src.ui.qt.software_tab import SoftwareTab
-from src.ui.qt.targets_tab import TargetsTab
-from src.ui.qt.theme import apply_theme
-from src.ui.qt.wardrive_tab import WardriveTab
-from src.ui.qt.widgets.cc_icon import create_cc_icon
-from src.ui.qt.widgets.command_palette import CommandPalette
+from src.ui.qtshell.theme import apply_theme
 
 log = logging.getLogger(__name__)
 

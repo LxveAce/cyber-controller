@@ -130,7 +130,7 @@ src = [
     "config/wordlists/*.md",
     "config/wordlists/*.txt",
     "core/default_macros/*.json",
-    "ui/qt/theme/*.qss",
+    "ui/qtshell/theme/*.qss",
     "ui/web/static/*",
     "ui/web/static/icons/*",
     "ui/web/static/activity_words/*.json",

@@ -43,7 +43,7 @@ def test_the_module_that_decides_imports_the_dialogs_only_inside_functions():
                if module.startswith("src.ui")}
 
     assert reached == {"src.ui.native.chooser_dialog": False, "src.ui.native.gate_dialog": False,
-                       "src.ui.launcher": False, "src.ui.qt.access_gate_dialog": False}
+                       "src.ui.launcher": False, "src.ui.qtshell.access_gate_dialog": False}
 
 
 def test_the_native_dialogs_are_asked_for_through_their_module_so_a_test_can_stand_in():
@@ -115,7 +115,7 @@ def test_off_windows_the_dialogs_are_still_qt_s(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setitem(sys.modules, "src.ui.launcher",
                         types.SimpleNamespace(select_ui=lambda: "from the Qt chooser"))
-    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
+    monkeypatch.setitem(sys.modules, "src.ui.qtshell.access_gate_dialog",
                         types.SimpleNamespace(unlock_gui=lambda: (True, "from the Qt prompt"),
                                               recovery_input=lambda words: "Qt " + words))
 

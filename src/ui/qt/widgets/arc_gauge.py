@@ -6,7 +6,7 @@ from PyQt5.QtCore import QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
-from src.ui.qt.theme.colors import ACCENT, BG_INPUT, ERROR, WARNING
+from src.ui.qtshell.theme.colors import ACCENT, BG_INPUT, ERROR, WARNING
 
 
 class ArcGauge(QWidget):

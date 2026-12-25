@@ -3,7 +3,7 @@
 from src.ui import dialogs
 from src.ui.native import gate_dialog, win32_dialog
 from src.ui.native.win32_dialog import Button
-from src.ui.qt import access_gate_dialog, plain_text
+from src.ui.qtshell import access_gate_dialog, plain_text
 
 
 def test_native_warning_enter_chooses_not_now(monkeypatch):

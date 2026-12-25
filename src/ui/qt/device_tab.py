@@ -50,8 +50,8 @@ from src.protocols import (
 from src.ui.qt.arm_lamp import arm_lamp_render
 from src.ui.qt.layout_profile import device_layout, layout_profile
 from src.ui.qt.meshtastic_panel import MeshtasticPanel
-from src.ui.qt.plain_text import escaped
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.plain_text import escaped
+from src.ui.qtshell.theme import colors as C
 
 log = logging.getLogger(__name__)
 

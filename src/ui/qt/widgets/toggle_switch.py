@@ -13,7 +13,7 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import QColor, QPainter
 from PyQt5.QtWidgets import QWidget
 
-from src.ui.qt.theme.colors import ACCENT, TEXT_DISABLED
+from src.ui.qtshell.theme.colors import ACCENT, TEXT_DISABLED
 
 
 class ToggleSwitch(QWidget):

@@ -6,7 +6,7 @@ from PyQt5.QtCore import QModelIndex, QRectF, Qt
 from PyQt5.QtGui import QColor, QPainter
 from PyQt5.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from src.ui.qt.theme.colors import ACCENT, ERROR, WARNING
+from src.ui.qtshell.theme.colors import ACCENT, ERROR, WARNING
 
 
 class SignalBarsDelegate(QStyledItemDelegate):

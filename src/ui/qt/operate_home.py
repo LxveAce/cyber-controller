@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (
 
 from src.ui.qt.domain_grid import DomainGrid
 from src.ui.qt.quick_actions_strip import QuickActionsStrip
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 
 class _HomeSummary(QWidget):

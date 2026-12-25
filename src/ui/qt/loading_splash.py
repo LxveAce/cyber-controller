@@ -27,7 +27,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from src.ui.qt.theme import colors
+from src.ui.qtshell.theme import colors
 
 _BG = QColor(colors.BG_DEEP)
 _PANEL = QColor(colors.BG_SURFACE)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from src.core import posture as posture_state
 from src.ui.qt.page_layout import PageLayout
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 
 class PageLayoutBinder:

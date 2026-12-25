@@ -27,7 +27,7 @@ from PyQt5.QtWidgets import (
 
 from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
-from src.ui.qt.plain_text import warn
+from src.ui.qtshell.plain_text import warn
 
 log = logging.getLogger(__name__)
 

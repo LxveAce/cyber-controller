@@ -19,7 +19,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 
 class OperationCard(QFrame):

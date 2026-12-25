@@ -11,9 +11,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import src.ui.qt.plain_text  # noqa: E402,F401  (the real one, before Qt is stood in for)
-import src.ui.qt.screen  # noqa: E402
-import src.ui.qt.widgets.cc_icon  # noqa: E402
+import src.ui.qtshell.cc_icon  # noqa: E402
+import src.ui.qtshell.plain_text  # noqa: E402,F401  (the real one, before Qt is stood in for)
+import src.ui.qtshell.screen  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 from src.ui.web import desktop_qt  # noqa: E402
 
@@ -81,8 +81,8 @@ def _shell_bridge(monkeypatch, shown: list):
             stand_in.setitem(sys.modules, "PyQt5." + suffix, module)
         stand_in.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--test-double")
         stand_in.setattr(webapp, "create_desktop_server", lambda *a, **k: server)
-        stand_in.setattr(src.ui.qt.screen, "enable_high_dpi", lambda: False)
-        stand_in.setattr(src.ui.qt.widgets.cc_icon, "create_cc_icon", lambda: None)
+        stand_in.setattr(src.ui.qtshell.screen, "enable_high_dpi", lambda: False)
+        stand_in.setattr(src.ui.qtshell.cc_icon, "create_cc_icon", lambda: None)
         with pytest.raises(_Stop):
             desktop_qt.launch_desktop_qt(object(), object(), object(), object())
     return registered[0]

@@ -9,7 +9,7 @@ from PyQt5.QtGui import QIcon, QPainter, QPixmap
 from PyQt5.QtSvg import QSvgRenderer
 
 from src.core.resources import resource_path
-from src.ui.qt.theme.colors import ACCENT
+from src.ui.qtshell.theme.colors import ACCENT
 
 # The icons are monochrome + currentColor-driven, so re-tinting for a different theme is a one-arg change
 # at the call site; the default tint is the brand ACCENT from colors.py above.

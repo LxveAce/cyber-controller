@@ -43,7 +43,7 @@ from src.core.capture_export import (
     export_captures_json,
 )
 from src.core.flash_engine import CRACK_SCRATCH_FOLDER
-from src.ui.qt.plain_text import inform
+from src.ui.qtshell.plain_text import inform
 
 log = logging.getLogger(__name__)
 

@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import QApplication  # noqa: E402
 
 from src.ui.qt.layout_profile import layout_profile, operate_home_layout  # noqa: E402
 from src.ui.qt.operate_home import OperateHome, build_operate_home  # noqa: E402
-from src.ui.qt.theme import colors as C  # noqa: E402
+from src.ui.qtshell.theme import colors as C  # noqa: E402
 
 
 @pytest.fixture(scope="module")

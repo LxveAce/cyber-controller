@@ -14,8 +14,8 @@ from PyQt5.QtCore import Qt  # noqa: E402
 from PyQt5.QtGui import QImage, QPainter, QTextDocument  # noqa: E402
 from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox, QWidget  # noqa: E402
 
-from src.ui.qt import plain_text  # noqa: E402
-from src.ui.qt.plain_text import escaped, plain  # noqa: E402
+from src.ui.qtshell import plain_text  # noqa: E402
+from src.ui.qtshell.plain_text import escaped, plain  # noqa: E402
 
 
 @pytest.fixture(scope="module")

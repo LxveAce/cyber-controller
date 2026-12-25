@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (
 
 # The interfaces on offer. The native chooser of the Windows build shows the same ones.
 from src.ui.dialogs import OPTIONS
-from src.ui.qt.plain_text import plain
+from src.ui.qtshell.plain_text import plain
 
 _LAUNCHER_QSS = """
 QDialog {
@@ -149,7 +149,7 @@ def select_ui() -> str:
     closed without pressing Launch."""
     app = QApplication.instance()
     if app is None:
-        from src.ui.qt.screen import enable_high_dpi
+        from src.ui.qtshell.screen import enable_high_dpi
         enable_high_dpi()  # before the first QApplication so high-DPI scaling is on app-wide
         app = QApplication(sys.argv)
 

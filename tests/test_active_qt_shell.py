@@ -7,20 +7,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = {
-    "src/ui/qt/__init__.py",
-    "src/ui/qt/access_gate_dialog.py",
-    "src/ui/qt/plain_text.py",
-    "src/ui/qt/screen.py",
-    "src/ui/qt/theme/__init__.py",
-    "src/ui/qt/theme/colors.py",
-    "src/ui/qt/widgets/__init__.py",
-    "src/ui/qt/widgets/cc_icon.py",
+    "src/ui/qtshell/__init__.py",
+    "src/ui/qtshell/access_gate_dialog.py",
+    "src/ui/qtshell/plain_text.py",
+    "src/ui/qtshell/screen.py",
+    "src/ui/qtshell/theme/__init__.py",
+    "src/ui/qtshell/theme/colors.py",
+    "src/ui/qtshell/cc_icon.py",
 }
 
 
 def test_the_active_qt_shell_files_stay_available():
     assert all((ROOT / path).is_file() for path in SHELL)
-    assert (ROOT / "src/ui/qt/theme/cyber_dark.qss").is_file()
+    assert (ROOT / "src/ui/qtshell/theme/cyber_dark.qss").is_file()
 
 
 def test_non_windows_qt_and_the_optional_desktop_shell_stay_packaged():
@@ -29,6 +28,8 @@ def test_non_windows_qt_and_the_optional_desktop_shell_stay_packaged():
                for item in project["project"]["dependencies"])
     assert any("PyQtWebEngine" in item
                for item in project["project"]["optional-dependencies"]["qtweb"])
+    assert "ui/qtshell/theme/*.qss" in project["tool"]["setuptools"]["package-data"]["src"]
     build = (ROOT / "build.py").read_text(encoding="utf-8")
-    assert 'theme_dir = _ROOT / "src" / "ui" / "qt" / "theme"' in build
+    assert 'theme_dir = _ROOT / "src" / "ui" / "qtshell" / "theme"' in build
+    assert "{sep}src/ui/qtshell/theme" in build
     assert '"--hidden-import", "PyQt5.QtWebEngineWidgets"' in build

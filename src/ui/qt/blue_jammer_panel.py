@@ -35,7 +35,7 @@ from src.core.bluejammer_control import (
     HttpTransport,
     Mode,
 )
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 # A DNS lookup can outlast the HTTP timeout and shutdown wait. Keep the worker alive because
 # destroying a running QThread aborts the process.

@@ -218,7 +218,7 @@ def run() -> int:
     from werkzeug.serving import make_server
 
     from src.ui.launcher import LauncherDialog
-    from src.ui.qt.screen import enable_high_dpi
+    from src.ui.qtshell.screen import enable_high_dpi
 
     workspace = workspace_report()
     fixture, served = make_fixture()

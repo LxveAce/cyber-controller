@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import QApplication, QDialog  # noqa: E402
 
 from src.security import gate_admin  # noqa: E402
 from src.security import physical_key as pk  # noqa: E402
-from src.ui.qt import access_gate_dialog as dialog  # noqa: E402
+from src.ui.qtshell import access_gate_dialog as dialog  # noqa: E402
 from tests.support.gate_home import GateHome  # noqa: E402
 
 

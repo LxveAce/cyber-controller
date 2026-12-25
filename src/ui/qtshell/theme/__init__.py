@@ -17,11 +17,11 @@ def apply_theme(app: QApplication) -> None:
     inside a PyInstaller bundle, and a missing/unreadable stylesheet degrades to the
     default Qt style (logged) instead of crashing the GUI at startup.
     """
-    qss_path = resource_path("src", "ui", "qt", "theme", "cyber_dark.qss")
+    qss_path = resource_path("src", "ui", "qtshell", "theme", "cyber_dark.qss")
     try:
         from string import Template
 
-        from src.ui.qt.theme import colors
+        from src.ui.qtshell.theme import colors
         # colors.PALETTE is the single source of truth: the QSS uses ${TOKEN} placeholders that we
         # substitute here, so changing a colour in colors.py re-themes the whole app. safe_substitute
         # leaves any un-tokenised literal untouched (and CSS has no '$', so nothing else is affected).

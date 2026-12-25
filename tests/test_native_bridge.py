@@ -109,9 +109,9 @@ class _Registered(Exception):
 
 def _shell_bridge(monkeypatch, dialog):
     """Stand in for Qt so bridge registration needs no windows or server."""
-    import src.ui.qt.plain_text  # noqa: F401  (the real one, before Qt is stood in for)
-    import src.ui.qt.screen
-    import src.ui.qt.widgets.cc_icon
+    import src.ui.qtshell.cc_icon
+    import src.ui.qtshell.plain_text  # noqa: F401  (the real one, before Qt is stood in for)
+    import src.ui.qtshell.screen
     from src.ui.web import app as webapp
     from src.ui.web import desktop_qt
 
@@ -154,8 +154,8 @@ def _shell_bridge(monkeypatch, dialog):
             stand_in.setitem(sys.modules, "PyQt5." + suffix, module)
         stand_in.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--test-double")
         stand_in.setattr(webapp, "create_desktop_server", lambda *a, **k: server)
-        stand_in.setattr(src.ui.qt.screen, "enable_high_dpi", lambda: False)
-        stand_in.setattr(src.ui.qt.widgets.cc_icon, "create_cc_icon", lambda: None)
+        stand_in.setattr(src.ui.qtshell.screen, "enable_high_dpi", lambda: False)
+        stand_in.setattr(src.ui.qtshell.cc_icon, "create_cc_icon", lambda: None)
         with pytest.raises(_Registered):
             desktop_qt.launch_desktop_qt(object(), object(), object(), object())
     return registered[0]

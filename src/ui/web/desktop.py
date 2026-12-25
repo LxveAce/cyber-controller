@@ -116,7 +116,7 @@ def _run_desktop_window(webview, port: int, token: str, *, close_hold=None) -> i
                         "the workspace.")
         return NO_ENGINE
 
-    from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size
+    from src.ui.qtshell.screen import adaptive_launch_size, adaptive_minimum_size
     screen = gui.get_screens()[0]
     min_width, min_height = adaptive_minimum_size(screen.width, screen.height)
     width, height = adaptive_launch_size(screen.width, screen.height, want_h=820)

@@ -9,7 +9,7 @@ from typing import Optional
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QWidget
 
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 _MAX = 4   # Limit the row to four choices so it never needs scrolling.
 

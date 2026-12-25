@@ -23,7 +23,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.security.gate_prompt import Unlock
-from src.ui.qt.plain_text import plain
+from src.ui.qtshell.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def ask_after_unlock(words: str, yes_words: str = "Yes, go on without a recovery
     """The question once the gate is passed (src.ui.dialogs.ask_after_unlock). True for yes."""
     from PyQt5.QtWidgets import QMessageBox
 
-    from src.ui.qt.plain_text import box
+    from src.ui.qtshell.plain_text import box
     asked = box(QMessageBox.Warning, None, "Cyber Controller", words, QMessageBox.NoButton)
     yes = asked.addButton(yes_words, QMessageBox.AcceptRole)
     asked.setDefaultButton(asked.addButton("Not now", QMessageBox.RejectRole))
@@ -135,11 +135,11 @@ def unlock_gui() -> bool:
     app = QApplication.instance()
     owns_app = app is None
     if owns_app:
-        from src.ui.qt.screen import enable_high_dpi
+        from src.ui.qtshell.screen import enable_high_dpi
         enable_high_dpi()  # before the first QApplication so high-DPI scaling is on app-wide
         app = QApplication(sys.argv)
     try:
-        from src.ui.qt.theme import apply_theme
+        from src.ui.qtshell.theme import apply_theme
         apply_theme(app)
     except Exception:
         pass

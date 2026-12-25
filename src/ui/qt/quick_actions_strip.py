@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 from PyQt5.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 _ILLEGAL = "#f85149"   # illegal-tx danger cue (matches the Operate grid)
 _LABONLY = "#d29922"   # lab-only danger cue

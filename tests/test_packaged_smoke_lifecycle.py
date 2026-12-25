@@ -331,14 +331,14 @@ def build_doubles(rec, script):
         "werkzeug": mod("werkzeug"),
         "werkzeug.serving": mod("werkzeug.serving", make_server=make_server),
         "src.ui.launcher": mod("src.ui.launcher", LauncherDialog=LauncherDialog),
-        "src.ui.qt": mod("src.ui.qt"),
-        "src.ui.qt.screen": mod("src.ui.qt.screen", enable_high_dpi=enable_high_dpi),
+        "src.ui.qtshell": mod("src.ui.qtshell"),
+        "src.ui.qtshell.screen": mod("src.ui.qtshell.screen", enable_high_dpi=enable_high_dpi),
         "pyi_splash": mod("pyi_splash", close=lambda: rec.add("pyi_splash.close")),
     }
     modules["PyQt5"].QtCore = modules["PyQt5.QtCore"]
     modules["PyQt5"].QtWidgets = modules["PyQt5.QtWidgets"]
     modules["qtpy"].QtWebEngineWidgets = modules["qtpy.QtWebEngineWidgets"]
-    modules["src.ui.qt"].screen = modules["src.ui.qt.screen"]
+    modules["src.ui.qtshell"].screen = modules["src.ui.qtshell.screen"]
     handles = types.SimpleNamespace(servers=servers, views=views, apps=apps, timers=timers)
     return modules, handles
 

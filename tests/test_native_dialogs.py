@@ -323,7 +323,7 @@ def test_on_windows_the_app_s_two_dialogs_are_the_native_ones(monkeypatch):
     # A Qt fallback must fail the test without opening a window.
     monkeypatch.setitem(sys.modules, "src.ui.launcher",
                         types.SimpleNamespace(select_ui=lambda: "from the Qt chooser"))
-    monkeypatch.setitem(sys.modules, "src.ui.qt.access_gate_dialog",
+    monkeypatch.setitem(sys.modules, "src.ui.qtshell.access_gate_dialog",
                         types.SimpleNamespace(unlock_gui=lambda: (True, "from the Qt prompt")))
 
     assert dialogs.select_ui() == ("chosen", dialogs.OPTIONS)

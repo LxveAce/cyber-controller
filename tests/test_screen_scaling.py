@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.ui.qt.screen import (
+from src.ui.qtshell.screen import (
     adaptive_launch_size,
     adaptive_minimum_size,
     recommended_ui_mode,

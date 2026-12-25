@@ -387,7 +387,7 @@ def test_every_value_shown_by_qt_is_text_or_listed_with_its_reason(tree):
     new = unlisted(shown)
 
     assert new == [], (
-        "A value reaches a Qt call that reads markup. Show it with src.ui.qt.plain_text "
+        "A value reaches a Qt call that reads markup. Show it with src.ui.qtshell.plain_text "
         "(escaped in a line of the app's own tags, plain, or warn, inform, ask and "
         "critical), or, for words the app wrote itself, add it to tests/qt_text_known_values.py "
         "with its reason:\n" + "\n".join(f"{v.file}:{v.line} {v.function} {v.call}({v.text})"
@@ -551,7 +551,7 @@ def test_no_file_a_launch_reaches_holds_an_entry_of_the_list():
     assert opened == [], (
         "A launch reaches a file that lets a value through by tests/qt_text_known_values.py. "
         "A reason in the list is no proof the text is the app's own: show each value through "
-        "src.ui.qt.plain_text and take its entry out:\n" + "\n".join(opened))
+        "src.ui.qtshell.plain_text and take its entry out:\n" + "\n".join(opened))
 
 
 def test_the_entry_points_are_read_from_the_packaging_and_the_source():
@@ -565,7 +565,7 @@ def test_the_entry_points_are_read_from_the_packaging_and_the_source():
 
 
 TAB = "src/ui/qt/some_tab.py"
-HEAD = "from PyQt5.QtWidgets import QLabel, QTextEdit\nfrom src.ui.qt.plain_text import *\n"
+HEAD = "from PyQt5.QtWidgets import QLabel, QTextEdit\nfrom src.ui.qtshell.plain_text import *\n"
 
 
 def _found(body: str) -> list[str]:

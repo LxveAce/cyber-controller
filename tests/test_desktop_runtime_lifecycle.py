@@ -391,7 +391,7 @@ def test_qt_failure_before_application_creation_still_closes_server(monkeypatch)
         raise RuntimeError("synthetic failure before QApplication or any window")
 
     monkeypatch.setattr(webapp, "create_desktop_server", capture)
-    monkeypatch.setattr("src.ui.qt.screen.enable_high_dpi", fail_before_any_window)
+    monkeypatch.setattr("src.ui.qtshell.screen.enable_high_dpi", fail_before_any_window)
     with pytest.raises(RuntimeError, match="before QApplication"):
         desktop_qt.launch_desktop_qt(dm, engine, bus, pool)
     assert len(servers) == 1

@@ -13,7 +13,7 @@ from PyQt5.QtCore import Qt  # noqa: E402
 from PyQt5.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from src.ui import launcher  # noqa: E402
-from src.ui.qt import access_gate_dialog as dialog  # noqa: E402
+from src.ui.qtshell import access_gate_dialog as dialog  # noqa: E402
 
 MARKUP = '<a href="file://no-such-host.invalid/s/a">open</a><img src=//no-such-host.invalid/s>'
 

@@ -327,9 +327,9 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if ds_parts.is_dir():
         cmd.extend(["--add-data", f"{ds_parts}{sep}deadmans-switch/firmware/partitions"])
 
-    theme_dir = _ROOT / "src" / "ui" / "qt" / "theme"
+    theme_dir = _ROOT / "src" / "ui" / "qtshell" / "theme"
     for qss in theme_dir.glob("*.qss"):
-        cmd.extend(["--add-data", f"{qss}{sep}src/ui/qt/theme"])
+        cmd.extend(["--add-data", f"{qss}{sep}src/ui/qtshell/theme"])
 
     # --collect-submodules skips Jinja templates and static files. Missing templates break every
     # page in the frozen app.
@@ -397,7 +397,7 @@ def _assemble_command(onedir: bool, *, available=_module_available,
               "the packaged app would fall back to the browser UI. Install .[desktop] before building.")
 
     # Collect web modules even when they have no direct imports. Outside Windows the chooser,
-    # gate dialog and icon come in through their imports. The unused Qt tab window stays out.
+    # gate dialog and icon pull in src.ui.qtshell through their imports.
     cmd.extend(["--collect-submodules", "src.ui.web"])
 
     # Field services load on demand, so PyInstaller cannot follow their imports.

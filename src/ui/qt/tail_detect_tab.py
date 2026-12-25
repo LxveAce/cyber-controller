@@ -27,7 +27,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.core.tail_detect import PersistenceTracker, attach_tail_detector, tails_to_alerts
-from src.ui.qt.theme import colors as C
+from src.ui.qtshell.theme import colors as C
 
 _REFRESH_MS = 5000
 _DEFAULT_THRESHOLD = 0.5

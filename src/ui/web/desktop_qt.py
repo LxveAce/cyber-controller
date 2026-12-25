@@ -234,7 +234,7 @@ def launch_desktop_qt(
 
         # Qt reads the DPI and shared OpenGL settings when QApplication starts.
         # Direct desktop launches skip the launcher that sets them for Linux and ARM.
-        from src.ui.qt.screen import enable_high_dpi
+        from src.ui.qtshell.screen import enable_high_dpi
         enable_high_dpi()
         app = QApplication.instance() or QApplication([])
         # QSettings uses these names to find the saved window geometry.
@@ -245,7 +245,7 @@ def launch_desktop_qt(
         window = close_window_class(QMainWindow, _qsettings, None)()
         window.setWindowTitle("Cyber Controller")
         try:
-            from src.ui.qt.widgets.cc_icon import create_cc_icon
+            from src.ui.qtshell.cc_icon import create_cc_icon
             window.setWindowIcon(create_cc_icon())
         except Exception:  # noqa: BLE001 — an icon is cosmetic; never block launch on it
             pass
@@ -273,7 +273,7 @@ def launch_desktop_qt(
 
         # A browser file input hides the path and would have to upload the whole file.
         # Only the loopback desktop gets native pickers. Browser users enter paths by hand.
-        from src.ui.qt.plain_text import escaped
+        from src.ui.qtshell.plain_text import escaped
         from src.ui.web.native_bridge import (
             folder_picker_start,
             folder_picker_title,
@@ -381,7 +381,7 @@ def launch_desktop_qt(
         window.setCentralWidget(view)
 
         # A fixed minimum can put controls off screen on an 800x480 panel.
-        from src.ui.qt.screen import adaptive_launch_size, adaptive_minimum_size
+        from src.ui.qtshell.screen import adaptive_launch_size, adaptive_minimum_size
         _geo = app.primaryScreen().availableGeometry()
         _min_w, _min_h = adaptive_minimum_size(_geo.width(), _geo.height())
         _lw, _lh = adaptive_launch_size(_geo.width(), _geo.height())

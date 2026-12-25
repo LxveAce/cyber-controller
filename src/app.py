@@ -513,7 +513,7 @@ def _message_box(text: str) -> None:
         return
     from PyQt5.QtWidgets import QApplication
 
-    from src.ui.qt.plain_text import warn
+    from src.ui.qtshell.plain_text import warn
     qt_app = QApplication.instance() or QApplication(sys.argv)
     warn(qt_app.activeWindow(), "Cyber Controller", text)
 
@@ -527,7 +527,7 @@ def _ask_box(text: str) -> bool:
             _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2 | _MB_SETFOREGROUND) == _IDYES
     from PyQt5.QtWidgets import QApplication, QMessageBox
 
-    from src.ui.qt.plain_text import ask
+    from src.ui.qtshell.plain_text import ask
     qt_app = QApplication.instance() or QApplication(sys.argv)
     return ask(qt_app.activeWindow(), "Cyber Controller", text,
                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pathlib
 import re
 
-from src.ui.qt.theme import colors
+from src.ui.qtshell.theme import colors
 
 
 def test_palette_covers_every_qss_placeholder():
