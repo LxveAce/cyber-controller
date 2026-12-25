@@ -274,7 +274,7 @@ CONTROL_IN_STEP = ("Step {step} of {total} was not sent: {cause} puts a line bre
 def _control_causes(macro: Macro, steps: list[PlayStep],
                     variables: dict[str, str] | None) -> dict[int, str]:
     """By step number, what put a control character into a step's line: the value of a named
-    variable, or the step itself. A stop step, whose line is the board's own stop, is not
+    variable, or the step itself. A stop step, written as the board's own stop, is not
     listed."""
     causes = {}
     for step in steps:
@@ -634,9 +634,12 @@ def run_stop_lines(firmware: str, label: str) -> tuple[frozenset[str], StopSourc
     return lines, StopSource.LABEL if lines else StopSource.NONE
 
 
-def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlayStep]:
+def play_steps(macro: Macro, speed: float, stops: frozenset[str],
+               written: Macro | None = None) -> list[PlayStep]:
     """The steps of *macro*, its values already filled in, as a run at *speed* sends them on a
-    board whose stop lines are *stops*.
+    board whose stop lines are *stops*. A step is a stop step only when it is written as a stop
+    line in *written*, the macro before its values were filled in: a value can carry any bytes,
+    the board's stop among them, and is checked as a value.
 
     Raises:
         MacroInvalid: A step's expected reply is not a valid pattern, or its delay is not a
@@ -662,8 +665,9 @@ def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlaySt
                 f"Step {number} of {len(macro.steps)}: the delay is not a whole number of "
                 f"milliseconds from 0 to {MAX_DELAY_MS}. Nothing was sent.")
         delay = step.delay_ms / 1000.0 / speed if number > 1 else 0.0
-        steps.append(PlayStep(number, step.command, delay, expect,
-                              _RESPONSE_TIMEOUT_S / speed, step.command.strip() in stops))
+        literal = not _VARIABLE_PATTERN.search((written or macro).steps[number - 1].command)
+        steps.append(PlayStep(number, step.command, delay, expect, _RESPONSE_TIMEOUT_S / speed,
+                              literal and step.command.strip() in stops))
     return steps
 
 
@@ -1126,7 +1130,7 @@ class MacroRecorder:
                 return decline(REMOVED_STEP_MESSAGE)
             try:
                 stops, stop_source = run_stop_lines(firmware, resolved.device_protocol)
-                steps = play_steps(resolved, float(speed_multiplier), stops)
+                steps = play_steps(resolved, float(speed_multiplier), stops, macro)
             except MacroInvalid as wrong:
                 return decline(wrong.message)
             controls = _control_causes(macro, steps, variables)

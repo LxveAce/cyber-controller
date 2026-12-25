@@ -383,6 +383,19 @@ def test_a_value_that_puts_a_control_character_in_a_line_is_not_sent(tmp_path, v
     assert "Stop step 3 was sent." in message and value not in message
 
 
+def test_a_value_that_is_the_board_s_stop_bytes_is_refused_like_any_control_character(tmp_path):
+    stop = "\x03\x03\x03"
+    macro = Macro("m", device_protocol="flipper", steps=[
+        MacroStep("storage list"), MacroStep("{{CMD}}"), MacroStep(stop)])
+
+    started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro,
+                                   variables={"CMD": stop}, firmware="flipper")
+
+    assert started and sent == ["storage list", stop]
+    [(ok, message)] = ended
+    assert ok is False and "Step 2 of 3 was not sent" in message and "CMD" in message
+
+
 class _Cut(BaseException):
     """An interruption outside the Exception hierarchy, like Ctrl+C or SystemExit."""
 
