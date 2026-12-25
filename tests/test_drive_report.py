@@ -49,6 +49,21 @@ def test_first_classification_peak_signal_and_typed_counts(tmp_path):
     assert journey["busiest_minute"] == dict(time_utc=1200, count=4)
 
 
+def test_an_unknown_label_is_counted_apart_from_open(tmp_path):
+    store = SessionStore(tmp_path)
+    labels = ("[ESS]", "", "garbage", "WPA2_PSK")
+    sid = saved(store, *(sighting(i, auth=label) for i, label in enumerate(labels, 1)))
+    data = report.build_report(store, sid)
+    assert [(row["mode"], row["count"]) for row in data["security"]] == [
+        ("Open", 1), ("WEP", 0), ("WPA", 0), ("WPA2", 1), ("WPA2/3", 0),
+        ("WPA3", 0), ("OWE", 0), ("EAP", 0), ("Unknown", 2),
+    ]
+    assert data["findings"][:2] == [
+        "Open or legacy Wi-Fi · 1 network", "Unknown security label · 2 networks",
+    ]
+    assert (data["score"], data["grade"]) == (18, "F")
+
+
 def test_part_uses_export_offsets_and_only_placed_rows(tmp_path):
     store = SessionStore(tmp_path)
     parts = tuple(DrivePart(i, f"{i}.csv", FileKind.WIGLE, 1, 0, None, "complete", 1200)

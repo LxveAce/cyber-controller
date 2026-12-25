@@ -8,6 +8,7 @@ from flask import abort, current_app, request, session
 
 from src.core.drive import report
 from src.core.field.files import BoundedTable
+from src.core.field.security import SecurityLabel
 from src.core.field.source import FileKind
 
 
@@ -80,10 +81,8 @@ class _Contributions:
             group = report._band(obs) if obs.kind == "wifi" else obs.kind
             if len(self.first_rows[group]) < 12:
                 self.first_rows[group].append(self.rows)
-            if obs.kind == "wifi":
-                auth = obs.auth.strip().upper()
-                if report._mode(auth) == "Open" and auth not in {"OPEN", "[OPEN]", "ESS", "[ESS]", "NONE"}:
-                    self.unknown += 1
+            if obs.kind == "wifi" and SecurityLabel.of(obs.auth).report_mode == "Unknown":
+                self.unknown += 1
         if obs.kind == "wifi" and obs.rssi and (self.peaks[key] is None or obs.rssi > self.peaks[key]):
             self.peaks[key] = obs.rssi
 

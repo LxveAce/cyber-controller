@@ -170,6 +170,7 @@ test("signed-in Drive shows saved parts, interrupted laps, cancellation and refu
     "Weakest -85 dBm", "Strongest -44 dBm", "420 s", "1 route break at row 5", "00:20 UTC"]) {
     assert.ok(content.includes(expected), expected + " missing from " + content);
   }
+  assert.ok(content.includes("counted as Unknown at zero points") && !content.includes("included in Open"));
   const signal = output.getByRole("table", {name: "Peak Wi-Fi signal"});
   await signal.focus();
   assert.ok(await signal.evaluate(node => node === document.activeElement));

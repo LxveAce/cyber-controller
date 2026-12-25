@@ -5,10 +5,12 @@ import pytest
 
 from src.core import wifi_analyzer
 from src.core.drive import report, summary_csv
+from src.core.field.observation import Observation
 from src.core.field.security import Security, SecurityLabel, keep_label, parse_security
 from src.core.hostradio import wifi_sweep
 from src.core.qmnode import feed
 from src.core.qmnode.wire import WifiSeen
+from tests.test_drive_report import sighting
 
 LABELS = [
     ("[ESS]", Security.OPEN, "Open", "OPEN", True, "open"),
@@ -83,6 +85,12 @@ LABELS = [
 ]
 
 
+def assert_report_mode(text, mode):
+    drive = report._Report()
+    drive.add(Observation.from_json(sighting(auth=text)))
+    assert drive.modes == {mode: 1}, text
+
+
 @pytest.mark.parametrize("text, meaning, mode, summary, opened, grade", LABELS)
 def test_label_readers(text, meaning, mode, summary, opened, grade):
     label = SecurityLabel.of(text)
@@ -94,7 +102,7 @@ def test_label_readers(text, meaning, mode, summary, opened, grade):
     assert label.summary_word == summary
     assert (label.is_open, label.grade) == (opened, grade)
     assert (wifi_analyzer.is_open(text), wifi_analyzer.security_grade(text)) == (opened, grade)
-    assert report._mode(label.text.upper()) == ("Open" if mode == "Unknown" else mode)
+    assert_report_mode(label.text, mode)
     assert summary_csv._security(label.text) == summary
 
 
@@ -193,32 +201,102 @@ def test_suite_limit_keeps_whole_tokens_and_suffix(protocol, last):
     assert SecurityLabel.from_suites(suites, wps=True).text == prefix + last + "[WPS][ESS]"
 
 
+# A blank summary keeps the writer's exact text, including its cipher and suffix.
+READERS = {
+    -1: ("WPA2", "", "strong"),
+    0: ("Open", "", "open"),
+    1: ("WEP", "WEP", "weak"),
+    2: ("WPA", "WPA", "weak"),
+    3: ("WPA2", "WPA2", "strong"),
+    4: ("WPA2", "WPA2/WPA", "strong"),
+    5: ("EAP", "WPA2", "strong"),
+    6: ("WPA3", "", "strong"),
+    7: ("WPA2/3", "WPA2", "strong"),
+    8: ("WEP", "WEP", "weak"),
+    9: ("OWE", "", "strong"),
+    10: ("EAP", "WPA2", "strong"),
+    11: ("WPA3", "", "strong"),
+    12: ("WPA3", "", "strong"),
+    13: ("WPA2", "", "strong"),
+    14: ("EAP", "WPA2", "strong"),
+    15: ("EAP", "WPA2", "strong"),
+    16: ("EAP", "WPA", "weak"),
+    17: ("WPA2", "", "strong"),
+    18: ("WPA2", "", "strong"),
+    19: ("WPA2", "", "strong"),
+    "": ("Open", "", "open"),
+    "WEP": ("WEP", "WEP", "weak"),
+    "RSN": ("WPA2", "", "strong"),
+    "RSN-EAP": ("EAP", "WPA2", "strong"),
+    "RSN-PSK": ("WPA2", "WPA2", "strong"),
+    "RSN-SAE": ("WPA3", "", "strong"),
+    "WPA": ("WPA", "WPA", "weak"),
+    "WPA-EAP": ("EAP", "WPA", "weak"),
+    "WPA-PSK": ("WPA", "WPA", "weak"),
+    "WPA-SAE": ("WPA3", "WPA", "strong"),
+    "RSN RSN-EAP": ("EAP", "WPA2", "strong"),
+    "RSN RSN-PSK": ("WPA2", "WPA2", "strong"),
+    "RSN RSN-SAE": ("WPA3", "", "strong"),
+    "RSN WPA": ("WPA2", "WPA", "strong"),
+    "RSN WPA-EAP": ("EAP", "WPA", "strong"),
+    "RSN WPA-PSK": ("WPA2", "WPA", "strong"),
+    "RSN WPA-SAE": ("WPA3", "WPA", "strong"),
+    "RSN-EAP RSN-PSK": ("EAP", "WPA2", "strong"),
+    "RSN-EAP RSN-SAE": ("EAP", "WPA2", "strong"),
+    "RSN-EAP WPA": ("EAP", "WPA2/WPA", "strong"),
+    "RSN-EAP WPA-EAP": ("EAP", "WPA2/WPA", "strong"),
+    "RSN-EAP WPA-PSK": ("EAP", "WPA2/WPA", "strong"),
+    "RSN-EAP WPA-SAE": ("EAP", "WPA2/WPA", "strong"),
+    "RSN-PSK RSN-SAE": ("WPA2/3", "WPA2", "strong"),
+    "RSN-PSK WPA": ("WPA2", "WPA2/WPA", "strong"),
+    "RSN-PSK WPA-EAP": ("EAP", "WPA2/WPA", "strong"),
+    "RSN-PSK WPA-PSK": ("WPA2", "WPA2/WPA", "strong"),
+    "RSN-PSK WPA-SAE": ("WPA2/3", "WPA2/WPA", "strong"),
+    "RSN-SAE WPA": ("WPA3", "WPA", "strong"),
+    "RSN-SAE WPA-EAP": ("EAP", "WPA", "strong"),
+    "RSN-SAE WPA-PSK": ("WPA2/3", "WPA", "strong"),
+    "RSN-SAE WPA-SAE": ("WPA3", "WPA", "strong"),
+    "WPA WPA-EAP": ("EAP", "WPA", "weak"),
+    "WPA WPA-PSK": ("WPA", "WPA", "weak"),
+    "WPA WPA-SAE": ("WPA3", "WPA", "strong"),
+    "WPA-EAP WPA-PSK": ("EAP", "WPA", "weak"),
+    "WPA-EAP WPA-SAE": ("EAP", "WPA", "strong"),
+    "WPA-PSK WPA-SAE": ("WPA2/3", "WPA", "strong"),
+}
+
+
 def test_readers_recognize_labels_from_both_writers():
-    def check(text, opened):
+    def check(text, key, wps):
+        mode, summary, grade = READERS[key]
+        opened = mode == "Open"
+        if wps and not opened:
+            grade = "weak"
+        if not summary:
+            summary = "OPEN" if text == "[ESS]" else text
         label = SecurityLabel.of(text)
         assert label.known and label.is_open is opened, text
-        assert label.report_mode != "Unknown", text
-        assert (label.report_mode == "Open") is opened, text
-        assert label.summary_word.lower() not in ("", "unknown"), text
-        assert report._mode(text) == label.report_mode
-        assert summary_csv._security(text) == label.summary_word
-        grade = wifi_analyzer.security_grade(text)
-        assert grade in ("open", "weak", "strong"), text
-        assert (grade == "open") is opened, text
+        assert label.report_mode == mode, text
+        assert label.summary_word == summary, text
+        assert label.grade == grade, text
+        assert_report_mode(text, mode)
+        assert summary_csv._security(text) == summary, text
+        assert wifi_analyzer.security_grade(text) == grade, text
         assert wifi_analyzer.is_open(text) is opened, text
         assert keep_label("WPA2", text) == text
         assert keep_label(text, "unknown") == text
 
     for auth, pairwise, wps in product(ESP, CIPHERS, (False, True)):
         seen = WifiSeen(1, 0, "", -60, 1, 2412, auth, pairwise, 4, 2 if wps else 0, "")
-        check(feed._auth(seen), auth == 0)
-        check(SecurityLabel.from_esp_auth(auth, pairwise, wps=wps).text, auth == 0)
+        check(feed._auth(seen), auth, wps)
+        check(SecurityLabel.from_esp_auth(auth, pairwise, wps=wps).text, auth, wps)
 
     for privacy, wps, ibss in product((False, True), repeat=3):
         for count in range(3):
             for suites in product(SUITES, repeat=count):
                 text = wifi_sweep._security(suites, privacy, wps, ibss)
-                check(text, not suites and not privacy)
+                names = {"-".join((protocol, *methods)) for protocol, methods, _ in suites}
+                key = " ".join(sorted(names)) if names else ("WEP" if privacy else "")
+                check(text, key, wps)
 
 
 def test_label_rejects_inconsistent_fields():

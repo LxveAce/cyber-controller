@@ -188,7 +188,7 @@ WorkspaceRoutes.registerExtension("drive-report", "wire-comparison", (root, cont
     const score = table(right, "Security · " + (grade ? grade + " (" + result.score + "/100)" : "No Wi-Fi"),
       ["Mode", "Count", "Points"], security.map(row => [row.mode, row.count, weights[row.mode]]));
     add(score, "p", "Unknown or unrecognized · " + source.unknown +
-      " included in Open at zero points. An unknown value does not establish open access.",
+      " counted as Unknown at zero points. An unknown value does not establish open access.",
       source.unknown ? "ws-warning" : "ws-secondary");
     if (grade) add(score, "p", "Deduct 10 for WPS and 15 for TKIP without CCMP except on WPA or WEP. " +
       "Floor each score at 0, then round the mean across " + overview.wifi +

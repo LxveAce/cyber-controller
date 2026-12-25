@@ -19,16 +19,11 @@ from .store import SessionStore
 _LIMIT = 120_000
 _BANDS = ("2.4", "5", "6")
 _SCORES = {"Open": 0, "WEP": 5, "WPA": 25, "WPA2": 70, "WPA2/3": 88,
-           "WPA3": 100, "OWE": 80, "EAP": 100}
+           "WPA3": 100, "OWE": 80, "EAP": 100, "Unknown": 0}
 _GRADES = ((85, "A"), (72, "B"), (58, "C"), (42, "D"), (0, "F"))
 _BINS = ((-50, "≥ -50"), (-60, "-60 to -51"), (-70, "-70 to -61"),
          (-80, "-80 to -71"), (-90, "-90 to -81"), (-127, "< -90"))
 _cache = BoundedTable(4, retire_first=lambda entry: (entry["at"],))
-
-
-def _mode(auth: str) -> str:
-    mode = SecurityLabel.of(auth).report_mode
-    return "Open" if mode == "Unknown" else mode
 
 
 def _band(obs: Observation) -> str:
@@ -133,7 +128,7 @@ class _Report:
 
     def _classify(self, obs: Observation):
         auth = obs.auth.upper()
-        mode = _mode(auth)
+        mode = SecurityLabel.of(obs.auth).report_mode
         self.modes[mode] += 1
         wps = "WPS" in auth
         tkip = "TKIP" in auth and "CCMP" not in auth and mode not in ("WEP", "WPA")
@@ -167,7 +162,9 @@ class _Report:
         findings = []
         weak = sum(self.modes[m] for m in ("Open", "WEP", "WPA"))
         for count, label in (
-            (weak, "Open or legacy Wi-Fi"), (self.wps, "WPS advertised"),
+            (weak, "Open or legacy Wi-Fi"),
+            (self.modes["Unknown"], "Unknown security label"),
+            (self.wps, "WPS advertised"),
             (self.tkip, "TKIP without CCMP"), (self.unnamed, "Unnamed Wi-Fi"),
             (self.bands["6"], "6 GHz"),
         ):

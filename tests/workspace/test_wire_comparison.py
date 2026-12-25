@@ -133,6 +133,18 @@ def test_part_cache_and_change(opened):
         assert send(READ, request_for(a, 7)).status_code == 400
 
 
+def test_the_unknown_count_follows_the_one_label_rule(opened):
+    send, store, _, _headers = opened
+    labels = ("[WPS][ESS]", "OPEN", "ESS", "", "garbage")
+    rows = [sighting(i, auth=label) for i, label in enumerate(labels, 1)]
+    counts = []
+    for size in range(1, len(rows) + 1):
+        sid = save(store, rows[:size])
+        result = send(READ, request_for(sid)).json["result"]
+        counts.append(result["sources"]["A"]["unknown"])
+    assert counts == [0, 0, 1, 2, 3]
+
+
 def test_counts_grade_findings_peaks_and_estimates(opened):
     send, store, (a, _, broken, hidden), _headers = opened
     result = send(READ, request_for(a)).json["result"]
