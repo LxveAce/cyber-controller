@@ -1371,29 +1371,60 @@
       }
     }
 
-    function pageEvent(event) {
-      if (event?.type === "refreshSafety") return frame.refreshSafety();
-      if (event?.type === "status") return gridEvent(event);
-      if (event?.type === "select") return showStatus({selected: event.keys.length});
-      if (event?.type === "field") return showStatus({field: event.field});
-      if (event?.type === "sort" || event?.type === "columns") {
+    function pageEvent(event, detail) {
+      if (typeof event === "string") event = {...detail, type: event};
+      switch (event?.type) {
+        case "refreshSafety": return frame.refreshSafety();
+        case "status": return gridEvent(event);
+        case "select": return showStatus({selected: event.keys?.length});
+        case "field": return showStatus({field: event.field});
+        case "deviceChanged": return live.choose(event.deviceId);
+        case "refreshDevices": return live.refresh();
+        case "connectionError":
+          status.textContent = event.message;
+          return;
+        case "document":
+          if (!event.document) break;
+          return showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
+            selected: event.document.selected, field: event.document.field});
+        case "invoke":
+          if (!event.command) break;
+          return emit(event, undefined, false);
+        case "cancelConfirmation":
+        case "openDock": return emit(event.type, event);
+        // Pass page notifications to listeners without treating them as commands.
+        case "addToFilter":
+        case "cancel":
+        case "collapse":
+        case "columns":
+        case "dismiss":
+        case "expand":
+        case "filterByValue":
+        case "flashChoice":
+        case "navigate":
+        case "openDraft":
+        case "openOperate":
+        case "paneChanged":
+        case "requestChanged":
+        case "reset":
+        case "resize":
+        case "result":
+        case "selectionChanged":
+        case "simulation":
+        case "sort":
+        case "submit":
+        case "subtabChanged":
+        case "volume":
+        case "windowNotice":
+          return notifyPage();
+        case "copy":
+        case "export": return typeof event.text === "string" ? selectedRows(event) : notifyPage();
+      }
+      win.console.error("Unknown workspace page event:", event?.type);
+
+      function notifyPage() {
         return host.dispatchEvent(new win.CustomEvent("workspace-" + event.type, {detail: event}));
       }
-      if (event?.type === "deviceChanged") return live.choose(event.deviceId);
-      if (event?.type === "refreshDevices") return live.refresh();
-      if (event?.type === "connectionError") {
-        status.textContent = event.message;
-        return;
-      }
-      if (event?.type === "copy" || event?.type === "export") return selectedRows(event);
-      if (event?.type === "document" && event.document) {
-        return showStatus({file: event.document.file, shown: event.document.shown, total: event.document.total,
-          selected: event.document.selected, field: event.document.field});
-      }
-      if (event?.type === "invoke" && event.command) return emit(event, undefined, false);
-      const error = new Error("Unknown workspace page event: " + event?.type);
-      win.console.error(error);
-      throw error;
     }
 
     function rowIndex(view, key) {

@@ -2,11 +2,47 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const manifest = require("../../src/ui/web/workspace/kit/routes.json");
 const {createRouter, bindHistory, mountComponent, registerExtension} =
   require("../../src/ui/web/workspace/kit/routes.js");
 
 const home = "/work/devices/inventory";
+
+test("pageEvent knows the event types emitted by pages and shared controls", () => {
+  const root = path.resolve(__dirname, "../../src/ui/web/workspace");
+  const routes = fs.readFileSync(path.join(root, "kit/routes.js"), "utf8");
+  const handler = routes.slice(routes.indexOf("function pageEvent("), routes.indexOf("function rowIndex("));
+  const known = new Set(Array.from(handler.matchAll(/case ["']([^"']+)["']:/g), match => match[1]));
+  const emitted = new Set();
+  for (const dir of ["pages", "kit"]) {
+    const base = path.join(root, dir);
+    for (const name of fs.readdirSync(base, {recursive: true})) {
+      if (!name.endsWith(".js")) continue;
+      const source = fs.readFileSync(path.join(base, name), "utf8");
+      // Includes frozen objects and the run bar's named cancel event.
+      for (const [statement] of source.matchAll(/\b(?:(?:emit|onEvent)(?:\?\.)?\s*\(|const event\s*=)[^;]+/g)) {
+        for (const [, type] of statement.matchAll(/\btype\s*:\s*["']([^"']+)["']/g)) emitted.add(type);
+      }
+      if (dir === "pages" || name === "tree-split.js") {
+        for (const [, type] of source.matchAll(/\b(?:emit|onEvent)(?:\?\.)?\s*\(\s*["']([^"']+)["']/g)) {
+          emitted.add(type);
+        }
+      }
+      // Inventory, the grid and the tree construct the object in a local helper.
+      if (/\bemit\(\{\s*type,/.test(source)) {
+        for (const [, arg] of source.matchAll(/\b(?:send|event|notify)\(([^,)\n]+)/g)) {
+          for (const [, type] of arg.matchAll(/["']([^"']+)["']/g)) emitted.add(type);
+        }
+      }
+    }
+  }
+  for (const type of ["volume", "resize", "windowNotice", "submit", "cancel", "connectionError", "sort"]) {
+    assert.ok(emitted.has(type), "missed emitter for " + type);
+  }
+  assert.deepEqual([...emitted].filter(type => !known.has(type)).sort(), []);
+});
 
 test("a late extension failure cannot replace a newer revision or a closed pane", async () => {
   const modules = [{slug: "inventory", page: "inventory", panels: [{name: "summary", title: "Summary"}]}];

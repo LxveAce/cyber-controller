@@ -91,7 +91,7 @@ test("served workspace", async t => {
     assert.match(await lamp.getAttribute("title"), /expired/i);
   });
 
-  await t.test("a page can refresh the safety reading and unknown events fail loudly", async () => {
+  await t.test("a page can refresh safety and an unknown click event only logs an error", async () => {
     let reads = 0;
     await page.route("**/api/safety-state", route => {
       ++reads;
@@ -105,8 +105,25 @@ test("served workspace", async t => {
     assert.match(await page.locator("#lamp").getAttribute("title"), /503/);
     const errors = [];
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-    await assert.rejects(page.evaluate(() => pageContext.emit({type: "misspelled"})), /misspelled/);
+    assert.equal(await page.evaluate(() => {
+      const events = [];
+      const host = document.getElementById("document");
+      for (const type of ["volume", "export"]) {
+        host.addEventListener("workspace-" + type, event => events.push(event.detail.type));
+      }
+      const button = document.createElement("button");
+      button.onclick = () => {
+        pageContext.emit({type: "volume"});
+        pageContext.emit("export", {format: "csv", synthetic: true});
+        pageContext.emit({type: "misspelled"});
+        events.push("finished");
+      };
+      button.click();
+      return events.join(",") === "volume,export,finished";
+    }), true);
     assert.ok(errors.some(text => text.includes("misspelled")));
+    assert.ok(!errors.some(text => text.includes("volume")));
+    assert.equal(new URL(page.url()).pathname, calculator);
   });
 
   await t.test("Calculate reads actual lengths on the served page", async () => {
