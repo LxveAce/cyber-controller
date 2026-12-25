@@ -666,41 +666,82 @@
     };
   }
 
-  function statusFeed(win, live, headers, signal, show) {
-    let generation = 0;
-    let polling = false;
-    function receive(status) {
-      if (signal.aborted) return;
-      ++generation;
-      show(status);
+  function statusFeed(win, live, headers, signal, show, failed) {
+    let last, pending, timer;
+    let again = false;
+    let waiting = false;
+
+    function schedule() {
+      win.clearTimeout(timer);
+      const delay = live.connected() ? (last?.safety?.good_for || 30) * 500 : 5000;
+      timer = win.setTimeout(tick, delay);
     }
-    async function read() {
-      const request = ++generation;
-      try {
-        const response = await win.fetch("/api/work/status",
-          {credentials: "same-origin", cache: "no-store", headers, signal});
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        const next = await response.json();
-        if (request === generation) receive(next);
-      } catch (error) {
-        if (!signal.aborted) win.console.warn("Workspace status unavailable.", error);
+
+    function receive(next) {
+      if (signal.aborted || waiting || !Number.isSafeInteger(next?.revision) ||
+          !next.instance || !Number.isFinite(next.at)) return;
+      const same = next.instance === last?.instance;
+      if (same && next.revision < last.revision) return;
+      const equal = same && next.revision === last.revision && next.operator === last.operator;
+      const at = Date.now() / 1000;
+      const status = {...(equal ? last : next), at};
+      // Only the server can measure the age at dispatch. The page measures time since delivery.
+      for (const [key, reading] of Object.entries(next)) {
+        if (!Number.isFinite(reading?.at)) continue;
+        const previous = equal && last[key];
+        status[key] = {...(previous || reading), at: at - Math.max(0, next.at - reading.at)};
       }
+      last = status;
+      show(status);
+      schedule();
     }
-    async function tick() {
-      if (signal.aborted || win.document.hidden || live.connected() || polling) return;
-      polling = true;
-      try { await read(); }
-      finally { polling = false; }
+
+    async function readLatest() {
+      do {
+        again = false;
+        const before = last;
+        try {
+          const response = await win.fetch("/api/work/status",
+            {credentials: "same-origin", cache: "no-store", headers, signal});
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          const next = await response.json();
+          if (again || (last !== before && last.instance !== next.instance)) continue;
+          waiting = false;
+          receive(next);
+        } catch (error) {
+          if (!signal.aborted && !again && last === before) {
+            failed("Status read failed (" + error.message + ").");
+          }
+        }
+      } while (again && !signal.aborted);
+      pending = null;
     }
+
+    function read() {
+      return pending ||= readLatest();
+    }
+
+    function refresh() {
+      // A push or an earlier request may predate the command that just settled.
+      waiting = true;
+      if (pending) again = true;
+      return read();
+    }
+
+    function tick() {
+      if (signal.aborted) return;
+      schedule();
+      if (!win.document.hidden) return read();
+    }
+
     const off = live.on({workspace_status: receive, safety_changed: read,
       connect: live.requestStatus, disconnect: tick});
-    const timer = win.setInterval(tick, 5000);
     win.document.addEventListener("visibilitychange", () => {
-      if (!win.document.hidden && !live.requestStatus()) tick();
+      if (!win.document.hidden) tick();
     }, {signal});
-    signal.addEventListener("abort", () => { win.clearInterval(timer); off(); }, {once: true});
+    signal.addEventListener("abort", () => { win.clearTimeout(timer); off(); }, {once: true});
     tick();
-    return read;
+    return refresh;
   }
 
   async function boot(win, initial, catalog) {
@@ -883,7 +924,7 @@
       closeMap();
       wireRevision = state.revision;
       state.capabilities = capabilities(state.capabilities);
-      snapshot = {...snapshot, ...state, registry, safety: state.safety, readAt: state.readAt,
+      snapshot = {...snapshot, ...state, registry,
         revision: snapshot.revision + 1,
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
@@ -1848,7 +1889,7 @@
     refreshStatus = statusFeed(win, live, headers, signal, next => {
       frame.setStatus(next);
       dock.setStatus(next);
-    });
+    }, frame.statusFailed);
     let tabs;
     if (win.CCDocuments) {
       tabs = openTabs();
@@ -1990,7 +2031,7 @@
         gate.advance("document");
         closeMap();
         wireRevision = next.revision;
-        const updated = {...snapshot, ...next, safety: next.safety, readAt: next.readAt};
+        const updated = {...snapshot, ...next};
         for (const view of views) view.update(updated);
         snapshot = updated;
         return true;

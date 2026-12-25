@@ -7,31 +7,23 @@ const {workspace} = require("./served.cjs");
 const path = "/work/settings/notifications";
 const ready = page => page.waitForFunction(() => typeof window.workspace?.attempt === "function");
 
-test("safety reads on arrival and on a page refresh", async t => {
+test("a fresh served page draws the real status response without a dialog", async t => {
   const page = await workspace(t);
-  await page.addInitScript(() => {
-    document.addEventListener("DOMContentLoaded", () => {
-      const mount = CCCalculator.mount;
-      CCCalculator.mount = (host, context) => {
-        window.context = context;
-        return mount(host, context);
-      };
-    });
-  });
-  let reads = 0;
-  await page.route(/\/api\/(safety-state|work\/status)$/, route => {
-    const value = ++reads === 1 ? {armed: false, sure: true} : {armed_rules: ["test"]};
-    const safety = {value, at: Date.now() / 1000, good_for: 30};
-    return route.fulfill({json: route.request().url().endsWith("status")
-      ? {revision: reads, safety} : value});
-  });
+  const reply = page.waitForResponse(response => response.url().endsWith("/api/work/status"));
   await page.goto("/work/operate/calculator");
   await ready(page);
-  const lamp = page.locator("#lamp");
-  await lamp.filter({hasText: "SAFE"}).waitFor();
+  const status = await (await reply).json();
+  await page.waitForFunction(() => document.querySelector("#activity").textContent.includes("s ago"));
+  const shown = await page.evaluate(() => ["activity", "lamp", "warnings", "drive", "dock-tab-alerts-pane"]
+    .map(id => document.getElementById(id).textContent));
+  t.diagnostic(JSON.stringify(shown));
+  assert.match(shown[0], /0 recording.*0 running.*TX 0.*No device selected/);
+  assert.equal(shown[1], "SAFE");
+  assert.equal(shown[2], "0 warnings");
+  assert.equal(shown[3], "Drive · 0 queued");
+  assert.equal(shown[4], "No current alerts");
+  assert.deepEqual(status.failures, []);
   assert.equal(await page.locator("dialog[open]").count(), 0);
-  await page.evaluate(() => context.emit({type: "refreshSafety"}));
-  assert.equal(await lamp.textContent(), "ARMED");
 });
 
 async function feed(t, url = path) {
@@ -48,14 +40,15 @@ async function feed(t, url = path) {
     };
     window.pushStatus = (revision, value, fields = {}) => {
       const at = Date.now() / 1000;
-      eventForTest("workspace_status", {revision, at, safety: {at, good_for: 30, value}, ...fields});
+      eventForTest("workspace_status", {instance: "a", revision, at, safety: {at, good_for: 30, value}, ...fields});
     };
   });
   await page.route("**/api/work/status", route => route.fulfill({json: {
-    revision: 1, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
+    instance: "a", at: Date.now() / 1000, revision: 1, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
   }}));
   await page.goto(url);
   await ready(page);
+  await page.locator("#lamp").filter({hasText: "SAFE"}).waitFor();
   return page;
 }
 
@@ -63,15 +56,15 @@ test("a pending command and its review survive live readings", async t => {
   const page = await feed(t);
   const lamp = page.locator("#lamp");
   await lamp.filter({hasText: "SAFE"}).waitFor();
-  let release, started;
+  let release;
   const hold = new Promise(resolve => { release = resolve; });
-  const sent = new Promise(resolve => { started = resolve; });
+  const sent = page.waitForRequest(request => request.url().endsWith("/api/work/invoke") &&
+    request.headers()["x-workspace-confirm"] && request.postDataJSON().id === "driveNotices.apply");
   await page.route("**/api/work/invoke", async route => {
     if (route.request().postDataJSON().id !== "driveNotices.apply") return route.continue();
     if (!route.request().headers()["x-workspace-confirm"]) {
       return route.fulfill({status: 428, json: {decision: "review", consequences: "Check notices."}});
     }
-    started();
     await hold;
     return route.fulfill({status: 409, json: {}});
   });
@@ -90,8 +83,23 @@ test("a pending command and its review survive live readings", async t => {
   await sent;
   await page.evaluate(() => pushStatus(5, {armed: false, sure: true}));
   assert.equal(await lamp.textContent(), "SAFE");
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => url === "/api/work/status"
+      ? new Promise(resolve => { window.answer = resolve; }) : fetch(url, options);
+  });
   release();
+  await page.waitForFunction(() => typeof window.answer === "function", null, {timeout: 5000});
+  assert.equal(await lamp.textContent(), "NOT SURE");
+  await page.evaluate(() => {
+    pushStatus(5, {armed: false, sure: true});
+    const at = Date.now() / 1000;
+    if (document.querySelector("#lamp").textContent !== "NOT SURE") throw Error("Early clear");
+    answer(Response.json({instance: "a", revision: 5, at,
+      safety: {value: {armed: false, sure: true}, at, good_for: 30}}));
+  });
   await page.evaluate(() => window.command);
+  await lamp.filter({hasText: "SAFE"}).waitFor();
   await page.clock.fastForward(31000);
   assert.equal(await lamp.textContent(), "NOT SURE");
 });
@@ -103,12 +111,12 @@ test("partial counts and each reading expire without a document change", async t
     const count = (n, complete, good_for) => ({value: {n, complete}, at, good_for});
     pushStatus(7, {armed: false, sure: true}, {
       transmitting: count(1, false, 2), recordings: count(2, false, 9),
-      jobs: {value: [{kind: "flash"}], at, good_for: 4}
+      jobs: {value: [{kind: "flash", label: "Flash"}], complete: false, at, good_for: 4}
     });
   });
   const activity = page.locator("#activity");
   assert.equal(await page.locator("#tx").textContent(), "TX 1+");
-  assert.match(await activity.innerText(), /2\+ recording.*1 running.*TX 1\+/);
+  assert.match(await activity.innerText(), /2\+ recording.*1\+ running.*TX 1\+/);
   await page.clock.fastForward(3000);
   assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
   assert.match(await activity.innerText(), /2\+ recording/);
@@ -118,11 +126,13 @@ test("partial counts and each reading expire without a document change", async t
     const at = Date.now() / 1000;
     pushStatus(8, {}, {
       transmitting: {value: {n: 0, complete: false}, at, good_for: 10},
+      jobs: {value: [], complete: false, at, good_for: 10},
       recordings: {value: {n: 0, complete: true}, at, good_for: 10}
     });
   });
   assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
-  assert.match(await activity.innerText(), /0 recording/);
+  assert.match(await activity.innerText(), /0 recording.*Unknown running/);
+  assert.match(await page.locator("#dock-tab-tasks-pane").textContent(), /Unknown/);
 });
 
 test("dock readings expire and a task stop uses the page command and receipt", async t => {
@@ -131,8 +141,8 @@ test("dock readings expire and a task stop uses the page command and receipt", a
   await page.evaluate(() => {
     const reading = value => ({value, at: Date.now() / 1000, good_for: 10});
     pushStatus(9, {}, {
-      jobs: reading([{kind: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}},
-        {kind: "Writing", must_finish: true}]),
+      jobs: {...reading([{kind: "survey", label: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}},
+        {kind: "writing", label: "Writing", must_finish: true}]), complete: true},
       alerts: reading([{message: "Drive alert", severity: "high"}]),
       log: reading(["App ready"])
     });
@@ -158,7 +168,7 @@ test("dock readings expire and a task stop uses the page command and receipt", a
   assert.equal(await tasks.locator("button").count(), 0);
 });
 
-test("a delayed poll cannot overwrite a push and polling resumes on disconnect", async t => {
+test("a newer poll survives a push and polling resumes on disconnect", async t => {
   const page = await feed(t);
   const lamp = page.locator("#lamp");
   await lamp.filter({hasText: "SAFE"}).waitFor();
@@ -170,7 +180,7 @@ test("a delayed poll cannot overwrite a push and polling resumes on disconnect",
     testSocket.connected = true;
     await eventForTest("connect");
     pushStatus(2, {armed_rules: ["new"]});
-    releasePoll(Response.json({revision: 3, safety: {
+    releasePoll(Response.json({instance: "a", at: Date.now() / 1000, revision: 3, safety: {
       at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}
     }}));
     await read;
@@ -178,13 +188,109 @@ test("a delayed poll cannot overwrite a push and polling resumes on disconnect",
     return [testSocket.options.transports, testSocket.options.upgrade, testSocket.requested];
   });
   assert.deepEqual(transport, [["polling"], false, "watch_workspace_status"]);
+  assert.equal(await lamp.textContent(), "SAFE");
+  await page.evaluate(async () => {
+    const fetch = window.fetch;
+    window.fetch = () => new Promise(resolve => { window.releasePoll = resolve; });
+    const read = eventForTest("safety_changed");
+    pushStatus(4, {armed_rules: ["again"]});
+    const at = Date.now() / 1000;
+    releasePoll(Response.json({instance: "a", at, revision: 3, safety: {
+      at, good_for: 30, value: {armed: false, sure: true}
+    }}));
+    await read;
+    window.fetch = fetch;
+  });
   assert.equal(await lamp.textContent(), "ARMED");
   await page.route("**/api/work/status", route => route.fulfill({json: {
-    revision: 4, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
+    instance: "a", at: Date.now() / 1000, revision: 5, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
   }}));
   await page.evaluate(() => {
     testSocket.connected = false;
     return eventForTest("disconnect");
   });
   assert.equal(await lamp.textContent(), "SAFE");
+});
+
+
+test("server age survives clock skew, renewal and a new app instance", async t => {
+  const page = await feed(t);
+  await page.evaluate(() => {
+    testSocket.connected = true;
+    window.sendSample = (instance, revision, label, age) => {
+      const reading = value => ({value, at: 100 - age, good_for: 10});
+      pushStatus(revision, {}, {instance, at: 100, safety: reading({armed: false, sure: true}),
+        jobs: {...reading([{kind: "task", label}]), complete: true},
+        transmitting: reading({n: 2, complete: true})});
+    };
+    sendSample("a", 19, "Old", 11);
+  });
+  const lamp = page.locator("#lamp");
+  const tasks = page.locator("#dock-tab-tasks-pane");
+  assert.equal(await lamp.textContent(), "NOT SURE");
+  assert.match(await tasks.textContent(), /Unknown/);
+  await page.evaluate(() => sendSample("a", 20, "First", 7));
+  assert.equal(await lamp.textContent(), "SAFE");
+  assert.match(await tasks.textContent(), /First/);
+  await page.clock.fastForward(2000);
+  await page.evaluate(() => sendSample("a", 20, "Ignored", 0));
+  await page.clock.fastForward(4000);
+  assert.equal(await lamp.textContent(), "SAFE");
+  assert.match(await tasks.textContent(), /First/);
+  await page.clock.fastForward(7000);
+  assert.equal(await lamp.textContent(), "NOT SURE");
+  assert.match(await tasks.textContent(), /Unknown/);
+  assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
+  await page.evaluate(() => sendSample("b", 1, "Restarted", 0));
+  assert.match(await tasks.textContent(), /Restarted/);
+  assert.equal(await lamp.textContent(), "SAFE");
+});
+
+test("a connected socket that falls quiet gets a watchdog poll", async t => {
+  const page = await feed(t);
+  await page.evaluate(() => {
+    testSocket.connected = true;
+    window.polls = 0;
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (url === "/api/work/status") ++polls;
+      return fetch(url, options);
+    };
+    pushStatus(8, {armed_rules: ["test"]});
+  });
+  await page.clock.fastForward(10000);
+  assert.equal(await page.evaluate(() => polls), 0);
+  await page.clock.fastForward(10000);
+  assert.equal(await page.evaluate(() => polls), 1);
+});
+
+test("only a current task with a registered enabled STOP can issue a command", async t => {
+  const page = await feed(t);
+  const labels = await page.evaluate(() => {
+    const root = document.createElement("div");
+    root.id = "probe";
+    document.body.append(root);
+    window.calls = [];
+    const commands = ["read", "disabled", "enabled"].map(id =>
+      ({id, dangerClass: [id === "read" ? "READ" : "STOP"]}));
+    const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [],
+      registry: {commands, reason: id => id === "disabled" ? "Unavailable" : null},
+      invoke: (id, request) => calls.push([id, request])});
+    const tasks = root.querySelector("#probe-tab-tasks-pane");
+    const show = revision => {
+      const at = Date.now() / 1000;
+      const value = ["unknown", "read", "disabled", "enabled"].map(id =>
+        ({kind: "scan", label: id, stop: {id, request: {revision}}}));
+      dock.setStatus({instance: "test", at, revision, jobs: {at, good_for: 10, complete: true, value}});
+      return tasks.querySelector("button");
+    };
+    const old = show(1);
+    window.latest = show(2);
+    old.click();
+    latest.click();
+    return [...tasks.querySelectorAll("button")].map(button => button.textContent);
+  });
+  assert.deepEqual(labels, ["Stop enabled"]);
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 11000));
+  assert.deepEqual(await page.evaluate(() => { latest.click(); return calls; }), [["enabled", {revision: 2}]]);
 });

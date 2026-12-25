@@ -114,7 +114,7 @@ function specimen() {
   return {
     catalog, registry, bindings, serial, host, streams: [stream.export("run-04")],
     documentId: "recording", revision: 1, runId: "run-04", device: "reader",
-    log: ["Opened recording 04"], tasks: [{ runId: "run-04", state: "interrupted" }],
+    log: ["Opened recording 04"], tasks: [{ kind: "replay", label: "Recording 04" }],
     alerts: [{ id: "link", severity: "Warning", message: "Reader link lost" }],
     access: { role: "operator", host: "browser",
       capabilities: { serial: true, hostShell: true, localOnly: true } },
@@ -135,6 +135,14 @@ function mountFixture() {
       window.review = { event, label: descriptor.label, current, opener, consequence };
     },
   });
+  window.report = (revision, quiet) => {
+    const at = Date.now() / 1000;
+    const reading = value => ({at, good_for: 30, value});
+    dock.setStatus({instance: "fixture", revision, at, log: reading(data.log), quiet,
+      jobs: {...reading(data.tasks), complete: true},
+      alerts: reading([{...data.alerts[0], acknowledged: quiet}])});
+  };
+  report(1, false);
   get("row").onclick = () => dock.open("terminal", get("row"));
   get("warnings").onclick = () => document.dispatchEvent(new CustomEvent("openDock", {
     detail: { ...identity, pane: "alerts" },
@@ -159,7 +167,7 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     <button id="row">Reader</button><button id="warnings">1 warning</button></nav>
     <main id="raw"></main><div id="dock"></div>
     <script>window.fixture=${JSON.stringify(specimen())}</script>
-    ${["routes", "registry", "dock"].map(file => "<script>" + source(file + ".js") + "</script>").join("")}`;
+    ${["routes", "registry", "frame", "dock"].map(file => "<script>" + source(file + ".js") + "</script>").join("")}`;
   const viewport = { width: 1024, height: 540 };
   const proof = await withOfflinePage(browser, { viewport }, { html, mount: mountFixture }, async page => {
     const press = key => page.keyboard.press(key);
@@ -209,7 +217,7 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     await press("ArrowLeft");
     assert.match(await pane.innerText(), /Reader link lost/);
     await press("ArrowLeft");
-    assert.match(await pane.innerText(), /state unknown/);
+    assert.match(await pane.innerText(), /Recording 04.*Running/s);
     await press("Home");
     assert.match(await pane.innerText(), /Opened recording/);
     await press("End");
@@ -265,10 +273,10 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     assert.equal(await page.evaluate(() => review.event.request.scope), "all_ports");
     assert.match(await page.evaluate(() => review.consequence), /every port/);
     assert.ok(await page.evaluate(() => review.current() && Object.isFrozen(review.event.request)));
-    await page.evaluate(() => dock.update({ ...fixture, revision: 3, quiet: true,
-      alerts: [{ ...fixture.alerts[0], acknowledged: true }],
+    await page.evaluate(() => dock.update({ ...fixture, revision: 3,
       bindings: [{ ...fixture.bindings[0], device: "replacement" },
         { ...fixture.bindings[2], link: "closed" }] }));
+    await page.evaluate(() => report(2, true));
     assert.equal(await page.evaluate(() => review.current()), false);
     assert.equal(await select.inputValue(), "");
     assert.doesNotMatch(await pane.innerText(), /First/);

@@ -95,12 +95,10 @@
       "manifest": {"version": 1},
       "exports": {
         "lamp": "function(1)",
-        "jobCounts": "function(1)",
-        "readSafety": "function(1)",
+        "current": "function(2)",
         "receipt": "function(2)",
         "stopLog": "function(1)",
-        "mount": "function(1)",
-        "APP_WORK": "object"
+        "mount": "function(1)"
       }
     },
     "registry": {

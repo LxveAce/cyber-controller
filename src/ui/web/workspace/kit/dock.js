@@ -784,7 +784,7 @@
     const terminalPane = context.live ? liveTerminal(panes.terminal, context.live, () => snapshot)
       : terminal(panes.terminal, context, () => snapshot);
     const actions = add(panes.alerts, "div", "", "dock-line");
-    const quiet = button(actions, "", () => emit("quiet", { minutes: snapshot.quiet ? 0 : 10 }));
+    const quiet = button(actions, "", () => emit("quiet", { minutes: status.quiet ? 0 : 10 }));
     const faults = add(panes.alerts, "div");
 
     function find() {
@@ -835,71 +835,65 @@
 
     let status;
     let expiry;
+    let shown;
 
     function setStatus(next) {
-      if (!Number.isSafeInteger(next?.revision) || next.revision <= (status?.revision ?? -1)) return false;
+      const changed = status?.instance !== next.instance || status.revision !== next.revision;
       status = next;
-      summaries();
+      summaries(changed);
       return true;
     }
 
-    function summaries() {
+    function summaries(redraw = true) {
       clearTimeout(expiry);
       const now = Date.now();
       let deadline = Infinity;
-      function read(name, fallback) {
-        if (!status) return fallback;
-        const reading = status[name];
-        const value = doc.defaultView.WorkspaceFrame.current(reading, now);
+      function read(name) {
+        const reading = status?.[name];
+        const value = status && doc.defaultView.WorkspaceFrame.current(reading, now);
         if (value) deadline = Math.min(deadline, (reading.at + reading.good_for) * 1000);
         return value;
       }
-      const log = read("log", snapshot.log);
-      const tasks = read("jobs", snapshot.tasks);
-      const alerts = read("alerts", snapshot.alerts);
-      const muted = snapshot.quiet;
+      const log = read("log");
+      const tasks = read("jobs");
+      const alerts = read("alerts");
       if (deadline < Infinity) expiry = setTimeout(summaries, Math.ceil(deadline - now));
+      if (!redraw && shown.log === log && shown.tasks === tasks && shown.alerts === alerts) return;
+      shown = {log, tasks, alerts};
       const unknown = name => status?.[name]?.unknown_because || "Unknown. Waiting for status.";
       panes.log.replaceChildren();
       if (log?.length) add(panes.log, "pre", log.join("\n"));
-      else add(panes.log, "div", log ? "No messages" : status ? unknown("log") : "Log unavailable");
+      else add(panes.log, "div", log ? "No messages" : unknown("log"));
       panes.tasks.replaceChildren();
-      if (!tasks?.length) add(panes.tasks, "div", tasks ? "No tasks" : status ? unknown("jobs") : "Tasks unavailable");
+      if (!tasks || !tasks.length) {
+        add(panes.tasks, "div", tasks && status.jobs.complete ? "No tasks" : unknown("jobs"));
+      } else if (!status.jobs.complete) add(panes.tasks, "div", "More tasks may be running.");
       for (const task of tasks || []) {
         const row = add(panes.tasks, "div", "", "dock-line");
-        if (status) {
-          add(row, "strong", task.kind);
-          add(row, "span", task.must_finish ? "Running · Must finish" : "Running");
-          if (task.progress != null) add(row, "span", task.progress + "%");
-          const stop = task.stop;
-          const command = stop && snapshot.registry.commands.find(item => item.id === stop.id);
-          if (command?.dangerClass.includes("STOP") && !snapshot.registry.reason(stop.id, snapshot)) {
-            const shown = status;
-            button(row, "Stop " + task.kind, () => {
-              if (shown === status && doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())) {
-                snapshot.invoke(stop.id, stop.request);
-              }
-            });
-          }
-          continue;
+        add(row, "strong", task.label);
+        add(row, "span", task.must_finish ? "Running · Must finish" : "Running");
+        if (task.progress != null) add(row, "span", task.progress + "%");
+        const stop = task.stop;
+        const command = stop && snapshot.registry?.commands.find(item => item.id === stop.id);
+        if (command?.dangerClass.includes("STOP") && !snapshot.registry.reason(stop.id, snapshot)) {
+          button(row, "Stop " + task.label, () => {
+            if (tasks === doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())) {
+              snapshot.invoke(stop.id, stop.request);
+            }
+          });
         }
-        add(row, "strong", task.runId);
-        add(row, "span", task.device ?? "Unknown device");
-        const state = task.state === "interrupted" ? "Interrupted · state unknown" : task.state || "Unknown";
-        add(row, "span", state, state.includes("unknown") ? "ws-warning" : "");
-        add(row, "span", task.updated ?? "Update unknown", "ws-secondary");
       }
-      actions.hidden = !!status;
-      quiet.textContent = muted ? "Resume" : "Quiet 10 min";
-      disable(quiet, (!context.emit || !alerts) && "Alerts unavailable. Use the existing pages to manage notifications.");
+      actions.hidden = typeof status?.quiet !== "boolean";
+      quiet.textContent = actions.hidden ? "" : status.quiet ? "Resume" : "Quiet 10 min";
+      disable(quiet, (actions.hidden || !context.emit || !alerts) && "Alerts unavailable. Use the existing pages to manage notifications.");
       const focused = doc.activeElement?.dataset.fault;
       faults.replaceChildren();
-      if (!alerts?.length) add(faults, "div", alerts ? "No current alerts" : status ? unknown("alerts") : "Alerts unavailable");
+      if (!alerts?.length) add(faults, "div", alerts ? "No current alerts" : unknown("alerts"));
       for (const fault of alerts || []) {
         const row = add(faults, "div", "", "dock-line");
         add(row, "strong", fault.severity || "Unknown", "ws-warning");
         add(row, "span", fault.message);
-        if (status) continue;
+        if (!fault.id) continue;
         if (fault.acknowledged) add(row, "span", "Acknowledged", "ws-secondary");
         else {
           const dismiss = button(row, "Dismiss", () => emit("acknowledge", { id: fault.id }));

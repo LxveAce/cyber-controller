@@ -39,32 +39,6 @@
     return { label: armed ? "ARMED" : safe ? "SAFE" : "NOT SURE", reasons };
   }
 
-  const safetyLifetime = 30000;
-
-  async function readSafety(fetch) {
-    const unknown = words => ({not_known: [{words}]});
-    try {
-      const response = await fetch("/api/safety-state", {
-        credentials: "same-origin", cache: "no-store",
-      });
-      if (response.status !== 200) return unknown("Safety read failed (HTTP " + response.status + ").");
-      const state = await response.json();
-      return state ?? unknown("The app returned no safety reading.");
-    } catch (error) {
-      return unknown("Could not read safety state. " + error.message);
-    }
-  }
-
-  function jobCounts(jobs) {
-    if (!Array.isArray(jobs) || jobs.some(job => typeof job?.active !== "boolean")) {
-      return { running: null, tx: null };
-    }
-    const active = jobs.filter(job => job.active);
-    const known = active.every(job => job.tx === false || (job.tx === true && text(job.deviceId)));
-    const devices = new Set(active.filter(job => job.tx).map(job => job.deviceId));
-    return { running: active.length, tx: known ? devices.size : null };
-  }
-
   const outcomes = new Map([
     ["sent", "Sent"], ["owed", "Owed"], ["sending", "Sending"], ["withdrawn", "Withdrawn"],
     ["already_stopping", "Already sending"], ["held", "Held"], ["skipped", "Skipped"],
@@ -109,26 +83,17 @@
 
   // STOP ALL for every board also asks this app's own work to stop, by the names the activity
   // log gives it (static/activity_log.js). It says what was asked, not what has stopped.
-  const APP_WORK = new Map([
-    ["macro", "the macro being played"], ["drive", "the Drive session"],
-    ["boards", "the boards' feed to Drive"], ["sdr", "the SDR jobs"], ["listen", "Listen"],
-    ["aircraft", "the aircraft receiver"], ["capture_library", "the aircraft recording"],
-    ["lora", "LoRa listening"], ["lora_sender", "the LoRa message being sent"],
-    ["hostradio", "this computer's radios"], ["host_ble", "this computer's Bluetooth LE scan"],
-    ["deepscan", "the deep scan"], ["scanners", "the scanner nodes"],
-    ["alert_watch", "the Drive alert watch"], ["recon", "the field survey"],
-    ["finder", "the signal finder"], ["uploads", "the upload queue"]]);
-
   const listed = items => items.length < 2 ? items.join("") :
     items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
 
-  function work(body) {
+  function work(body, labels) {
     if (!body) return {};
     const asked = [], unknown = [];
-    if (body.macro_stopped === true) asked.push(APP_WORK.get("macro"));
+    const label = name => Object.hasOwn(labels, name) ? labels[name] : "other work in the app";
+    if (body.macro_stopped === true) asked.push(label("macro"));
     else if (body.macro_stopped === null) unknown.push("a macro being played");
     if (Array.isArray(body.field_stopped)) {
-      for (const name of body.field_stopped) asked.push(APP_WORK.get(name) || "other work in the app");
+      for (const name of body.field_stopped) asked.push(label(name));
     } else if (body.field_stopped === null) unknown.push("the app's field work");
     const words = [];
     if (asked.length) words.push("Also asked to stop in the app: " + listed([...new Set(asked)]) + ".");
@@ -139,7 +104,7 @@
     return words.length ? { work: words.join(" ") } : {};
   }
 
-  function receipt(status, body, devices = []) {
+  function receipt(status, body, devices = [], labels = {}) {
     const skipped = status === 409 ? body?.skipped : body?.skipped_boards;
     const valid = row => text(row?.port);
     const results = status === 409 ? [] : body?.results;
@@ -149,11 +114,11 @@
       const rows = results.map(result => boardRow(result))
         .concat(list(skipped).map(board => boardRow(board, "skipped")));
       return { rows, note: text(body.error) || (rows.length ? "" : "No boards reported."),
-        ...scans(body), ...work(body) };
+        ...scans(body), ...work(body, labels) };
     }
     if ([400, 401, 403, 503].includes(status)) {
       return { rows: [], note: "Request refused (" + status + "). " + text(body?.error),
-        ...scans(body), ...work(body) };
+        ...scans(body), ...work(body, labels) };
     }
     return {
       rows: devices.map(device => boardRow(device, "unknown")),
@@ -161,7 +126,7 @@
     };
   }
 
-  function stopLog({ fetch, requestWithdrawal, csrf = () => "", now = () => new Date() }, changed = () => {}) {
+  function stopLog({ fetch, initial, requestWithdrawal, csrf = () => "", now = () => new Date() }, changed = () => {}) {
     const presses = [];
     const pending = new Set();
     const latest = new Map();
@@ -213,7 +178,7 @@
       const request = post("/api/broadcast/intent", { verb: "stop_all" });
       changed();
       const { status, body } = await request;
-      Object.assign(entry, receipt(status, body, devices));
+      Object.assign(entry, receipt(status, body, devices, initial?.jobLabels));
       if (status === 200 || status === 409) updateOwed(body?.owed_stops);
       else changed();
     }
@@ -275,8 +240,6 @@
     let evidence = {...waiting};
     let status;
     let activityTimer;
-    let pendingRead;
-    let readAgain = false;
     let expiry;
     let review = null;
     let menu = null;
@@ -312,8 +275,7 @@
     }
 
     function setStatus(next) {
-      if (life.signal.aborted || !online || !Number.isSafeInteger(next?.revision)
-          || next.revision <= (status?.revision ?? -1)) return false;
+      if (life.signal.aborted || !online) return false;
       status = next;
       drawActivity();
       const reading = next.safety;
@@ -329,7 +291,7 @@
     function drawLamp() {
       clearTimeout(expiry);
       const elapsed = now() - evidence.at;
-      const lifetime = evidence.lifetime ?? safetyLifetime;
+      const lifetime = evidence.lifetime;
       if (evidence.at) {
         if (elapsed >= 0 && elapsed < lifetime) {
           expiry = setTimeout(drawLamp, lifetime - elapsed);
@@ -360,25 +322,12 @@
 
     function refreshSafety() {
       if (life.signal.aborted || !online) return;
-      if (adapters.refreshStatus) return adapters.refreshStatus();
-      if (evidence !== waiting) setEvidence(waiting);
-      if (pendingRead) readAgain = true;
-      else pendingRead = readLatest();
-      return pendingRead;
+      setEvidence(waiting);
+      return adapters.refreshStatus?.();
     }
 
-    async function readLatest() {
-      try {
-        do {
-          readAgain = false;
-          const at = now();
-          const state = await readSafety(adapters.fetch);
-          if (life.signal.aborted || evidence !== waiting) return;
-          if (!readAgain) setEvidence({value: state, at, source: "/api/safety-state"});
-        } while (readAgain);
-      } finally {
-        pendingRead = null;
-      }
+    function statusFailed(reason) {
+      if (!life.signal.aborted && online) setEvidence({reason});
     }
 
     let decideWithdrawal;
@@ -590,17 +539,12 @@
       get("breadcrumb").textContent = snapshot.breadcrumb || "Devices / Inventory";
       get("page-name").textContent = snapshot.page || "Inventory";
       drawDevices();
-      if (!status) drawSummary(snapshot);
       get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
       get("command-announcement").textContent = snapshot.notice || "";
       if (!online) {
         setEvidence({reason: "Offline. No current safety reading."});
-      } else if (adapters.refreshStatus) {
+      } else if (initial) {
         drawLamp();
-        if (!initial) refreshSafety();
-      } else if (next.safety != null && (initial || !adapters.fetch)) {
-        setEvidence({value: next.safety, source: "Workspace snapshot",
-          at: next.readAt == null ? now() : new Date(next.readAt)});
       } else {
         refreshSafety();
       }
@@ -672,7 +616,7 @@
       clearTimeout(activityTimer);
       const {devices, currentDevice} = picked();
       const device = list(devices).find(item => item.id === currentDevice);
-      const link = online ? device?.link || "Link unknown" : "Disconnected";
+      const link = !online ? "Disconnected" : device ? device.link || "Link unknown" : "No device selected";
       const time = +now();
       let delay = 1000;
       const read = name => {
@@ -684,14 +628,14 @@
         }
         return value;
       };
-      const legacy = status ? null : jobCounts(online ? snapshot.jobs : null);
-      const txLabel = "TX " + (status ? total(read("transmitting")) : count(legacy.tx));
-      const recording = status ? total(read("recordings")) : count(online ? snapshot.recordings : null);
-      const running = status ? read("jobs")?.length : legacy.running;
-      const age = status ? Math.floor(time / 1000 - status.at) : snapshot.age;
+      const txLabel = "TX " + total(read("transmitting"));
+      const recording = total(read("recordings"));
+      const jobs = read("jobs");
+      const running = total({n: jobs?.length, complete: status?.jobs?.complete});
+      const age = Math.floor(time / 1000 - status?.at);
       get("tx").textContent = txLabel;
       get("activity").textContent = [
-        "Live", recording + " recording", count(running) + " running", txLabel,
+        "Live", recording + " recording", running + " running", txLabel,
         device ? (device.label || device.id) + " " + link : link,
         online && count(age) !== "Unknown" ? age + " s ago" : "Age unknown",
       ].join(" · ");
@@ -936,7 +880,7 @@
         if (!event.defaultPrevented && event.reason?.name !== "AbortError") recover("Rejection");
       });
     }
-    return { update, setDevices, setStatus, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
+    return { update, setDevices, setStatus, statusFailed, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
       compose: options => compose(doc, {...options, pressed}, adapters.fetch),
       destroy() {
         life.abort();
@@ -1194,7 +1138,7 @@
     };
   }
 
-  const api = { current, lamp, jobCounts, readSafety, receipt, stopLog, mount, APP_WORK };
+  const api = { current, lamp, receipt, stopLog, mount };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;

@@ -6,6 +6,11 @@ const {workspace} = require("./served.cjs");
 
 const calculator = "/work/operate/calculator";
 
+function status(value = {armed: false, sure: true}, revision = 1) {
+  const at = Date.now() / 1000;
+  return {instance: "shell", revision, at, safety: {at, good_for: 30, value}};
+}
+
 test("served workspace", async t => {
   const page = await workspace(t, "shell");
   assert.ok(page);
@@ -13,10 +18,6 @@ test("served workspace", async t => {
   await page.addInitScript(() => {
     document.addEventListener("DOMContentLoaded", () => {
       if (location.pathname !== "/work/operate/calculator") return;
-      const config = document.getElementById("workspace-config");
-      const data = JSON.parse(config.textContent);
-      data[0].safety = null;
-      config.textContent = JSON.stringify(data);
       const mount = CCCalculator.mount;
       CCCalculator.mount = (host, context) => {
         window.pageContext = context;
@@ -26,20 +27,21 @@ test("served workspace", async t => {
   });
 
   await page.clock.install();
+  await page.route("**/static/vendor/socket.io.min.js", route => route.abort());
   await t.test("a newer revision and STOP ALL supersede the reading until a fresh reply", async () => {
     let reads = 0, resume;
     const held = new Promise(resolve => { resume = resolve; });
     await page.route("**/api/broadcast/intent", route => route.fulfill({json: {results: []}}));
-    await page.route("**/api/safety-state", route => {
-      if (++reads === 2) return held.then(() => route.fulfill({json: {armed: false, sure: true}}));
+    await page.route("**/api/work/status", route => {
+      if (++reads === 2) return held.then(() => route.fulfill({json: status()}));
       if (reads === 3) return route.fulfill({status: 503, json: {}});
-      return route.fulfill({json: {armed: false, sure: true}});
+      return route.fulfill({json: status()});
     });
     await page.goto(calculator);
     await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
     const lamp = page.locator("#lamp");
-    assert.equal(reads, 1);
     await lamp.filter({hasText: "SAFE"}).waitFor();
+    assert.equal(reads, 1);
     await page.evaluate(() => workspace.update({documentId: pageContext.documentId,
       revision: pageContext.revision + 1, safety: null}));
     assert.equal(await lamp.textContent(), "NOT SURE");
@@ -47,27 +49,29 @@ test("served workspace", async t => {
     await lamp.filter({hasText: "SAFE"}).waitFor();
     assert.equal(reads, 2);
     await lamp.click();
-    assert.match(await page.locator("#evidence").innerText(), /safety-state.*\d+ s ago/);
+    assert.match(await page.locator("#evidence").innerText(), /Workspace status.*\d+ s ago/);
     await page.keyboard.press("Escape");
     await page.locator("#stop-all").click();
     await lamp.filter({hasText: "NOT SURE"}).waitFor();
     await page.waitForFunction(() => document.querySelector("#lamp").title.includes("503"));
     assert.equal(reads, 3);
+    await lamp.click();
+    assert.match(await page.locator("#evidence").innerText(), /Status read failed .*503/);
+    await page.keyboard.press("Escape");
   });
 
   await t.test("STOP ALL and a manual refresh supersede a pending all-clear together", async () => {
     await page.route("**/api/broadcast/intent", route => route.fulfill({json: {results: []}}));
-    let resume, started;
+    let resume;
     const held = new Promise(resolve => { resume = resolve; });
-    const sent = new Promise(resolve => { started = resolve; });
+    const sent = page.waitForRequest("**/api/work/status");
     let reads = 0;
-    await page.route("**/api/safety-state", async route => {
+    await page.route("**/api/work/status", async route => {
       if (++reads === 1) {
-        started();
         await held;
-        return route.fulfill({json: {armed: false, sure: true}});
+        return route.fulfill({json: status()});
       }
-      return route.fulfill({json: {armed_rules: ["active"]}});
+      return route.fulfill({json: status({armed_rules: ["active"]}, 2)});
     });
     await page.goto(calculator);
     await sent;
@@ -85,7 +89,7 @@ test("served workspace", async t => {
   });
 
   await t.test("ten revisions share one pending read and one follow-up", async () => {
-    await page.route("**/api/safety-state", route => route.fulfill({json: {armed: false, sure: true}}));
+    await page.route("**/api/work/status", route => route.fulfill({json: status()}));
     await page.goto(calculator);
     const lamp = page.locator("#lamp");
     await lamp.filter({hasText: "SAFE"}).waitFor();
@@ -93,7 +97,7 @@ test("served workspace", async t => {
     const reads = await page.evaluate(() => {
       const fetch = window.fetch;
       window.safetyReplies = [];
-      window.fetch = (url, options) => url === "/api/safety-state"
+      window.fetch = (url, options) => url === "/api/work/status"
         ? new Promise(resolve => safetyReplies.push(state => resolve(Response.json(state))))
         : fetch(url, options);
       const {documentId, revision} = pageContext;
@@ -104,16 +108,16 @@ test("served workspace", async t => {
     });
     assert.equal(reads, 1);
     assert.equal(await lamp.textContent(), "NOT SURE");
-    await page.evaluate(() => safetyReplies[0]({armed: false, sure: true}));
+    await page.evaluate(state => safetyReplies[0](state), status());
     await page.waitForFunction(() => safetyReplies.length === 2);
     assert.equal(await lamp.textContent(), "NOT SURE");
-    await page.evaluate(() => safetyReplies[1]({armed_rules: ["active"]}));
+    await page.evaluate(state => safetyReplies[1](state), status({armed_rules: ["active"]}, 2));
     await lamp.filter({hasText: "ARMED"}).waitFor();
     assert.equal(await page.evaluate(() => safetyReplies.length), 2);
   });
 
   await t.test("drawing the lamp expires an old reading before the timer runs", async () => {
-    await page.route("**/api/safety-state", route => route.fulfill({json: {armed: false, sure: true}}));
+    await page.route("**/api/work/status", route => route.fulfill({json: status()}));
     await page.goto(calculator);
     const lamp = page.locator("#lamp");
     await lamp.filter({hasText: "SAFE"}).waitFor();
@@ -126,10 +130,11 @@ test("served workspace", async t => {
   });
 
   await t.test("the lamp expires without another event", async () => {
-    await page.route("**/api/safety-state", route => route.fulfill({json: {armed: false, sure: true}}));
+    await page.route("**/api/work/status", route => route.fulfill({json: status()}));
     await page.goto(calculator);
     const lamp = page.locator("#lamp");
     await lamp.filter({hasText: "SAFE"}).waitFor();
+    await page.evaluate(() => { window.fetch = () => new Promise(() => {}); });
     await page.clock.fastForward(31000);
     assert.equal(await lamp.textContent(), "NOT SURE");
     assert.match(await lamp.getAttribute("title"), /expired/i);
@@ -137,12 +142,13 @@ test("served workspace", async t => {
 
   await t.test("a page can refresh safety and an unknown click event only logs an error", async () => {
     let reads = 0;
-    await page.route("**/api/safety-state", route => {
+    await page.route("**/api/work/status", route => {
       ++reads;
       return route.fulfill({status: 503, json: {}});
     });
     await page.goto(calculator);
     await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+    await page.waitForFunction(() => document.querySelector("#lamp").title.includes("503"));
     const before = reads;
     await page.evaluate(() => pageContext.emit({type: "refreshSafety"}));
     assert.equal(reads, before + 1);

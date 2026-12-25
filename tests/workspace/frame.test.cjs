@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { lamp, jobCounts, receipt, stopLog, readSafety } =
+const { lamp, current, receipt, stopLog } =
   require("../../src/ui/web/workspace/kit/frame.js");
 
 const clear = { armed: false, sure: true };
@@ -26,26 +26,11 @@ test("SAFE needs a certain negative reading without contradictory evidence", () 
   assert.equal(lamp({ armed_boards: [{ state: "waiting" }] }).label, "NOT SURE");
 });
 
-test("failed safety reads never reuse an all-clear", async () => {
-  const read = await readSafety(async (url, init) => {
-    assert.equal(url, "/api/safety-state");
-    assert.equal(init.cache, "no-store");
-    return reply(200, clear);
-  });
-  assert.equal(lamp(read).label, "SAFE");
-  for (const fetch of [() => reply(403, clear), () => { throw Error("offline"); }]) {
-    assert.equal(lamp(await readSafety(fetch)).label, "NOT SURE");
-  }
-});
-
-test("distinct active transmitters require complete job evidence", () => {
-  assert.deepEqual(jobCounts(), { running: null, tx: null });
-  assert.deepEqual(jobCounts([]), { running: 0, tx: 0 });
-  const tx = { active: true, tx: true, deviceId: "demo-a" };
-  assert.deepEqual(jobCounts([tx, tx, { active: false }, { active: true, tx: false }]),
-    { running: 3, tx: 1 });
-  assert.equal(jobCounts([{ active: true }]).tx, null);
-  assert.equal(jobCounts([{ active: true, tx: true }]).tx, null);
+test("the feed rejects missing, future and expired evidence", () => {
+  const reading = {value: clear, at: 10, good_for: 30};
+  assert.equal(lamp(current(reading, 39999)).label, "SAFE");
+  for (const time of [9999, 40000]) assert.equal(lamp(current(reading, time)).label, "NOT SURE");
+  assert.equal(current(null, 10000), null);
 });
 
 test("receipts preserve the server plan, skips, warnings and partial writes", () => {
@@ -94,9 +79,11 @@ test("STOP ALL says which network scans it asked to stop, boards or none", () =>
 
 test("STOP ALL says what else in the app it asked to stop, boards or none", () => {
   const results = [{ port: "x", status: "sent" }];
-  assert.equal(receipt(200, { results, field_stopped: ["drive"], macro_stopped: true }).work,
+  const labels = {macro: "the macro being played", drive: "the Drive session",
+    listen: "Listen", lora: "LoRa listening"};
+  assert.equal(receipt(200, { results, field_stopped: ["drive"], macro_stopped: true }, [], labels).work,
     "Also asked to stop in the app: the macro being played and the Drive session.");
-  assert.equal(receipt(503, { error: "No device layer.", field_stopped: ["listen", "lora"] }).work,
+  assert.equal(receipt(503, { error: "No device layer.", field_stopped: ["listen", "lora"] }, [], labels).work,
     "Also asked to stop in the app: Listen and LoRa listening.");
   assert.equal(receipt(409, { skipped: [], field_stopped: null }).work,
     "Not known whether the app's field work was asked to stop.");
