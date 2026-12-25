@@ -5,7 +5,7 @@ import pytest
 
 from src.core import wifi_analyzer
 from src.core.drive import report, summary_csv
-from src.core.field.security import Security, SecurityLabel, parse_security
+from src.core.field.security import Security, SecurityLabel, keep_label, parse_security
 from src.core.hostradio import wifi_sweep
 from src.core.qmnode import feed
 from src.core.qmnode.wire import WifiSeen
@@ -191,6 +191,34 @@ def test_suite_limit_keeps_whole_tokens_and_suffix(protocol, last):
         "[WPA-PSK-GCMP-256][WPA-EAP-GCMP-256][RSN-FT-PSK-GCMP-256][RSN-FT-SAE-GCMP-256]"
     )
     assert SecurityLabel.from_suites(suites, wps=True).text == prefix + last + "[WPS][ESS]"
+
+
+def test_readers_recognize_labels_from_both_writers():
+    def check(text, opened):
+        label = SecurityLabel.of(text)
+        assert label.known and label.is_open is opened, text
+        assert label.report_mode != "Unknown", text
+        assert (label.report_mode == "Open") is opened, text
+        assert label.summary_word.lower() not in ("", "unknown"), text
+        assert report._mode(text) == label.report_mode
+        assert summary_csv._security(text) == label.summary_word
+        grade = wifi_analyzer.security_grade(text)
+        assert grade in ("open", "weak", "strong"), text
+        assert (grade == "open") is opened, text
+        assert wifi_analyzer.is_open(text) is opened, text
+        assert keep_label("WPA2", text) == text
+        assert keep_label(text, "unknown") == text
+
+    for auth, pairwise, wps in product(ESP, CIPHERS, (False, True)):
+        seen = WifiSeen(1, 0, "", -60, 1, 2412, auth, pairwise, 4, 2 if wps else 0, "")
+        check(feed._auth(seen), auth == 0)
+        check(SecurityLabel.from_esp_auth(auth, pairwise, wps=wps).text, auth == 0)
+
+    for privacy, wps, ibss in product((False, True), repeat=3):
+        for count in range(3):
+            for suites in product(SUITES, repeat=count):
+                text = wifi_sweep._security(suites, privacy, wps, ibss)
+                check(text, not suites and not privacy)
 
 
 def test_label_rejects_inconsistent_fields():
