@@ -726,6 +726,9 @@
         return "Plan an intent on Broadcast after checking the boards.";
       }
       if (requests[id]) return;
+      if (/^listen\.(start|receive|retune|beginAudio|logAudio)$/.test(id)) {
+        return "Choose a receiver and frequency in Listen and acknowledge its notice.";
+      }
       if (/^console\.send(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Console.";
       if (/^terminal\.line(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
     }
