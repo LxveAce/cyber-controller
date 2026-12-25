@@ -1,0 +1,15 @@
+{
+  "src/core/observe/feed.py": {
+    "EventFeed._next": {
+      "reason": "WORKING_STATE",
+      "counts": {"popleft": 1},
+      "why": "A mailbox's thread takes the oldest waiting record to hand it to its handler, and a mailbox that drops counts as late one whose session has closed."
+    },
+    "_Reader.put": {
+      "reason": "A_LIVE_LIST",
+      "counts": {"popleft": 1},
+      "why": "A full mailbox lets its oldest record go for the new one, so a reader's thread never waits for room.",
+      "count": "dropped"
+    }
+  }
+}

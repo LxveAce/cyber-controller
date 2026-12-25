@@ -1,0 +1,513 @@
+"""The one road from a reader's thread to everything that listens for what a board said.
+
+A reader publishes a record and goes back to its port. What a board says of itself reaches its
+handlers on the reader's own thread, in the order they registered, under the lock of the
+reader's session. Every other record waits in a bounded mailbox that has a thread of its own,
+so a slow listener loses counted records and never holds a reader.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import traceback
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import Enum
+
+from src.protocols.events import BoardSaid, Event, Sighting
+
+__all__ = ["AtClose", "Closing", "EventFeed", "HandlerState", "Heard", "Link", "Listening"]
+
+log = logging.getLogger(__name__)
+
+
+class Link(Enum):
+    """How a board is reached: on its own cable, or through another board."""
+
+    WIRED = "wired"
+    NODE = "node"
+
+
+class AtClose(Enum):
+    """What becomes of the records in a mailbox when its listening or their session closes."""
+
+    DRAIN = "drain"
+    DROP = "drop"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Heard:
+    """Where and when a record was heard. It holds no line."""
+
+    #: The number of the attachment that heard it.
+    session: int
+    #: The count of that session's published records, from 1.
+    seq: int
+    port: str
+    firmware: str
+    link: Link
+    #: The reader's monotonic stamp.
+    at: float
+    #: Unix seconds.
+    wall: float
+
+
+@dataclass(frozen=True, slots=True)
+class HandlerState:
+    """What one listening has counted, at one moment."""
+
+    name: str
+    #: The size of its mailbox. 0 for a handler on the reader's thread.
+    queue: int
+    at_close: AtClose | None
+    raw: bool
+    #: Records in the mailbox.
+    waiting: int
+    #: Records a full mailbox let go, oldest first.
+    dropped: int
+    #: Records that came for a session that had closed.
+    late: int
+    #: Records a close found waiting and never handed over.
+    lost: int
+    #: Calls that raised.
+    failed: int
+    #: Calls that have started and not ended.
+    in_flight: int
+    #: The longest single call.
+    slowest_ms: float
+
+
+_Item = tuple[Event, Heard, str]
+
+
+def _raised_at(error: BaseException) -> str:
+    """The file, line and function a caught *error* was raised in. Source lines are not looked
+    up, and the folder is left out since it may hold a person's name."""
+    last = traceback.StackSummary.extract(traceback.walk_tb(error.__traceback__),
+                                          lookup_lines=False)[-1]
+    file = last.filename.replace("\\", "/").rpartition("/")[2]
+    return f"{file}:{last.lineno} in {last.name}"
+
+
+class _Reader:
+    """One handler with its mailbox and its counts. Every field is read and written with the
+    feed's lock held."""
+
+    __slots__ = ("name", "handler", "types", "queue", "at_close", "raw", "items", "wake",
+                 "closed", "ended", "closing", "running", "dropped", "late", "lost", "failed",
+                 "slowest_ms")
+
+    def __init__(self, handler: Callable[..., object], types: tuple[type[Event], ...], name: str,
+                 queue: int, at_close: AtClose | None, raw: bool, lock: threading.Lock) -> None:
+        self.name = name
+        self.handler = handler
+        self.types = types
+        self.queue = queue
+        self.at_close = at_close
+        self.raw = raw
+        self.items: deque[_Item] = deque()
+        #: Tells the mailbox's thread that a record waits or that the mailbox has closed.
+        self.wake = threading.Condition(lock)
+        self.closed = False
+        #: The mailbox's thread has left its loop. A handler with no mailbox has none to leave.
+        self.ended = queue == 0
+        self.closing: Closing | None = None
+        #: The thread of each call that has started and not ended.
+        self.running: list[int] = []
+        self.dropped = self.late = self.lost = self.failed = 0
+        self.slowest_ms = 0.0
+
+    def takes(self, event: Event) -> bool:
+        return not self.types or isinstance(event, self.types)
+
+    def put(self, item: _Item) -> None:
+        # A reader's thread makes the put, so it never waits for room.
+        if len(self.items) >= self.queue:
+            self.items.popleft()
+            self.dropped += 1
+        self.items.append(item)
+        self.wake.notify()
+
+    def let_go(self) -> None:
+        """Count what waits as lost, and hand none of it over."""
+        self.lost += len(self.items)
+        self.items.clear()
+
+    def resolved(self) -> bool:
+        return self.closed and self.ended and not self.running
+
+    def state(self) -> HandlerState:
+        counts = {"dropped": self.dropped, "late": self.late, "lost": self.lost,
+                  "failed": self.failed}
+        return HandlerState(name=self.name, queue=self.queue, at_close=self.at_close,
+                            raw=self.raw, waiting=len(self.items), in_flight=len(self.running),
+                            slowest_ms=self.slowest_ms, **counts)
+
+
+class Closing:
+    """What a close left behind. ``lost`` is settled when the close returns. The rest follows
+    the calls that were still running then, until each has ended."""
+
+    __slots__ = ("_readers", "_lost", "_quiet")
+
+    def __init__(self, readers: tuple[_Reader, ...], lost: int,
+                 quiet: threading.Condition) -> None:
+        self._readers = readers
+        self._lost = lost
+        self._quiet = quiet
+
+    @property
+    def lost(self) -> int:
+        """Records that waited and were never handed to a handler."""
+        return self._lost
+
+    @property
+    def in_flight(self) -> int:
+        """Calls that had started before the close and have not ended."""
+        with self._quiet:
+            return sum(len(reader.running) for reader in self._readers)
+
+    @property
+    def resolved(self) -> bool:
+        """Every such call has ended, and every mailbox's thread with it."""
+        with self._quiet:
+            return self._done()
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The listenings that have not resolved."""
+        with self._quiet:
+            return tuple(reader.name for reader in self._readers if not reader.resolved())
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Wait until it has resolved. False when *timeout* seconds pass first."""
+        with self._quiet:
+            return self._quiet.wait_for(self._done, timeout)
+
+    def _done(self) -> bool:
+        return all(reader.resolved() for reader in self._readers)
+
+
+class Listening:
+    """One handler's registration with a feed."""
+
+    __slots__ = ("_feed", "_reader")
+
+    def __init__(self, feed: EventFeed, reader: _Reader) -> None:
+        self._feed = feed
+        self._reader = reader
+
+    @property
+    def name(self) -> str:
+        return self._reader.name
+
+    def state(self) -> HandlerState:
+        """This listening's own counts, whether it is open or closed."""
+        return self._feed._state_of(self._reader)
+
+    def close(self, deadline_s: float = 5.0) -> Closing:
+        """Stop deliveries to the handler.
+
+        A mailbox that drops counts what waits as lost and returns at once. One that drains
+        goes on handing records over until it is empty or *deadline_s* seconds have passed,
+        and what is left then is lost. A call that is still running is neither: the
+        ``Closing`` stays unresolved until it ends. A second close gives the same ``Closing``.
+
+        Raises:
+            RuntimeError: The handler closed its own listening from inside its call.
+        """
+        return self._feed._close(self._reader, deadline_s)
+
+
+class EventFeed:
+    """The sessions that publish and the handlers that listen."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        #: Told when a mailbox empties, a call ends or a close settles.
+        self._quiet = threading.Condition(self._lock)
+        #: The lock of each open session, by its number.
+        self._open: dict[int, threading.RLock] = {}
+        self._highest: int | None = None
+        #: Each listening that is open or whose close has not resolved, in registration order.
+        self._readers: tuple[_Reader, ...] = ()
+        self._stopped = False
+        self._shut: Closing | None = None
+
+    def open(self, session: int) -> None:
+        """Let a session publish.
+
+        Raises:
+            ValueError: The number is not above every number opened before.
+            RuntimeError: The feed has shut down.
+        """
+        if type(session) is not int:
+            raise TypeError("a session is a whole number")
+        with self._lock:
+            if self._stopped:
+                raise RuntimeError("the feed has shut down")
+            if self._highest is not None and session <= self._highest:
+                # A number used twice would let a late record pass for the new session's.
+                raise ValueError("a session's number is above every number opened before")
+            self._highest = session
+            self._open[session] = threading.RLock()
+
+    def close(self, session: int) -> None:
+        """End a session. When this returns, no handler on a reader's thread is running for it
+        or will run. It waits for no mailbox, and a session that is not open is left alone."""
+        with self._lock:
+            lock = self._open.get(session)
+        if lock is None:
+            return
+        with lock, self._lock:
+            self._open.pop(session, None)
+
+    def on(self, handler: Callable[..., object], *types: type[Event], name: str, queue: int = 0,
+           at_close: AtClose | None = None, raw: bool = False) -> Listening:
+        """Register one handler.
+
+        With ``queue=0`` the handler runs on the reader's thread, and may name only classes
+        under ``BoardSaid``. With a queue it has a mailbox of that many records and a thread
+        of its own, takes the classes it names or every record when it names none, and says
+        with *at_close* what becomes of the records that wait at a close. It is called with
+        the record and its ``Heard``, and with the line as well when *raw* is true.
+
+        Raises:
+            ValueError: The registration breaks one of those rules.
+            RuntimeError: The feed has shut down.
+        """
+        if not callable(handler):
+            raise TypeError("a handler is called with a record and its Heard")
+        if not isinstance(name, str) or not name:
+            raise ValueError("a listening has a name")
+        if type(queue) is not int or queue < 0:
+            raise ValueError(f"{name}: queue is a whole number from 0")
+        if at_close is not None and not isinstance(at_close, AtClose):
+            raise ValueError(f"{name}: at_close is AtClose.DRAIN or AtClose.DROP")
+        if queue == 0:
+            # The hierarchy decides, with no list of classes kept here: a sighting on a
+            # reader's thread would let a slow listener hold the port.
+            if not types or not all(isinstance(kind, type) and issubclass(kind, BoardSaid)
+                                    and not issubclass(kind, Sighting) for kind in types):
+                raise ValueError(f"{name} has no mailbox, so it names classes under BoardSaid "
+                                 "and nothing else. A mailbox takes the rest")
+            if at_close is not None:
+                raise ValueError(f"{name} names at_close and has no mailbox to close")
+        else:
+            if not all(isinstance(kind, type) and issubclass(kind, Event) for kind in types):
+                raise ValueError(f"{name} names something that is not under Event")
+            if at_close is None:
+                raise ValueError(f"{name} has a mailbox and names no at_close for it")
+        reader = _Reader(handler, types, name, queue, at_close, bool(raw), self._lock)
+        with self._lock:
+            if self._stopped:
+                raise RuntimeError("the feed has shut down")
+            if queue:
+                threading.Thread(target=self._work, args=(reader,), name=f"feed {name}",
+                                 daemon=True).start()
+            self._readers = (*self._readers, reader)
+        return Listening(self, reader)
+
+    def publish(self, event: Event, heard: Heard, raw: str) -> None:
+        """Deliver one record from its session.
+
+        What a board says of itself goes to its handlers on this thread, in the order they
+        registered. The record is then put in each mailbox that takes it, which never waits:
+        a full mailbox lets its oldest record go and counts it. A record for a session that
+        is not open goes to nobody, and each handler it was for counts it late. A handler
+        that raises is counted as failed and logged by name, and stops no other.
+        """
+        if not isinstance(event, Event) or not isinstance(heard, Heard):
+            raise TypeError("publish takes a record and its Heard")
+        said = isinstance(event, BoardSaid) and not isinstance(event, Sighting)
+        item = (event, heard, raw)
+        with self._lock:
+            if self._stopped:
+                return
+            session = self._open.get(heard.session)
+            readers = tuple(reader for reader in self._readers if reader.queue or said)
+            if session is None:
+                for reader in readers:
+                    if not reader.closed and reader.takes(event):
+                        reader.late += 1
+                return
+        with session:
+            for reader in readers:
+                if reader.queue:
+                    continue
+                with self._lock:
+                    if not self._reaches(reader, event, heard):
+                        continue
+                    reader.running.append(threading.get_ident())
+                self._deliver(reader, item)
+            with self._lock:
+                for reader in readers:
+                    if reader.queue and self._reaches(reader, event, heard):
+                        reader.put(item)
+
+    def handlers(self) -> tuple[HandlerState, ...]:
+        """The state of each listening that is open or whose close has not resolved, in the
+        order they registered."""
+        with self._lock:
+            return tuple(reader.state() for reader in self._readers)
+
+    def idle(self, timeout: float | None = None) -> bool:
+        """Wait until no mailbox holds a record and no handler is inside a call. False when
+        *timeout* seconds pass first.
+
+        Raises:
+            RuntimeError: A handler asked from inside its own call, which never ends the wait.
+        """
+        with self._lock:
+            self._not_inside(self._readers, "wait for the feed to fall idle")
+            return self._quiet.wait_for(self._is_idle, timeout)
+
+    def shutdown(self, deadline_s: float = 5.0) -> Closing:
+        """Stop every put, then close every listening at once under one deadline.
+
+        The ``Closing`` it returns sums what the listenings lost and the calls still running.
+        Afterwards ``on`` and ``open`` raise, ``publish`` does nothing, and a second shutdown
+        gives the same ``Closing``.
+
+        Raises:
+            RuntimeError: A handler shut the feed down from inside its own call.
+        """
+        patience = max(0.0, deadline_s)
+        with self._lock:
+            if not self._stopped:
+                readers = self._readers
+                self._not_inside(readers, "shut the feed down")
+                self._stopped = True
+                lost = self._end(readers, patience)
+                self._shut = Closing(readers, lost, self._quiet)
+                self._quiet.notify_all()
+            else:
+                # Shut down already. Where another thread is still at it, what was lost is not
+                # settled until it has done.
+                self._quiet.wait_for(lambda: self._shut is not None)
+            return self._shut
+
+    def _state_of(self, reader: _Reader) -> HandlerState:
+        with self._lock:
+            return reader.state()
+
+    def _close(self, reader: _Reader, deadline_s: float) -> Closing:
+        patience = max(0.0, deadline_s)
+        with self._lock:
+            self._not_inside((reader,), "close its own listening")
+            if not reader.closed:
+                self._end((reader,), patience)
+            else:
+                # Closed already. Where another thread is still closing it, what was lost is
+                # not settled until it has done.
+                self._quiet.wait_for(lambda: reader.closing is not None)
+            return reader.closing
+
+    def _not_inside(self, readers: tuple[_Reader, ...], act: str) -> None:
+        me = threading.get_ident()
+        if any(me in reader.running for reader in readers):
+            raise RuntimeError(f"a handler cannot {act} from inside its own call")
+
+    def _is_idle(self) -> bool:
+        return not any(reader.items or reader.running for reader in self._readers)
+
+    def _reaches(self, reader: _Reader, event: Event, heard: Heard) -> bool:
+        """Whether the record goes to *reader* now. The session is looked at again for each
+        handler, since one before it may have closed it. The lock is held."""
+        if reader.closed or not reader.takes(event):
+            return False
+        if heard.session not in self._open:
+            reader.late += 1
+            return False
+        return True
+
+    def _changed(self, reader: _Reader) -> None:
+        """Wake whoever waits on the feed, and stop listing a listening whose close has
+        resolved. The lock is held."""
+        if reader.resolved():
+            self._readers = tuple(kept for kept in self._readers if kept is not reader)
+        self._quiet.notify_all()
+
+    def _end(self, readers: tuple[_Reader, ...], patience: float) -> int:
+        """Close each of *readers* that is open, all under one deadline of *patience* seconds,
+        and give the count of what was lost. The lock is held, and let go while a mailbox is
+        waited for."""
+        closing = [reader for reader in readers if not reader.closed]
+        for reader in closing:
+            reader.closed = True
+            if reader.at_close is not AtClose.DRAIN:
+                reader.let_go()
+            reader.wake.notify()
+
+        def settled() -> bool:
+            # A mailbox that drains is waited for until its thread has left. One that drops is
+            # waited for only until its thread has seen the close, which a thread held inside
+            # a call cannot.
+            return all(reader.ended or (reader.at_close is AtClose.DROP and reader.running)
+                       for reader in closing)
+
+        self._quiet.wait_for(settled, patience)
+        for reader in closing:
+            reader.let_go()
+            reader.closing = Closing((reader,), reader.lost, self._quiet)
+            self._changed(reader)
+        return sum(reader.lost for reader in closing)
+
+    def _work(self, reader: _Reader) -> None:
+        """The life of a mailbox's thread: hand over what waits, one record at a time, until
+        the mailbox is closed and empty."""
+        try:
+            while True:
+                with self._lock:
+                    item = self._next(reader)
+                    if item is None:
+                        return
+                    reader.running.append(threading.get_ident())
+                self._deliver(reader, item)
+        finally:
+            with self._lock:
+                reader.ended = True
+                self._changed(reader)
+
+    def _next(self, reader: _Reader) -> _Item | None:
+        """Wait for the record this mailbox's thread hands over next. None once the mailbox
+        is closed and empty. The lock is held, and let go while it waits."""
+        while True:
+            while not reader.items:
+                if reader.closed:
+                    return None
+                reader.wake.wait()
+            item = reader.items.popleft()
+            if reader.at_close is AtClose.DROP and item[1].session not in self._open:
+                reader.late += 1
+                self._quiet.notify_all()
+                continue
+            return item
+
+    def _deliver(self, reader: _Reader, item: _Item) -> None:
+        """Call the handler once, with no lock held, and count how the call went. The caller
+        has listed this thread in ``running``."""
+        event, heard, raw = item
+        failed = False
+        began = time.perf_counter()
+        try:
+            if reader.raw:
+                reader.handler(event, heard, raw)
+            else:
+                reader.handler(event, heard)
+        except Exception as error:
+            failed = True
+            # A handler's own message may quote the record or the line, so the log gets the
+            # kind of fault and where it rose, and neither the message nor the traceback.
+            log.error("feed handler %s raised %s at %s", reader.name, type(error).__name__,
+                      _raised_at(error))
+        finally:
+            took_ms = (time.perf_counter() - began) * 1000.0
+            with self._lock:
+                reader.running.remove(threading.get_ident())
+                if failed:
+                    reader.failed += 1
+                reader.slowest_ms = max(reader.slowest_ms, took_ms)
+                self._changed(reader)

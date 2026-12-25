@@ -1,0 +1,839 @@
+"""The feed carries what a board said from a reader's thread to everything that listens. What a
+board says of itself is handled on that thread. The rest waits in a bounded mailbox, so a slow
+listener loses counted records and never holds a reader.
+
+No test here sleeps. A handler that must be slow waits on an event the test sets.
+"""
+from __future__ import annotations
+
+import dataclasses
+import logging
+import threading
+import time
+from typing import Annotated
+
+import pytest
+
+from src.core.observe import feed as feed_module
+from src.core.observe.feed import (
+    AtClose,
+    EventFeed,
+    HandlerState,
+    Heard,
+    Link,
+)
+from src.protocols.events import (
+    ApSeen,
+    BoardSaid,
+    Event,
+    Length,
+    LineKind,
+    Mac,
+    Sighting,
+    TextLine,
+    record,
+)
+
+#: Longer than anything here takes unless it is broken. Nothing waits this long when it works.
+PATIENCE = 10.0
+
+
+@record
+class Ready(BoardSaid):
+    """Something a board says of itself. No such record is declared outside the tests yet."""
+
+    word: Annotated[str, Length(0, 32)]
+
+
+@record
+class Halted(BoardSaid):
+    word: Annotated[str, Length(0, 32)]
+
+
+def heard(session: int, seq: int) -> Heard:
+    return Heard(session=session, seq=seq, port="PORT_A", firmware="marauder", link=Link.WIRED,
+                 at=float(seq), wall=1000.0 + seq)
+
+
+def seen() -> ApSeen:
+    return ApSeen(address=Mac("AA:BB:CC:DD:EE:FF"), name="Secret Net", channel=6, rssi=-42,
+                  auth="WPA2", band="", run=None, number=None)
+
+
+def line() -> TextLine:
+    return TextLine(text="Secret words", kind=LineKind.INFO)
+
+
+def ready() -> Ready:
+    return Ready(word="Secret state")
+
+
+class Held:
+    """A handler that stays inside its first call until the test frees it."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.entered = threading.Event()
+        self.free = threading.Event()
+        self.got: list[int] = []
+        self.error = error
+
+    def __call__(self, event: Event, heard: Heard) -> None:
+        self.got.append(heard.seq)
+        self.entered.set()
+        assert self.free.wait(PATIENCE), "the test never freed its handler"
+        if self.error is not None:
+            raise self.error
+
+
+def nothing(event: Event, heard: Heard) -> None:
+    pass
+
+
+def state(**given) -> HandlerState:
+    """A state with every count at nought but for what the test gives."""
+    values = dict(waiting=0, dropped=0, late=0, lost=0, failed=0, in_flight=0, slowest_ms=0.0,
+                  raw=False)
+    return HandlerState(**{**values, **given})
+
+
+def counts(listening) -> dict:
+    """What a listening counts, without the time its slowest call took."""
+    return {**dataclasses.asdict(listening.state()), "slowest_ms": 0.0}
+
+
+@pytest.fixture
+def feed():
+    made = EventFeed()
+    made.open(1)
+    yield made
+    assert made.shutdown(deadline_s=1.0).wait(PATIENCE), "a mailbox's thread outlived its test"
+
+
+@pytest.fixture
+def held(feed):
+    """Makes handlers the test holds. Each is freed before the feed is shut down."""
+    made: list[Held] = []
+
+    def make(error: Exception | None = None) -> Held:
+        made.append(Held(error))
+        return made[-1]
+
+    yield make
+    for handler in made:
+        handler.free.set()
+
+
+@pytest.mark.parametrize("types", [(Event,), (Sighting,), (ApSeen,), (TextLine,), (object,), ()],
+                         ids=["Event", "Sighting", "ApSeen", "TextLine", "object", "no types"])
+def test_only_what_a_board_says_of_itself_is_handled_on_a_readers_thread(feed, types):
+    with pytest.raises(ValueError, match="BoardSaid"):
+        feed.on(nothing, *types, name="inline")
+
+    assert feed.handlers() == ()
+
+
+@pytest.mark.parametrize("types", [(Ready, ApSeen), (Ready, "Halted"), (Ready, None)],
+                         ids=["a sighting among them", "a name", "None"])
+def test_every_class_an_inline_handler_names_is_under_board_said(feed, types):
+    with pytest.raises(ValueError, match="BoardSaid"):
+        feed.on(nothing, *types, name="inline")
+
+
+def test_a_board_said_class_made_here_is_handled_inline(feed):
+    got = []
+    listening = feed.on(lambda event, heard: got.append((event, heard, threading.get_ident())),
+                        Ready, name="said")
+    said = ready()
+
+    feed.publish(said, heard(1, 1), "the line")
+
+    assert got == [(said, heard(1, 1), threading.get_ident())]
+    assert listening.name == "said"
+    assert listening.state() == dataclasses.replace(
+        state(name="said", queue=0, at_close=None), slowest_ms=listening.state().slowest_ms)
+
+
+def test_a_sighting_never_reaches_an_inline_handler(feed):
+    got = []
+    feed.on(lambda event, heard: got.append(event), Ready, name="said")
+
+    feed.publish(seen(), heard(1, 1), "")
+    feed.publish(line(), heard(1, 2), "")
+    feed.publish(Halted(word="other"), heard(1, 3), "")
+
+    assert got == []
+
+
+def test_a_mailbox_says_what_becomes_of_it_at_close(feed):
+    with pytest.raises(ValueError, match="at_close"):
+        feed.on(nothing, ApSeen, name="box", queue=4)
+    with pytest.raises(ValueError, match="at_close"):
+        feed.on(nothing, Ready, name="said", at_close=AtClose.DROP)
+    with pytest.raises(ValueError, match="at_close"):
+        feed.on(nothing, name="box", queue=4, at_close="drop")
+
+    assert feed.handlers() == ()
+
+
+@pytest.mark.parametrize("given", [
+    dict(queue=-1), dict(queue=True), dict(queue=2.0), dict(name=""), dict(name=None),
+], ids=repr)
+def test_a_listening_has_a_name_and_a_whole_queue(feed, given):
+    with pytest.raises(ValueError):
+        feed.on(nothing, **{"name": "box", "queue": 4, "at_close": AtClose.DROP, **given})
+
+
+def test_a_mailbox_names_records_or_nothing(feed):
+    for wrong in (object, int, "ApSeen"):
+        with pytest.raises(ValueError, match="Event"):
+            feed.on(nothing, wrong, name="box", queue=4, at_close=AtClose.DROP)
+    with pytest.raises(TypeError):
+        feed.on("not a handler", name="box", queue=4, at_close=AtClose.DROP)
+
+    every = feed.on(nothing, name="every", queue=4, at_close=AtClose.DROP)
+    some = feed.on(nothing, Event, Ready, ApSeen, name="some", queue=4, at_close=AtClose.DRAIN)
+
+    assert (every.state(), some.state()) == (
+        state(name="every", queue=4, at_close=AtClose.DROP),
+        state(name="some", queue=4, at_close=AtClose.DRAIN))
+
+
+def test_inline_handlers_run_in_the_order_they_registered(feed):
+    order = []
+    for name in ("first", "second", "third"):
+        feed.on(lambda event, heard, name=name: order.append(name), Ready, Halted, name=name)
+    feed.on(lambda event, heard: order.append("another class"), Halted, name="halted")
+
+    feed.publish(ready(), heard(1, 1), "")
+
+    assert order == ["first", "second", "third"]
+    assert [each.name for each in feed.handlers()] == ["first", "second", "third", "halted"]
+
+
+def test_a_held_mailbox_never_holds_the_reader(feed, held):
+    slow = held()
+    said = []
+    box = feed.on(slow, name="slow", queue=8, at_close=AtClose.DROP)
+    feed.on(lambda event, heard: said.append(heard.seq), Ready, name="said")
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+    done = threading.Event()
+    sighting = seen()
+
+    def reader():
+        for seq in range(2, 10_001):
+            feed.publish(sighting, heard(1, seq), "")
+        feed.publish(ready(), heard(1, 10_001), "")
+        done.set()
+
+    threading.Thread(target=reader, name="a reader", daemon=True).start()
+
+    assert done.wait(PATIENCE), "publish waited on a full mailbox"
+    assert said == [10_001]
+    assert box.state() == state(name="slow", queue=8, at_close=AtClose.DROP, waiting=8,
+                                dropped=10_001 - 1 - 8, in_flight=1)
+    assert slow.got == [1]
+
+
+def test_a_held_inline_handler_on_one_session_does_not_delay_another(feed, held):
+    feed.open(2)
+    slow = held()
+    got = []
+
+    def handler(event, heard):
+        got.append(heard.session)
+        if heard.session == 1:
+            slow(event, heard)
+
+    said = feed.on(handler, Ready, name="said")
+    first = threading.Thread(target=feed.publish, args=(ready(), heard(1, 1), ""), daemon=True)
+    first.start()
+    assert slow.entered.wait(PATIENCE)
+
+    feed.publish(ready(), heard(2, 1), "")
+
+    assert got == [1, 2] and first.is_alive()
+    assert said.state().in_flight == 1
+    slow.free.set()
+    first.join(PATIENCE)
+    assert said.state().in_flight == 0
+
+
+def test_a_full_mailbox_lets_its_oldest_go_and_counts_it(feed, held):
+    slow = held()
+    box = feed.on(slow, ApSeen, name="slow", queue=3, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+
+    for seq in range(2, 8):
+        feed.publish(seen(), heard(1, seq), "")
+
+    assert box.state() == state(name="slow", queue=3, at_close=AtClose.DRAIN, waiting=3,
+                                dropped=3, in_flight=1)
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert slow.got == [1, 5, 6, 7]
+    assert counts(box) == dataclasses.asdict(
+        state(name="slow", queue=3, at_close=AtClose.DRAIN, dropped=3))
+
+
+def test_a_handler_inside_a_call_is_in_flight_before_any_close(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=2, at_close=AtClose.DROP)
+
+    assert box.state().in_flight == 0
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+
+    assert box.state().in_flight == 1
+    assert [each.in_flight for each in feed.handlers()] == [1]
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert box.state().in_flight == 0
+
+
+def test_a_record_published_after_its_session_closed_reaches_nobody(feed):
+    got = []
+    said = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="said")
+    every = feed.on(lambda event, heard: got.append(heard.seq), name="every", queue=4,
+                    at_close=AtClose.DRAIN)
+    sightings = feed.on(lambda event, heard: got.append(heard.seq), ApSeen, name="sightings",
+                        queue=4, at_close=AtClose.DROP)
+
+    feed.close(1)
+    feed.publish(ready(), heard(1, 1), "")
+    assert feed.idle(PATIENCE)
+
+    assert got == []
+    assert (said.state().late, every.state().late, sightings.state().late) == (1, 1, 0)
+    feed.publish(seen(), heard(77, 1), "")
+    assert feed.idle(PATIENCE)
+    assert got == [], "a session that never opened publishes nothing"
+    assert (said.state().late, every.state().late, sightings.state().late) == (1, 2, 1)
+
+
+def test_closing_a_session_twice_or_one_never_opened_does_nothing(feed):
+    feed.close(1)
+    feed.close(1)
+    feed.close(42)
+
+    feed.open(2)
+    got = []
+    feed.on(lambda event, heard: got.append(heard.session), Ready, name="said")
+    feed.publish(ready(), heard(2, 1), "")
+    assert got == [2]
+
+
+def test_a_session_number_is_never_used_twice(feed):
+    feed.open(5)
+
+    for number in (5, 4, 1, 0, -3):
+        with pytest.raises(ValueError, match="above"):
+            feed.open(number)
+    feed.close(5)
+    with pytest.raises(ValueError, match="above"):
+        feed.open(5)
+    for wrong in (True, 6.0, "6", None):
+        with pytest.raises(TypeError):
+            feed.open(wrong)
+    feed.open(6)
+
+
+def test_closing_a_session_waits_for_its_inline_handler_and_for_no_mailbox(feed, held):
+    inline, boxed = held(), held()
+    feed.on(inline, Ready, name="said")
+    feed.on(boxed, ApSeen, name="box", queue=4, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert boxed.entered.wait(PATIENCE)
+    threading.Thread(target=feed.publish, args=(ready(), heard(1, 2), ""), daemon=True).start()
+    assert inline.entered.wait(PATIENCE)
+    closed = threading.Event()
+
+    def close():
+        feed.close(1)
+        closed.set()
+
+    threading.Thread(target=close, daemon=True).start()
+
+    assert not closed.wait(0.2), "the session closed under its running inline handler"
+    inline.free.set()
+    assert closed.wait(PATIENCE), "the close waited for a mailbox"
+    assert not boxed.free.is_set()
+
+
+def test_an_inline_handler_may_close_its_own_session(feed):
+    got = []
+    feed.on(lambda event, heard: feed.close(heard.session), Ready, name="closer")
+    after = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="after")
+    box = feed.on(lambda event, heard: got.append(heard.seq), name="box", queue=2,
+                  at_close=AtClose.DROP)
+
+    feed.publish(ready(), heard(1, 1), "")
+    assert feed.idle(PATIENCE)
+
+    assert got == [], "a handler ran for a session after its close returned"
+    assert (after.state().late, box.state().late) == (1, 1)
+
+
+def test_what_waits_for_a_closed_session_is_dropped_or_drained_as_its_mailbox_says(feed, held):
+    drop_gate, drain_gate = held(), held()
+    dropping = feed.on(drop_gate, name="drops", queue=8, at_close=AtClose.DROP)
+    draining = feed.on(drain_gate, name="drains", queue=8, at_close=AtClose.DRAIN)
+    feed.open(2)
+    feed.publish(seen(), heard(2, 100), "")
+    assert drop_gate.entered.wait(PATIENCE) and drain_gate.entered.wait(PATIENCE)
+    for seq in (1, 2, 3):
+        feed.publish(seen(), heard(1, seq), "")
+
+    feed.close(1)
+    drop_gate.free.set()
+    drain_gate.free.set()
+    assert feed.idle(PATIENCE)
+
+    assert drop_gate.got == [100] and dropping.state().late == 3
+    assert drain_gate.got == [100, 1, 2, 3] and draining.state().late == 0
+
+
+def test_a_draining_close_hands_a_willing_reader_everything_that_waits(feed, held):
+    gate = held()
+    box = feed.on(gate, name="drains", queue=16, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    for seq in range(2, 8):
+        feed.publish(seen(), heard(1, seq), "")
+    gate.free.set()
+
+    closing = box.close(deadline_s=PATIENCE)
+
+    assert gate.got == [1, 2, 3, 4, 5, 6, 7]
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (0, 0, True, ())
+    assert feed.handlers() == ()
+    feed.publish(seen(), heard(1, 8), "")
+    assert gate.got[-1] == 7, "a closed listening was given a record"
+    assert counts(box) == dataclasses.asdict(state(name="drains", queue=16,
+                                                   at_close=AtClose.DRAIN))
+
+
+def test_a_close_cannot_wait_out_a_reader_held_inside_a_call(feed, held):
+    gate = held()
+    box = feed.on(gate, name="held", queue=16, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    for seq in range(2, 6):
+        feed.publish(seen(), heard(1, seq), "")
+    began = time.monotonic()
+
+    closing = box.close(deadline_s=0.2)
+
+    assert time.monotonic() - began < PATIENCE / 2
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (
+        4, 1, False, ("held",))
+    assert feed.handlers() == (state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4,
+                                     in_flight=1),)
+    assert closing.wait(0.01) is False
+    assert box.close() is closing
+
+    gate.free.set()
+
+    assert closing.wait(PATIENCE) is True
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (4, 0, True, ())
+    assert gate.got == [1]
+    assert feed.handlers() == ()
+    assert counts(box) == dataclasses.asdict(
+        state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4))
+
+
+def test_a_freed_call_that_raises_is_counted_as_failed(feed, held):
+    gate = held(error=RuntimeError("the handler's own fault"))
+    box = feed.on(gate, name="held", queue=4, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    closing = box.close(deadline_s=0.1)
+    assert (closing.in_flight, closing.resolved, box.state().failed) == (1, False, 0)
+
+    gate.free.set()
+
+    assert closing.wait(PATIENCE) is True
+    assert (closing.lost, closing.in_flight, box.state().failed) == (0, 0, 1)
+
+
+def test_a_dropping_close_returns_at_once_with_what_never_started(feed, held):
+    gate = held()
+    box = feed.on(gate, name="drops", queue=16, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    for seq in range(2, 5):
+        feed.publish(seen(), heard(1, seq), "")
+    began = time.monotonic()
+
+    closing = box.close(deadline_s=PATIENCE)
+
+    assert time.monotonic() - began < PATIENCE / 2, "a dropping close waited for its reader"
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (
+        3, 1, False, ("drops",))
+    gate.free.set()
+    assert closing.wait(PATIENCE) is True
+    assert gate.got == [1] and closing.lost == 3
+
+
+def test_closing_a_quiet_listening_resolves_as_it_returns(feed):
+    got = []
+    said = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="said")
+    drops = feed.on(nothing, name="drops", queue=4, at_close=AtClose.DROP)
+    drains = feed.on(nothing, name="drains", queue=4, at_close=AtClose.DRAIN)
+
+    for listening in (said, drops, drains):
+        closing = listening.close()
+        assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (
+            0, 0, True, ())
+        assert listening.close() is closing
+
+    assert feed.handlers() == ()
+    feed.publish(ready(), heard(1, 1), "")
+    assert got == []
+
+
+def test_a_deadline_that_is_no_number_closes_nothing(feed):
+    got = []
+    box = feed.on(lambda event, heard: got.append(heard.seq), name="box", queue=2,
+                  at_close=AtClose.DRAIN)
+
+    with pytest.raises(TypeError):
+        box.close(deadline_s="soon")
+    with pytest.raises(TypeError):
+        feed.shutdown(deadline_s=None)
+
+    feed.open(2)
+    feed.publish(seen(), heard(2, 1), "")
+    assert feed.idle(PATIENCE)
+    assert got == [1] and [each.name for each in feed.handlers()] == ["box"]
+
+
+def test_a_handler_cannot_close_its_own_listening_from_inside_its_call(feed):
+    refused = []
+    mine = {}
+
+    def handler(event, heard):
+        try:
+            mine[heard.seq].close()
+        except RuntimeError as error:
+            refused.append(str(error))
+
+    mine[1] = feed.on(handler, Ready, name="said")
+    mine[2] = feed.on(handler, ApSeen, name="box", queue=2, at_close=AtClose.DROP)
+    feed.publish(ready(), heard(1, 1), "")
+    feed.publish(seen(), heard(1, 2), "")
+    assert feed.idle(PATIENCE)
+
+    assert len(refused) == 2 and all("its own call" in said for said in refused)
+    assert [each.name for each in feed.handlers()] == ["said", "box"]
+
+
+def test_a_handler_cannot_shut_the_feed_down_or_wait_for_it_from_inside_its_call(feed):
+    refused = []
+
+    def handler(event, heard):
+        for act in (feed.shutdown, feed.idle):
+            try:
+                act()
+            except RuntimeError as error:
+                refused.append(str(error))
+
+    feed.on(handler, name="box", queue=2, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert feed.idle(PATIENCE)
+
+    assert len(refused) == 2 and all("its own call" in said for said in refused)
+    feed.open(2)
+
+
+def test_shutdown_drains_every_mailbox_at_once_under_one_deadline(feed, held):
+    gates = [held() for _ in range(4)]
+    boxes = [feed.on(gate, name=f"drain {at}", queue=4, at_close=AtClose.DRAIN)
+             for at, gate in enumerate(gates)]
+    feed.publish(seen(), heard(1, 1), "")
+    assert all(gate.entered.wait(PATIENCE) for gate in gates)
+    feed.publish(seen(), heard(1, 2), "")
+    began = time.monotonic()
+
+    closing = feed.shutdown(deadline_s=0.3)
+
+    took = time.monotonic() - began
+    assert took < 0.6, f"four drains took {took:.2f} s under a deadline of 0.3 s"
+    assert (closing.lost, closing.in_flight, closing.resolved) == (4, 4, False)
+    assert closing.names == ("drain 0", "drain 1", "drain 2", "drain 3")
+    assert [each.name for each in feed.handlers()] == list(closing.names)
+    assert feed.shutdown() is closing
+    assert [box.close().lost for box in boxes] == [1, 1, 1, 1]
+
+    for gate in gates:
+        gate.free.set()
+
+    assert closing.wait(PATIENCE) is True
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (4, 0, True, ())
+    assert [gate.got for gate in gates] == [[1]] * 4
+
+
+def test_after_shutdown_nothing_registers_opens_or_publishes(feed):
+    got = []
+    said = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="said")
+    box = feed.on(lambda event, heard: got.append(heard.seq), name="box", queue=4,
+                  at_close=AtClose.DRAIN)
+
+    closing = feed.shutdown()
+
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (0, 0, True, ())
+    with pytest.raises(RuntimeError, match="shut down"):
+        feed.on(nothing, Ready, name="late")
+    with pytest.raises(RuntimeError, match="shut down"):
+        feed.open(2)
+    feed.publish(ready(), heard(1, 1), "")
+    feed.publish(ready(), heard(9, 1), "")
+    assert got == [] and feed.handlers() == ()
+    assert (said.state().late, box.state().late) == (0, 0)
+    assert feed.idle(0) is True
+    feed.close(1)
+
+
+def test_shutdown_hands_a_willing_drain_what_waits_and_drops_the_rest(feed, held):
+    drain_gate, drop_gate = held(), held()
+    feed.on(drain_gate, name="drains", queue=8, at_close=AtClose.DRAIN)
+    feed.on(drop_gate, name="drops", queue=8, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert drain_gate.entered.wait(PATIENCE) and drop_gate.entered.wait(PATIENCE)
+    for seq in (2, 3, 4):
+        feed.publish(seen(), heard(1, seq), "")
+    drain_gate.free.set()
+
+    closing = feed.shutdown(deadline_s=PATIENCE)
+
+    assert (closing.lost, closing.in_flight, closing.names) == (3, 1, ("drops",))
+    assert drain_gate.got == [1, 2, 3, 4]
+    drop_gate.free.set()
+    assert closing.wait(PATIENCE) is True
+    assert drop_gate.got == [1] and closing.lost == 3
+
+
+def test_what_one_reader_receives_from_one_session_never_goes_back(feed):
+    got = []
+    feed.on(lambda event, heard: got.append(heard.seq), name="every", queue=512,
+            at_close=AtClose.DRAIN)
+
+    for seq in range(1, 301):
+        feed.publish(seen() if seq % 2 else ready(), heard(1, seq), "")
+    assert feed.idle(PATIENCE)
+
+    assert len(got) == 300 and all(before < after for before, after in zip(got, got[1:]))
+
+
+def test_a_reader_of_one_class_sees_gaps_in_seq_and_has_lost_nothing(feed):
+    got = []
+    box = feed.on(lambda event, heard: got.append((type(event), heard.seq)), ApSeen,
+                  name="sightings", queue=64, at_close=AtClose.DRAIN)
+
+    for seq in range(1, 41):
+        feed.publish(line() if seq % 3 == 0 else seen(), heard(1, seq), "")
+    assert feed.idle(PATIENCE)
+
+    assert {kind for kind, _ in got} == {ApSeen}
+    assert [seq for _, seq in got] == [seq for seq in range(1, 41) if seq % 3]
+    assert (box.state().dropped, box.state().late, box.state().lost) == (0, 0, 0)
+
+
+def test_a_feed_with_no_mailbox_starts_no_thread():
+    before = set(threading.enumerate())
+    feed = EventFeed()
+    feed.open(1)
+    got = []
+    feed.on(lambda event, heard: got.append(heard.seq), Ready, name="said")
+    feed.publish(ready(), heard(1, 1), "")
+    feed.publish(seen(), heard(1, 2), "")
+
+    assert got == [1]
+    assert set(threading.enumerate()) - before == set()
+    assert feed.shutdown().resolved is True
+    assert set(threading.enumerate()) - before == set()
+
+
+def test_a_mailbox_has_one_daemon_thread_named_for_it_that_ends_with_its_close(feed):
+    before = set(threading.enumerate())
+
+    box = feed.on(nothing, name="slow reader", queue=2, at_close=AtClose.DROP)
+
+    (thread,) = set(threading.enumerate()) - before
+    assert thread.name == "feed slow reader" and thread.daemon
+    assert box.close().wait(PATIENCE) is True
+    thread.join(PATIENCE)
+    assert not thread.is_alive()
+
+
+def test_two_listenings_that_share_a_name_each_give_their_own_state(feed, held):
+    gate = held()
+    done = threading.Event()
+    first = feed.on(gate, ApSeen, name="same", queue=2, at_close=AtClose.DROP)
+    second = feed.on(lambda event, heard: done.set(), TextLine, name="same", queue=2,
+                     at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    for seq in range(2, 6):
+        feed.publish(seen(), heard(1, seq), "")
+    feed.publish(line(), heard(1, 6), "")
+    assert done.wait(PATIENCE)
+
+    assert first.state() == state(name="same", queue=2, at_close=AtClose.DROP, waiting=2,
+                                  dropped=2, in_flight=1)
+    assert (second.state().at_close, second.state().waiting, second.state().dropped) == (
+        AtClose.DRAIN, 0, 0)
+    assert [each.name for each in feed.handlers()] == ["same", "same"]
+    assert second.close(deadline_s=PATIENCE).resolved is True
+    assert second.state().at_close is AtClose.DRAIN, "a closed listening still gives its state"
+    assert [each.at_close for each in feed.handlers()] == [AtClose.DROP]
+
+
+def test_idle_waits_for_every_mailbox_to_empty_and_every_call_to_end(feed, held):
+    assert feed.idle(0) is True
+    gate = held()
+    feed.on(gate, name="held", queue=4, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+
+    assert feed.idle(0) is False, "idle with a handler inside a call"
+    feed.publish(seen(), heard(1, 2), "")
+    assert feed.idle(0.05) is False
+    gate.free.set()
+
+    assert feed.idle(PATIENCE) is True
+    assert gate.got == [1, 2]
+
+
+def test_idle_counts_a_handler_on_a_readers_thread(feed, held):
+    gate = held()
+    feed.on(gate, Ready, name="said")
+    reader = threading.Thread(target=feed.publish, args=(ready(), heard(1, 1), ""), daemon=True)
+    reader.start()
+    assert gate.entered.wait(PATIENCE)
+
+    assert feed.idle(0) is False
+    gate.free.set()
+    assert feed.idle(PATIENCE) is True
+    reader.join(PATIENCE)
+
+
+def test_a_handler_that_raises_is_logged_by_name_counted_and_stops_no_other(feed, caplog):
+    got = []
+
+    def broken(event, heard):
+        raise RuntimeError("the handler's own fault")
+
+    said = feed.on(broken, Ready, name="broken said")
+    after = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="after")
+    box = feed.on(broken, name="broken box", queue=4, at_close=AtClose.DRAIN)
+
+    with caplog.at_level(logging.ERROR, logger=feed_module.__name__):
+        feed.publish(ready(), heard(1, 1), "a Secret line")
+        feed.publish(ready(), heard(1, 2), "a Secret line")
+        assert feed.idle(PATIENCE)
+
+    assert got == [1, 2]
+    assert (said.state().failed, after.state().failed, box.state().failed) == (2, 0, 2)
+    logged = [entry for entry in caplog.records if entry.name == feed_module.__name__]
+    assert sorted(entry.args[:2] for entry in logged) == [
+        ("broken box", "RuntimeError"), ("broken box", "RuntimeError"),
+        ("broken said", "RuntimeError"), ("broken said", "RuntimeError")]
+    assert all(entry.levelno == logging.ERROR for entry in logged)
+    assert "Secret" not in caplog.text and "PORT_A" not in caplog.text
+
+
+def test_what_is_logged_of_a_failed_call_holds_none_of_the_handlers_own_words(feed, caplog):
+    def quoting(event, heard, raw):
+        try:
+            raise KeyError(f"first fault with {event.name} in {raw}")
+        except KeyError as first:
+            said = f"cannot keep {event.name} read from {raw} on {heard.port}"
+            raise LookupError(said) from first
+
+    feed.on(quoting, name="quoting box", queue=4, at_close=AtClose.DRAIN, raw=True)
+
+    with caplog.at_level(logging.DEBUG):
+        feed.publish(seen(), heard(1, 1), "a line that says Hidden Words")
+        assert feed.idle(PATIENCE)
+
+    for private in ("Secret Net", "Hidden Words", "PORT_A", "first fault", "cannot keep"):
+        assert private not in caplog.text
+    (entry,) = [each for each in caplog.records if each.name == feed_module.__name__]
+    assert entry.exc_info is None and entry.levelno == logging.ERROR
+    assert entry.getMessage().startswith(
+        "feed handler quoting box raised LookupError at test_event_feed.py:")
+    assert entry.getMessage().endswith(" in quoting")
+
+
+def test_a_raw_handler_is_called_with_the_line(feed):
+    inline, boxed, plain = [], [], []
+    feed.on(lambda event, heard, raw: inline.append(raw), Ready, name="said", raw=True)
+    box = feed.on(lambda event, heard, raw: boxed.append(raw), name="box", queue=2,
+                  at_close=AtClose.DRAIN, raw=True)
+    feed.on(lambda *given: plain.append(len(given)), Ready, name="plain")
+
+    feed.publish(ready(), heard(1, 1), "the line as read")
+    assert feed.idle(PATIENCE)
+
+    assert (inline, boxed, plain) == (["the line as read"], ["the line as read"], [2])
+    assert box.state().raw is True
+
+
+def test_the_slowest_call_is_kept(feed, held):
+    gate = held()
+    inside = []
+
+    def handler(event, heard):
+        began = time.perf_counter()
+        if heard.seq == 1:
+            gate(event, heard)
+        inside.append((time.perf_counter() - began) * 1000.0)
+
+    box = feed.on(handler, name="box", queue=4, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert gate.entered.wait(PATIENCE)
+    assert box.state().slowest_ms == 0.0, "a call that has not ended has no length yet"
+    gate.free.set()
+    assert feed.idle(PATIENCE)
+    after_one = box.state().slowest_ms
+    feed.publish(seen(), heard(1, 2), "")
+    assert feed.idle(PATIENCE)
+
+    assert after_one >= inside[0] > 0.0
+    assert box.state().slowest_ms >= max(after_one, inside[1])
+
+
+def test_publish_takes_a_record_and_its_heard(feed):
+    for event, where in ((object(), heard(1, 1)), ("ap_found", heard(1, 1)), (seen(), None),
+                         (seen(), {"session": 1})):
+        with pytest.raises(TypeError):
+            feed.publish(event, where, "")
+
+
+def test_a_heard_and_a_state_cannot_be_changed_and_hold_no_dict():
+    where = heard(1, 1)
+
+    with pytest.raises(TypeError):
+        Heard(1, 1, "PORT_A", "marauder", Link.WIRED, 0.0, 0.0)
+    for made, name in ((where, "seq"), (state(name="x", queue=0, at_close=None), "dropped")):
+        assert not hasattr(made, "__dict__")
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(made, name, 9)
+    assert [field.name for field in dataclasses.fields(Heard)] == [
+        "session", "seq", "port", "firmware", "link", "at", "wall"]
+    assert [field.name for field in dataclasses.fields(HandlerState)] == [
+        "name", "queue", "at_close", "raw", "waiting", "dropped", "late", "lost", "failed",
+        "in_flight", "slowest_ms"]
+    assert [(kind.name, kind.value) for kind in (*Link, *AtClose)] == [
+        ("WIRED", "wired"), ("NODE", "node"), ("DRAIN", "drain"), ("DROP", "drop")]
+
+
+def test_the_module_gives_these_names_and_no_other():
+    public = {name for name, value in vars(feed_module).items()
+              if not name.startswith("_") and getattr(value, "__module__", None)
+              == feed_module.__name__}
+
+    assert public == set(feed_module.__all__) == {
+        "AtClose", "Closing", "EventFeed", "HandlerState", "Heard", "Link", "Listening"}
