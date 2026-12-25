@@ -16,7 +16,7 @@ from src.core.mission_runner import device_manager_sender, run_mission  # noqa: 
 from src.models.action import ActionCategory, TargetAction  # noqa: E402
 from src.models.mission import Mission, MissionStep  # noqa: E402
 from tests.test_broadcast import bench  # noqa: E402,F401
-from tests.test_stop_all_reaches_a_flipper import FlipperBoard  # noqa: E402
+from tests.test_stop_all_flipper import FlipperBoard  # noqa: E402
 from tests.test_web_send_gate import (  # noqa: E402,F401
     _creds,
     _macros,

@@ -12,7 +12,7 @@ from src.models.device import BoardType, Device
 from tests.support.sim_gate import PROMPT
 from tests.test_device_manager_dtr import WatchedLock
 from tests.test_identify_flipper import MARAUDER_HELP, Noting, plug_noting
-from tests.test_stop_all_reaches_a_flipper import HandedIn
+from tests.test_stop_all_flipper import HandedIn
 
 
 def waiting_behind_a_run(dm):

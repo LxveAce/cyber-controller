@@ -21,7 +21,7 @@ from tests.test_first_sighting_names_no_firmware_from_two import (
     heard,
 )
 from tests.test_identify_a_name_through_the_reader import END_IDS, ENDS, PLACES, PORT
-from tests.test_stop_all_reaches_a_flipper import (
+from tests.test_stop_all_flipper import (
     PRESSES,
     LineWatched,
     stop_all_line_low_words,

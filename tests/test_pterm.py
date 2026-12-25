@@ -26,9 +26,9 @@ def isolated_settings(tmp_path, monkeypatch):
 
 
 def _make_window():
+    from src.core.cross_comm import EventBus, TargetPool
     from src.core.device_manager import DeviceManager
     from src.core.flash_engine import FlashEngine
-    from src.core.cross_comm import EventBus, TargetPool
     from src.ui.qt.main_window import CyberControllerWindow
     bus = EventBus()
     return CyberControllerWindow(DeviceManager(), FlashEngine(), bus, TargetPool(bus))
@@ -307,18 +307,6 @@ def test_device_tab_rx_not_double_echoed_when_bottom_owns_port(qapp, isolated_se
         assert "AP: OwnedNet" not in win._pterm_output.toPlainText()
     finally:
         win.close()
-
-
-def test_activity_log_emit_shape_and_blank_drop(qapp):
-    from src.core.activity_log import ActivityLog
-    bus = ActivityLog()
-    seen = []
-    bus.line.connect(lambda s, lvl, t: seen.append((s, lvl, t)))
-    bus.emit_line("flash", "")
-    bus.emit_line("flash", "hello")
-    bus.emit_line("crack", "bad", "nonsense")
-    bus.emit_line("crack", "err", "error")
-    assert seen == [("flash", "info", "hello"), ("crack", "info", "bad"), ("crack", "error", "err")]
 
 
 def test_scan_and_flash_tabs_tee_to_activity_bus(qapp, isolated_settings):

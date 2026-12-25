@@ -14,7 +14,7 @@ from src.protocols.lxvenode import LxveNodeProtocol
 from src.protocols.lxveos import LxveOSProtocol
 from src.ui.web import diagnostics_api
 from tests.test_bytes_are_heard import _Reads
-from tests.test_handshake import MARAUDER_HELP, _FakeConn, _run
+from tests.test_device_handshake import MARAUDER_HELP, _FakeConn, _run
 from tests.test_lxveos_a_start_from_its_line_start import _scan
 from tests.test_lxveos_read_as_printed import _Devices, _Kept
 

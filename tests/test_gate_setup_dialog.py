@@ -151,14 +151,6 @@ def test_removing_the_gate_keeps_the_vault_and_says_what_protects_it_then(
     assert "file permissions" in d._status.text()
 
 
-def test_a_test_that_reaches_a_real_input_dialog_fails_at_once(qapp):
-    # tests/conftest.py. The real dialog waits for typing that never comes.
-    from PyQt5.QtWidgets import QInputDialog
-
-    with pytest.raises(AssertionError, match="real input dialog"):
-        QInputDialog.getText(None, "Current admin password", "Enter it:")
-
-
 def test_the_gate_is_not_removed_when_the_current_password_is_not_given(
         qapp, monkeypatch, tmp_path):
     gsd, _asked, told = _quiet_dialog(monkeypatch, tmp_path)

@@ -1,6 +1,6 @@
 from src.core.device_manager import DeviceManager, Origin
 from src.models.device import Device
-from tests.test_handshake import MARAUDER_HELP, _FakeConn
+from tests.test_device_handshake import MARAUDER_HELP, _FakeConn
 
 
 def test_chosen_firmware_survives_another_firmwares_reply_with_conflict():

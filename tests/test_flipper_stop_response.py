@@ -13,7 +13,7 @@ from src.ui.web.broadcast_api import _sent
 from tests.test_broadcast import _Bus
 from tests.test_flipper_stop_lines import LINES
 from tests.test_serial_handler import _run_reader
-from tests.test_stop_all_reaches_a_flipper import FlipperBoard, says_it_stopped
+from tests.test_stop_all_flipper import FlipperBoard, says_it_stopped
 from tests.test_target_action_run import Bench, not_written
 from tests.test_web_broadcast_intents import (  # noqa: F401
     marauder_and_flipper,

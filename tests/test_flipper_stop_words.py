@@ -9,7 +9,7 @@ import pytest
 
 from src.protocols import flipper
 from tests.test_flipper_stop_lines import LINES
-from tests.test_stop_all_reaches_a_flipper import says_it_stopped
+from tests.test_stop_all_flipper import says_it_stopped
 
 PORT = "COM8"
 

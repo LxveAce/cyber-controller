@@ -1,7 +1,3 @@
-"""FlashTab starts a variant loader during construction. If a test leaves the tab open, Qt can
-abort when the widget is collected with its worker still running. The fixture must join that
-worker first.
-"""
 from __future__ import annotations
 
 import os
@@ -37,7 +33,3 @@ def test_reaper_joins_a_leaked_construction_worker(qapp, monkeypatch):
 
     assert not any(w.isRunning() for w in running), "the reaper must JOIN the leaked worker thread"
     # The tab was never closed, so only the fixture could have joined the worker.
-
-
-def test_reaper_is_a_noop_without_worker_widgets(qapp):
-    reap_qt_workers()

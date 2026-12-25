@@ -1,7 +1,3 @@
-"""Sharing and deduplication are always on. Settings must describe that behavior without
-offering switches that have no effect.
-"""
-
 from __future__ import annotations
 
 import os
@@ -17,16 +13,6 @@ from PyQt5.QtWidgets import QApplication  # noqa: E402
 @pytest.fixture(scope="module")
 def qapp():
     return QApplication.instance() or QApplication([])
-
-
-def test_pool_always_dedups_by_mac():
-    from src.core.cross_comm import TargetPool, EventBus
-    from src.models.target import Target, TargetType
-    pool = TargetPool(EventBus())
-    assert pool.add(Target(mac="AA:BB:CC:DD:EE:FF", target_type=TargetType.AP, device_source="COM3")) is True
-    # The pool key combines type and MAC across sources.
-    assert pool.add(Target(mac="AA:BB:CC:DD:EE:FF", target_type=TargetType.AP, device_source="COM9")) is False
-    assert len(pool.all()) == 1
 
 
 def test_settings_tab_has_no_inert_crosscomm_toggles(qapp):

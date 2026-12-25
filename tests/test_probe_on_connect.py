@@ -6,9 +6,13 @@ import pytest
 
 pytest.importorskip("PyQt5")
 
+from test_device_handshake import (  # pythonpath includes "tests" (pyproject)
+    MARAUDER_HELP,
+    _FakeConn,
+)
+
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
-from test_handshake import _FakeConn, MARAUDER_HELP  # pythonpath includes "tests" (pyproject)
 
 
 @pytest.fixture(scope="module")

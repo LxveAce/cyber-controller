@@ -7,7 +7,7 @@ import pytest
 
 from src.core.device_manager import DeviceManager, NotIdentified, Origin, PortState
 from src.models.device import Device
-from tests.test_handshake import GHOST_HELP, MARAUDER_HELP
+from tests.test_device_handshake import GHOST_HELP, MARAUDER_HELP
 from tests.test_node_link import _pair, pump
 from tests.test_target_action_run import Bench, Board
 

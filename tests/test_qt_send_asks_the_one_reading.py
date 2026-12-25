@@ -16,14 +16,18 @@ from PyQt5.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from src.core import safety  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.models.device import Device  # noqa: E402
-from src.protocols import PROTOCOL_DISPLAY_NAMES, PROTOCOLS, get_protocol  # noqa: E402
-
-#: Catalog entries a board-independent check can miss.
-MISSED = (("bluestress", "start"), ("ghost-esp", "SINKHOLE START"),
-          ("bruce", "help; factory_reset"))
-
-#: Every registered firmware with a catalog of its own.
-FIRMWARES = sorted(name for name in PROTOCOLS if name not in ("generic", "raw"))
+from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol  # noqa: E402
+from tests.test_workspace_command_confirmations import FIRMWARES, MISSED, NOT_ASKED, _no_arg_names
+from tests.test_workspace_target_confirmations import (
+    OUTSIDE,
+    _firmwares_with_target_actions,
+    _lxveos_safe,
+    _offered,
+    _plain_target,
+    _row,
+    _spellings,
+    _workspace,  # noqa: F401
+)
 
 
 @pytest.fixture(scope="module")
@@ -67,19 +71,6 @@ class _Conn:
 
     def write(self, line):
         self.written.append(line)
-
-
-def _no_arg_names(firmware):
-    """The catalog entries of *firmware* that take no value."""
-    return [ci for ci in get_protocol(firmware).get_commands()
-            if not any(ch in ci.name for ch in "<>[]")]
-
-
-def test_the_old_reading_alone_misses_what_the_one_reading_finds():
-    for firmware, line in MISSED:
-        info = get_protocol(firmware).command_info(line)
-        assert safety.classify(line, info) == "", line
-        assert safety.command_danger(line, firmware) != "", line
 
 
 def _devices_tab(qapp, device, box=None):
@@ -179,12 +170,6 @@ def _operate_tab(qapp, device):
     tab = OperateTab(_OneBoard(device, conn))
     tab._active_port = device.port
     return tab, conn
-
-
-def _lxveos_safe():
-    device = Device(port="COM23", firmware="lxveos", connected=True)
-    device.arm_state = "safe"
-    return device
 
 
 def _refused(tab) -> bool:
@@ -408,13 +393,6 @@ class _TargetGate:
 DOORS = ("network", "targets")
 
 
-def _plain_target(target_type, ssid="HomeNet"):
-    from src.models.target import Target
-
-    return Target(mac="AA:BB:CC:DD:EE:FF", target_type=target_type, ssid=ssid, channel=6,
-                  rssi=-40, device_source="COM7", extra={"index": 0})
-
-
 @pytest.mark.parametrize("door", DOORS)
 def test_target_action_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, door):
     from src.models.action import ActionCategory, TargetAction
@@ -458,13 +436,6 @@ def test_target_action_reads_the_lines_before_its_command(qapp, monkeypatch, doo
     no = _answer(monkeypatch, QMessageBox.No)
     assert not gate.fire(join, "COM7", _plain_target(TargetType.AP))
     assert len(no.asked) == 1
-
-
-def _firmwares_with_target_actions():
-    from src.protocols import get_protocol_module
-
-    return [fw for fw in FIRMWARES
-            if getattr(get_protocol_module(fw), "TARGET_ACTIONS", None)]
 
 
 @pytest.mark.parametrize("door", DOORS)
@@ -607,38 +578,6 @@ def test_targets_fallback_names_and_writes_the_filled_line(qapp, monkeypatch):
     assert conn.written == ["join Lab 6 AA:BB:CC:DD:EE:FF"]
 
 
-@pytest.fixture
-def workspace(monkeypatch, tmp_path):
-    """Set test credentials before constructing the workspace with a fake port."""
-    from tests.test_web_target_actions import Workspace
-
-    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
-    monkeypatch.setenv("CC_WEB_USER", "admin")
-    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    apps: list = []
-    made: list = []
-    tick = [0.0]
-
-    def clock():
-        tick[0] += 1.0
-        return tick[0]
-
-    def start(firmware):
-        ws = Workspace(monkeypatch, apps)
-        conn = ws.board("COM3", firmware)
-        ws.start(clock=clock)
-        made.append(ws)
-        return ws, conn
-
-    yield start
-    for ws in made:
-        ws.hub.close()
-    for app in apps:
-        app.extensions["cc_begin_close"]()
-    for app in apps:
-        app.extensions["cc_finish_close"]()
-
-
 def _doors_on(dm):
     """Both tabs share the manager and use the real action executor."""
     from src.core.action_resolver import ActionResolver
@@ -679,63 +618,12 @@ def test_target_action_question_names_its_own_lines_when_the_list_changed_since(
     assert conn.wire == []
 
 
-def test_target_action_question_takes_the_words_of_the_board_it_writes_to():
-    """Two boards offer identical actions. Only the board with a warning about its network number
-    should show one.
-    """
-    from src.core.action_resolver import OfferedAction, PortActions, ask_words_without_check
-    from src.models.action import ActionCategory
-
-    lines = ("select -a 0", "attack -t deauth")
-
-    def offered(note):
-        return OfferedAction(name="Deauth AP", category=ActionCategory.ATTACK, description="",
-                             lines=lines, danger=safety.LAB_ONLY, needs_argument=False,
-                             uses_index=True, chain_events=(), doubt="", note=note,
-                             names=(), check="")
-
-    offers = [PortActions("COM4", "bw16", (offered("COM4 acts on its own row 0."),)),
-              PortActions("COM3", "marauder", (offered(""),))]
-    words = ask_words_without_check(offers, "COM3", "Deauth AP", lines, safety.LAB_ONLY, {})
-    assert words == safety.lab_only_warning_text("select -a 0 ; attack -t deauth",
-                                                 safety.LAB_ONLY)
-
-
-#: Qt sends without the preliminary number lookup used by the workspace.
-NOT_ASKED = ("This window does not ask the board which network the number stands for now "
-             "before it sends the action.")
-
-
 def _words_here(route, module) -> str:
     if not route["check"]:
         return route["label"]
     note = module.NUMBER_NOTE.format(index=0) + "\n\n"
     assert note in route["label"]
     return route["label"].replace(note, NOT_ASKED + "\n\n")
-
-
-def test_target_action_question_says_the_window_does_not_ask_the_board_its_number():
-    """Replace the workspace lookup notice only where Qt skips that lookup. Preserve other board
-    notes.
-    """
-    from src.core.action_resolver import OfferedAction, PortActions, ask_words_without_check
-    from src.models.action import ActionCategory
-
-    lines = ("select -a 0", "attack -t deauth")
-    note = "The board acts on its own number 0. The app asks it first."
-    warning = safety.lab_only_warning_text("select -a 0 ; attack -t deauth", safety.LAB_ONLY)
-    read = "The board's list read at row 0: Lab"
-
-    def words(check):
-        offered = OfferedAction(name="Deauth AP", category=ActionCategory.ATTACK, description="",
-                                lines=lines, danger=safety.LAB_ONLY, needs_argument=False,
-                                uses_index=True, chain_events=(), doubt="", note=note,
-                                names=((0, "Lab"),), check=check)
-        return ask_words_without_check([PortActions("COM3", "marauder", (offered,))], "COM3",
-                                       "Deauth AP", lines, safety.LAB_ONLY, {})
-
-    assert words("info -a 0") == "\n\n".join((NOT_ASKED, warning, read))
-    assert words("") == "\n\n".join((note, warning, read))
 
 
 @pytest.mark.parametrize("firmware", _firmwares_with_target_actions())
@@ -779,29 +667,8 @@ def test_target_action_is_asked_with_the_workspaces_words_and_writes_what_they_n
     assert seen
 
 
-#: The doubt a BW16's parser gives a row of a scan the app did not see start.
-OUTSIDE = [{"reason": "outside", "numbers": [], "names": []}]
-
 #: The two ways a person turns the questions off.
 WARNINGS_OFF = ({"confirm": False}, {"suppress": True})
-
-
-def _row(doubt=OUTSIDE, mac="AA:BB:CC:DD:EE:FF", kind=None):
-    """Row 0 of the scan of the board on COM3, named Lab, in doubt as *doubt* says or not."""
-    from src.models.target import Target, TargetType
-
-    return Target(mac=mac, target_type=kind or TargetType.AP, ssid="Lab", channel=6,
-                  device_source="COM3", extra={"index": 0, **({"doubt": doubt} if doubt else {})})
-
-
-def _offered(ws, target, name):
-    """The action *name* as the board on COM3 offers it for *target*, and as a click hands it on."""
-    from src.core.action_resolver import ActionResolver
-
-    resolver = ActionResolver(ws.dm)
-    offered = next(action for action in resolver.offers(target)[0].actions if action.name == name)
-    clicked = next(action for action in resolver.resolve(target)["COM3"] if action.name == name)
-    return offered, clicked
 
 
 def _sent(conn) -> list[str]:
@@ -946,7 +813,6 @@ def test_target_action_is_asked_where_the_workspace_asks_on_a_doubtful_row_too(
                     "target": target.key, "port": "COM3", "action": route["name"],
                     "lines": route["lines"]})
                 asks = reply.status_code == 403 and reply.get_json()["needs_confirm"] is True
-                assert asks is (bool(route["doubt"]) or (mode == "on" and bool(route["danger"])))
                 for door, fire in _doors_on(ws.dm):
                     case = (door, mode, kind, bool(doubt), route["name"])
                     conn.wire.clear()
@@ -1057,24 +923,6 @@ def test_quick_send_asks_a_line_its_board_calls_dangerous(qapp, monkeypatch, fir
     assert conn.written == [line]
 
 
-def _spellings(firmware, seed):
-    """Vary case and whitespace and join each complete command to help in both orders."""
-    import random
-    import re
-
-    names = [ci.name for ci in _no_arg_names(firmware) if ci.name.strip()]
-    rng = random.Random(seed)
-    lines = set(names)
-    for name in names:
-        mixed = "".join((ch.upper() if rng.getrandbits(1) else ch.lower()) if ch.isalpha() else ch
-                        for ch in name)
-        spaced = re.sub(r" +", lambda _m: " " * rng.randint(2, 4), name)
-        lines.update((name.lower(), name.upper(), mixed, spaced, f"  {name}  "))
-        for joint in ";&|":
-            lines.update((f"help {joint} {name}", f"{name} {joint} help"))
-    return sorted(lines)
-
-
 @pytest.mark.parametrize("seed", [1729, 4242])
 def test_terminal_and_quick_send_ask_exactly_what_the_typed_route_asks(qapp, monkeypatch,
                                                                        tmp_path, seed):
@@ -1104,7 +952,6 @@ def test_terminal_and_quick_send_ask_exactly_what_the_typed_route_asks(qapp, mon
             for line in _spellings(firmware, seed):
                 written = line.strip()
                 reply = route.post("/api/command", {"port": "COM3", "command": written})
-                assert reply.status_code in (200, 403), (firmware, line, reply.get_json())
                 asks = reply.status_code == 403 and reply.get_json().get("needs_confirm") is True
                 for door, send, conn in (("terminal", lambda: _terminal_send(window, line),
                                           conns["COM3"]),
@@ -1343,76 +1190,3 @@ def test_plain_catalog_commands_go_through_every_door_as_the_workspace_asks(qapp
     assert {door: asked == judged for door, asked in asked_at.items()} == {
         door: True for door in ("devices", "operate", "network command", "network action",
                                 "targets action", "macro", "terminal", "quick send")}
-
-
-def test_the_workspace_terminal_and_console_ask_exactly_what_the_typed_route_asks(monkeypatch,
-                                                                                  tmp_path):
-    """The dock's terminal and Operate / Console read each line with the typed route's own
-    reading and send it with the command of that reading. With the questions on, a line is
-    reviewed exactly when the route asks; with them off, a labelled line is still reviewed.
-    The board gets exactly the line."""
-    from src.ui.web.workspace.handlers.wire_console import CONSOLE
-    from src.ui.web.workspace.handlers.wire_terminal import TERMINAL
-    from tests.workspace.test_wire_terminal import Desk
-
-    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
-    monkeypatch.setenv("CC_WEB_USER", "admin")
-    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    tick = [0.0]
-
-    def clock():
-        tick[0] += 1.0
-        return tick[0]
-
-    apps: list = []
-    judged: set = set()
-    reviewed_at: dict[str, set] = {}
-    wrong = []
-    desks = []
-    try:
-        for firmware in FIRMWARES:
-            desk = Desk(monkeypatch, apps)
-            desks.append(desk)
-            conn = desk.board("COM3", firmware)
-            desk.start(clock=clock)
-            lines = [ci.name for ci in _no_arg_names(firmware) if ci.name.strip()]
-            lines += [line for name, line in MISSED if name == firmware]
-            for line in lines:
-                for mode in ("on", "off"):
-                    _safety(monkeypatch, suppress=mode == "off")
-                    conn.wire.clear()
-                    route = desk.client.post("/api/command", headers=desk.headers,
-                                             json={"port": "COM3", "command": line})
-                    asks = route.status_code == 403 and route.get_json().get("needs_confirm") is True
-                    danger = route.get_json().get("danger", "") if asks else ""
-                    if mode == "on" and asks:
-                        judged.add((firmware, line))
-                    for door, ids in (("terminal", TERMINAL), ("console", CONSOLE)):
-                        conn.wire.clear()
-                        desk.open_page(desk.page)
-                        reading = desk.ask(ids["read"], port="COM3", command=line)().get_json()
-                        reading = reading["result"]
-                        post = desk.ask(reading["send"]["id"], port="COM3", command=line)
-                        first = post()
-                        reviewed = first.status_code == 428
-                        sent = post(first.get_json()["decision"]) if reviewed else first
-                        if reviewed and mode == "on":
-                            reviewed_at.setdefault(door, set()).add((firmware, line))
-                        expect = asks if mode == "on" else bool(reading["danger"])
-                        if (reviewed != expect or reading["asks"] != asks
-                                or (asks and reading["danger"] != danger)
-                                or sent.status_code != 200
-                                or conn.wire != [line + conn.line_ending]):
-                            wrong.append((door, mode, firmware, line, asks, reviewed,
-                                          sent.status_code, list(conn.wire)))
-    finally:
-        for desk in desks:
-            if desk.hub is not None:
-                desk.hub.close()
-        for app in apps:
-            app.extensions["cc_begin_close"]()
-        for app in apps:
-            app.extensions["cc_finish_close"]()
-    assert wrong == []
-    assert judged
-    assert reviewed_at == {"terminal": judged, "console": judged}

@@ -5,11 +5,16 @@ import pytest
 
 pytest.importorskip("PyQt5")
 
+from test_device_handshake import (  # pythonpath includes "tests"
+    GHOST_HELP,
+    MARAUDER_HELP,
+    _FakeConn,
+)
+
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.models.device import Device
 from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol
-from test_handshake import _FakeConn, GHOST_HELP, MARAUDER_HELP  # pythonpath includes "tests"
 
 _MARAUDER = get_protocol("marauder").protocol_name
 _GHOST = get_protocol("ghost-esp").protocol_name

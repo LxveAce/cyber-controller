@@ -1,0 +1,128 @@
+"""The Windows installer ships a onedir build. Replacing its launcher with a portable onefile
+binary would orphan _internal/ and break the installation.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from src.core import self_update as su
+from src.core import updater
+
+
+def test_installed_kind_source_when_not_frozen(monkeypatch):
+    monkeypatch.setattr(su, "is_frozen", lambda: False)
+    assert su.installed_kind() == "source"
+    assert su.can_self_update_in_place() is False
+
+
+def test_installed_kind_onedir_when_bundle_under_exe_dir(monkeypatch, tmp_path):
+    app = tmp_path / "CyberController"
+    app.mkdir()
+    exe = app / "CyberController.exe"
+    internal = app / "_internal"
+    internal.mkdir()
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "current_exe", lambda: str(exe))
+    monkeypatch.setattr(su.sys, "_MEIPASS", str(internal), raising=False)
+    assert su.installed_kind() == "onedir"
+    assert su.can_self_update_in_place() is False
+
+
+def test_installed_kind_onefile_when_bundle_is_temp_extraction(monkeypatch, tmp_path):
+    app = tmp_path / "app"
+    app.mkdir()
+    exe = app / "CyberController.exe"
+    meipass = tmp_path / "_MEI123456"
+    meipass.mkdir()
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "current_exe", lambda: str(exe))
+    monkeypatch.setattr(su.sys, "_MEIPASS", str(meipass), raising=False)
+    assert su.installed_kind() == "onefile"
+    assert su.can_self_update_in_place() is True
+
+
+def test_installed_kind_unknown_when_no_meipass(monkeypatch):
+    # Without _MEIPASS there's no evidence that an in-place swap is safe.
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.delattr(su.sys, "_MEIPASS", raising=False)
+    assert su.installed_kind() == "unknown"
+    assert su.can_self_update_in_place() is False
+
+
+def test_installed_kind_onefile_when_exe_run_from_its_extraction_parent(monkeypatch, tmp_path):
+    # A portable executable launched from the temp directory can extract beneath its own
+    # directory.
+    exe = tmp_path / "CyberController.exe"
+    meipass = tmp_path / "_MEI98765"
+    meipass.mkdir()
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "current_exe", lambda: str(exe))
+    monkeypatch.setattr(su.sys, "_MEIPASS", str(meipass), raising=False)
+    assert su.installed_kind() == "onefile"
+    assert su.can_self_update_in_place() is True
+
+
+def test_installed_kind_onedir_legacy_root_layout(monkeypatch, tmp_path):
+    # Legacy PyInstaller one-folder: _MEIPASS IS the exe dir (no _internal child).
+    app = tmp_path / "CyberController"
+    app.mkdir()
+    exe = app / "CyberController.exe"
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "current_exe", lambda: str(exe))
+    monkeypatch.setattr(su.sys, "_MEIPASS", str(app), raising=False)
+    assert su.installed_kind() == "onedir"
+    assert su.can_self_update_in_place() is False
+
+
+def test_installed_kind_unknown_when_layout_ambiguous(monkeypatch, tmp_path):
+    # This layout matches neither known bundle format.
+    app = tmp_path / "app"
+    app.mkdir()
+    exe = app / "CyberController.exe"
+    bundle = tmp_path / "some-other-bundle"
+    bundle.mkdir()
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "current_exe", lambda: str(exe))
+    monkeypatch.setattr(su.sys, "_MEIPASS", str(bundle), raising=False)
+    assert su.installed_kind() == "unknown"
+    assert su.can_self_update_in_place() is False
+
+
+def _v2_assets():
+    return [
+        {"name": "cyber-controller-v2.0.1-windows-x64-setup.exe", "browser_download_url": "setup"},
+        {"name": "cyber-controller-v2.0.1-windows-x64.exe", "browser_download_url": "portable"},
+        {"name": "cyber-controller-v2.0.1-linux-x64", "browser_download_url": "linux"},
+        {"name": "SHA256SUMS.txt", "browser_download_url": "sums"},
+    ]
+
+
+@pytest.mark.parametrize("kind", ["onedir", "unknown"])
+def test_self_update_refuses_non_onefile_before_downloading(monkeypatch, kind):
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "installed_kind", lambda: kind)
+
+    def _boom(*a, **k):
+        raise AssertionError("download_asset must not run for a non-onefile build")
+
+    monkeypatch.setattr(su, "download_asset", _boom)
+    result = updater.CheckResult(status="NEWER", latest_tag="v2.0.1")
+    with pytest.raises(su.SelfUpdateError):
+        su.self_update(result, releases=[{"tag_name": "v2.0.1", "assets": _v2_assets()}])
+
+
+@pytest.mark.parametrize("kind", ["onedir", "unknown"])
+def test_apply_refuses_non_onefile_before_dispatch(monkeypatch, tmp_path, kind):
+    monkeypatch.setattr(su, "is_frozen", lambda: True)
+    monkeypatch.setattr(su, "installed_kind", lambda: kind)
+
+    def _boom(*a, **k):
+        raise AssertionError("apply helper must not run for a non-onefile build")
+
+    monkeypatch.setattr(su, "_apply_windows", _boom)
+    monkeypatch.setattr(su, "_apply_unix", _boom)
+    staged = tmp_path / "cyber-controller-v2.0.1-windows-x64.exe.new"
+    staged.write_bytes(b"x")
+    with pytest.raises(su.SelfUpdateError):
+        su.apply(str(tmp_path / "CyberController.exe"), str(staged), "windows-x64")

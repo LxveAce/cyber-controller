@@ -13,7 +13,7 @@ from src.core.handshake import detect_firmware, firmware_proof, probe_commands_f
 from src.models.device import Device
 from src.protocols import driver_type_for, get_protocol_module
 from tests.support.sim_marauder import HELP
-from tests.test_meshtastic_autodetect import _from_radio_my_info, _StreamConn
+from tests.test_meshtastic_probe import _from_radio_my_info, _StreamConn
 
 PORT = "NO-SUCH-PORT-FOR-A-TEST"
 STREAM_BANNER = "meshtastic/firmware (StreamAPI)"

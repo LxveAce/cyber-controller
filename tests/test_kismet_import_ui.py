@@ -106,16 +106,3 @@ def test_load_wardrive_log_bad_sqlite_is_safe(qapp, tmp_path):
     finally:
         w.shutdown()
         w.deleteLater()
-
-
-def test_kismet_accepts_wds_and_adhoc_aps(tmp_path):
-    # Kismet also reports WDS APs and Ad-Hoc cells as access points (kismet/phy_80211.cc).
-    # Matching only Wi-Fi AP would miss them.
-    from src.core.wardrive_import import kismet_db_to_points
-    for i, dtype in enumerate(("Wi-Fi AP", "Wi-Fi WDS AP", "Wi-Fi Ad-Hoc")):
-        p = tmp_path / f"t{i}.kismet"
-        _make_kismet(p, [(f"AA:BB:CC:DD:EE:0{i}", 47.6, -122.3, "Net")], dtype=dtype)
-        assert len(kismet_db_to_points(str(p))) == 1, dtype
-    p = tmp_path / "client.kismet"
-    _make_kismet(p, [("AA:BB:CC:DD:EE:09", 47.6, -122.3, "Net")], dtype="Wi-Fi Client")
-    assert kismet_db_to_points(str(p)) == []
