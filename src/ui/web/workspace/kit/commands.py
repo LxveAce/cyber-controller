@@ -22,6 +22,7 @@ import inspect
 import json
 import math
 import re
+import traceback
 import types
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -221,6 +222,59 @@ class Refused(HTTPException):
 
 class Uncertain(Exception):
     """The command may have run. The core answers 503 with its own sentence."""
+
+
+class Failed(Exception):
+    """What reaches the core in place of a handler's own exception: its formatted trace,
+    already withheld. The core answers 503 for it as for any other."""
+
+
+WITHHELD = "[withheld]"
+# The shortest Line or Secret withheld by value. Withholding a shorter one would also blank
+# the same letters inside ordinary words of the reply ("on", "AT", "ls"), so a shorter Line
+# is left as it is and a shorter Secret is refused before anything runs.
+FLOOR = 4
+
+
+def withhold(value: Any, held: Iterable[str]) -> Any:
+    """The only way out of a declared command. Every string in *value*, at any depth and
+    dictionary keys included, has each occurrence of a *held* value replaced by WITHHELD.
+    *held* is what `held_of` gives for the request being answered."""
+    held = sorted(held, key=len, reverse=True)
+    if not held:
+        return value
+
+    def walk(item):
+        if isinstance(item, str):
+            for text in held:
+                item = item.replace(text, WITHHELD)
+            return item
+        if isinstance(item, dict):
+            return {walk(key): walk(entry) for key, entry in item.items()}
+        if isinstance(item, (list, tuple)):
+            return type(item)(walk(entry) for entry in item)
+        return item
+
+    return walk(value)
+
+
+def held_of(declared: Declared, raw: Any, *, strict: bool = True) -> tuple[str, ...]:
+    """The request's own Line and Secret values, read from the request as sent so that a
+    request that does not parse is covered too. Under *strict* a Secret shorter than FLOOR
+    is refused, since it could not be withheld."""
+    if not isinstance(raw, dict):
+        return ()
+    held = []
+    for _, wire, hint in _fields_of(declared.request):
+        base, _, _ = _unwrap(hint)
+        value = raw.get(wire)
+        if base not in (Line, Secret) or not isinstance(value, str) or not value:
+            continue
+        if len(value) >= FLOOR:
+            held.append(value)
+        elif base is Secret and strict:
+            raise Refused("invalid", f"Use at least {FLOOR} characters.", field=wire)
+    return tuple(held)
 
 
 @dataclass(frozen=True)
@@ -559,19 +613,30 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
     """
     from .web_context import call_of
 
-    def coded(entry):
-        # Only a refusal raised through here is the adapter's, so only it names its code.
-        def entered(invocation):
-            try:
-                return entry(invocation)
-            except Refused as refusal:
-                envelope.attach({"code": refusal.why, "field": refusal.field})
-                raise
-        return entered
+    def coded(leaves=True):
+        def wrap(entry):
+            def entered(invocation):
+                held = held_of(declared, invocation.request, strict=False)
+                try:
+                    held_of(declared, invocation.request)
+                    answer = entry(invocation, held)
+                    return withhold(answer, held) if leaves else answer
+                except HTTPException as error:
+                    error.description = withhold(error.description, held)
+                    # Only a refusal raised through here is the adapter's, so only it names
+                    # its code.
+                    if isinstance(error, Refused):
+                        envelope.attach(withhold({"code": error.why, "field": error.field}, held))
+                    raise
+                except Exception as error:
+                    trace = "".join(traceback.format_exception(error))
+                    raise Failed(withhold(trace, held)) from None
+            return entered
+        return wrap
 
-    @coded
-    def run(invocation):
-        call = call_of(invocation, services)
+    @coded()
+    def run(invocation, held):
+        call = call_of(invocation, services, held)
         request = parse(declared, invocation.request, call)
         # The core grades only ids in the catalogue's free-text set. A graded command checks
         # its own grade again, so it is safe whether or not its id is there.
@@ -582,26 +647,27 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
                 raise Refused("regraded", "The request reads at another grade than the "
                               "command that was pressed. Choose the matching command.")
         result, extras = serialize(declared, declared.fn(call, request))
-        envelope.attach(extras)
+        envelope.attach(withhold(extras, held))
         return result
 
-    @coded
-    def classify(invocation):
-        call = call_of(invocation, services)
+    # The classes go only to the core's own comparison, never out.
+    @coded(leaves=False)
+    def classify(invocation, held):
+        call = call_of(invocation, services, held)
         if declared.classify is None:
             return set(invocation.command["dangerClass"]), set(invocation.command["qualifiers"])
         graded = declared.classify(call, parse(declared, invocation.request, call))
         return _as_classes(declared, graded, invocation.command)
 
-    @coded
-    def subjects(invocation):
-        call = call_of(invocation, services)
+    @coded()
+    def subjects(invocation, held):
+        call = call_of(invocation, services, held)
         request = parse(declared, invocation.request, call)
         return tuple(subject.encode() for subject in declared.subjects(call, request))
 
-    @coded
-    def review(invocation):
-        call = call_of(invocation, services)
+    @coded()
+    def review(invocation, held):
+        call = call_of(invocation, services, held)
         return declared.review(call, parse(declared, invocation.request, call))
 
     if free_text(declared) or declared.classify is not None:
@@ -610,6 +676,8 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
         run.subjects = subjects
     if declared.review:
         run.review = review
+    run.withhold = lambda value, invocation: withhold(
+        value, held_of(declared, invocation.request, strict=False))
     return run
 
 

@@ -262,6 +262,42 @@ def secret(call, request: SecretAsk) -> Checked:
 
 
 @dataclass(frozen=True)
+class LeakAsk:
+    command: Line
+    password: Secret
+    port: Board
+    echo: Literal["result", "offer", "refusal", "raise"]
+
+
+@dataclass(frozen=True)
+class Leaked:
+    said: str
+    again: Offer
+
+
+def _leak_words(request: LeakAsk) -> str:
+    return f"{request.command} with {request.password}"
+
+
+@specimen.action("specimen.leak", WRITES, label="Specimen leak (writes nothing)", menu=MENU,
+                 needs=FIXTURE, classify=lambda call, request: ({WRITES}, set()),
+                 subjects=lambda call, request: (Subject("specimen-leak", _leak_words(request)),),
+                 review=lambda call, request: "Would write " + _leak_words(request))
+def leak(call, request: LeakAsk) -> Leaked:
+    """Tries each way out with the request's own Line and Secret. None of them may leave."""
+    words = _leak_words(request)
+    if request.echo == "refusal":
+        raise Refused("conflict", "Refused " + words)
+    if request.echo == "raise":
+        raise RuntimeError("Failed " + words)
+    if request.echo == "offer":
+        fixed = {"command": request.command, "password": request.password}
+        return Leaked("Offered.", Offer(leak.id, fixed, label=words))
+    call.audit("specimen_leak", said=words)
+    return Leaked("Said " + words, Offer(leak.id, {}))
+
+
+@dataclass(frozen=True)
 class Stopped:
     stopped: bool
 

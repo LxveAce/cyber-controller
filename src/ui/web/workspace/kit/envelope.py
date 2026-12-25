@@ -162,7 +162,10 @@ class Outcomes:
             try:
                 result = handler(invocation)
             except HTTPException as error:
-                self._finish(key, "refused", error.description)
+                # A declared command's reason may hold its request's text: it leaves withheld.
+                reason = getattr(handler, "withhold", lambda value, _: value)(
+                    error.description, invocation)
+                self._finish(key, "refused", reason)
                 raise
             except Exception:
                 self._finish(key, "unknown", UNKNOWN)

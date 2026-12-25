@@ -553,6 +553,50 @@ def test_a_secret_is_checked_and_never_echoed(bench, monkeypatch, caplog):
     assert "could not check" in caplog.text and "hunter2-battery" not in caplog.text
 
 
+LEAK = dict(command="scan the bay", password="hunter2-battery", port="USB-A")
+
+
+@pytest.mark.parametrize("echo", ["result", "offer", "refusal", "raise"])
+def test_a_line_or_secret_never_leaves_a_declared_command(bench, caplog, echo):
+    from unittest.mock import patch
+
+    field = bench.client.application.extensions["cc_field"]
+    audit, entries = field.audit, []
+
+    def kept(*args, **facts):
+        entries.append((args, facts))
+        return audit(*args, **facts)
+
+    with patch.object(field, "audit", kept):
+        outcome = bench.send("specimen.leak", echo=echo, **LEAK)
+    reply = json.dumps([outcome.result, outcome.reason, outcome.code, outcome.field])
+    texts = {"reply": reply, "review": outcome.review, "audit": json.dumps(entries),
+             "outcome": json.dumps(bench.unseen()), "log": caplog.text}
+    for name, text in texts.items():
+        assert LEAK["command"] not in text and LEAK["password"] not in text, name
+    marked = {"review", "audit"} | {"result": {"reply"}, "offer": {"reply"},
+                                    "refusal": {"reply", "outcome"}, "raise": {"log"}}[echo]
+    for name in marked:
+        assert "[withheld] with [withheld]" in texts[name], (name, texts[name])
+    assert outcome.state == {"refusal": "refused", "raise": "unknown"}.get(echo, "done")
+
+
+def test_a_secret_below_the_floor_is_refused_before_anything_runs(bench):
+    outcome = refused(bench.send("specimen.leak", echo="result", **LEAK | {"password": "abc"}),
+                      "invalid", "password")
+    assert not outcome.review and "abc" not in outcome.reason
+    # A line below the floor is not withheld: it would blank the same letters in other words.
+    said = bench.send("specimen.leak", echo="result", **LEAK | {"command": "ls"}).result["said"]
+    assert said == "Said ls with [withheld]"
+
+
+def test_withhold_replaces_each_value_at_any_depth():
+    held = ("hunter2", "scan the bay")
+    value = {"a hunter2 b": ["scan the bay now", ("x", {"k": "hunter2hunter2"})], "n": 3}
+    assert commands.withhold(value, held) == {
+        "a [withheld] b": ["[withheld] now", ("x", {"k": "[withheld][withheld]"})], "n": 3}
+
+
 def test_stop_refuse_and_unsure(bench):
     assert bench.send("specimen.stop").result == {"stopped": True}
     for code, status in commands.envelope.WHY.items():

@@ -13,7 +13,7 @@ from typing import Any, Generic, TypeVar
 
 from flask import current_app
 
-from .commands import Board, FileRef, Refused
+from .commands import Board, FileRef, Refused, withhold
 
 S = TypeVar("S")
 
@@ -46,11 +46,12 @@ class Call:
     services: Any               # dispatch.Services
     network_stops: Any
     command: dict               # the registry item that was pressed
+    held: tuple[str, ...] = ()  # the request's own Line and Secret values, see `withhold`
 
     def audit(self, action: str, **facts: str) -> None:
         """One audit line through the same writer the core uses, with this command's id."""
         self.services.field.audit(action, workspace_command=self.command["id"], scope=self.scope,
-                                  subjects=self.subjects, **facts)
+                                  subjects=self.subjects, **withhold(facts, self.held))
 
 
 def extension(service: Service[S]) -> S:
@@ -82,7 +83,7 @@ def staged(store: Any, user: str, document_id: str, key: str) -> FileRef:
     return found
 
 
-def call_of(invocation: Any, services: Any) -> Call:
+def call_of(invocation: Any, services: Any, held: tuple[str, ...] = ()) -> Call:
     """Build the Call from the core's Invocation. Reads nothing the core did not already
     read, and resolves the document's boards once."""
     return Call(
@@ -91,7 +92,7 @@ def call_of(invocation: Any, services: Any) -> Call:
         access=invocation.access, scope=invocation.scope,
         boards=services.boards_of(invocation.document), subjects=invocation.subjects,
         services=services, network_stops=invocation.network_stops,
-        command=invocation.command,
+        command=invocation.command, held=held,
     )
 
 
