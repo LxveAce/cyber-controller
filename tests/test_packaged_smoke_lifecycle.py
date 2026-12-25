@@ -352,6 +352,9 @@ def smoke(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(packaged_smoke, "make_fixture", lambda: (object(), set(REQUIRED)))
+    # The report binds the real workspace, which needs the real Werkzeug these doubles replace.
+    monkeypatch.setattr(packaged_smoke, "workspace_report",
+                        lambda: {"workspace_digest": "0" * 64, "workspace_bound": 0})
     monkeypatch.setattr(packaged_smoke, "_WAIT_SECONDS", WAIT, raising=False)
     TrackedThread.instances.clear()
     TrackedThread.script = script
