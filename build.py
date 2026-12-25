@@ -184,15 +184,17 @@ def _qt_left_in(folder: Path) -> list[Path]:
                   if path.name == "PyQt5" or path.name.startswith("PyQt5-"))
 
 
-def _workspace_files():
+def _workspace_files(root=None):
     from src.ui.web.workspace.kit.bindings import PACKAGE, catalogue
     from src.ui.web.workspace.kit.dispatch import Services
-    from src.ui.web.workspace.kit.routes import ROOT, _local
+    from src.ui.web.workspace.kit.routes import ROOT, _local, described
 
-    book = catalogue(ROOT)
+    root = root or ROOT
+    book = catalogue(root)
     book.bind(Services(None))
     files = {"shell.html", "kit/routes.json", "kit/frame.json", "kit/persistence.json"}
-    for module in book.modules:
+    # The same list the app's loader serves, so a described panel's scripts are packaged.
+    for module in described(root, book.modules, book.declared):
         script = module["script"]
         if script:
             files.update((script, script[:-3] + ".json"))
@@ -200,10 +202,12 @@ def _workspace_files():
             files.add(module["style"])
         files.update(module["extensions"])
         for panel in module.get("panels", []):
+            if panel.get("described"):
+                continue
             folder = script[:-3] if script else module["extensions"][0].rsplit("/", 1)[0]
             files.add(f"{folder}/{panel['name']}.json")
     files.update(f"handlers/{stem}.json" for stem in book.declarations)
-    paths = [_local(ROOT, name) for name in sorted(files)]
+    paths = [_local(root, name) for name in sorted(files)]
     for path in paths:
         if not path.is_file():
             raise ValueError(f"Missing workspace asset: {path.name}")
