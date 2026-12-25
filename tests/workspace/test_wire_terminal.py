@@ -7,7 +7,7 @@ Socket.IO test client. Nothing reaches a port or a radio.
 
 import json
 import secrets
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -269,7 +269,7 @@ def test_a_write_that_may_have_gone_is_unknown_never_refused(desk):
     com7.write = cut
     sent = desk.ask("terminal.line", port="COM7", command=SAFE)()
     assert sent.status_code == 503
-    assert sent.json == {"error": wire_terminal.UNKNOWN, "interrupted": True}
+    assert sent.json == {"error": wire_terminal.UNKNOWN, "interrupted": True, "requestId": ANY}
     unreadable = desk.app.response_class("not json", status=200)
     with patch.object(wire_terminal, "fixed_view", return_value=unreadable):
         post = desk.ask("terminal.lineLab", port="COM7", command=LAB)

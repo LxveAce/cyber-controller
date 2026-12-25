@@ -7,7 +7,7 @@ import tomllib
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 from flask import g, request
@@ -261,7 +261,7 @@ def test_a_page_closed_by_newer_pages_keeps_only_its_stops(installed, kind):  # 
             assert reply.status_code == 409
             assert reply.json == {"error": "This page was closed because newer pages were "
                                   "opened. Reopen it to continue.", "refused": True,
-                                  "reopen": True}
+                                  "reopen": True, "code": "closed", "requestId": ANY}
             handler.assert_not_called()
         # Only the pages closed most recently are kept for their stops.
         for _ in range(4):

@@ -7,7 +7,7 @@ lands in its ``wire`` list, and nothing reaches a port or a radio.
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -643,4 +643,5 @@ def test_a_send_with_no_readable_answer_is_unknown_never_refused(ws):
                               signature=listed["signature"], ports='["COM7"]', consent=False)
     # The boards may have been written: the page must not say "Not sent".
     assert sent.status_code == 503
-    assert sent.json == {"error": "Interrupted. State unknown.", "interrupted": True}
+    assert sent.json == {"error": "Interrupted. State unknown.", "interrupted": True,
+                         "requestId": ANY}

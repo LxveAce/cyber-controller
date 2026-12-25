@@ -4,7 +4,7 @@ import json
 import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from src.core.broadcast import BROADCAST_ACTIONS, BroadcastEngine
 from src.core.cross_comm import EventBus
@@ -147,7 +147,7 @@ def test_missing_device_layer_preserves_service_refusal():
                      registryRevision=client.get(COMMANDS).json["revision"], request={})
         reply = client.post(INVOKE, headers=headers, json=event)
         assert reply.status_code == 503
-        assert reply.json == {"error": NO_HUB}
+        assert reply.json == {"error": NO_HUB, "requestId": ANY}
         plans.assert_not_called()
 
 
