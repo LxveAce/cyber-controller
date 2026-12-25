@@ -16,7 +16,7 @@ const commands = "/api/work/commands";
 const exportId = "evidence.exportHistory";
 const reconId = "reconHistory.refresh";
 
-test("Evidence reads the selected history once, clears refusals and unmounts", {timeout: 60000}, async t => {
+test("Evidence reads the selected history once, clears refused reads and unmounts", {timeout: 60000}, async t => {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_evidence"],
@@ -34,6 +34,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
   const errors = [];
   let snapshot;
   let refusal;
+  let loseReceipt = false;
   page.on("pageerror", error => errors.push(error.message));
   await workspaceRoute(page, origin, async route => {
     const req = route.request();
@@ -63,6 +64,10 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     const response = JSON.parse(line.value);
     if (url.pathname === commands) snapshot = JSON.parse(response.body);
     if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
+    if (loseReceipt && event?.id === exportId && headers["x-workspace-confirm"]) {
+      loseReceipt = false;
+      return route.abort();
+    }
     await route.fulfill(response);
   });
 
@@ -78,6 +83,8 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
   const order = panel.getByRole("combobox", {name: "Sort by"});
   const raw = page.locator("#work-raw");
   const rows = panel.locator("summary");
+  const statusLine = panel.getByRole("status");
+  const announcement = page.locator("#command-announcement");
   async function menu() {
     await page.keyboard.press("F10");
     for (const name of ["View", "Analyze", "Evidence", "Review evidence"]) {
@@ -94,9 +101,19 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     const {event, reply} = posts.at(-1);
     if (status !== 200) {
       assert.ok(reply.refused);
-      await panel.getByText(/Evidence unavailable/).waitFor();
-      assert.equal(await raw.textContent(), "");
-      assert.equal(await rows.count(), 0);
+      if (action === menu) {
+        await announcement.filter({hasText: reply.error}).waitFor();
+        assert.equal(await rows.count(), JSON.parse(await raw.textContent()).shown);
+      } else if (event.id === exportId) {
+        await statusLine.filter({hasText: "Export not saved."}).waitFor();
+        assert.ok((await statusLine.textContent()).includes(reply.error));
+        assert.equal(await rows.count(), JSON.parse(await raw.textContent()).shown);
+      } else {
+        await statusLine.filter({hasText: "Could not read evidence."}).waitFor();
+        assert.ok((await statusLine.textContent()).includes(reply.error));
+        assert.equal(await raw.textContent(), "");
+        assert.equal(await rows.count(), 0);
+      }
     } else {
       const result = reply.result;
       await panel.getByRole("status").filter({hasText: result.shown + " of " + result.total}).waitFor();
@@ -207,7 +224,35 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
     }
   });
   const exported = await confirm(flagged);
+  await t.test("a duplicate export keeps the reviewed rows and explains the refusal", async () => {
+    const reviewed = await run(() => button.click());
+    const pending = page.waitForResponse(r => r.url() === origin + invoke);
+    await save.click();
+    assert.equal((await pending).status(), 409);
+    const reason = "This export already exists. No file was replaced.";
+    await announcement.filter({hasText: reason}).waitFor();
+    assert.equal(await statusLine.textContent(), "Export not saved. " + reason);
+    assert.equal(await rows.count(), reviewed.shown);
+    assert.deepEqual(JSON.parse(await raw.textContent()), reviewed);
+  });
+  await t.test("a clipboard announcement leaves the evidence alone", async () => {
+    await run(() => button.click());
+    const before = await panel.innerText();
+    await announcement.evaluate(node => { node.textContent = "Clipboard unavailable."; });
+    assert.equal(await rows.count(), flagged.shown);
+    assert.equal(await panel.innerText(), before);
+    assert.ok(await save.isEnabled());
+  });
   await run(() => filter.selectOption("all"));
+  await t.test("a lost reply after confirmation tells where the file may be", async () => {
+    await prompt(() => save.click());
+    loseReceipt = true;
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+    await announcement.filter({hasText: "State unknown"}).waitFor();
+    assert.equal(posts.at(-1).status, 200);
+    assert.match(await statusLine.textContent(), /file may be in evidence-exports/);
+    assert.equal(await rows.count(), 6);
+  });
   const earlier = await run(() => source.selectOption(first));
   await prompt(() => save.click());
   assert.notEqual(await confirm(earlier), exported);
@@ -228,6 +273,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
   assert.match(await panel.innerText(), /Identity and intent unknown/);
   await run(() => source.selectOption(second));
   await run(menu, 409);
+  await run(() => button.click(), 409);
   for (const denied of [() => order.selectOption("priority"), () => filter.selectOption("flagged"),
     () => source.selectOption(first), () => button.click()]) {
     await run(() => button.click());

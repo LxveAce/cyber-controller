@@ -37,7 +37,8 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
   const save = add(controls, "button", "Export redacted evidence · SHARES · WRITES");
   save.addEventListener("click", async () => {
     const request = context.requests[exportId];
-    if (request) await context.attempt(exportId, request);
+    if (!request) return;
+    await attempt(exportId, request);
   }, options);
   const status = add(root, "p");
   status.setAttribute("role", "status");
@@ -138,20 +139,28 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
     return {record: source.value, flagged: filter.value === "flagged", order: order.value};
   }
 
-  function unavailable() {
-    clear();
-    status.textContent = "Evidence unavailable. Check access and reopen this page.";
+  async function attempt(command, request) {
+    const current = ++ticket;
+    const previous = announcement.firstChild;
+    const {state} = await context.attempt(command, request);
+    if (current !== ticket || state === "done") return;
+    if (command === exportId && state === "unknown") {
+      status.textContent = "Export unconfirmed. The file may be in evidence-exports. Check before trying again.";
+      return;
+    }
+    // Cancel leaves the previous announcement in place.
+    const reason = previous === announcement.firstChild ? "" : announcement.textContent.replace(/^Refused\.\s*/, "");
+    const message = command === exportId ? "Export not saved." : "Could not read evidence.";
+    status.textContent = (message + " " + reason).trim();
   }
 
   async function review() {
-    const current = ++ticket;
     context.emit("cancelConfirmation");
     clear();
     status.textContent = "Reading history…";
     const request = inputs();
     context.requests[id] = request;
-    const result = await context.invoke(id, request);
-    if (current === ticket && !result) unavailable();
+    await attempt(id, request);
   }
 
   host.addEventListener("result", ({detail}) => {
@@ -167,10 +176,6 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
     if (Object.keys(expected).every(key => expected[key] === detail.selection[key])) show(detail);
     else clear();
   }, options);
-  const refusal = new MutationObserver(() => {
-    if (announcement.textContent && output.hasChildNodes()) unavailable();
-  });
-  refusal.observe(announcement, {childList: true});
 
   function update(next) {
     ++ticket;
@@ -187,7 +192,6 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
   return {update, unmount() {
     ++ticket;
     life.abort();
-    refusal.disconnect();
     clear();
     delete context.requests[id];
     root.replaceChildren();
