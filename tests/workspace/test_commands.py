@@ -276,3 +276,58 @@ LANES = json.loads((HERE / "lane_cases.json").read_text("utf-8"))
 @pytest.mark.parametrize("case", LANES, ids=[case["name"] for case in LANES])
 def test_lane_of_follows_the_shared_table(case):
     assert lane_of(case["item"]) == case["lane"]
+
+
+NESTINGS = {
+    "a record": "Inner", "a list": "list[{kind}]", "an optional record": "Inner | None",
+    "an optional list": "list[{kind}] | None", "a list of records": "list[Inner]",
+}
+
+
+@pytest.mark.parametrize("kind", ["Secret", "Line"])
+@pytest.mark.parametrize("form", NESTINGS.values(), ids=NESTINGS)
+def test_a_secret_or_line_is_only_a_direct_field_of_the_request(declare, kind, form):
+    with pytest.raises(ValueError, match=r"^broken_specimen: specimen\.x: outer: a Line or Secret"):
+        declare(f"""
+            @dataclass(frozen=True)
+            class Inner:
+                value: {kind}
+
+            @dataclass(frozen=True)
+            class Ask:
+                port: Board
+                outer: {form.format(kind=kind)}
+
+            @panel.action("specimen.x", "TX", label="X", menu=("Tools",),
+                          classify=lambda call, request: ({{"TX"}}, set()))
+            def x(call, request: Ask) -> Done: ...
+        """)
+
+
+@pytest.mark.parametrize("kind", ["Secret", "Line"])
+def test_a_direct_secret_or_line_still_loads(declare, kind):
+    (found,) = declare(f"""
+        @dataclass(frozen=True)
+        class Ask:
+            port: Board
+            value: {kind}
+            spare: {kind} | None
+
+        @panel.action("specimen.x", "TX", label="X", menu=("Tools",),
+                      classify=lambda call, request: ({{"TX"}}, set()))
+        def x(call, request: Ask) -> Done: ...
+    """)
+    assert commands.item_of(found, "specimen.x")["requestSchema"]["spare"] == "string?"
+
+
+def test_a_declared_classify_is_attached_without_free_text(declare):
+    (found,) = declare("""
+        @dataclass(frozen=True)
+        class Ask:
+            level: float
+        @panel.action("specimen.x", "TX", label="X", menu=("Tools",), graded=True,
+                      classify=lambda call, request: Grade.PLAIN)
+        def x(call, request: Ask) -> Done: ...
+    """)
+    assert commands.free_text(found) == frozenset()
+    assert callable(commands.legacy_callable(found, None).classify)

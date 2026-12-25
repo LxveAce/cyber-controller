@@ -466,7 +466,8 @@ def item_of(declared: Declared, id: str) -> dict:
 
 def free_text(declared: Declared) -> frozenset[str]:
     """The wire names the core must have classified: every Line, Text and Key field. A Key is
-    listed under either answer to KEY_NEEDS_CLASSIFY, so the core's step always runs."""
+    listed under either answer to KEY_NEEDS_CLASSIFY, so the core's step always runs. A
+    command with a classify of its own is classified even when this is empty."""
     return frozenset(wire for _, wire, hint in _fields_of(declared.request)
                      if _holds(hint, (Line, Text, Key)))
 
@@ -594,7 +595,7 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
         call = call_of(invocation, services)
         return declared.review(call, parse(declared, invocation.request, call))
 
-    if free_text(declared):
+    if free_text(declared) or declared.classify is not None:
         run.classify = classify
     if declared.subjects:
         run.subjects = subjects
@@ -720,6 +721,9 @@ def _check_request(cls, refuse, classify, *, top, where=""):
             base, metas, _ = _unwrap(hint)
         except ValueError as error:
             refuse(field, str(error))
+        # The core scrubs a failure's trace of the request's top-level strings only.
+        if base not in (Line, Secret) and _holds(hint, (Line, Secret)):
+            refuse(field, "a Line or Secret is only a direct field of the request")
         element = get_args(base)[0] if get_origin(base) is list else base
         element, element_metas, _ = _unwrap(element)
         if element is str:
