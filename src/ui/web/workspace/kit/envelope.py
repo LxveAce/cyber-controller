@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from flask import abort, current_app, g, jsonify, request, session
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import Conflict, HTTPException
 
 REQUEST_HEADER = "X-Workspace-Request"
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -31,6 +31,7 @@ WHY = {
     "rate": 429,         # the limiter
     "closed": 410,       # the document was closed
     "unavailable": 503,  # a service the command needs is absent; nothing ran
+    "duplicate": 409,    # this user already sent an act under this request id; nothing ran
 }
 
 Outcome = Literal["done", "refused", "unknown"]
@@ -155,12 +156,16 @@ class Outcomes:
         return _Recorded(self, handler, lane_of)
 
     def _start(self, invocation, lane) -> tuple[str, str]:
+        """Make the entry, or refuse an id this user's entries already hold: a request id
+        names one act, so nothing is replaced and nothing runs twice."""
         key = (invocation.user, request_id())
         entry = Entry(key[1], invocation.user, invocation.document_id,
                       invocation.command["id"], invocation.command["label"], lane, "running",
                       self._now(), None, None, False)
         with self._lock:
-            self._entries.pop(key, None)
+            if key in self._entries:
+                attach({"code": "duplicate"})
+                raise Duplicate()
             self._make_room(invocation.user, invocation.document_id)
             self._entries[key] = entry
         return key
@@ -208,6 +213,10 @@ class Outcomes:
                     self._entries[(user, request_id)] = replace(entry, seen=True)
                     marked.append(request_id)
         return marked
+
+
+class Duplicate(Conflict):
+    description = "This request was already sent. Check its result before you send it again."
 
 
 class _Recorded:

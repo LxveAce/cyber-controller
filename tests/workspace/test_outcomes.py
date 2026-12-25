@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from flask import Flask
-from werkzeug.exceptions import Conflict
+from werkzeug.exceptions import Conflict, HTTPException
 
 from src.ui.web.workspace.kit import commands, envelope
 from tests.workspace.bench import Bench, signed_in, workspace_app
@@ -159,3 +159,65 @@ def test_the_app_as_mounted_records_each_act_under_its_request_id():
         (entry,) = Bench(bench.client, "broadcast").unseen()
         assert (entry["requestId"], entry["id"], entry["state"]) == (
             "mounted-act-1", "specimen.note", "done")
+
+
+DUPLICATE = "This request was already sent. Check its result before you send it again."
+
+
+def test_a_request_id_sent_again_while_its_act_runs_is_refused():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    runs, refusals = [], []
+
+    def again(call):
+        runs.append(call)
+        try:
+            wrapped(call)
+        except HTTPException as error:
+            refusals.append(error)
+        return {}
+
+    wrapped = outcomes.recording(again, commands.lane_of)
+    record(outcomes, again, ("ace", "doc"))
+    (error,) = refusals
+    assert error.code == 409 and error.description == DUPLICATE
+    assert len(runs) == 1
+    (entry,) = outcomes.unseen("ace")
+    assert entry.state == "done"
+
+
+def test_a_request_id_sent_again_after_its_act_ended_is_refused(app):
+    from src.ui.web.workspace.handlers import specimen
+
+    specimen.NOTES.clear()
+    bench = signed_in(app, "broadcast")
+    assert bench.send("specimen.note", note="once", request_id="same-act-0001").state == "done"
+    again = bench.send("specimen.note", note="once", request_id="same-act-0001")
+    assert (again.state, again.code, again.reason, again.status) == (
+        "refused", "duplicate", DUPLICATE, 409)
+    assert sum(map(len, specimen.NOTES.values())) == 1
+    (entry,) = bench.unseen()
+    assert (entry["requestId"], entry["state"]) == ("same-act-0001", "done")
+    # A read is not recorded, so its id is never held against it.
+    for _ in range(2):
+        assert bench.send("specimen.page", start=0, request_id="same-read-01").state == "done"
+
+
+def test_the_same_request_id_from_another_user_runs_for_each(app):
+    bench = signed_in(app, "broadcast")
+    stranger = Bench(other_user(app, bench), "broadcast")
+    assert bench.send("specimen.stop", request_id="shared-id-0001").state == "done"
+    assert stranger.send("specimen.stop", request_id="shared-id-0001").state == "done"
+    for who in (bench, stranger):
+        (entry,) = who.unseen()
+        assert entry["requestId"] == "shared-id-0001"
+
+
+def test_a_request_id_may_be_used_again_once_its_entry_is_gone(app, monkeypatch):
+    monkeypatch.setattr(envelope, "PER_DOCUMENT", 2)
+    bench = signed_in(app, "broadcast")
+    assert bench.send("specimen.stop", request_id="first-act-01").state == "done"
+    assert bench.send("specimen.stop", request_id="first-act-01").code == "duplicate"
+    assert bench.acknowledge("first-act-01") == ["first-act-01"]
+    for name in ("second-act-1", "third-act-01"):
+        assert bench.send("specimen.stop", request_id=name).state == "done"
+    assert bench.send("specimen.stop", request_id="first-act-01").state == "done"
