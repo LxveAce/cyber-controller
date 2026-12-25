@@ -112,7 +112,9 @@ def test_saved_number_is_not_opened_as_a_file_descriptor(home):
             pass
 
 
-@pytest.mark.parametrize("marked", [{"validated": False}, {}])
+@pytest.mark.parametrize("marked", [
+    {"validated": False}, {}, {"validated": "false"}, {"validated": "true"},
+    {"validated": 1}, {"validated": [True]}, {"validated": None}])
 def test_unvalidated_saved_map_loads_but_will_not_send(home, marked):
     path = _map_file(home, "map.json", {**marked, "http_calls": {"Idle": IDLE}})
     choose_control_map(path)

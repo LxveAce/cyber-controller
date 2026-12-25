@@ -214,9 +214,10 @@ def _parse_control_map(path: str) -> ControlMap:
     }
     # Fail-safe default: an unmarked map is NOT trusted. ControlMap defaults validated=False (a
     # user map may hold GUESSED frames) and the controller refuses to send it. Defaulting True
-    # re-opened that hole. The author must assert it.
+    # re-opened that hole. The author must assert it, and only the JSON value true does:
+    # the text "false" and the number 1 are both truthy.
     return ControlMap(
-        uart_frames=uart, http_calls=http, validated=bool(data.get("validated", False)))
+        uart_frames=uart, http_calls=http, validated=data.get("validated") is True)
 
 
 def choose_control_map(path: str) -> ControlMap:
