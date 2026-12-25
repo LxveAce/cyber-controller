@@ -1,0 +1,989 @@
+"""One declaration per command. The registry item, the request parser, the reply shape and
+the description the browser draws from are all derived from it.
+
+A handler module declares a `Panel` and decorates one function per command:
+
+    antenna = Panel("calculator", "antenna", "Antenna")
+
+    @antenna.query("calculator.calculate", label="Calculate", menu=("Tools", "Operate"))
+    def calculate(call: Call, request: Lengths) -> Report: ...
+
+The function takes the `web_context.Call` and the parsed request and returns the declared
+result, or `Reply(result, again=..., expires=...)`. It refuses with `Refused(code, reason)`
+and says it may have run with `Uncertain`. Request and result classes are frozen dataclasses.
+A field's annotation may carry `Limit`, `Named`, `Shown` and, for a `Key`, a compiled pattern
+inside `typing.Annotated`.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import inspect
+import json
+import math
+import re
+import types
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from enum import Enum
+from typing import (
+    Annotated,
+    Any,
+    Generic,
+    Literal,
+    TypeVar,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
+
+from werkzeug.exceptions import HTTPException
+
+from . import envelope
+from .registry import CLASSES, MAX_INTEGER, MENUS, SHORTCUTS
+
+R = TypeVar("R")
+T = TypeVar("T")
+
+READ, WRITES, ERASES, SHARES, TX, ADMIN, STOP = "READ", "WRITES", "ERASES", "SHARES", "TX", "ADMIN", "STOP"
+REVIEWED = frozenset({WRITES, ERASES, SHARES, TX, ADMIN})
+
+# The registry kinds a derived item may use. The first four are the only kinds a hand-written
+# manifest may use. `registry.KINDS` on both sides must equal this set with and without the
+# trailing "?", and tests/workspace/kinds.json holds the three together.
+SCALARS = ("string", "boolean", "integer", "number")
+EXTENDED = ("list", "record")
+NULLABLE = "?"
+
+# Whether a field filled only by a server-issued key still needs the author's own classify.
+# False keeps what a person can observe today: the core's classify step runs and passes.
+# True makes a missing classify an import error. Nothing else in the tree reads this.
+KEY_NEEDS_CLASSIFY = False
+
+HOSTS = ("browser", "webview", "qtwebengine")
+
+
+class Grade(Enum):
+    PLAIN = ""
+    LAB_ONLY = "lab-only"
+    ILLEGAL_TX = "illegal-tx"
+
+
+GRADE_SUFFIX = {Grade.PLAIN: "", Grade.LAB_ONLY: "Lab", Grade.ILLEGAL_TX: "Illegal"}
+
+
+# Request kinds. A bare `str` in a request class is refused at import, with a message naming
+# Line, Text and Key, because the three are checked differently and the author must choose.
+
+@dataclass(frozen=True)
+class Board:
+    """A connected board of this document. On the wire: its port, kind `string`."""
+    id: str
+    port: str
+    firmware: str | None
+
+
+@dataclass(frozen=True)
+class FileRef:
+    """A file staged by this user in this document. On the wire: its key, kind `string`."""
+    key: str
+    name: str
+    size: int
+
+
+class Line(str):
+    """A line typed for a board. The request must also hold a Board or a list of them, the
+    command must give `classify`, and the value is never echoed in a reply or an offer."""
+
+
+class Text(str):
+    """Free text for the app itself: a note, a name, a filter. Needs `classify`, as any
+    unchecked string does today. `Limit` in the annotation bounds its length."""
+
+
+class Key(str):
+    """A key the server made earlier: a run id, a record id. In the browser only an offer or
+    a select fills it. Its annotation must carry a compiled pattern, which the parser checks.
+    Whether the key names something this user may read is the handler's own lookup."""
+
+
+class Secret(str):
+    """A password. Never echoed, never published to the shell's request slots, never logged."""
+
+
+class Consent:
+    """A tick the person gives for this one send. On the wire: `boolean`, and only true parses."""
+
+
+@dataclass(frozen=True)
+class Limit:
+    """Bounds a number, or the length of a text or a list. `above` is a bound the value must
+    exceed, for a quantity that cannot be zero."""
+    low: float | None = None
+    high: float | None = None
+    above: float | None = None
+
+
+@dataclass(frozen=True)
+class Named:
+    """The wire name of a field when it is not the camelCase of the Python name. Existing
+    commands keep the names they have, so `receiver_id` stays `receiver_id`."""
+    wire: str
+
+
+@dataclass(frozen=True)
+class Shown:
+    """How a field is drawn. Display only. It never changes what is sent."""
+    label: str | None = None
+    unit: str | None = None
+    low: float | None = None
+    high: float | None = None
+    width: int | None = None
+    tone: Literal["", "warning", "danger"] = ""
+    empty: str | None = None
+    view: str | None = None
+    hidden: bool = False
+
+
+# Result kinds.
+
+@dataclass(frozen=True)
+class Offer:
+    """A press the server proposes. `fixed` holds the request fields this offer settles, by
+    wire name. The server parses and checks the whole request again when the press arrives."""
+    command: str
+    fixed: dict[str, Any]
+    label: str | None = None
+    blocked: str = ""
+    grade: Grade = Grade.PLAIN
+    current: bool = False
+    select: bool = False
+
+
+@dataclass(frozen=True)
+class Run:
+    """Something that goes on after the reply. `follow` is the query to keep asking, or None
+    when a page view follows it by other means. `how` leaves room for a socket."""
+    id: str
+    state: str
+    stop: Offer | None = None
+    follow: Offer | None = None
+    how: Literal["poll", "socket"] = "poll"
+
+
+@dataclass(frozen=True)
+class Reply(Generic[T]):
+    value: T
+    again: float | None = None
+    expires: float | None = None
+
+
+@dataclass(frozen=True)
+class Paged(Generic[T]):
+    rows: list[T]
+    total: int
+    next: Offer | None = None
+
+
+@dataclass(frozen=True)
+class Subject:
+    """What a review is bound to. `encode()` gives the string the core hashes into the
+    decision key and writes to the audit line. A migrated command must produce the same
+    strings its old handler did, and its test compares them."""
+    kind: str
+    key: str
+    facts: tuple[tuple[str, str], ...] = ()
+    legacy: str | None = None
+
+    def encode(self) -> str:
+        if self.legacy is not None:
+            return self.legacy
+        if not self.facts:
+            return f"{self.kind}:{self.key}"
+        return f"{self.kind}:{self.key}:" + json.dumps(dict(self.facts), sort_keys=True)
+
+
+class Refused(HTTPException):
+    """A refusal with a code. It is an HTTPException so the unchanged core re-raises it and
+    its error handler writes `error` and `refused` exactly as for any other refusal.
+
+    werkzeug reads `code` as the HTTP status, so the refusal code is kept as `why`."""
+
+    def __init__(self, code: str, reason: str, *, field: str | None = None):
+        if code not in envelope.WHY:
+            raise ValueError(f"unknown refusal code {code!r}")
+        super().__init__(description=reason)
+        self.code = envelope.WHY[code]
+        self.why = code
+        self.field = field
+
+
+class Uncertain(Exception):
+    """The command may have run. The core answers 503 with its own sentence."""
+
+
+@dataclass(frozen=True)
+class Need:
+    capability: str
+    reason: str | None = None
+    equals: bool = True
+
+
+@dataclass(frozen=True)
+class Declared(Generic[R, T]):
+    """One command as declared. `ids` holds one id, or three when the command is graded."""
+    panel: Panel
+    kind: Literal["query", "action"]
+    id: str
+    ids: tuple[str, ...]
+    classes: tuple[str, ...]
+    fn: Callable[[Any, R], T | Reply[T]]
+    request: type[R]
+    result: type[T]
+    label: str
+    menu_path: tuple[str, ...]
+    shortcut: str | None
+    roles: tuple[str, ...]
+    hosts: tuple[str, ...]
+    needs: tuple[Need, ...]
+    context: tuple[str, ...]
+    handler: str
+    output: str
+    withheld: tuple[str, ...]
+    load: Literal["press", "open", "edit"]
+    confirmation: Literal["none", "required"]
+    classify: Callable[[Any, R], Grade | tuple[set[str], set[str]]] | None
+    subjects: Callable[[Any, R], Iterable[Subject]] | None
+    review: Callable[[Any, R], str] | None
+    module: str = ""
+    # A derived menu path gains the classes and qualifiers; one given explicitly is kept.
+    derived_path: bool = True
+
+    def offer(self, *, grade: Grade = Grade.PLAIN, blocked: str = "", label: str | None = None,
+              **fixed: Any) -> Offer:
+        """Refuses at once a name that is not a request field, and a Line or Secret value."""
+        if grade is not Grade.PLAIN and len(self.ids) == 1:
+            raise ValueError(f"{self.id}: only a graded command has a {grade.value} offer")
+        fields = {name: (wire, hint) for name, wire, hint in _fields_of(self.request)}
+        wired = {}
+        for name, value in fixed.items():
+            if name not in fields:
+                raise ValueError(f"{self.id}: {name} is not a request field")
+            if _carries(value, (Line, Secret)):
+                raise ValueError(f"{self.id}: {name} cannot be offered, it is never echoed")
+            wire, _ = fields[name]
+            wired[wire] = _wire_in(value)
+        return Offer(self.ids[list(GRADE_SUFFIX).index(grade)], wired, label, blocked, grade)
+
+    def select(self, *, current: bool = False, **fixed: Any) -> Offer:
+        """An offer drawn as a choice among its siblings. Same checks as `offer`."""
+        return dataclasses.replace(self.offer(**fixed), current=current, select=True)
+
+
+class Panel:
+    """A group of commands drawn together on one page. In this part it is only a record the
+    description lists. Nothing in the browser reads it until the renderer exists."""
+
+    def __init__(self, page: str, name: str, title: str, *, note: str = "",
+                 dock: Literal["main", "side"] = "main"):
+        self.page = page
+        self.name = name
+        self.title = title
+        self.note = note
+        self.dock = dock
+        self.commands: list[Declared] = []
+
+    def query(self, id: str, *, label: str, menu: tuple[str, ...] = (),
+              menu_path: tuple[str, ...] | None = None, load: str = "press",
+              roles: tuple[str, ...] = ("operator", "viewer"), hosts: tuple[str, ...] | None = None,
+              needs: tuple[Need, ...] = (), shortcut: str | None = None,
+              context: tuple[str, ...] | None = None, handler: str | None = None,
+              output: str | None = None, withheld: tuple[str, ...] = (),
+              classify: Callable | None = None) -> Callable[[Callable], Declared]:
+        """A read. Its class is READ, it is never reviewed, and import refuses the output type
+        `serial-line`, which is how today's rule marks a READ that has an effect."""
+        return lambda fn: self._declare(
+            fn, "query", id, (READ,), label=label, menu=menu, menu_path=menu_path, load=load,
+            roles=roles, hosts=hosts, needs=needs, shortcut=shortcut, context=context,
+            handler=handler, output=output, withheld=withheld, confirmation="none",
+            classify=classify, subjects=None, review=None, graded=False)
+
+    def action(self, id: str, *classes: str, label: str, menu: tuple[str, ...] = (),
+               menu_path: tuple[str, ...] | None = None, graded: bool = False,
+               roles: tuple[str, ...] = ("operator",), hosts: tuple[str, ...] | None = None,
+               needs: tuple[Need, ...] = (), shortcut: str | None = None,
+               context: tuple[str, ...] | None = None, handler: str | None = None,
+               output: str | None = None, withheld: tuple[str, ...] = (),
+               confirmation: str | None = None, classify: Callable | None = None,
+               subjects: Callable | None = None, review: Callable | None = None,
+               ) -> Callable[[Callable], Declared]:
+        """Anything that is not a plain read. `graded=True` declares `id`, `idLab` and
+        `idIllegal` from one function, and then `classify` must return a Grade."""
+        return lambda fn: self._declare(
+            fn, "action", id, classes, label=label, menu=menu, menu_path=menu_path, load="press",
+            roles=roles, hosts=hosts, needs=needs, shortcut=shortcut, context=context,
+            handler=handler, output=output, withheld=withheld, confirmation=confirmation,
+            classify=classify, subjects=subjects, review=review, graded=graded)
+
+    def _declare(self, fn, kind, id, classes, *, label, menu, menu_path, load, roles, hosts,
+                 needs, shortcut, context, handler, output, withheld, confirmation, classify,
+                 subjects, review, graded) -> Declared:
+        module = getattr(fn, "__module__", "?")
+
+        def refuse(field, what):
+            raise ValueError(f"{module}: {id}: {field}: {what}")
+
+        try:
+            hints = get_type_hints(fn, include_extras=True)
+        except Exception as error:
+            refuse("annotations", f"cannot be read ({error})")
+        names = list(inspect.signature(fn).parameters)
+        if len(names) != 2 or names[1] not in hints or "return" not in hints:
+            refuse("signature", "declare fn(call, request: Request) -> Result")
+        request, result = hints[names[1]], hints["return"]
+        if get_origin(result) is Reply:
+            (result,) = get_args(result)
+        if not classes or not set(classes) <= CLASSES or len(set(classes)) != len(classes):
+            refuse("classes", f"must be distinct names from {sorted(CLASSES)}")
+        if (READ in classes or STOP in classes) and len(classes) != 1:
+            refuse("classes", "READ and STOP stand alone")
+        if confirmation is None:
+            confirmation = "required" if REVIEWED & set(classes) else "none"
+        if confirmation not in ("none", "required"):
+            refuse("confirmation", "must be none or required")
+        if confirmation == "none" and {TX, ERASES} & set(classes):
+            refuse("confirmation", "TX and ERASES are always reviewed")
+        if output is None:
+            output = _kebab((_paged_row(result) or result).__name__)
+        if kind == "query" and output == "serial-line":
+            refuse("output", "a query cannot write a line; declare an action")
+        if kind == "action" and classes == (READ,) and output != "serial-line":
+            refuse("output", "a READ action is one that writes a line: output serial-line, "
+                   "otherwise declare a query")
+        if graded and (classify is None or TX not in classes):
+            refuse("graded", "a graded command needs classify and TX among its classes")
+        for need in needs:
+            if not need.reason:
+                refuse("needs", f"{need.capability} needs the reason shown while it is unmet")
+        _check_request(request, refuse, classify, top=True)
+        wires = _check_result(result, refuse)
+        for name in withheld:
+            if name not in wires:
+                refuse("withheld", f"{name} is not a wire name in the result")
+        path = tuple(menu_path) if menu_path is not None else (*menu, label)
+        if len(path) < 2 or path[0] not in MENUS:
+            refuse("menu", f"the menu path starts with one of {sorted(MENUS)}")
+        if shortcut is not None and shortcut not in SHORTCUTS:
+            refuse("shortcut", f"{shortcut} is not a shortcut the shell knows")
+        ids = (id,) if not graded else tuple(id + GRADE_SUFFIX[grade] for grade in Grade)
+        declared = Declared(
+            panel=self, kind=kind, id=id, ids=ids, classes=tuple(classes), fn=fn,
+            request=request, result=result, label=label, menu_path=path,
+            shortcut=shortcut, roles=tuple(roles), hosts=tuple(hosts or HOSTS),
+            needs=tuple(needs), context=tuple(context or (self.page,)), handler=handler or id,
+            output=output, withheld=tuple(withheld), load=load, confirmation=confirmation,
+            classify=classify, subjects=subjects, review=review, module=module,
+            derived_path=menu_path is None,
+        )
+        self.commands.append(declared)
+        return declared
+
+
+def wire_name(python_name: str, named: Named | None) -> str:
+    """`run_id` gives `runId` unless Named says otherwise."""
+    if named is not None:
+        return named.wire
+    head, *rest = python_name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def kind_of(annotation: Any) -> str:
+    """The registry kind of a request field.
+
+    bool, Consent -> boolean        int -> integer        float -> number
+    Board, FileRef, Line, Text, Key, Secret, Literal[...] -> string
+    list[...] -> list               a nested dataclass -> record
+    X | None -> the kind of X followed by "?"
+    """
+    base, _, nullable = _unwrap(annotation)
+    if base is bool or base is Consent:
+        kind = "boolean"
+    elif base is int:
+        kind = "integer"
+    elif base is float:
+        kind = "number"
+    elif base in (Board, FileRef, Line, Text, Key, Secret) or get_origin(base) is Literal:
+        kind = "string"
+    elif get_origin(base) is list:
+        kind = "list"
+    elif dataclasses.is_dataclass(base):
+        kind = "record"
+    elif base is str:
+        raise ValueError("a bare str: choose Line, Text or Key")
+    else:
+        raise ValueError(f"{base!r} has no registry kind")
+    return kind + NULLABLE if nullable else kind
+
+
+def item_of(declared: Declared, id: str) -> dict:
+    """The registry item, exactly the fifteen fields the registry validates.
+
+    menuPath   `menu_path` when given, else `menu` followed by the label and, for a reviewed
+               command, " · " and its classes and qualifiers, the form today's manifests use
+    context    `[page]` unless given
+    handler    the id unless given
+    hosts      browser, webview, qtwebengine unless given
+    confirmation  "required" when any class is in REVIEWED, unless given
+    outputs    `[{"type": output, "redact": list(withheld)}]`; `output` defaults to the result
+               class name in kebab-case. Nothing is derived from request field names, because
+               the core withholds a result key by name at any depth.
+    """
+    grade = list(Grade)[declared.ids.index(id)]
+    qualifiers = [grade.value] if grade is not Grade.PLAIN else []
+    path = list(declared.menu_path)
+    if declared.derived_path and declared.confirmation == "required":
+        path[-1] = " · ".join([path[-1], *declared.classes, *qualifiers])
+    return {
+        "id": id,
+        "label": declared.label,
+        "page": declared.panel.page,
+        "menuPath": path,
+        "shortcut": declared.shortcut,
+        "dangerClass": list(declared.classes),
+        "qualifiers": qualifiers,
+        "prerequisites": [{"capability": need.capability, "equals": need.equals,
+                           "reason": need.reason} for need in declared.needs],
+        "roles": list(declared.roles),
+        "hosts": list(declared.hosts),
+        "context": list(declared.context),
+        "handler": declared.handler,
+        "requestSchema": {wire: kind_of(hint) for _, wire, hint in _fields_of(declared.request)},
+        "confirmation": declared.confirmation,
+        "outputs": [{"type": declared.output, "redact": list(declared.withheld)}],
+    }
+
+
+def free_text(declared: Declared) -> frozenset[str]:
+    """The wire names the core must have classified: every Line, Text and Key field. A Key is
+    listed under either answer to KEY_NEEDS_CLASSIFY, so the core's step always runs."""
+    return frozenset(wire for _, wire, hint in _fields_of(declared.request)
+                     if _holds(hint, (Line, Text, Key)))
+
+
+def lane_of(item: dict, kind: str | None = None) -> Literal["read", "act", "stop"]:
+    """The server's twin of CCTickets.laneOf, held equal to it by one shared table of cases.
+
+    stop  the id "stop-all", or every class is STOP
+    read  confirmation "none", every class READ, no output of type "serial-line"
+    act   everything else
+
+    `kind` is unused while the browser's function takes one argument. If it gains the second
+    one, "action" here means act, and the READ-action import check above goes.
+    """
+    classes = item.get("dangerClass") or []
+    if item.get("id") == "stop-all" or (classes and all(name == STOP for name in classes)):
+        return "stop"
+    if (item.get("confirmation") == "none" and classes and all(name == READ for name in classes)
+            and not any(output.get("type") == "serial-line" for output in item.get("outputs") or [])):
+        return "read"
+    return "act"
+
+
+def parse(declared: Declared[R, T], data: dict, call: Any) -> R:
+    """Build the request object. `call` carries the user and the document, which a Board and
+    a FileRef need to be resolved. Each failure is Refused("invalid", ..., field=name)
+    with the wire name, except a board that is not in this document, which is "missing"."""
+    return _parse_record(declared.request, data, call, "")
+
+
+def serialize(declared: Declared[R, T], value: T | Reply[T]) -> tuple[dict, dict]:
+    """Give the result by wire names and the envelope extras (`type`, `again`, `expires`).
+    A Line or Secret that reached a result is an error here, not a withheld mark."""
+    extras: dict[str, Any] = {"type": declared.output}
+    if isinstance(value, Reply):
+        if value.again is not None:
+            extras["again"] = value.again
+        if value.expires is not None:
+            extras["expires"] = value.expires
+        value = value.value
+    expected = Paged if _paged_row(declared.result) else declared.result
+    if not isinstance(value, expected):
+        raise TypeError(f"{declared.id} returned {type(value).__name__}, "
+                        f"declared {expected.__name__}")
+    return _out(value, declared.id), extras
+
+
+def describe(declared: Declared, id: str) -> dict:
+    """The command's entry in the description: kind, load, the request fields with their full
+    types, labels, limits and choices, and the result type with every Shown. This is where
+    the types the registry cannot carry travel."""
+    return {
+        "id": id,
+        "family": declared.id,
+        "kind": declared.kind,
+        "load": declared.load,
+        "request": [_field_desc(name, wire, hint)
+                    for name, wire, hint in _fields_of(declared.request)],
+        "result": _type_desc(declared.result, None, declared.result.__name__),
+    }
+
+
+def views_of(declared: Declared) -> list[str]:
+    """The custom views the result asks for by `Shown(view=...)`, in order of appearance."""
+    found: list[str] = []
+
+    def walk(desc):
+        view = desc["shown"].get("view")
+        if view and view not in found:
+            found.append(view)
+        for key in ("of",):
+            if isinstance(desc.get(key), dict):
+                walk(desc[key])
+        for field in desc.get("fields", []):
+            walk(field["of"])
+
+    walk(describe(declared, declared.id)["result"])
+    return found
+
+
+def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
+    """Give the unchanged core what it calls today: a callable taking its Invocation, with
+    `classify`, `subjects` and `review` attributes when the command has them.
+
+    The request is parsed inside each of the four entry points, so a reviewed command is
+    parsed again at confirmation by the core's own second pass, and the decision key still
+    binds the raw request the person saw.
+    """
+    from .web_context import call_of
+
+    def coded(entry):
+        # Only a refusal raised through here is the adapter's, so only it names its code.
+        def entered(invocation):
+            try:
+                return entry(invocation)
+            except Refused as refusal:
+                envelope.attach({"code": refusal.why, "field": refusal.field})
+                raise
+        return entered
+
+    @coded
+    def run(invocation):
+        call = call_of(invocation, services)
+        request = parse(declared, invocation.request, call)
+        result, extras = serialize(declared, declared.fn(call, request))
+        envelope.attach(extras)
+        return result
+
+    @coded
+    def classify(invocation):
+        call = call_of(invocation, services)
+        if declared.classify is None:
+            return set(invocation.command["dangerClass"]), set(invocation.command["qualifiers"])
+        graded = declared.classify(call, parse(declared, invocation.request, call))
+        return _as_classes(declared, graded, invocation.command)
+
+    @coded
+    def subjects(invocation):
+        call = call_of(invocation, services)
+        request = parse(declared, invocation.request, call)
+        return tuple(subject.encode() for subject in declared.subjects(call, request))
+
+    @coded
+    def review(invocation):
+        call = call_of(invocation, services)
+        return declared.review(call, parse(declared, invocation.request, call))
+
+    if free_text(declared):
+        run.classify = classify
+    if declared.subjects:
+        run.subjects = subjects
+    if declared.review:
+        run.review = review
+    return run
+
+
+def _as_classes(declared: Declared, graded: Any, command: dict) -> tuple[set[str], set[str]]:
+    """A Grade becomes the pair the core checks against the pressed id's own classes, so a
+    line that reads as lab-only sent under the plain id is refused by the core as today. The
+    reply then names the cause, `regraded`."""
+    if not isinstance(graded, Grade):
+        classes, qualifiers = graded
+        return set(classes), set(qualifiers)
+    qualifiers = {graded.value} if graded is not Grade.PLAIN else set()
+    if qualifiers != set(command["qualifiers"]):
+        envelope.attach({"code": "regraded"})
+    return set(declared.classes), qualifiers
+
+
+def collect(module: Any) -> tuple[Declared, ...]:
+    """Every command of every Panel bound to a name in *module*. No global list is kept, so
+    importing a module twice or in a test cannot leave a command behind."""
+    panels = []
+    for value in vars(module).values():
+        if isinstance(value, Panel) and value not in panels:
+            panels.append(value)
+    found = tuple(declared for panel in panels for declared in panel.commands)
+    seen: dict[str, set] = {"id": set(), "menu": set(), "shortcut": set()}
+    for declared in found:
+        for id in declared.ids:
+            item = item_of(declared, id)
+            path = tuple(" ".join(part.lower().split()) for part in item["menuPath"])
+            for field, key in (("id", id), ("menu", path), ("shortcut", item["shortcut"])):
+                if key is None:
+                    continue
+                if key in seen[field]:
+                    raise ValueError(f"{module.__name__}: {id}: {field}: used twice")
+                seen[field].add(key)
+    return found
+
+
+def _kebab(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+def _unwrap(annotation: Any) -> tuple[Any, tuple, bool]:
+    """The bare type, the Annotated metadata around it and whether None is allowed."""
+    metas: tuple = ()
+    nullable = False
+    for _ in range(3):
+        if get_origin(annotation) is Annotated:
+            annotation, *more = get_args(annotation)
+            metas += tuple(more)
+        elif get_origin(annotation) in (Union, types.UnionType):
+            args = [arg for arg in get_args(annotation) if arg is not type(None)]
+            if len(args) != 1:
+                raise ValueError(f"{annotation!r}: only X | None is a union a field may use")
+            nullable = True
+            (annotation,) = args
+    return annotation, metas, nullable
+
+
+def _meta(metas: tuple, kind: type) -> Any:
+    return next((meta for meta in metas if isinstance(meta, kind)), None)
+
+
+def _fields_of(cls: type) -> list[tuple[str, str, Any]]:
+    hints = get_type_hints(cls, include_extras=True)
+    found = []
+    for field in dataclasses.fields(cls):
+        hint = hints[field.name]
+        found.append((field.name, wire_name(field.name, _meta(_unwrap(hint)[1], Named)), hint))
+    return found
+
+
+def _paged_row(result: Any) -> Any:
+    return get_args(result)[0] if get_origin(result) is Paged else None
+
+
+def _holds(hint: Any, kinds: tuple) -> bool:
+    """Whether a field of this type can carry one of *kinds*, at any depth."""
+    base, _, _ = _unwrap(hint)
+    if base in kinds:
+        return True
+    if get_origin(base) is list:
+        return _holds(get_args(base)[0], kinds)
+    if dataclasses.is_dataclass(base) and isinstance(base, type):
+        return any(_holds(sub, kinds) for _, _, sub in _fields_of(base))
+    return False
+
+
+def _carries(value: Any, kinds: tuple) -> bool:
+    if isinstance(value, kinds):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_carries(item, kinds) for item in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return any(_carries(getattr(value, field.name), kinds)
+                   for field in dataclasses.fields(value))
+    return False
+
+
+def _frozen(cls: Any) -> bool:
+    return (isinstance(cls, type) and dataclasses.is_dataclass(cls)
+            and cls.__dataclass_params__.frozen)
+
+
+def _check_request(cls, refuse, classify, *, top, where=""):
+    if not _frozen(cls):
+        refuse(where or "request", "a request class is a frozen dataclass")
+    fields = _fields_of(cls)
+    wires = [wire for _, wire, _ in fields]
+    for wire in wires:
+        if wires.count(wire) > 1:
+            refuse(where + wire, "two fields share this wire name")
+    has_board = any(_holds(hint, (Board,)) for _, _, hint in fields)
+    for name, wire, hint in fields:
+        field = where + wire
+        try:
+            kind_of(hint)
+            base, metas, _ = _unwrap(hint)
+        except ValueError as error:
+            refuse(field, str(error))
+        element = get_args(base)[0] if get_origin(base) is list else base
+        element, element_metas, _ = _unwrap(element)
+        if element is str:
+            refuse(field, "a bare str: choose Line, Text or Key")
+        if get_origin(base) is list and get_origin(element) is list:
+            refuse(field, "a list of lists has no description")
+        if element is Line and (not (has_board and top) or classify is None):
+            refuse(field, "a Line needs a Board in the same request and a classify")
+        if element is Text and classify is None:
+            refuse(field, "a Text needs a classify")
+        if element is Key:
+            if not isinstance(_meta(metas + element_metas, re.Pattern), re.Pattern):
+                refuse(field, "a Key needs a compiled pattern in its annotation")
+            if KEY_NEEDS_CLASSIFY and classify is None:
+                refuse(field, "a Key needs a classify")
+        if dataclasses.is_dataclass(element) and element not in (Board, FileRef):
+            _check_request(element, refuse, classify, top=False, where=field + ".")
+
+
+def _check_result(result, refuse) -> set[str]:
+    """Every wire name in the result, at any depth."""
+    wires: set[str] = set()
+    seen: set = set()
+
+    def walk(tp, where):
+        base, _, _ = _unwrap(tp)
+        if get_origin(base) in (list, Paged):
+            walk(get_args(base)[0], where)
+            return
+        if base in (Line, Secret):
+            refuse(where or "result", "a Line or Secret is never echoed in a result")
+        if base in (Offer, Run, str, int, float, bool) or get_origin(base) is Literal:
+            return
+        if not _frozen(base):
+            refuse(where or "result", f"{base!r}: a result is made of frozen dataclasses, "
+                   "lists, scalars, offers and runs")
+        if base in seen:
+            return
+        seen.add(base)
+        names = [wire for _, wire, _ in _fields_of(base)]
+        for name, wire, hint in _fields_of(base):
+            path = f"{where}.{wire}" if where else wire
+            if names.count(wire) > 1:
+                refuse(path, "two fields share this wire name")
+            wires.add(wire)
+            walk(hint, path)
+
+    if get_origin(result) is Paged:
+        wires.update({"rows", "total", "next"})
+    walk(result, "")
+    return wires
+
+
+def _invalid(path: str, reason: str) -> Refused:
+    return Refused("invalid", reason, field=path)
+
+
+def _parse_record(cls, data, call, where):
+    if not isinstance(data, dict):
+        raise _invalid(where.rstrip(".") or "request", "Send the fields as a record.")
+    fields = _fields_of(cls)
+    expected = {wire for _, wire, _ in fields}
+    if data.keys() != expected:
+        odd = sorted(data.keys() ^ expected)
+        raise _invalid(where + odd[0], "Send exactly the declared fields.")
+    return cls(**{name: _parse_value(hint, data[wire], call, where + wire)
+                  for name, wire, hint in fields})
+
+
+def _parse_value(hint, value, call, path):
+    base, metas, nullable = _unwrap(hint)
+    limit = _meta(metas, Limit)
+    if value is None:
+        if nullable:
+            return None
+        raise _invalid(path, "Give a value.")
+    if base is Consent:
+        if value is not True:
+            raise _invalid(path, "Tick the box to confirm this send.")
+        return True
+    if base is bool:
+        if type(value) is not bool:
+            raise _invalid(path, "Choose yes or no.")
+        return value
+    if base is int:
+        if type(value) is not int or abs(value) > MAX_INTEGER:
+            raise _invalid(path, "Enter a whole number.")
+        return _bounded(value, value, limit, path)
+    if base is float:
+        if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > MAX_INTEGER:
+            raise _invalid(path, "Enter a number.")
+        return _bounded(float(value), value, limit, path)
+    if get_origin(base) is Literal:
+        if not isinstance(value, str) or value not in get_args(base):
+            raise _invalid(path, "Choose one of " + ", ".join(get_args(base)) + ".")
+        return value
+    if base is Board:
+        if not isinstance(value, str):
+            raise _invalid(path, "Choose a connected board.")
+        board = next((board for board in call.boards if board.port == value), None)
+        if board is None:
+            raise Refused("missing", "Choose a connected board.", field=path)
+        return board
+    if base is FileRef:
+        if not isinstance(value, str) or not value:
+            raise _invalid(path, "Choose a staged file.")
+        try:
+            return call.services.staged(call.user, call.document_id, value)
+        except Refused as refusal:
+            raise Refused(refusal.why, refusal.description, field=path) from refusal
+    if base in (Line, Text, Key, Secret):
+        if not isinstance(value, str):
+            raise _invalid(path, "Enter text.")
+        if base is Line and any(ord(char) < 32 or char == "\x7f" for char in value):
+            raise _invalid(path, "A line holds no line break or control character.")
+        if base is Key:
+            pattern = _meta(metas, re.Pattern)
+            if not pattern.fullmatch(value):
+                raise _invalid(path, "This key was not made by the app.")
+        return base(_bounded(value, len(value), limit, path))
+    if get_origin(base) is list:
+        if not isinstance(value, list):
+            raise _invalid(path, "Send a list.")
+        _bounded(value, len(value), limit, path)
+        (element,) = get_args(base)
+        return [_parse_value(element, item, call, f"{path}.{index}")
+                for index, item in enumerate(value)]
+    if dataclasses.is_dataclass(base):
+        return _parse_record(base, value, call, path + ".")
+    raise _invalid(path, "This field cannot be read.")
+
+
+def _bounded(value, measure, limit, path):
+    if limit is None:
+        return value
+    if ((limit.low is not None and measure < limit.low)
+            or (limit.high is not None and measure > limit.high)
+            or (limit.above is not None and measure <= limit.above)):
+        low = limit.low if limit.low is not None else limit.above
+        if low is not None and limit.high is not None:
+            words = f"between {low:g} and {limit.high:g}"
+        elif low is not None:
+            words = f"{'above' if limit.above is not None else 'at least'} {low:g}"
+        else:
+            words = f"at most {limit.high:g}"
+        raise _invalid(path, f"Keep this {words}.")
+    return value
+
+
+def _wire_in(value: Any) -> Any:
+    """A request value as the browser would send it, for an offer's fixed fields."""
+    if isinstance(value, Board):
+        return value.port
+    if isinstance(value, FileRef):
+        return value.key
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return [_wire_in(item) for item in value]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {wire: _wire_in(getattr(value, name)) for name, wire, _ in _fields_of(type(value))}
+    return value
+
+
+def _out(value: Any, id: str) -> Any:
+    if isinstance(value, (Line, Secret)):
+        raise TypeError(f"{id}: a {type(value).__name__} reached the result")
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, Offer):
+        return {"$offer": value.command, "label": value.label, "fixed": value.fixed,
+                "blocked": value.blocked, "grade": value.grade.value, "select": value.select,
+                "current": value.current}
+    if isinstance(value, Run):
+        return {"$run": value.id, "state": value.state, "stop": _out(value.stop, id),
+                "follow": _out(value.follow, id), "how": value.how}
+    if isinstance(value, Paged):
+        return {"rows": [_out(row, id) for row in value.rows], "total": value.total,
+                "next": _out(value.next, id)}
+    if isinstance(value, (list, tuple)):
+        return [_out(item, id) for item in value]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {wire: _out(getattr(value, name), id) for name, wire, _ in _fields_of(type(value))}
+    raise TypeError(f"{id}: {type(value).__name__} has no place in a declared result")
+
+
+def _words(name: str) -> str:
+    text = re.sub(r"(?<!^)(?=[A-Z])", " ", name).replace("_", " ").strip().lower()
+    return text[:1].upper() + text[1:]
+
+
+def _shown(metas: tuple, label: str) -> dict:
+    shown = _meta(metas, Shown) or Shown()
+    desc: dict[str, Any] = {"label": shown.label or label}
+    for key in ("unit", "low", "high", "width", "empty", "view"):
+        if getattr(shown, key) is not None:
+            desc[key] = getattr(shown, key)
+    if shown.tone:
+        desc["tone"] = shown.tone
+    if shown.hidden:
+        desc["hidden"] = True
+    return desc
+
+
+FIELD_TYPES = {Board: "board", FileRef: "file", Line: "line", Text: "text", Key: "key",
+               Secret: "secret", Consent: "consent", bool: "boolean", int: "integer",
+               float: "number"}
+MISSING = {"board": "Choose a board.", "file": "Choose a file.", "consent": "Tick to confirm.",
+           "choice": "Choose one.", "key": "Choose one from a result.",
+           "boolean": "Choose yes or no."}
+
+
+def _field_desc(name: str, wire: str, hint: Any) -> dict:
+    base, metas, nullable = _unwrap(hint)
+    shown = _meta(metas, Shown)
+    label = shown.label if shown and shown.label else _words(name)
+    desc: dict[str, Any] = {"name": wire, "label": label}
+    if get_origin(base) is Literal:
+        desc["type"] = "choice"
+        desc["choices"] = list(get_args(base))
+    elif get_origin(base) is list:
+        desc["type"] = "list"
+        desc["of"] = _field_desc(name, wire, get_args(base)[0])
+    elif base in FIELD_TYPES:
+        desc["type"] = FIELD_TYPES[base]
+    else:
+        desc["type"] = "record"
+        desc["of"] = [_field_desc(*field) for field in _fields_of(base)]
+    limit = _meta(metas, Limit)
+    if limit is not None:
+        low = limit.low if limit.low is not None else limit.above
+        if low is not None:
+            desc["low"] = low
+        if limit.high is not None:
+            desc["high"] = limit.high
+    desc["nullable"] = nullable
+    desc["missing"] = MISSING.get(desc["type"], f"Enter {label[:1].lower() + label[1:]}.")
+    return desc
+
+
+SCALAR_TYPES = {str: "string", bool: "boolean", int: "integer", float: "number"}
+
+
+def _type_desc(tp: Any, metas: tuple | None, label: str) -> dict:
+    base, more, _ = _unwrap(tp)
+    metas = (metas or ()) + more
+    shown = _shown(metas, label)
+    if get_origin(base) is Paged:
+        return {"type": "paged", "of": _type_desc(get_args(base)[0], None, label), "shown": shown}
+    if get_origin(base) is list:
+        return {"type": "list", "of": _type_desc(get_args(base)[0], None, label), "shown": shown}
+    if base is Offer:
+        return {"type": "offer", "shown": shown}
+    if base is Run:
+        return {"type": "run", "shown": shown}
+    if base in SCALAR_TYPES:
+        return {"type": SCALAR_TYPES[base], "shown": shown}
+    if get_origin(base) is Literal:
+        return {"type": "string", "shown": shown}
+    return {"type": "record", "name": base.__name__,
+            "fields": [{"name": wire, "of": _type_desc(hint, None, _words(name))}
+                       for name, wire, hint in _fields_of(base)],
+            "shown": shown}
