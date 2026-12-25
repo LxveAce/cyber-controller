@@ -12,7 +12,14 @@ import pytest
 
 from src.core.device_manager import Origin, SendRefused
 from src.core.macro_catalog import MacroInvalid
-from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroStep, Playback
+from src.core.macro_recorder import (
+    NO_STOP_KNOWN,
+    STOP_FROM_LABEL,
+    Macro,
+    MacroRecorder,
+    MacroStep,
+    Playback,
+)
 from tests.support.macro_runs import NO_BOARD
 from tests.test_target_action_run import Bench
 from tests.test_web_send_gate import settings  # noqa: F401
@@ -138,7 +145,7 @@ def _board_run(bench, port: str):
     bound = bench.dm.bind(port)
     return dict(
         port=port,
-        hold=lambda: bench.dm.hold(port, bound),
+        hold=lambda on_stop: bench.dm.hold(port, bound, on_stop=on_stop),
         firmware="marauder",
         send_command=lambda text: bench.dm.send_text(port, text, origin=Origin.STEP,
                                                      bound=bound),
@@ -318,10 +325,21 @@ def test_an_error_between_two_sends_still_sends_the_stop_steps(tmp_path):
 
 @pytest.mark.parametrize("pattern, rule", [
     ("a" * 257, "at most 256 characters"),
-    (r"(ok)\1", "refer back"),
-    (r"(a+)+b", "repeats itself"),
-    (r"(?:x|(\d*)*)y", "repeats itself"),
-], ids=["too long", "backreference", "nested repeat", "nested repeat in a branch"])
+    (r"(ok)\1", "may hold only"),
+    (r"OK(?=\r)", "may hold only"),
+    (r"(a+)+b", "repeat only one character"),
+    (r"(?:x|(\d*)*)y", "repeat only one character"),
+    (r"(a|aa)*b", "repeat only one character"),
+    (r"(?:a|.)*b", "repeat only one character"),
+    (r".*.*.*X", "only one part of varying length"),
+    (r".*.*X", "only one part of varying length"),
+    (r"(?:.*a|.*b)X", "only one part of varying length"),
+    (r"x{2000}", "at most 1000"),
+    (r"a{99999999999}", "not a valid pattern"),
+], ids=["too long", "backreference", "lookahead", "nested repeat", "nested repeat in a branch",
+        "repeated choice", "repeated choice with any", "three varying parts",
+        "two varying parts", "varying parts in two choices", "count",
+        "count past any size"])
 def test_a_pattern_whose_search_has_no_bound_is_refused_at_load(tmp_path, pattern, rule):
     recorder = MacroRecorder(macros_dir=tmp_path)
     path = _saved(tmp_path, "slow", [
@@ -343,14 +361,122 @@ def test_a_handed_macro_with_a_nested_repeat_sends_nothing(tmp_path):
     started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro)
 
     assert (started, sent) == (False, [])
-    assert "repeats itself" in ended[0][1]
+    assert "repeat only one character" in ended[0][1]
 
 
 def test_only_the_end_of_a_long_reply_is_searched(tmp_path):
     macro = Macro("m", device_protocol="marauder", steps=[MacroStep("scanap", 0, "Scan started")])
 
     _, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro,
-                             reply="Scan started" + "." * 9000, firmware="marauder")
+                             reply="Scan started" + "." * 1024, firmware="marauder")
 
     assert sent == ["scanap"]
     assert ended[0][0] is False and "did not match" in ended[0][1]
+
+
+@pytest.mark.parametrize("value", ["lab\nreboot", "lab\rreboot", "lab\x00"],
+                         ids=["line feed", "carriage return", "nul"])
+def test_a_value_that_puts_a_control_character_in_a_line_is_not_sent(tmp_path, value):
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("ssid -a -n {{TARGET_SSID}}"), MacroStep("stopscan")])
+
+    started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro,
+                                   variables={"TARGET_SSID": value}, firmware="marauder")
+
+    assert started and sent == ["scanap", "stopscan"]
+    [(ok, message)] = ended
+    assert ok is False
+    assert "Step 2 of 3 was not sent" in message and "TARGET_SSID" in message
+    assert "Stop step 3 was sent." in message and value not in message
+
+
+class _Cut(BaseException):
+    """An interruption outside the Exception hierarchy, like Ctrl+C or SystemExit."""
+
+
+def test_a_send_cut_by_an_interruption_still_sends_the_stop_steps_then_goes_on(tmp_path):
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("info"), MacroStep("stopscan")])
+    sent: list[str] = []
+
+    def send(command: str) -> None:
+        sent.append(command)
+        if command == "info":
+            raise _Cut()
+
+    ended: list[tuple[bool, str]] = []
+    with pytest.raises(_Cut):
+        MacroRecorder(macros_dir=tmp_path).play(
+            macro, send, async_=False, armed=True,
+            complete_callback=lambda ok, message: ended.append((ok, message)),
+            **{**NO_BOARD, "firmware": "marauder"})
+
+    assert sent == ["scanap", "info", "stopscan"]
+    assert "Stop step 3 was sent." in ended[0][1]
+
+
+def test_a_run_cut_in_a_delay_still_sends_the_stop_steps(tmp_path):
+    playback = Playback(0)
+
+    class _CutWait(threading.Event):
+        def wait(self, timeout=None):
+            raise _Cut()
+
+    playback.stopped = _CutWait()
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("info", delay_ms=10), MacroStep("stopscan")])
+
+    sent: list[str] = []
+    with pytest.raises(_Cut):
+        MacroRecorder(macros_dir=tmp_path).play(
+            macro, sent.append, async_=False, armed=True, playback=playback,
+            **{**NO_BOARD, "firmware": "marauder"})
+
+    assert sent == ["scanap", "stopscan"]
+
+
+def test_a_stop_picked_from_the_label_is_not_called_the_board_s_stop(tmp_path):
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("sniffbeacon", 0, "never printed"), MacroStep("stopscan")])
+
+    _, sent, by_label = _played(MacroRecorder(macros_dir=tmp_path), macro, reply="nothing",
+                                firmware="")
+    _, _, by_board = _played(MacroRecorder(macros_dir=tmp_path), macro, reply="nothing",
+                             firmware="marauder")
+
+    assert sent == ["scanap", "sniffbeacon", "stopscan"]
+    assert by_label[0][1].endswith(STOP_FROM_LABEL)
+    assert "Stop step 3 was sent." in by_board[0][1] and STOP_FROM_LABEL not in by_board[0][1]
+
+
+@pytest.mark.parametrize("pattern", ["", "^OK$", "ready|done", r"\d+ dBm", ".*error.*",
+                                     r"\bOK\b", r"(?:a|b)*c"])
+def test_a_plain_pattern_is_accepted(pattern):
+    from src.core.macro_recorder import pattern_refusal
+
+    assert pattern_refusal(pattern) == ""
+
+
+def test_a_bad_pattern_in_one_macro_leaves_the_others_listed(tmp_path):
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    _saved(tmp_path, "slow", [{"command": "info", "delay_ms": 0,
+                               "expected_response": "a{99999999999}"}])
+    _saved(tmp_path, "fine", [{"command": "info", "delay_ms": 0, "expected_response": "^OK$"}])
+
+    assert [entry["name"] for entry in recorder.list_saved_macros()] == ["fine"]
+
+
+@pytest.mark.parametrize("pattern", [".*" + "a" * 240 + "X", ".*a{0,1000}", "a{0,1000}X.*",
+                                     ".*(?:" + "|".join("aaaaa" + c for c in "bcdefghijk") + ")"],
+                         ids=["one part then a long run", "varying at the end",
+                              "varying at both ends", "one part then many choices"])
+def test_the_slowest_accepted_patterns_search_a_full_reply_well_inside_a_second(pattern):
+    import re
+
+    from src.core.macro_recorder import MAX_PATTERN, REPLY_SEARCHED, pattern_refusal
+
+    assert pattern_refusal(pattern) == "" and len(pattern) <= MAX_PATTERN
+    reply = "a" * REPLY_SEARCHED
+    began = time.perf_counter()
+    re.compile(pattern).search(reply)
+    assert time.perf_counter() - began < 0.5

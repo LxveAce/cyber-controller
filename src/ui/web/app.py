@@ -4527,7 +4527,7 @@ def create_app(
                     on_exit=_leave,
                     playback=playback,
                     port=port,
-                    hold=lambda: device_manager.hold(port, bound),
+                    hold=lambda on_stop: device_manager.hold(port, bound, on_stop=on_stop),
                     firmware=firmware,
                 )
             except Exception:

@@ -262,6 +262,29 @@ STEP_NOT_KNOWN = (
 
 #: How a run ends when a step's reply did not match its pattern. Every signed-in tab gets these
 #: words, and a pattern can hold a password, so the person finds it in the step where they wrote it.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: A step whose filled-in line holds a line break or another control character. A board reads a
+#: line break as the end of a line, so the rest would go as a second line no step shows.
+CONTROL_IN_STEP = ("Step {step} of {total} was not sent: {cause} puts a line break or another "
+                   "control character into it, so the board would get a line the step does not "
+                   "show.")
+
+
+def _control_causes(macro: Macro, steps: list[PlayStep],
+                    variables: dict[str, str] | None) -> dict[int, str]:
+    """By step number, what put a control character into a step's line: the value of a named
+    variable, or the step itself. A stop step, whose line is the board's own stop, is not
+    listed."""
+    causes = {}
+    for step in steps:
+        if step.stop or not _CONTROL.search(step.command):
+            continue
+        names = [name for name in _VARIABLE_PATTERN.findall(macro.steps[step.number - 1].command)
+                 if _CONTROL.search(str((variables or {}).get(name, "")))]
+        causes[step.number] = f"the value of {names[0]}" if names else "its own text"
+    return causes
+
+
 REPLY_NOT_MET = ("Step {step} of {total}: the reply did not match what this step expects. "
                  "The macro stopped here.")
 
@@ -333,51 +356,83 @@ def _speed_refusal(speed: object) -> str:
 
 #: The longest reply pattern a step may hold, and the end of a reply a pattern is searched in.
 #: Python's search cannot be cut short, so these, with :func:`pattern_refusal`, bound how long
-#: a check keeps a run, and the port it holds, busy.
+#: a check keeps a run, and the port it holds, busy. A search tries every start in the reply,
+#: so one part of varying length costs the reply's length squared and each more one another
+#: factor of it: over 1,024 characters one such part with 240 characters after it takes about
+#: 0.2 s, where two took a minute.
 MAX_PATTERN = 256
-REPLY_SEARCHED = 8192
+REPLY_SEARCHED = 1024
+MAX_COUNT = 1000
+MAX_VARYING = 1
 
-_REPEATS = (_re_constants.MAX_REPEAT, _re_constants.MIN_REPEAT,
-            _re_constants.POSSESSIVE_REPEAT)
+_C = _re_constants
+_ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
+_ANCHORS = (_C.AT_BEGINNING, _C.AT_END, _C.AT_BOUNDARY)
+_REPEATS = (_C.MAX_REPEAT, _C.MIN_REPEAT)
+
+PATTERN_NOT_VALID = "This is not a valid pattern."
+PATTERN_PARTS = ("A reply pattern may hold only characters, classes such as [a-z] or \\d, "
+                 "repeats of one of those, groups, choices, and the anchors ^, $ and \\b.")
+PATTERN_REPEATS_GROUP = ("A reply pattern may repeat only one character or class, not a group "
+                         "or a choice.")
+PATTERN_COUNT = f"A repeat count in a reply pattern can be at most {MAX_COUNT}."
+PATTERN_VARYING = ("A reply pattern may hold only one part of varying length, such as .* or "
+                   "\\d+, before its end.")
+
+
+class _Refused(Exception):
+    pass
+
+
+def _varying(items, tail: bool = True) -> int:
+    """How many parts of varying length *items* hold, in every choice together, refusing
+    whatever is not allowed by name. A part at the very end of the pattern (*tail*) is not
+    counted: nothing after it can fail and send the search back into it."""
+    count = 0
+    last = len(items) - 1
+    for index, (op, av) in enumerate(items):
+        at_end = tail and index == last
+        if op in _ONE_CHARACTER:
+            continue
+        if op is _C.AT:
+            if av not in _ANCHORS:
+                raise _Refused(PATTERN_PARTS)
+            continue
+        if op in _REPEATS:
+            low, high, body = av
+            if len(body) != 1 or body[0][0] not in _ONE_CHARACTER:
+                raise _Refused(PATTERN_REPEATS_GROUP)
+            if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
+                raise _Refused(PATTERN_COUNT)
+            count += low != high and not at_end
+        elif op is _C.SUBPATTERN:
+            count += _varying(av[3], at_end)
+        elif op is _C.BRANCH:
+            # Every choice is tried at each place, so their parts add up.
+            count += sum(_varying(branch, at_end) for branch in av[1])
+        else:
+            raise _Refused(PATTERN_PARTS)
+    return count
 
 
 def pattern_refusal(pattern: str, *, length: bool = True) -> str:
-    """Why *pattern* may not be a step's expected reply, or ``""``. Refused: a pattern longer
-    than :data:`MAX_PATTERN` (when *length*), one that does not compile, one with a
-    backreference, and one with a repeat inside another repeat. The last two are what let a
-    search run for longer than any reply timeout. The words never quote the pattern, which
-    can hold a password."""
+    """Why *pattern* may not be a step's expected reply, or ``""``. Only what is allowed by name
+    passes: characters, classes, a repeat of one character or class, groups and choices with no
+    repeat on them, and the anchors ^, $ and \\b, with at most :data:`MAX_VARYING` parts of
+    varying length on one path. A pattern longer than :data:`MAX_PATTERN` (when *length*) is
+    refused. The words never quote the pattern, which can hold a password."""
     if length and len(pattern) > MAX_PATTERN:
         return f"A reply pattern can be at most {MAX_PATTERN} characters."
     try:
         parsed = _re_parser.parse(pattern)
         re.compile(pattern)
-    except re.error:
-        return "This is not a valid pattern."
-
-    def walk(items, in_repeat: bool) -> str:
-        for op, av in items:
-            if op in (_re_constants.GROUPREF, _re_constants.GROUPREF_EXISTS):
-                return "A reply pattern cannot refer back to a group it matched."
-            if op in _REPEATS:
-                if in_repeat:
-                    return "A reply pattern cannot repeat a part that repeats itself."
-                found = walk(av[2], True)
-            elif op is _re_constants.SUBPATTERN:
-                found = walk(av[3], in_repeat)
-            elif op is _re_constants.BRANCH:
-                found = next(filter(None, (walk(b, in_repeat) for b in av[1])), "")
-            elif op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
-                found = walk(av[1], in_repeat)
-            elif op is _re_constants.ATOMIC_GROUP:
-                found = walk(av, in_repeat)
-            else:
-                found = ""
-            if found:
-                return found
-        return ""
-
-    return walk(parsed, False)
+        if _varying(parsed) > MAX_VARYING:
+            return PATTERN_VARYING
+    except _Refused as refused:
+        return str(refused)
+    except (re.error, OverflowError, RecursionError, ValueError):
+        return PATTERN_NOT_VALID
+    return ""
 
 
 _ATTACK_SUFFIX = re.compile(r"[-_ ]attack$", re.IGNORECASE)
@@ -388,17 +443,33 @@ NO_STOP_KNOWN = ("The app does not know this board's stop line, so no stop step 
                  "board may still be running what it was sent.")
 
 
-def run_stop_lines(firmware: str, label: str) -> frozenset[str]:
-    """The lines a run on a board running *firmware* sends as its stop. With no *firmware*,
-    those of *label*, the protocol the macro was recorded on, with any attack suffix taken off
-    and its spelling resolved. Empty when neither names a board whose stop line is known."""
+#: Said after the stop steps of a run whose board's firmware is not known, which were picked
+#: from the protocol the macro was recorded on: they may not be the board's stop.
+STOP_FROM_LABEL = ("The stop sent was chosen from the macro's label because the board's "
+                   "firmware is not known, so the board may still be running.")
+
+
+class StopSource(Enum):
+    """Where a run's stop lines came from."""
+    FIRMWARE = "firmware"  # the connected board's firmware
+    LABEL = "label"  # the protocol the macro was recorded on
+    NONE = "none"  # nowhere: no stop line is known
+
+
+def run_stop_lines(firmware: str, label: str) -> tuple[frozenset[str], StopSource]:
+    """The lines a run on a board running *firmware* sends as its stop, and where they came
+    from. With no *firmware*, those of *label*, the protocol the macro was recorded on, with
+    any attack suffix taken off and its spelling resolved. Empty when neither names a board
+    whose stop line is known."""
     from src.core.broadcast import stop_lines
     from src.protocols import resolve_protocol_name
 
     if firmware:
-        return stop_lines(firmware)
+        lines = stop_lines(firmware)
+        return lines, StopSource.FIRMWARE if lines else StopSource.NONE
     name = _ATTACK_SUFFIX.sub("", (label or "").strip())
-    return stop_lines(name) or stop_lines(resolve_protocol_name(name) or "")
+    lines = stop_lines(name) or stop_lines(resolve_protocol_name(name) or "")
+    return lines, StopSource.LABEL if lines else StopSource.NONE
 
 
 def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlayStep]:
@@ -814,7 +885,7 @@ class MacroRecorder:
         on_exit: Callable[[], None] | None = None,
         playback: Playback | None = None,
         port: str,
-        hold: Callable[[], AbstractContextManager[object]],
+        hold: Callable[[Callable[[], None]], AbstractContextManager[object]],
         firmware: str,
     ) -> bool:
         """Replay a macro's commands. Returns True when playback started, False when it was
@@ -851,7 +922,8 @@ class MacroRecorder:
                    play their own at the same time.
             hold: Gives the port's hold for the run (``DeviceManager.hold``), entered on the
                    run's thread before its first line and left after its last, so no other
-                   writer's line lands between two steps.
+                   writer's line lands between two steps. It is handed what stops the run,
+                   for the hold's ``on_stop``: STOP ALL for the port then stops the run.
             firmware: The firmware of the board on *port*, whose STOP ALL lines are the run's
                    stop steps. ``""`` when it is not known: the macro's recorded protocol is
                    used then (see :func:`run_stop_lines`).
@@ -891,10 +963,11 @@ class MacroRecorder:
             if has_removed_step(resolved):
                 return decline(REMOVED_STEP_MESSAGE)
             try:
-                stops = run_stop_lines(firmware, resolved.device_protocol)
+                stops, stop_source = run_stop_lines(firmware, resolved.device_protocol)
                 steps = play_steps(resolved, float(speed_multiplier), stops)
             except MacroInvalid as wrong:
                 return decline(wrong.message)
+            controls = _control_causes(macro, steps, variables)
 
             # Every caller must explicitly arm a transmitting or offensive macro. Check here
             # because some callers have no confirmation dialog.
@@ -914,8 +987,9 @@ class MacroRecorder:
                 self._runs[port] = run
 
             def loop() -> None:
-                self._playback_loop(resolved.name, run, steps, bool(stops), masked, send_command,
-                                    progress_callback, complete_callback, read_response, hold)
+                self._playback_loop(resolved.name, run, steps, stop_source, masked, send_command,
+                                    progress_callback, complete_callback, read_response, hold,
+                                    controls)
 
             if async_:
                 transferred = True
@@ -967,9 +1041,17 @@ class MacroRecorder:
         with self._lock:
             self._stops += 1
             for run in self._runs.values():
-                run.playback.stopped.set()
-                if run.state is RunState.PLAYING:
-                    run.state = RunState.STOPPING
+                self._ask_to_stop(run)
+
+    def _ask_to_stop(self, run: MacroRun) -> None:
+        run.playback.stopped.set()
+        if run.state is RunState.PLAYING:
+            run.state = RunState.STOPPING
+
+    def _stop_one(self, run: MacroRun) -> None:
+        """Ask *run* alone to stop: STOP ALL came for the port it holds."""
+        with self._lock:
+            self._ask_to_stop(run)
 
     @property
     def stop_asked(self) -> bool:
@@ -1025,13 +1107,14 @@ class MacroRecorder:
         name: str,
         run: MacroRun,
         steps: list[PlayStep],
-        stop_known: bool,
+        stop_source: StopSource,
         masked: set[int],
         send_command: Callable[[str], None],
         progress: PlaybackProgress | None,
         complete: PlaybackComplete | None,
         read_response: Callable[[float], str] | None,
-        hold: Callable[[], AbstractContextManager[object]] | None,
+        hold: Callable[[Callable[[], None]], AbstractContextManager[object]] | None,
+        controls: dict[int, str],
     ) -> None:
         """Send *steps*, made from the already variable-resolved snapshot, each verbatim."""
         stopped = run.playback.stopped
@@ -1061,7 +1144,11 @@ class MacroRecorder:
             # may have reached the board.
             went = bool(sent) or may_have_gone
             wound = self._send_stops(run, steps[last:], send_command, sent) if went else ""
-            stops = f"{wound} {NO_STOP_KNOWN}".strip() if went and not stop_known else wound
+            stops = wound
+            if went and stop_source is StopSource.NONE:
+                stops = f"{wound} {NO_STOP_KNOWN}".strip()
+            elif wound and stop_source is StopSource.LABEL:
+                stops = f"{wound} {STOP_FROM_LABEL}"
             if callable(message):
                 message = message("" if wound else _not_sent(last, total))
                 end(False, f"{message.rstrip()} {stops}" if stops else message)
@@ -1091,7 +1178,7 @@ class MacroRecorder:
                 if hold is not None:
                     from src.core.device_manager import SendRefused
                     try:
-                        held.enter_context(hold())
+                        held.enter_context(hold(lambda: self._stop_one(run)))
                     except SendRefused as refused:
                         end(False, PORT_NOT_HELD.format(why=refused))
                         return
@@ -1113,6 +1200,12 @@ class MacroRecorder:
                             log.info("Macro playback stopped at step %d/%d", i + 1, total)
                             ended_early(i, f"Stopped at step {i + 1}/{total}")
                             return
+                        if step.number in controls:
+                            log.warning("Macro step %d not sent: its line holds a control "
+                                        "character", step.number)
+                            ended_early(i, CONTROL_IN_STEP.format(
+                                step=step.number, total=total, cause=controls[step.number]))
+                            return
                         tried = step.number
                         try:
                             send_command(step.command)
@@ -1123,13 +1216,14 @@ class MacroRecorder:
                             from src.core.device_manager import SendRefused
 
                             if not isinstance(exc, Exception):
-                                # Ctrl+C or the app's exit cut the send: the step is told, no stop
-                                # step follows, and the cut goes on.
-                                nothing = isinstance(exc, SendRefused) or _not_written(exc)
-                                end(False, "Send error at step {}: nothing was sent.".format(i + 1)
-                                    if nothing else STEP_NOT_KNOWN.format(
-                                        step=i + 1, total=total, shown=shown[i],
-                                        rest=_not_sent(i + 1, total)))
+                                # Ctrl+C or the app's exit cut the send. The line may have gone,
+                                # so the stop steps still go before the cut goes on.
+                                if isinstance(exc, SendRefused) or _not_written(exc):
+                                    ended_early(i, f"Send error at step {i + 1}: nothing was sent.")
+                                else:
+                                    ended_early(i + 1, lambda rest, i=i: STEP_NOT_KNOWN.format(
+                                        step=i + 1, total=total, shown=shown[i], rest=rest),
+                                        may_have_gone=True)
                                 raise
                             # A sender that refused the line because playback was stopped while it
                             # waited for the port: nothing was sent, and the run was stopped.
@@ -1174,6 +1268,15 @@ class MacroRecorder:
                     ended_early(tried, "Playback error: "
                                        f"{type(exc).__name__ if has_secrets else exc}")
                     return
+                except BaseException as exc:
+                    # Ctrl+C or the app's exit cut the run between two sends: its stop steps
+                    # still go while the port is held, and the cut goes on.
+                    if not said:
+                        log.error("Macro playback interrupted: %s", type(exc).__name__)
+                        count = len(sent)
+                        ended_early(tried, lambda rest: RUN_INTERRUPTED.format(
+                            sent=count, total=total, rest=rest))
+                    raise
 
             log.info("Macro playback complete: %s", name)
             show(total, "Playback complete")

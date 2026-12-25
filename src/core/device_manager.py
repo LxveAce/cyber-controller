@@ -624,6 +624,8 @@ class DeviceManager:
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
         self._hold_owner: dict[str, int] = {}
+        # What a run holding a port is told when STOP ALL comes for that port, by port.
+        self._hold_on_stop: dict[str, Callable[[], None]] = {}
         self._owed_stops: dict[str, dict] = {}
         self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
@@ -1498,18 +1500,34 @@ class DeviceManager:
         return ConnectionBinding(conn, wire, wire.epoch if wire is not None else 0)
 
     @contextmanager
-    def hold(self, port: str, bound: ConnectionBinding, *, wait: float = 0.0) -> Iterator[None]:
+    def hold(self, port: str, bound: ConnectionBinding, *, wait: float = 0.0,
+             on_stop: Callable[[], None] | None = None) -> Iterator[None]:
         """Hold *port* for a run of several lines on the connection *bound* was made on, from
         its first line to its last. Any other write to that connection meanwhile, a typed line,
         a routing rule, a probe, waits until the run lets go and then goes as it would have. A
         second run on *port* waits up to *wait* seconds for the first to let go, and is refused
         if it has not.
 
+        A run that would stop for STOP ALL gives *on_stop*: when STOP ALL comes for *port* while
+        the run holds it, the run is told once, before STOP ALL waits for it, so the stop line
+        goes when the run lets go and not when it would have ended. A flash, erase or restore
+        gives none and is never interrupted.
+
         Raises:
             PortRunning: Another run held *port* for the whole of *wait*. Nothing was written.
         """
         owner = threading.get_ident()
         owed_event = None
+        candidate = getattr(self._stop_request, "candidate", None)
+        if candidate is not None and candidate[0] == port:
+            with self._released:
+                holder_stop = (self._hold_on_stop.pop(port, None)
+                               if self._hold_owner.get(port, owner) != owner else None)
+            if holder_stop is not None:
+                try:
+                    holder_stop()
+                except Exception:
+                    log.exception("The run holding %s could not be told to stop", port)
         with self._released:
             candidate = getattr(self._stop_request, "candidate", None)
             # Waiting for a holder that already owes this stop would send it twice on release.
@@ -1549,6 +1567,8 @@ class DeviceManager:
             if not busy and not nested:
                 self._held.add(port)
                 self._hold_owner[port] = owner
+                if on_stop is not None:
+                    self._hold_on_stop[port] = on_stop
         if busy:
             if owed_event is not None:
                 try:
@@ -1570,6 +1590,7 @@ class DeviceManager:
                 with self._released:
                     self._held.discard(port)
                     self._hold_owner.pop(port, None)
+                    self._hold_on_stop.pop(port, None)
                     self._released.notify_all()
 
     def set_owed_stop_sender(self, sender: Callable[[dict], dict]) -> None:

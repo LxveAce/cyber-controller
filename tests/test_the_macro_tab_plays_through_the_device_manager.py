@@ -41,7 +41,7 @@ class _Board:
         return True
 
     def hold(self, port, bound, **kwargs):
-        self.calls.append(("hold", port, bound))
+        self.calls.append(("hold", port, bound, kwargs.get("on_stop")))
         return "held"
 
 
@@ -60,13 +60,17 @@ def test_the_macro_tab_sends_through_the_manager_and_holds_the_port(qapp, tmp_pa
     tab = MacroTab(recorder, board)
     tab._port_combo.setCurrentIndex(tab._port_combo.findData("COM7"))
     tab._current_macro = Macro("scan", steps=[MacroStep("scanap")])
+    tab._var_ssid.setText("lab")
 
     tab._on_play()
 
     [play] = handed
     assert (play["port"], play["firmware"]) == ("COM7", "ghost_esp")
+    # The values go with the macro, so the engine can name one that would break a line.
+    assert play["macro"] is tab._current_macro and play["variables"] == {"TARGET_SSID": "lab"}
     play["send_command"]("scanap")
-    assert play["hold"]() == "held"
+    stop = object()
+    assert play["hold"](stop) == "held"
     assert board.calls == [
         ("send", "COM7", "scanap", {"origin": Origin.STEP, "bound": board.binding}),
-        ("hold", "COM7", board.binding)]
+        ("hold", "COM7", board.binding, stop)]

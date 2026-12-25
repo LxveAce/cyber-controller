@@ -485,7 +485,8 @@ class MacroTab(QWidget):
         # interpretation and the macro's own classification. The engine requires arming for
         # anything it classifies as offensive. Follow the saved confirmation settings.
         from src.config.settings import load_settings
-        resolved = resolve_macro(self._current_macro, variables)
+        template = self._current_macro
+        resolved = resolve_macro(template, variables)
         dev = self._dm.get_device(port)
         danger = safety.worst_of(
             macro_danger(resolved, resolved.device_protocol),
@@ -499,12 +500,14 @@ class MacroTab(QWidget):
         self._btn_stop.setEnabled(True)
         self._progress.setValue(0)
 
+        # The engine fills in the same values the same way once more, so what it sends is what
+        # was asked about, and a value that breaks a line can be named in its refusal.
         self._recorder.play(
-            macro=resolved,
+            macro=template,
+            variables=variables,
             send_command=lambda text: self._dm.send_text(port, text, origin=Origin.STEP,
                                                          bound=bound),
             speed_multiplier=speed,
-            # Variables are already baked into the snapshot; don't pass them again (no double sub).
             progress_callback=self._playback_signal.progress.emit,
             complete_callback=self._playback_signal.complete.emit,
             # armed is True ONLY when the resolved macro is offensive and got past the question
@@ -513,7 +516,7 @@ class MacroTab(QWidget):
             armed=bool(danger),
             async_=True,
             port=port,
-            hold=lambda: self._dm.hold(port, bound),
+            hold=lambda on_stop: self._dm.hold(port, bound, on_stop=on_stop),
             firmware=dev.firmware if dev is not None else "",
         )
 
