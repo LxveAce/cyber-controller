@@ -10,6 +10,9 @@ import threading
 import pytest
 
 from src.core.device_manager import (
+    CANNOT_CARRY,
+    NOT_BEGUN,
+    PORT_TOOK_NONE,
     Delivered,
     DeviceManager,
     NotIdentified,
@@ -24,10 +27,13 @@ from src.core.device_manager import (
     WriteResult,
     _receipt_on,
 )
+from src.core.node_crypto import NonceExhaustedError
+from src.core.node_link import NodeLink
 from src.core.port_arbitration import PortArbiter
 from src.core.serial_handler import (
     ConnectionState,
     IncompleteSerialWrite,
+    NotSentReason,
     SerialConnection,
     WriteDisposition,
 )
@@ -71,12 +77,16 @@ class Env:
         return list(self._wire())
 
 
-def on_a_port_that_takes(takes: int | None):
-    """A real serial connection over a stand-in port that takes *takes* bytes of a write."""
+def on_a_port_that_takes(takes: int | None, *, set_aside: bool = False,
+                         encoding: str = "utf-8"):
+    """A real serial connection over a stand-in port that takes *takes* bytes of a write, set
+    aside after a failed write when *set_aside*."""
     def make(_monkeypatch) -> Env:
         conn = SerialConnection("COM3")
         conn._serial = Port(takes)
         conn._state = ConnectionState.CONNECTED
+        conn._write_quarantined = set_aside
+        conn.encoding = encoding
         dm = DeviceManager(identify_on_connect=lambda: False, arbiter=PortArbiter())
         dm.attach_connection(Device(port="COM3", firmware="marauder"), conn)
         identified(dm, "COM3")
@@ -100,6 +110,36 @@ def on_a_bench(*, known: bool = True, firmware: str = "marauder", air: tuple[str
     return make
 
 
+def on_a_node(*, takes: int | None = None, spent: bool = False, open_: bool = True):
+    """A node on COM3 behind its link, over a real serial gateway on COM9 whose port takes
+    *takes* bytes of a write. With *spent* the link has used every message number its key
+    allows. The epoch is fixed so that two benches seal the same frames."""
+    def make(_monkeypatch) -> Env:
+        gateway = SerialConnection("COM9")
+        gateway._serial = Port(takes)
+        gateway._state = ConnectionState.CONNECTED
+        link = NodeLink(gateway, bytes(32), 7, port="COM3", epoch=0)
+        if spent:
+            link._sealer._epoch, link._sealer._counter = (1 << 32) - 1, 1 << 64
+        dm = DeviceManager(identify_on_connect=lambda: False, arbiter=PortArbiter())
+        dm.attach_connection(Device(port="COM3", firmware="marauder"), link)
+        identified(dm, "COM3")
+        if not open_:
+            gateway._serial = None
+        written = gateway._serial.written if open_ else []
+        return Env(dm, link, lambda: written)
+    return make
+
+
+def breaks_mid_write(failure: Exception):
+    """A bench board whose first write raises *failure*, as its port's own write would."""
+    def board() -> Board:
+        made = Board("COM3")
+        made.fails(1, failure)
+        return made
+    return board
+
+
 class NoByteChannel(Board):
     write_bytes = None
 
@@ -113,7 +153,8 @@ GATE_WORDS = ("COM3 is waiting at its Dead Man's Switch prompt. Nothing was sent
               "board first.")
 
 
-@pytest.mark.parametrize("what", ["help", Presses(2), b"\x94\xc3"], ids=["line", "presses", "frame"])
+@pytest.mark.parametrize("what", ["help", Presses(2), b"\x94\xc3"],
+                         ids=["line", "presses", "frame"])
 def test_a_gated_port_refuses_at_the_gate_and_the_board_sees_no_byte(at_its_gate, what):
     sent = at_its_gate.dm.send("COM3", what, origin=PERSON)
 
@@ -190,7 +231,7 @@ def test_a_control_character_is_declined_in_words_that_do_not_hold_it(monkeypatc
     sent = env.dm.send("COM3", "scanap\rreboot", origin=PERSON)
 
     assert sent.refusal is Refusal.DECLINED and type(sent.cause) is ValueError
-    assert "reboot" not in sent.words and "0xd" not in sent.words
+    assert (sent.words, sent.reason) == (CANNOT_CARRY, NotSentReason.CANNOT_CARRY)
     assert env.wire() == []
 
 
@@ -210,6 +251,7 @@ def test_a_port_that_takes_no_byte_and_fails_is_refused_with_the_cause(monkeypat
     sent = env.dm.send("COM3", "help", origin=PERSON)
 
     assert type(sent) is Refused and sent.refusal is Refusal.FAILED
+    assert (sent.words, sent.reason) == (PORT_TOOK_NONE, None)
     assert type(sent.cause) is IncompleteSerialWrite
     assert sent.cause.receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
     assert "help" not in sent.words and env.wire() == []
@@ -259,7 +301,7 @@ def test_a_field_of_another_outcome_is_not_there():
         Uncertain("Maybe.").refusal
 
 
-@pytest.mark.parametrize("refusal", [Refusal.DECLINED, Refusal.FAILED])
+@pytest.mark.parametrize("refusal", [Refusal.DECLINED, Refusal.FAILED, Refusal.APP_FAILED])
 def test_only_a_gates_refusal_carries_a_doubt(refusal):
     with pytest.raises(ValueError):
         Refused(refusal, "No.", (PORTAL,))
@@ -314,7 +356,8 @@ def test_a_confirmation_that_fails_leaves_the_write_delivered(monkeypatch, caplo
     _says_once_by_type(caplog)
 
 
-@pytest.mark.parametrize("what", ["help", Presses(1), b"\x94\xc3"], ids=["line", "presses", "frame"])
+@pytest.mark.parametrize("what", ["help", Presses(1), b"\x94\xc3"],
+                         ids=["line", "presses", "frame"])
 def test_only_on_another_connection_is_declined(monkeypatch, what):
     env = on_a_bench()(monkeypatch)
 
@@ -396,9 +439,20 @@ CASES = {
     "port took none": (on_a_port_that_takes(0), PERSON, None, IncompleteSerialWrite),
     "port took some": (on_a_port_that_takes(1), PERSON, None, IncompleteSerialWrite),
     "port took all": (on_a_port_that_takes(None), PERSON, None, None),
+    "port set aside": (on_a_port_that_takes(None, set_aside=True), PERSON, None, RuntimeError),
+    "a ValueError mid-write": (on_a_bench(board=breaks_mid_write(ValueError("closed file"))),
+                               PERSON, None, ValueError),
+    "node delivered": (on_a_node(), PERSON, None, None),
+    "node key spent": (on_a_node(spent=True), PERSON, None, NonceExhaustedError),
+    "node gateway not open": (on_a_node(open_=False), PERSON, None, RuntimeError),
+    "node gateway took some": (on_a_node(takes=3), PERSON, None, IncompleteSerialWrite),
+    "too long for a node frame": (on_a_node(), PERSON, None, ValueError),
 }
 LINE_ONLY = {
     "control character": (on_a_port_that_takes(None), PERSON, None, ValueError),
+    "node control character": (on_a_node(), PERSON, None, ValueError),
+    "beyond the port's encoding": (on_a_port_that_takes(None, encoding="ascii"), PERSON, None,
+                                   UnicodeEncodeError),
     "stopped first": (on_a_bench(), PERSON, lambda _env: {"unless": lambda: True}, SendRefused),
     "stop check failed": (on_a_bench(), PERSON, lambda _env: {"unless": _check_breaks},
                           CheckBroke),
@@ -411,11 +465,20 @@ BYTES["no byte channel"] = (on_a_bench(board=lambda: NoByteChannel("COM3")), PER
                             SendRefused)
 BYTES["replaced connection"] = (on_a_bench(), PERSON, None, SendRefused)
 
+#: The message a case sends in place of each door's own, by door.
+MESSAGES = {
+    "control character": {"send_text": "help\rreboot"},
+    "node control character": {"send_text": "help\rreboot"},
+    "beyond the port's encoding": {"send_text": "caf\u00e9"},
+    "too long for a node frame": {"send_text": "x" * 230, "send_bytes": b"x" * 220},
+}
+
 DOORS = {
     "send_text": ({**CASES, **LINE_ONLY},
                   lambda env, line, kw: env.dm.send_text("COM3", line, **kw),
                   lambda env, line, kw: env.dm.send("COM3", line, **kw), "help"),
-    "send_interrupt": (CASES,
+    "send_interrupt": ({name: case for name, case in CASES.items()
+                        if name != "too long for a node frame"},
                        lambda env, n, kw: env.dm.send_interrupt("COM3", n, **kw),
                        lambda env, n, kw: env.dm.send("COM3", Presses(n), **kw), 2),
 }
@@ -455,8 +518,7 @@ def test_each_old_door_gives_what_the_door_says_and_writes_the_same(monkeypatch,
             return env.dm.send("COM3", payload, only_on=conn, **kw)
     else:
         cases, old, new, message = DOORS[door]
-        if name == "control character":
-            message = "help\rreboot"
+    message = MESSAGES.get(name, {}).get(door, message)
     make, origin, extra, raised = cases[name]
 
     before = make(monkeypatch)
@@ -495,10 +557,9 @@ def test_a_check_that_fails_before_the_write_is_refused_and_nothing_went(monkeyp
 
     sent = env.dm.send("COM3", "scanap secret", origin=PERSON, **{check: _check_breaks})
 
-    assert type(sent) is Refused and sent.refusal is Refusal.DECLINED
-    assert type(sent.cause) is CheckBroke
-    assert "scanap" not in sent.words and "checked" not in sent.words
-    assert env.wire() == []
+    assert type(sent) is Refused
+    assert (sent.refusal, sent.words, sent.reason) == (Refusal.APP_FAILED, NOT_BEGUN, None)
+    assert type(sent.cause) is CheckBroke and env.wire() == []
 
 
 def test_a_frame_handed_no_connection_is_refused_as_it_always_was(monkeypatch):
@@ -510,6 +571,114 @@ def test_a_frame_handed_no_connection_is_refused_as_it_always_was(monkeypatch):
     assert type(refused.value) is SendRefused
     assert str(refused.value) == "The device on COM3 has no byte channel."
     assert env.wire() == []
+
+
+KEY_SPENT = ("The link to COM3 has sealed every message its key allows, and it never uses a "
+             "message number twice. A new key for the node starts them again. Nothing was "
+             "sent.")
+
+
+@pytest.mark.parametrize("what", ["help", Presses(2), b"\x94\xc3"],
+                         ids=["line", "presses", "frame"])
+def test_a_node_whose_key_is_spent_is_refused_before_its_gateway(monkeypatch, what):
+    env = on_a_node(spent=True)(monkeypatch)
+
+    sent = env.dm.send("COM3", what, origin=PERSON)
+
+    assert type(sent) is Refused and type(sent.cause) is NonceExhaustedError
+    assert (sent.refusal, sent.words, sent.reason) == (
+        Refusal.FAILED, KEY_SPENT, NotSentReason.KEY_SPENT)
+    assert env.wire() == []
+
+
+def test_the_old_door_raises_what_it_always_raised_for_a_spent_key(monkeypatch):
+    env = on_a_node(spent=True)(monkeypatch)
+
+    with pytest.raises(NonceExhaustedError) as raised:
+        env.dm.send_text("COM3", "help", origin=PERSON)
+
+    assert type(raised.value) is NonceExhaustedError
+    assert str(raised.value) == "nonce space exhausted for this key \u2014 rotate the key"
+    assert env.wire() == []
+
+
+@pytest.mark.parametrize("what, size", [("x" * 230, 231), (b"x" * 220, 220)],
+                         ids=["line", "frame"])
+def test_a_message_too_long_for_a_node_frame_is_refused_by_the_link_not_the_port(monkeypatch,
+                                                                                 what, size):
+    env = on_a_node()(monkeypatch)
+
+    sent = env.dm.send("COM3", what, origin=PERSON)
+
+    assert (sent.refusal, sent.reason) == (Refusal.FAILED, NotSentReason.TOO_LONG)
+    assert sent.words == (f"This is {size} bytes, and one frame to a node carries at most 219. "
+                          "The link does not split a message, so nothing was sent.")
+    assert "port" not in sent.words and env.wire() == []
+    assert str(sent.cause) == (f"payload {size}B exceeds the node MTU budget (219B); "
+                               "fragmentation is not implemented yet")
+
+
+@pytest.mark.parametrize("make, line", [
+    (on_a_port_that_takes(None), "help\rreboot"),
+    (on_a_node(), "help\rreboot"),
+    (on_a_port_that_takes(None, encoding="ascii"), "caf\u00e9"),
+],
+                         ids=["serial control", "node control", "serial encoding"])
+def test_a_line_neither_transport_can_carry_is_declined_as_such(monkeypatch, make, line):
+    env = make(monkeypatch)
+
+    sent = env.dm.send("COM3", line, origin=PERSON)
+
+    assert (sent.refusal, sent.words, sent.reason) == (
+        Refusal.DECLINED, CANNOT_CARRY, NotSentReason.CANNOT_CARRY)
+    assert isinstance(sent.cause, ValueError) and env.wire() == []
+
+
+@pytest.mark.parametrize("make, words, reason", [
+    (on_a_port_that_takes(None, set_aside=True),
+     "A write to COM3 failed before this one, so it takes no other until it is connected "
+     "again. Nothing was sent.", NotSentReason.SET_ASIDE),
+    (on_a_node(open_=False), "COM9 is not connected. Nothing was sent.",
+     NotSentReason.NOT_OPEN),
+], ids=["serial set aside", "node gateway not open"])
+def test_a_port_never_tried_is_refused_in_words_that_say_why(monkeypatch, make, words, reason):
+    env = make(monkeypatch)
+
+    sent = env.dm.send("COM3", "help", origin=PERSON)
+
+    assert (sent.refusal, sent.words, sent.reason) == (Refusal.FAILED, words, reason)
+    assert "failed before it took" not in sent.words and env.wire() == []
+
+
+@pytest.mark.parametrize("make, wire", [
+    (on_a_port_that_takes(2), [b"he"]),
+    (on_a_node(takes=3), None),
+    (on_a_bench(board=breaks_mid_write(ValueError("closed file"))), []),
+    (on_a_bench(board=breaks_mid_write(RuntimeError("closed file"))), []),
+], ids=["serial took some", "node gateway took some", "a ValueError", "a RuntimeError"])
+def test_a_failure_once_the_transport_was_entered_is_uncertain_unless_it_says(monkeypatch,
+                                                                               make, wire):
+    env = make(monkeypatch)
+
+    sent = env.dm.send("COM3", "help", origin=PERSON)
+
+    assert type(sent) is Uncertain and sent.words == (
+        "The write failed after it began. Some or all of it may have reached the board.")
+    if wire is not None:
+        assert env.wire() == wire
+    else:
+        assert len(env.wire()) == 1 and len(env.wire()[0]) == 3
+
+
+def test_a_refusal_s_reason_goes_only_with_its_own_kind():
+    with pytest.raises(ValueError):
+        Refused(Refusal.GATE, "No.", reason=NotSentReason.TOO_LONG)
+    with pytest.raises(ValueError):
+        Refused(Refusal.DECLINED, "No.", reason=NotSentReason.TOO_LONG)
+    with pytest.raises(ValueError):
+        Refused(Refusal.FAILED, "No.", reason=NotSentReason.CANNOT_CARRY)
+    with pytest.raises(ValueError):
+        Refused(Refusal.APP_FAILED, "No.", reason=NotSentReason.NOT_OPEN)
 
 
 class _Waits:

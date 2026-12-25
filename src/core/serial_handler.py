@@ -154,6 +154,52 @@ def nothing_written(failure: Exception, requested: int) -> Exception:
     return failure
 
 
+class NotSentReason(Enum):
+    """Why a connection refused a write before it handed the port any of it."""
+
+    #: The connection is not open, or is not connected yet or any more.
+    NOT_OPEN = "not_open"
+    #: A write failed on it before, and it takes no other until it is connected again.
+    SET_ASIDE = "set_aside"
+    #: Another write, or a protocol stream that holds the port, has it.
+    IN_USE = "in_use"
+    #: The connection changed as the write was about to begin.
+    CHANGED = "changed"
+    #: The line holds a character a command line does not take, or one its encoding cannot
+    #: carry.
+    CANNOT_CARRY = "cannot_carry"
+    #: It is longer than the link carries in one frame.
+    TOO_LONG = "too_long"
+    #: The link's key has sealed every message it ever may.
+    KEY_SPENT = "key_spent"
+    #: The link's key was replaced.
+    KEY_RETIRED = "key_retired"
+
+
+@dataclass(frozen=True, slots=True)
+class NotSent:
+    """A connection's own account of a write it refused before the port: why, as a kind, and
+    what a person is told, in the app's words. Neither holds the message."""
+
+    reason: NotSentReason
+    words: str
+
+
+#: What a person is told of a line refused for a character the line cannot carry.
+CANNOT_CARRY = ("This holds a character a board's command line does not take: a control "
+                "character, or one its encoding cannot carry. Nothing was sent.")
+
+
+def not_sent(failure: Exception, reason: NotSentReason, words: str,
+             requested: int | None = None) -> Exception:
+    """*failure*, raised by a connection that refused a write before the port, carrying why
+    (:class:`NotSent`), and the receipt :func:`nothing_written` gives when *requested* bytes were
+    counted. Its type and its own words stay as they were: the callers that catch it read
+    those."""
+    failure.not_sent = NotSent(reason, words)
+    return failure if requested is None else nothing_written(failure, requested)
+
+
 def command_payload(data: str, line_ending: str = "\n", encoding: str = "utf-8") -> bytes:
     """Validate and encode one text command before any transport I/O: the bytes
     :meth:`SerialConnection.write` puts on the port for *data*.
@@ -1496,7 +1542,11 @@ class SerialConnection:
 
     def _command_payload(self, data: str) -> bytes:
         """Validate and encode one text command before any transport I/O."""
-        return command_payload(data, self.line_ending, self.encoding)
+        try:
+            return command_payload(data, self.line_ending, self.encoding)
+        except ValueError as failure:
+            not_sent(failure, NotSentReason.CANNOT_CARRY, CANNOT_CARRY)
+            raise
 
     def write_receipt(self, data: str) -> WriteReceipt:
         """Attempt one text-command write and return payload-free delivery truth.
@@ -1609,35 +1659,37 @@ class SerialConnection:
             if self._managed_stream is not None or transaction.managed_lease is not None:
                 if not self._managed_write_current_locked(transaction.managed_lease,
                                                            transaction.expected_incarnation):
-                    raise nothing_written(
+                    raise not_sent(
                         ManagedSerialUnavailable("Exclusive managed serial admission refused"),
-                        transaction.requested)
+                        NotSentReason.IN_USE, self._held_by_a_stream(), transaction.requested)
             serial_handle = self._serial
             incarnation = self._serial_incarnation
             starting_state_generation = self._state_generation
             starting_state = self._state
             starting_quarantine = self._write_quarantined
             if serial_handle is None:
-                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
-                                      transaction.requested)
+                raise self._not_open(transaction)
             if starting_quarantine:
-                raise nothing_written(
+                raise not_sent(
                     RuntimeError("Serial transport is quarantined; reconnect required"),
-                    transaction.requested)
+                    NotSentReason.SET_ASIDE,
+                    f"A write to {self.port} failed before this one, so it takes no other until "
+                    "it is connected again. Nothing was sent.", transaction.requested)
             # ``connect()`` publishes CONNECTED while its outer call is still in progress. A
             # CONNECTED callback may perform its first synchronous write, but ERROR callbacks and
             # every earlier startup phase must remain unable to touch the transport.
             if starting_state is not ConnectionState.CONNECTED:
-                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
-                                      transaction.requested)
+                raise self._not_open(transaction)
 
             active_transaction = self._write_transaction
             if (
                 active_transaction is not None
                 and self._write_incarnation_is_current_locked(active_transaction)
             ):
-                raise nothing_written(RuntimeError("Serial write already in progress"),
-                                      transaction.requested)
+                raise not_sent(RuntimeError("Serial write already in progress"),
+                               NotSentReason.IN_USE,
+                               f"Another write to {self.port} was under way. Nothing was sent.",
+                               transaction.requested)
             transaction.serial_handle = serial_handle
             transaction.incarnation = incarnation
             transaction.starting_state_generation = starting_state_generation
@@ -1651,20 +1703,20 @@ class SerialConnection:
                 or self._state is not starting_state
                 or self._write_quarantined is not starting_quarantine
             ):
-                raise nothing_written(RuntimeError("Serial connection changed before write"),
-                                      transaction.requested)
+                raise not_sent(RuntimeError("Serial connection changed before write"),
+                               NotSentReason.CHANGED, self._changed_under_it(),
+                               transaction.requested)
             if serial_is_open is not True:
-                raise nothing_written(RuntimeError(f"Not connected to {self.port}"),
-                                      transaction.requested)
+                raise self._not_open(transaction)
             if transaction.managed_lease is not None:
                 # Resolve descriptors before actual transport entry, then recheck both authorities.
                 transaction.adapter_write = serial_handle.write
                 if (not self._managed_write_current_locked(transaction.managed_lease,
                                                             transaction.expected_incarnation)
                         or not self._write_incarnation_is_current_locked(transaction)):
-                    raise nothing_written(
+                    raise not_sent(
                         ManagedSerialUnavailable("Managed serial changed before write"),
-                        transaction.requested)
+                        NotSentReason.CHANGED, self._changed_under_it(), transaction.requested)
 
             # The marker precedes the helper call. A control exception before actual adapter entry
             # is conservatively uncertain; the call opcode remains protected by this ``with`` so an
@@ -1723,6 +1775,19 @@ class SerialConnection:
                 transaction.requested,
             )
         return attempt
+
+    def _not_open(self, transaction: _WriteTransaction) -> RuntimeError:
+        return not_sent(RuntimeError(f"Not connected to {self.port}"), NotSentReason.NOT_OPEN,
+                        f"{self.port} is not connected. Nothing was sent.",
+                        transaction.requested)
+
+    def _changed_under_it(self) -> str:
+        return (f"The connection to {self.port} changed as this was about to be written. "
+                "Nothing was sent.")
+
+    def _held_by_a_stream(self) -> str:
+        return (f"{self.port} is held for a protocol stream of the app's own, and this write is "
+                "not part of it. Nothing was sent.")
 
     def _perform_write_transport_attempt(
         self,

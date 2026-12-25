@@ -30,7 +30,14 @@ from src.core.deadman_auth import (
 )
 from src.core.drivers import driver_for
 from src.core.port_arbitration import PortArbiter, desktop_ports
-from src.core.serial_handler import SerialConnection, WriteDisposition, WriteReceipt
+from src.core.serial_handler import (
+    CANNOT_CARRY,
+    NotSent,
+    NotSentReason,
+    SerialConnection,
+    WriteDisposition,
+    WriteReceipt,
+)
 from src.models.device import BoardType, Device
 
 log = logging.getLogger(__name__)
@@ -227,10 +234,16 @@ class Refusal(Enum):
     GATE = "gate"
     #: The manager's own rules, the state of the port, the message itself or the caller's own
     #: check: no connection, not the connection the run was started on, not identified, no
-    #: channel for this message, a control character, a run that was stopped first.
+    #: channel for this message, a character the line cannot carry, a run that was stopped
+    #: first.
     DECLINED = "declined"
-    #: The write was tried and the port failed before any byte left.
+    #: The connection: its port took none of the write, or it refused the write before the port
+    #: for its own reason (``Refused.reason``), such as a connection that is not open, a link
+    #: whose frame is too short for it or whose key can seal no more.
     FAILED = "failed"
+    #: The app failed before the write began: a check the caller asked for right before it, or
+    #: the app's own work to get there, raised.
+    APP_FAILED = "app_failed"
 
 
 class WriteResult:
@@ -278,7 +291,8 @@ class Refused(WriteResult):
     """No byte of the write left the computer.
 
     Raises:
-        ValueError: A doubt on a refusal that is not a gate's.
+        ValueError: A doubt on a refusal that is not a gate's, or a reason on a refusal that is
+            not the connection's own.
     """
 
     _DISPOSITION = WriteDisposition.DEFINITELY_NOT_WRITTEN
@@ -293,10 +307,23 @@ class Refused(WriteResult):
     doubt: tuple[str, ...] = ()
     #: The failure behind it, for the log. Not shown.
     cause: BaseException | None = None
+    #: Why the connection refused it before the port, when it did: ``CANNOT_CARRY`` is declined,
+    #: every other reason failed.
+    reason: NotSentReason | None = None
 
     def __post_init__(self) -> None:
         if self.doubt and self.refusal is not Refusal.GATE:
             raise ValueError("Only a gate's refusal carries a doubt.")
+        if self.reason is None:
+            return
+        if type(self.reason) is not NotSentReason:
+            raise TypeError("A refusal's reason is a NotSentReason.")
+        if self.refusal is not _REFUSAL_FOR.get(self.reason, Refusal.FAILED):
+            raise ValueError("A connection's reason goes only with its own kind of refusal.")
+
+
+#: The refusal a connection's reason makes, where it is not ``FAILED``.
+_REFUSAL_FOR = {NotSentReason.CANNOT_CARRY: Refusal.DECLINED}
 
 
 @dataclass(frozen=True)
@@ -519,24 +546,34 @@ def _receipt_on(failure: BaseException) -> object:
     dictionary or supplies a receipt descriptor makes the receipt unreadable (``None``).
     Neither lookup runs failure code.
     """
+    return _own(failure, "receipt")
+
+
+def _not_sent_on(failure: BaseException) -> NotSent | None:
+    """The account a connection put on *failure* itself of a write it refused before the port,
+    read as :func:`_receipt_on` reads a receipt. Anything else in its place says nothing."""
+    said = _own(failure, "not_sent")
+    if type(said) is NotSent and type(said.reason) is NotSentReason and type(said.words) is str:
+        return said
+    return None
+
+
+def _own(failure: BaseException, name: str) -> object:
     if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
         return None
-    receipt = BaseException.__dict__["__dict__"].__get__(failure, BaseException).get(
-        "receipt", _NO_RECEIPT)
-    if receipt is not _NO_RECEIPT:
-        return receipt
-    inherited = inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
+    own = BaseException.__dict__["__dict__"].__get__(failure, BaseException).get(
+        name, _NO_RECEIPT)
+    if own is not _NO_RECEIPT:
+        return own
+    inherited = inspect.getattr_static(failure, name, _NO_RECEIPT)
     if (inherited is not _NO_RECEIPT
             and inspect.getattr_static(type(inherited), "__get__", None) is not None):
         return None
     return _NO_RECEIPT
 
 
-#: What a person is told of a write the port failed before it took any of it.
+#: What a person is told of a write the port was handed and failed before it took any of it.
 PORT_TOOK_NONE = "The port failed before it took any of this. Nothing was sent."
-#: ... of a line refused before the port for a character the line cannot carry.
-CANNOT_CARRY = ("This holds a character a board's command line does not take: a control "
-                "character, or one its encoding cannot carry. Nothing was sent.")
 #: ... of a failure in the app before the write began, which no byte can have followed.
 NOT_BEGUN = "The app failed before this was written. Nothing was sent."
 #: ... of a write that failed in a way that does not say whether any of it left.
@@ -544,14 +581,25 @@ MAY_HAVE_GONE = ("The write failed after it began. Some or all of it may have re
                  "board.")
 
 
-def _what_failed(failure: BaseException, receipt: object) -> Refused | Uncertain:
+def _what_failed(failure: BaseException, receipt: object, *,
+                 entered: bool = False) -> Refused | Uncertain:
     """What the write that raised *failure* came to, from *receipt*, which :func:`_receipt_on`
-    read on it: by the receipt first, and by the failure's kind only when it carries none. The
-    serial layer gives a receipt to every failure raised once the port was handed the write, so
-    one with none was raised before it when it is a refusal of this layer or a ``ValueError``,
-    a line with a control character or one its encoding cannot carry. Any other failure with no
-    receipt may have put the line on the board. Never raises."""
+    read on it. A connection's own account of a refusal before the port (:func:`_not_sent_on`)
+    comes first, then the receipt, and the failure's kind only when it carries neither.
+
+    The serial layer gives a receipt to every failure raised once the port was handed the
+    write. A failure with neither, from a write not known to have *entered* the connection, was
+    raised before it when it is a refusal of this layer or a ``ValueError``, which is how a line
+    with a character it cannot carry has always been refused. Once the write entered the
+    connection, only its account or its receipt says that nothing went. Any other failure may
+    have put the line on the board. Never raises."""
+    said = _not_sent_on(failure)
+    if said is not None:
+        return Refused(_REFUSAL_FOR.get(said.reason, Refusal.FAILED), said.words, cause=failure,
+                       reason=said.reason)
     if receipt is _NO_RECEIPT:
+        if entered:
+            return Uncertain(MAY_HAVE_GONE, failure)
         if isinstance(failure, PortGated):
             return Refused(Refusal.GATE, failure.own_words, failure.doubt, failure)
         if isinstance(failure, SendRefused):
@@ -565,9 +613,10 @@ def _what_failed(failure: BaseException, receipt: object) -> Refused | Uncertain
 
 
 def _port_took_none(failure: BaseException) -> bool:
-    """Whether the serial layer's receipt on *failure* says that the port took none of the
-    write that raised it. Anything else in its place, or a receipt that cannot be read, proves
-    nothing."""
+    """Whether the connection says that none of the write that raised *failure* reached the
+    port: the serial layer's receipt says the port took none, or the connection refused it
+    before the port for a reason of its own other than the line. Anything else in its place, or
+    a receipt that cannot be read, proves nothing."""
     went = _what_failed(failure, _receipt_on(failure))
     return went.refused and went.refusal is Refusal.FAILED
 
@@ -2266,16 +2315,18 @@ class DeviceManager:
             return written
 
         try:
-            if not self._admitted(port, conn, origin, put, bound, stop):
-                channel = "byte" if isinstance(what, bytes) else "text command"
-                raise SendRefused(NO_CHANNEL.format(port=port, channel=channel))
+            written = self._admitted(port, conn, origin, put, bound, stop)
         except Exception as failure:
             if began:
-                return _what_failed(failure, _receipt_on(failure))
-            # Nothing was handed to the port, whatever the failure carries or says.
+                return _what_failed(failure, _receipt_on(failure), entered=True)
+            # Nothing was handed to the connection, whatever the failure carries or says.
             if isinstance(failure, SendRefused):
                 return _what_failed(failure, _NO_RECEIPT)
-            return Refused(Refusal.DECLINED, NOT_BEGUN, cause=failure)
+            return Refused(Refusal.APP_FAILED, NOT_BEGUN, cause=failure)
+        if not written:
+            channel = "byte" if isinstance(what, bytes) else "text command"
+            return _what_failed(SendRefused(NO_CHANNEL.format(port=port, channel=channel)),
+                                _NO_RECEIPT)
         if stop:
             with self._lock:
                 device = self._devices.get(port)

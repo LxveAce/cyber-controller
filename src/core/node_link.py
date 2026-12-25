@@ -38,11 +38,12 @@ from src.core.node_crypto import (
     VERSION,
     AuthenticationError,
     FrameSealer,
+    NonceExhaustedError,
     ReplayWindow,
     max_plaintext,
     unseal,
 )
-from src.core.serial_handler import ConnectionState, nothing_written
+from src.core.serial_handler import CANNOT_CARRY, ConnectionState, NotSentReason, not_sent
 
 log = logging.getLogger(__name__)
 
@@ -302,8 +303,13 @@ class NodeLink:
     def write(self, data: str) -> None:
         """Send one command line to the node (control-byte guarded, sealed, base64-framed)."""
         cleaned = data.rstrip("\r\n")
-        _reject_control_chars(cleaned)
-        self._send_sealed((cleaned + self.line_ending).encode(self.encoding))
+        try:
+            _reject_control_chars(cleaned)
+            payload = (cleaned + self.line_ending).encode(self.encoding)
+        except ValueError as failure:
+            not_sent(failure, NotSentReason.CANNOT_CARRY, CANNOT_CARRY)
+            raise
+        self._send_sealed(payload)
 
     def write_bytes(self, payload: bytes) -> None:
         """Send a raw byte payload to the node, sealed (no line terminator, no text guard)."""
@@ -316,15 +322,27 @@ class NodeLink:
     def _send_sealed(self, payload: bytes) -> None:
         if len(payload) > self._max_pt:
             # The link cannot fragment a command. Refuse it rather than truncate it.
-            raise nothing_written(ValueError(
+            raise not_sent(ValueError(
                 f"payload {len(payload)}B exceeds the node MTU budget ({self._max_pt}B); "
                 f"fragmentation is not implemented yet"
-            ), len(payload))
+            ), NotSentReason.TOO_LONG,
+                f"This is {len(payload)} bytes, and one frame to a node carries at most "
+                f"{self._max_pt}. The link does not split a message, so nothing was sent.",
+                len(payload))
         with self._io_lock:
             if self._retired:
-                error = RuntimeError("Node key retired. Open a new link.")
-                raise nothing_written(error, len(payload))
-            frame = self._sealer.seal(payload)
+                raise not_sent(
+                    RuntimeError("Node key retired. Open a new link."), NotSentReason.KEY_RETIRED,
+                    f"The key of the link to {self.port} was replaced, so this link sends "
+                    "nothing more. Nothing was sent.", len(payload))
+            try:
+                frame = self._sealer.seal(payload)
+            except NonceExhaustedError as failure:
+                not_sent(failure, NotSentReason.KEY_SPENT,
+                         f"The link to {self.port} has sealed every message its key allows, and "
+                         "it never uses a message number twice. A new key for the node starts "
+                         "them again. Nothing was sent.", len(payload))
+                raise
             line = base64.b64encode(frame).decode("ascii")  # control-char-free -> passes the gateway guard
             self._gateway.write(line)
 
