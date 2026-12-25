@@ -208,6 +208,10 @@ def test_private_atomic_write_replaces_an_existing_file_with_owner_only_access(t
     files.atomic_write_private(path, b"{}")
     assert path.read_bytes() == b"{}"
     assert list(tmp_path.iterdir()) == [path]
+    assert_owner_only(path)
+
+
+def assert_owner_only(path):
     if os.name != "nt":
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         return

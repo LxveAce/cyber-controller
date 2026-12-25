@@ -24,6 +24,8 @@ from src.core.toolkit.reference_index import ReferenceIndex
 from src.protocols.dragon_detector import DragonDetectorProtocol
 from src.ui.web.workspace.handlers import wire_evidence
 from tests.test_alert_classify import observation
+from tests.test_field_scaffold import assert_owner_only
+from tests.test_log_files import _a_link_to_a_folder
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_drive_live import opened
 
@@ -98,7 +100,7 @@ def event(client, record, order="recent", flagged=False):
 def read(client, headers, record, **options):
     reply = client.post(INVOKE, headers=headers, json=event(client, record, **options))
     assert reply.status_code == 200, reply.json
-    assert "private" not in reply.text and "25:DF" not in reply.text
+    assert "private" not in reply.text and "25:DF" not in reply.text and "0025DF" not in reply.text
     return reply.json["result"]
 
 
@@ -350,20 +352,43 @@ def test_detector_and_tentative_travel(tmp_path):
 def check_export(root, receipt):
     assert receipt["kind"] == "evidenceExport" and receipt["folder"] == "evidence-exports"
     assert receipt["file"] == "evidence-" + receipt["sha256"][:20] + ".json"
-    data = (root / receipt["folder"] / receipt["file"]).read_bytes()
+    path = root / receipt["folder"] / receipt["file"]
+    assert_owner_only(path)
+    data = path.read_bytes()
     assert sha256(data).hexdigest() == receipt["sha256"] and len(data) == receipt["bytes"]
-    assert b"private" not in data and b"25:DF" not in data and b"example.invalid" not in data
+    assert b"private" not in data and b"25:DF" not in data and b"0025DF" not in data
+    assert b"example.invalid" not in data
     saved = json.loads(data)
+    assert saved.keys() == {"version", "rows", "total", "gaps", "flaggedOnly", "order", "withheld", "uncertainty"}
     assert len(saved["rows"]) == receipt["rows"]
+    common = {"kind", "radio", "category", "grade", "signal", "sources", "time", "count", "priority", "flagged"}
+    for row in saved["rows"]:
+        observation = row["kind"] in ("Network", "Bluetooth")
+        assert row.keys() == common | ({"estimated", "assessment"} if observation else {"first", "state"})
     return saved
+
+
+def export_event(client, headers, record):
+    message = event(client, record)
+    view = client.post(INVOKE, headers=headers, json=message).json["result"]
+    return dict(message, id=EXPORT, request={**message["request"], "proof": view["proof"]})
+
+
+def test_export_refuses_linked_folder(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        message = export_event(client, headers, records[0])
+        elsewhere = tmp_path / "elsewhere"
+        _a_link_to_a_folder(tmp_path / "evidence-exports", elsewhere)
+        reply = client.post(INVOKE, headers=headers, json=message)
+        assert reply.status_code == 409 and reply.json["refused"]
+        assert "without links" in reply.json["error"]
+        assert not list(elsewhere.iterdir())
 
 
 def test_export_review_binds_source_and_bytes(tmp_path):
     with workspace(tmp_path) as (client, headers, field, engine, records):
         folder = tmp_path / "evidence-exports"
-        message = event(client, records[0])
-        view = client.post(INVOKE, headers=headers, json=message).json["result"]
-        message.update(id=EXPORT, request={**message["request"], "proof": view["proof"]})
+        message = export_event(client, headers, records[0])
 
         def send(token=None, payload=message, **extra):
             decision = {"X-Workspace-Decision": token, "X-Workspace-Confirm": "true"} if token else {}
