@@ -77,6 +77,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On Windows, the `full` and `qtweb` extras hold PyQt5 below 5.15.12 and PyQtWebEngine below 5.15.8 after a PyQt5 5.15.12 install failed at Qt application startup in testing.
 - A cancel while qFlipper-cli is being fetched for a Flipper flash is heard within a quarter of a second once the server has begun to answer, even from one that keeps sending a little, and the flash ends cancelled with nothing written, on the qFlipper backend and on a custom profile's esptool backend alike. The log says every few seconds how much of qFlipper has come. A cancel used to wait for the whole download, and a fetch that then failed was reported as a failure. A Flipper package whose firmware is empty is refused before anything is written. A custom profile that writes a Flipper on the esptool backend is refused with nothing written while another qFlipper run has the Flipper, and its errors name qFlipper-cli.
 - A STOP ALL receipt and the activity log name a partner session and a live capture that were asked to stop. They used to be listed as other work in the app.
+- Drive resumes past unreadable saved rows and shows how many it skipped. Whole-drive survey exports keep the readable rows and report the skipped count in the `X-Drive-Damaged-Rows` response header.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

@@ -175,7 +175,7 @@ def _download(store, session_id, fmt, part):
     with ZipFile(payload, "w") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
-    return f"{session_id}.{fmt}.zip", payload.getvalue(), "application/zip"
+    return f"{session_id}.{fmt}.zip", payload.getvalue(), "application/zip", None
 
 
 def register(app, ctx):
@@ -350,8 +350,10 @@ def register(app, ctx):
         store = service("drive_store")
         if store.load(id).state not in ("stopped", "incomplete"):
             return {"error": "Finish recording before exporting."}, 409
-        name, payload, mime = _download(store, id, request.args.get("format"), _part())
+        name, payload, mime, damaged = _download(store, id, request.args.get("format"), _part())
         response = Response(payload, mimetype=mime)
+        if damaged is not None:
+            response.headers["X-Drive-Damaged-Rows"] = str(damaged)
         response.headers.set("Content-Disposition", "attachment", filename=name)
         response.cache_control.no_store = True
         return response

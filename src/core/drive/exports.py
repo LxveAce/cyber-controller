@@ -17,12 +17,21 @@ from .board_feed import session_ports
 from .store import SessionStore
 
 
-def _records(store, session_id, stream, record):
+def _records(store, session_id, stream, record, damaged=None):
     cursor = 0
     while True:
         page = store.read(session_id, stream, cursor, 4096)
+        if damaged is not None:
+            damaged[stream] += page.dropped
         for row in page.rows:
-            yield record.from_json(row)
+            try:
+                item = record.from_json(row)
+            except ValueError:
+                if damaged is None:
+                    raise
+                damaged[stream] += 1
+                continue
+            yield item
         if not page.rows or page.next_cursor <= cursor:
             return
         cursor = page.next_cursor
@@ -134,25 +143,34 @@ def _gpx(track) -> str:
     return "\n".join(lines)
 
 
-def export(store: SessionStore, id: str, fmt: str, part: int | None = None) -> tuple[str, bytes, str]:
-    """Return the attachment filename, UTF-8 payload and media type."""
+def export(store: SessionStore, id: str, fmt: str,
+           part: int | None = None) -> tuple[str, bytes, str, int | None]:
+    """Return the filename, UTF-8 payload, media type and unread row count for a whole drive."""
+    from collections import Counter
+
     session = store.load(id)
-    observations = _records(store, id, "observations", Observation)
-    track = _records(store, id, "track", TrackPoint)
+    damaged = Counter() if part is None else None
+    observations = _records(store, id, "observations", Observation, damaged)
+    track = _records(store, id, "track", TrackPoint, damaged)
+
+    def attachment(name, text, mime):
+        return name, text.encode(), mime, damaged.total() if damaged is not None else None
+
     if part is not None and (fmt != "wigle" or type(part) is not int):
         raise ValueError("expected a WiGLE part index")
     if fmt == "wigle":
         text = _wigle(session, observations, part)
         stem = id if part is None else f"{id}-{part}"
-        return f"{stem}.wigle.csv", text.encode(), "text/csv"
+        return attachment(f"{stem}.wigle.csv", text, "text/csv")
     if fmt == "summary":
-        return f"{id}.summary.csv", summary_csv.summarize(observations).encode(), "text/csv"
+        return attachment(f"{id}.summary.csv", summary_csv.summarize(observations), "text/csv")
     if fmt == "csv":
-        return f"{id}.csv", _csv(observations).encode(), "text/csv"
+        return attachment(f"{id}.csv", _csv(observations), "text/csv")
     if fmt == "kml":
-        return f"{id}.kml", _kml(observations, track).encode(), "application/vnd.google-earth.kml+xml"
+        return attachment(f"{id}.kml", _kml(observations, track),
+                          "application/vnd.google-earth.kml+xml")
     if fmt == "gpx":
-        return f"{id}.gpx", _gpx(track).encode(), "application/gpx+xml"
+        return attachment(f"{id}.gpx", _gpx(track), "application/gpx+xml")
     if fmt == "geojson":
         data = _geojson(observations, track)
         mime = "application/geo+json"
@@ -165,4 +183,4 @@ def export(store: SessionStore, id: str, fmt: str, part: int | None = None) -> t
         mime = "application/json"
     else:
         raise ValueError("unknown survey format")
-    return f"{id}.{fmt}", json.dumps(data, allow_nan=False).encode(), mime
+    return attachment(f"{id}.{fmt}", json.dumps(data, allow_nan=False), mime)

@@ -1,7 +1,13 @@
+import json
+from hashlib import sha256
+from types import SimpleNamespace
+
 import pytest
 
+from src.core.drive import exports, store
 from tests.test_boards_workspace import ONE, ROOT, TWO, selection
 from tests.test_boards_workspace import field as field
+from tests.test_drive_files import survey as survey
 
 THREE = "02:00:00:00:00:03"
 SUFFIX = " could not be read. The rest are in use."
@@ -92,3 +98,69 @@ def test_a_later_resume_says_the_latest_number(drive):
     assert warnings(resume(drive)) == []
     assert warnings(drive.state()) == []
     assert warnings(keep(drive)) == []
+
+
+@pytest.fixture
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: 1700000000))
+
+
+def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
+    formats = ("wigle", "summary", "csv", "kml", "geojson", "json", "gpx")
+
+    def check(fmt, count, addresses):
+        _, payload, _, damaged = exports.export(drive.store, drive.id, fmt)
+        assert damaged == count
+        response = drive.client.get(drive.path + "/export?format=" + fmt)
+        assert response.status_code == 200
+        assert response.headers["X-Drive-Damaged-Rows"] == str(count)
+        assert response.data == payload
+        assert b"not an address" not in payload and b"north" not in payload
+        for address in (ONE, TWO, THREE):
+            assert (address.encode() in payload) == (address in addresses)
+
+    original = drive.observations.read_bytes()
+    damage(drive.observations)
+    for fmt in formats[:-1]:
+        check(fmt, 1, (ONE, THREE))
+    check("gpx", 0, ())
+
+    drive.observations.write_bytes(original)
+    track = drive.folder / "track.jsonl"
+    point = track.read_bytes()
+    track.write_bytes(json.dumps(dict(json.loads(point), lat="north")).encode() + b"\n")
+    for fmt in formats:
+        reads_track = fmt in ("kml", "gpx", "geojson", "json")
+        check(fmt, int(reads_track), () if fmt == "gpx" else (ONE, TWO, THREE))
+
+    track.write_bytes(point)
+    first, _, third = original.splitlines(keepends=True)
+    drive.observations.write_bytes(first + b"not json\n" + third)
+    for fmt in formats[:-1]:
+        check(fmt, 1, (ONE, THREE))
+
+    folder = survey[0].session_dir(survey[1])
+    assert exports.export(*survey, "wigle", 2)[3] is None
+    rows = folder / "observations.jsonl"
+    first, rest = rows.read_bytes().split(b"\n", 1)
+    rows.write_bytes(json.dumps(dict(json.loads(first), address="not an address")).encode()
+                     + b"\n" + rest)
+    with pytest.raises(ValueError, match="invalid Observation.address"):
+        exports.export(*survey, "wigle", 2)
+
+
+@pytest.mark.usefixtures("fixed_clock")
+def test_a_clean_folder_exports_the_bytes_it_did(survey):
+    digests = {
+        "wigle": "22d964413981b9a89684f6573a95877f19869f666bebb0d2af42a2c9788b3592",
+        "summary": "44d81104d84b0ed413f03c2da999b0f2c6db9066a68846c95b98ba0d59a3b64c",
+        "csv": "87c9e241d5cfe21d0afff3a67288321dd36c8a1d76ce25823be18bca2644b7ba",
+        "kml": "3fb762edd362f2e5a0ba77210ab307d39897e42cd6185e1f609f13b2f798c1fa",
+        "geojson": "04afd674c1c7b2465c16024eb39ca1a7ea475fc150bf270477882b69a3986b4d",
+        "json": "cf3e59e64e0693fccb2427b803f6d06bd709a89078bd3a71534db68286eb5878",
+        "gpx": "617643ad0cbea6d2d452c9888b94d54af27dcfbf8bce23aeb2b4a730d18be1b7",
+    }
+    for fmt, expected in digests.items():
+        _, payload, _, damaged = exports.export(*survey, fmt)
+        assert sha256(payload).hexdigest() == expected
+        assert damaged == 0

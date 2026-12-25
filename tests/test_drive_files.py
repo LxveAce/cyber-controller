@@ -84,7 +84,7 @@ def survey(tmp_path):
 
 
 def test_session_wigle_and_parts(survey):
-    name, data, mime = export(*survey, "wigle")
+    name, data, mime, _ = export(*survey, "wigle")
     assert name.endswith(".wigle.csv") and mime == "text/csv"
     parsed = read_wigle_file(data.decode())
     assert parsed.preamble["device"] == "cyber-controller" and parsed.preamble["appRelease"] == "2.5"
