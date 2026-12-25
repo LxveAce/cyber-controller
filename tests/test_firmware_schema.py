@@ -272,6 +272,24 @@ def test_the_made_up_files_set_every_field_of_every_record():
     assert every - set_somewhere == set()
 
 
+def test_a_key_that_is_left_out_reads_as_what_the_app_takes_without_it_today():
+    defaults = {(shape.__name__, field.name): (get_type_hints(shape)[field.name], default)
+                for shape in shapes_of_the_schema() for field in fields(shape)
+                if (default := default_of(field)) is not MISSING}
+
+    assert {place: default for place, (_, default) in defaults.items() if default} == {
+        ("ChipMap", "strategy"): "fixed", ("ChipMap", "source"): "name",
+        ("ChipArchives", "chip_group"): 1, ("ChipArchives", "version_group"): 2,
+        ("PinnedRelease", "tag"): "pinned", ("TreeBoot", "branches"): ("main", "master"),
+        ("Images", "variants_for_chip"): "by_chip", ("DefaultVariant", "strategy"): "first"}
+    # An empty value says something of its own where a field can also say that nothing is told.
+    assert {place for place, (hint, default) in defaults.items()
+            if NoneType in kinds_of(hint) and default is not None} == set()
+    for (_, name), (hint, default) in defaults.items():
+        if isinstance(default, (str, int)):
+            assert read_record(hint, default, file=FILE, key=name) == default
+
+
 def test_every_record_is_frozen_and_takes_no_other_field():
     for shape in shapes_of_the_schema():
         assert shape.__dataclass_params__.frozen, shape
@@ -443,6 +461,8 @@ def test_a_refused_control_does_not_tell_its_password(key, value):
     ("images.support_files.by_board.sets[0].files[0].sha256", f"sha256:{DIGEST}"),
     ("source.asset_match.include_regex", "made-(.+"),
     ("source.asset_match.include_regex", "a{99999999999999999999}"),
+    pytest.param("source.asset_match.include_regex", "(" * 2_000 + "a" + ")" * 2_000,
+                 id="too deep a pattern"),
     ("source.chip_zip_boards.zip_regex", "*.zip"),
     ("boards[0].takes", "[alpha"),
     ("source.kind", "gitlab_release"),
@@ -466,6 +486,14 @@ def test_a_wrong_value_is_refused_at_its_place(place, value):
     assert exc is not None, "it was read"
     assert (exc.file, exc.key) == (FILE, place)
     assert str(exc) == f"made_up.json: {place}: {exc.problem}"
+
+
+@pytest.mark.parametrize("name, words", [
+    ("mode", "qio qout dio dout"), ("freq", "80m 60m 48m 40m 30m 26m 24m 20m 16m 15m 12m")])
+def test_every_word_that_esptool_takes_of_a_flash_chip_is_read(name, words):
+    """A person's own board can need one that no shipped file holds."""
+    for word in words.split():
+        assert read_record(FlashChip, {name: word}, file=FILE, key="") == FlashChip(**{name: word})
 
 
 def test_a_file_without_a_shape_is_refused():
@@ -634,8 +662,8 @@ MOVED = {
     "image_model": "images.model", "app_offset": "images.app_offset",
     "variants_for_chip": "images.variants_for_chip", "firmware_sha256": "images.firmware_sha256",
     "support_files": "images.support_files",
-    "support_files(repo_tree).source": "images.support_files.kind",
-    "support_files(pinned).source": "images.support_files.kind",
+    "support_files(repo_tree).source": "images.support_files(repo_tree).kind",
+    "support_files(pinned).source": "images.support_files(pinned).kind",
     "support_files(repo_tree).by_board.sets[].flash_size":
         "images.support_files(repo_tree).by_board.sets[].flash_chip.size_mb",
     "support_files(repo_tree).by_board.sets[].flash_mode":
@@ -713,6 +741,13 @@ SAME_SHAPE = [
 ]
 
 
+#: The rows whose value is written in another way in shape 2: a size as a number, the name of a file
+#: as a pattern, a name in the list of the aliases, and the resolver by its new word.
+WRITTEN_ANEW = {
+    "id", "core_id", "resolver", "boards[].flash_size", "boards[].uf2_asset",
+    "boards[].dfu_package", "support_files(repo_tree).by_board.sets[].flash_size"}
+
+
 def under(place: str, name: str) -> str:
     return f"{place}.{name}" if place else name
 
@@ -740,6 +775,12 @@ def kind_at(place: str) -> object:
             inside = [backend.options_of()[word] if inside == [How] else of_that_kind(inside, word)]
         kinds = inside
     return kinds[0]
+
+
+def annotation_at(place: str) -> object:
+    """All that the field at *place* takes, with what ``kind_at`` leaves out of it."""
+    holder, _, name = place.rpartition(".")
+    return get_type_hints(kind_at(holder))["with_" if name == "with" else name]
 
 
 def places_in(profile: dict) -> list[tuple[str, object]]:
@@ -806,6 +847,25 @@ def test_the_options_of_a_backend_are_held_only_by_what_is_flashed_through_it():
                       for name in holder if reached(ROWS[under(place, name)]) not in ("", way)}
 
     assert elsewhere == set()
+
+
+def test_every_value_that_goes_over_as_it_stands_is_read_from_every_shipped_file():
+    def has_rows_below(old: str) -> bool:
+        return any(row.startswith((f"{old}.", f"{old}(", f"{old}[")) for row in ROWS)
+
+    # An object with rows below it is written anew too, and its values are read by those rows.
+    takes = {old: annotation_at(new) for old, new in ROWS.items()
+             if old not in WRITTEN_ANEW and not has_rows_below(old)}
+    refused = []
+    for path, profile in shipped().items():
+        for place, value in places_in(profile):
+            if place in takes and value is not None:
+                try:
+                    read_record(takes[place], value, file=path, key=ROWS[place])
+                except NotAProfile as exc:
+                    refused.append(str(exc))
+
+    assert refused == []
 
 
 def test_every_object_that_keeps_its_shape_is_read_from_every_shipped_file():

@@ -29,7 +29,7 @@ from src.core.firmware.backend import (
     Stages,
     Verdict,
 )
-from src.core.firmware.backends import nrfutil
+from src.core.firmware.backends import cc2538, dfu, esptool, nrfutil
 from src.core.firmware.schema import NotAProfile, read_record
 
 RECORDS = backend.backends()
@@ -190,6 +190,8 @@ def test_what_a_backend_answers_with_cannot_be_changed():
     with pytest.raises(TypeError):
         RECORDS["x"] = Backend("x", "X")
     with pytest.raises(TypeError):
+        backend.options_of()["x"] = NoOptions
+    with pytest.raises(TypeError):
         Backend("x", "X").stages["1.0"] = Stages()
 
 
@@ -218,6 +220,26 @@ def test_the_options_of_a_backend_are_read_as_any_record(name, options):
     with pytest.raises(NotAProfile) as caught:
         read_record(shape, {**options, "speed": 1}, file=Path("x.json"), key="flash")
     assert caught.value.key == "flash.speed"
+
+
+@pytest.mark.parametrize("shape, today", [
+    (esptool.Options, {"mode": "full", "freq_by_chip": {}}),
+    (cc2538.Options, {"bsl_trigger": "sonoff-usb"}),
+    (dfu.Options, {"alt": 0, "device": ""}),
+    (nrfutil.Options, {"tool": "", "transport": "serial", "baud": 115200, "flow_control": None,
+                       "package": None}),
+    (nrfutil.Package, {"hw_version": 52, "sd_req": "0x00"}),
+])
+def test_an_option_that_is_left_out_is_what_a_flash_takes_without_it_today(shape, today):
+    assert {field.name: getattr(shape(), field.name)
+            for field in dataclasses.fields(shape)} == today
+    assert read_record(shape, today, file=Path("x.json"), key="flash") == shape()
+
+
+def test_a_profile_can_name_each_program_that_is_looked_for():
+    for tool in flash_backends.BACKENDS["nrf_dfu"].programs:
+        read = read_record(nrfutil.Options, {"tool": tool}, file=Path("x.json"), key="flash")
+        assert read == nrfutil.Options(tool=tool)
 
 
 def test_no_flow_control_is_not_the_same_as_none_said():
