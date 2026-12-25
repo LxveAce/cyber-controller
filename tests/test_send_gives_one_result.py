@@ -39,6 +39,7 @@ from src.core.serial_handler import (
     WriteDisposition,
     WriteErrorCode,
     WriteReceipt,
+    _WriteAttempt,
     not_sent,
 )
 from src.models.device import Device
@@ -748,6 +749,69 @@ def test_a_refusal_made_of_a_failure_that_may_have_gone_says_what_it_is_now():
     went = _what_failed(failure, _receipt_on(failure), entered=True)
     assert (went.refusal, went.reason) == (Refusal.FAILED, NotSentReason.NOT_OPEN)
     assert failure.receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
+
+
+NONE_TAKEN = WriteReceipt(WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0,
+                          WriteErrorCode.ZERO_WRITE)
+
+
+def test_a_refusal_raised_again_from_a_write_the_port_took_none_of_says_what_this_one_did():
+    stale = refused_once_before()
+
+    with pytest.raises(OSError) as raised:
+        SerialConnection._raise_legacy_failure(_WriteAttempt(NONE_TAKEN, stale))
+
+    assert raised.value is stale and stale.receipt is NONE_TAKEN
+    went = _what_failed(stale, _receipt_on(stale), entered=True)
+    assert (went.refusal, went.words, went.reason) == (Refusal.FAILED, PORT_TOOK_NONE, None)
+
+
+@pytest.mark.parametrize("receipt", [UNCERTAIN, NONE_TAKEN], ids=["may have gone", "none taken"])
+def test_a_receipt_for_a_write_the_port_was_handed_drops_an_older_refusal(receipt):
+    stale = refused_once_before()
+
+    assert SerialConnection._attach_receipt_to_exception(stale, receipt)
+
+    assert stale.receipt is receipt
+    assert "not_sent" not in vars(stale)
+
+
+class _Changing(Port):
+    """A port whose connection changes as the write asks whether it is open."""
+
+    def __init__(self, conn) -> None:
+        self.conn = conn
+        super().__init__()
+
+    @property
+    def is_open(self) -> bool:
+        self.conn._state_generation += 1
+        return True
+
+    @is_open.setter
+    def is_open(self, _value: bool) -> None:
+        pass
+
+
+@pytest.mark.parametrize("state", ["set aside", "changed as it was looked at"])
+def test_a_refusal_before_the_port_keeps_its_account_and_its_receipt(state):
+    conn = SerialConnection("COM3")
+    conn._serial = Port()
+    conn._state = ConnectionState.CONNECTED
+    if state == "set aside":
+        conn._write_quarantined = True
+        reason = NotSentReason.SET_ASIDE
+    else:
+        conn._serial = _Changing(conn)
+        reason = NotSentReason.CHANGED
+
+    with pytest.raises(RuntimeError) as raised:
+        conn.write("help")
+
+    assert raised.value.not_sent.reason is reason
+    assert raised.value.receipt == WriteReceipt(WriteDisposition.DEFINITELY_NOT_WRITTEN, 5, 0,
+                                                WriteErrorCode.ZERO_WRITE)
+    assert conn._serial.written == []
 
 
 class _Waits:

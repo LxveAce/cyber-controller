@@ -2087,6 +2087,9 @@ class SerialConnection:
             # directly so neither ``__getattribute__`` nor subclass descriptors participate.
             error_state = BaseException.__dict__["__dict__"].__get__(exc, BaseException)
             error_state["receipt"] = receipt
+            # An adapter can raise one object again: a refusal it carried from before the port
+            # says nothing of this write, which the port was handed.
+            error_state.pop("not_sent", None)
         except Exception:
             return False
         except BaseException:
