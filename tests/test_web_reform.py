@@ -817,7 +817,8 @@ def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
         assert [event["phase"] for event in events] == [
             "resolve", "fetch", "check", "ready", "writing", "read-back", "success"]
         assert sum(event["terminal"] for event in events) == 1
-        assert len(writes) == 1 and writes[0][1] == disk["device"]
+        (_image, target), = writes
+        assert (target.device, target.identity) == (disk["device"], disk["identity"])
     finally:
         socket.disconnect()
 
