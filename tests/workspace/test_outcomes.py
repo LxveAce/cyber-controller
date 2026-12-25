@@ -251,8 +251,9 @@ def test_a_running_act_is_never_evicted_and_keeps_its_id(monkeypatch):
                               "other-act-3": "done"}
     assert isinstance(held["again"], Conflict) and held["again"].description == DUPLICATE
     states = {entry.request_id: entry.state for entry in outcomes.unseen("ace")}
-    assert states == {"held-act-01": "done", "other-act-2": "done", "other-act-3": "done"}
-    assert outcomes.dropped("ace") == 2
+    # Its own finish made room among the ended entries, so the bound holds once it ends.
+    assert states == {"held-act-01": "done", "other-act-3": "done"}
+    assert outcomes.dropped("ace") == 3
 
 
 def test_a_running_id_is_refused_even_once_its_entry_is_gone():
@@ -272,3 +273,81 @@ def test_a_running_id_is_refused_even_once_its_entry_is_gone():
     assert len(runs) == 1 and isinstance(held["again"], Conflict)
     assert outcomes.unseen("ace") == ()
     assert act(wrapped, "ace", "held-act-02") == {} and len(runs) == 2
+
+
+def held_together(outcomes, documents):
+    """Start one act per entry of *documents*, all running at once, then let them end.
+    Gives the ended states seen while every act was still running."""
+    import threading
+
+    release, started = threading.Event(), threading.Semaphore(0)
+
+    def wait(call):
+        started.release()
+        assert release.wait(30)
+        return {}
+
+    wrapped = outcomes.recording(wait, commands.lane_of)
+    threads = [threading.Thread(target=act, args=(wrapped, "ace", f"together-{index:04d}", doc))
+               for index, doc in enumerate(documents)]
+    for thread in threads:
+        thread.start()
+    for _ in threads:
+        assert started.acquire(timeout=30)
+    states = [entry.state for entry in outcomes.unseen("ace")]
+    release.set()
+    for thread in threads:
+        thread.join(30)
+    return states
+
+
+def test_acts_that_end_together_keep_the_document_bound():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    running = held_together(outcomes, ["doc"] * (envelope.PER_DOCUMENT + 6))
+    assert running == ["running"] * (envelope.PER_DOCUMENT + 6)
+    ended = outcomes.unseen("ace")
+    assert len(ended) == envelope.PER_DOCUMENT and {entry.state for entry in ended} == {"done"}
+    assert outcomes.dropped("ace") == 6
+
+
+def test_acts_that_end_together_keep_the_user_bound(monkeypatch):
+    monkeypatch.setattr(envelope, "PER_DOCUMENT", envelope.PER_USER)
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    held_together(outcomes, ["doc-a", "doc-b"] * (envelope.PER_USER // 2 + 2))
+    assert len(outcomes.unseen("ace")) == envelope.PER_USER
+    assert outcomes.dropped("ace") == 4
+
+
+def test_a_finish_takes_neither_its_own_entry_nor_a_running_one(monkeypatch):
+    monkeypatch.setattr(envelope, "PER_DOCUMENT", 2)
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    plain = outcomes.recording(lambda call: {}, commands.lane_of)
+    held = {}
+
+    def first(call):
+        for index in range(3):
+            act(plain, "ace", f"ended-act-{index}")
+        held["states"] = {entry.request_id: entry.state for entry in outcomes.unseen("ace")}
+        return {}
+
+    act(outcomes.recording(first, commands.lane_of), "ace", "held-act-03")
+    assert held["states"] == {"held-act-03": "running", "ended-act-1": "done",
+                              "ended-act-2": "done"}
+    assert {entry.request_id for entry in outcomes.unseen("ace")} == {"ended-act-2",
+                                                                       "held-act-03"}
+
+
+def test_an_act_that_leaves_by_system_exit_is_unknown():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+
+    def leave(call):
+        raise SystemExit(3)
+
+    wrapped = outcomes.recording(leave, commands.lane_of)
+    with pytest.raises(SystemExit):
+        with Flask(__name__).test_request_context(
+                headers={envelope.REQUEST_HEADER: "leaving-act-1"}):
+            wrapped(invocation("ace", "doc"))
+    (entry,) = outcomes.unseen("ace")
+    assert (entry.state, entry.reason) == ("unknown", envelope.UNKNOWN)
+    assert act(wrapped, "ace", "leaving-act-1").description == DUPLICATE

@@ -145,6 +145,11 @@ class Outcomes:
 
     A request id names one act: while its act runs, and while its entry is kept, the same
     user's id is refused.
+
+    Limits. A handler's return is taken as the act's end, so a handler that handed back work
+    to run later would be marked done before that work ran; none does today. And an entry is
+    marked done when the handler returns, so a reply the core then fails to serialise leaves
+    a done entry beside a failed reply.
     """
 
     def __init__(self, now: Callable[[], float]):
@@ -172,12 +177,14 @@ class Outcomes:
                 attach({"code": "conflict"})
                 raise Duplicate()
             self._running.add(key)
-            self._make_room(invocation.user, invocation.document_id)
             self._entries[key] = entry
         return key, entry
 
     def _finish(self, entry, state, reason) -> None:
+        """End *entry*. The bound counts ended entries, so room is made here, while this
+        entry is still running and cannot be taken."""
         with self._lock:
+            self._make_room(entry.user, entry.document_id)
             entry.state, entry.finished, entry.reason = state, self._now(), reason
 
     def _stop(self, key) -> None:
@@ -257,7 +264,7 @@ class _Recorded:
             outcomes._finish(entry, "refused",
                              withhold(reason, invocation) if withhold else reason)
             raise
-        except Exception:
+        except BaseException:
             outcomes._finish(entry, "unknown", UNKNOWN)
             raise
         else:
