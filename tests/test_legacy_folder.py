@@ -1,11 +1,12 @@
 import builtins
 import json
 import shutil
+import stat
 import sys
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -464,3 +465,118 @@ def test_reading_the_same_folder_twice_keeps_both_page_caches_alive(tmp_path):
     assert old_page(second, "observations", 0, 10) == expected
     del first
     assert old_page(second, "observations", 0, 10) == expected
+
+
+@pytest.mark.parametrize("name", [
+    "session.json", "journal.json", "part-00001.jsonl", *(f"{n}.jsonl" for n in ROW_FILES),
+])
+def test_directory_cannot_stand_in_for_a_drive_file(tmp_path, name):
+    path = drives.clean_full(tmp_path / "private-marker")
+    file = path / name
+    if file.exists():
+        file.rename(path / "private-marker.saved")
+    file.mkdir()
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+    role = "recording part" if name.startswith("part-") else name
+    assert exc.value.reason == f"expected a regular file for {role}"
+
+
+@pytest.mark.parametrize("name", ["session.json", "journal.json", "track.jsonl",
+                                  "originals/private-marker.csv"])
+def test_file_access_failure_is_private(tmp_path, name, monkeypatch):
+    path = drives.clean_full(tmp_path / "private-marker")
+    blocked = path / name
+    blocked.touch()
+    original = Path.open
+
+    def deny(file, *args, **kwargs):
+        if file == blocked:
+            raise PermissionError("private-marker")
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny)
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+    if "/" not in name:
+        assert name in exc.value.reason
+
+
+def test_unreadable_subfolder_is_private(tmp_path, monkeypatch):
+    path = drives.clean_full(tmp_path / "private-marker")
+    original = Path.iterdir
+
+    def deny(folder):
+        if folder == path / "originals":
+            raise PermissionError("private-marker")
+        return original(folder)
+
+    monkeypatch.setattr(Path, "iterdir", deny)
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+
+
+def test_stream_read_failure_after_inventory_is_private(tmp_path):
+    path = drives.clean_full(tmp_path / "private-marker")
+    folder = read_folder(path)
+    with patch.object(Path, "open", side_effect=PermissionError("private-marker")):
+        with pytest.raises(FolderUnreadable) as exc:
+            old_page(folder, "track", 0, 1)
+    _assert_private_error(exc.value)
+    assert "track.jsonl" in exc.value.reason
+
+
+def test_non_regular_entry_is_rejected_before_open(tmp_path, monkeypatch):
+    path = drives.clean_full(tmp_path / "private-marker")
+    entry = path / "originals" / "private-marker"
+    entry.touch()
+    original = Path.stat
+
+    def metadata(file, *args, **kwargs):
+        if file == entry:
+            return Mock(wraps=original(file), st_mode=stat.S_IFIFO)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", metadata)
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+
+
+@pytest.mark.parametrize("name", ROW_FILES)
+def test_case_variant_is_an_unnamed_file(tmp_path, name):
+    path = drives.clean_full(tmp_path)
+    source = path / f"{name}.jsonl"
+    if name == "evidence":
+        source.write_bytes(b"{}\n")
+    renamed = source.rename(path / source.name.capitalize())
+    folder = read_folder(path)
+    entry = next(item for item in folder.files if item.name == renamed.name)
+    assert (entry.lines, entry.damaged, entry.torn) == (0, 0, False)
+    assert entry.sha256 == sha256(renamed.read_bytes()).hexdigest()
+    assert list(file_lines(folder, name)) == []
+    if name in STREAMS:
+        page = old_page(folder, name, 0, 10)
+        assert (page.rows, page.next_cursor, page.dropped) == ([], 0, 0)
+
+
+def test_case_variant_journal_is_only_in_inventory(tmp_path):
+    path = drives.board_totals(tmp_path)
+    (path / "journal.json").rename(path / "Journal.json")
+    folder = read_folder(path)
+    assert "Journal.json" in {item.name for item in folder.files}
+    assert folder.boards == ()
+    assert recovered_rows(folder, "observations") == ()
+    assert recovered_manifest(folder, now=NOW).parts == folder.manifest.parts
+
+
+def test_case_variant_manifest_is_missing(tmp_path):
+    path = drives.clean_full(tmp_path / "private-marker")
+    (path / "session.json").rename(path / "Session.json")
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+    assert exc.value.reason == "session.json is missing or unreadable"

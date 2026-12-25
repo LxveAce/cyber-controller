@@ -1,10 +1,13 @@
 """Read a recording as stored and project its journal without changing the folder."""
 
 import json
+import re
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import file_digest, sha256
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 from weakref import finalize
 
 from src.core.field.alert import Alert
@@ -74,40 +77,70 @@ def _check_path(path: Path, role: str | None = None):
         raise FolderUnreadable("unexpected link in session storage")
 
 
-def _files(root: Path) -> Iterator[Path]:
+def _role(name: str) -> str | None:
+    if name in _KNOWN_FILES:
+        return name
+    if re.fullmatch(r"part-[0-9]{5,}\.jsonl", name):
+        return "recording part"
+    return None
+
+
+@contextmanager
+def _reading(role: str):
+    try:
+        yield
+    except OSError:
+        raise FolderUnreadable(f"cannot read {role}") from None
+
+
+def _files(root: Path) -> dict[str, Path]:
+    files = {}
     pending = [root]
-    while pending:
-        for path in pending.pop().iterdir():
-            role = path.name if path.parent == root and path.name in _KNOWN_FILES else None
-            _check_path(path, role)
-            if path.is_dir():
-                pending.append(path)
-            else:
-                yield path
+    with _reading("session folder"):
+        _check_path(root)
+        while pending:
+            for path in pending.pop().iterdir():
+                name = path.relative_to(root).as_posix()
+                role = _role(name)
+                with _reading(role or "session entry"):
+                    _check_path(path, role)
+                    mode = path.stat().st_mode
+                if S_ISREG(mode):
+                    files[name] = path
+                elif role:
+                    raise FolderUnreadable(f"expected a regular file for {role}")
+                elif S_ISDIR(mode):
+                    pending.append(path)
+                else:
+                    raise FolderUnreadable("unexpected file type in session folder")
+    return files
 
 
 def file_lines(folder: OldFolder, name: str) -> Iterator[Line]:
     if name not in ROW_FILES:
         raise ValueError("invalid session stream")
-    path = folder.path / f"{name}.jsonl"
-    _check_path(path, f"{name}.jsonl")
-    if not path.exists():
+    filename = f"{name}.jsonl"
+    # The initial inventory already has an exact directory entry. Later reads must match it.
+    if folder.files and not any(item.name == filename for item in folder.files):
         return
-    with path.open("rb") as stream:
-        for number, data in enumerate(stream, 1):
-            if not data.endswith(b"\n"):
-                yield Line(number, None, data, False)
-                continue
-            raw = data[:-1]
-            try:
-                text = raw.decode("utf-8")
-                obj = json.loads(text)
-            except (ValueError, RecursionError):
-                obj = None
-            if isinstance(obj, dict):
-                yield Line(number, text)
-            else:
-                yield Line(number, None, raw)
+    path = folder.path / filename
+    with _reading(filename):
+        _check_path(path, filename)
+        with path.open("rb") as stream:
+            for number, data in enumerate(stream, 1):
+                if not data.endswith(b"\n"):
+                    yield Line(number, None, data, False)
+                    continue
+                raw = data[:-1]
+                try:
+                    text = raw.decode("utf-8")
+                    obj = json.loads(text)
+                except (ValueError, RecursionError):
+                    obj = None
+                if isinstance(obj, dict):
+                    yield Line(number, text)
+                else:
+                    yield Line(number, None, raw)
 
 
 def _inventory(folder: OldFolder, path: Path, documents: dict[str, bytes]) -> OldFile:
@@ -150,33 +183,33 @@ def _boards(manifest: DriveSession, journal: dict) -> tuple[Mapping, ...]:
 
 
 def read_folder(path: Path) -> OldFolder:
-    _check_path(path)
-    session = path / "session.json"
-    _check_path(session, "session.json")
+    entries = _files(path)
+    if "session.json" not in entries:
+        raise FolderUnreadable("session.json is missing or unreadable")
+    with _reading("session.json"):
+        documents = {"session.json": entries["session.json"].read_bytes()}
     try:
-        documents = {"session.json": session.read_bytes()}
         manifest = DriveSession.from_json(json.loads(documents["session.json"]))
-    except OSError:
-        raise FolderUnreadable("session.json is missing or unreadable") from None
     except (ValueError, RecursionError):
         raise FolderUnreadable("invalid session.json") from None
     if manifest.id != path.name:
         raise FolderUnreadable("session id mismatch")
     interrupted = (manifest.origin != "import"
                    and manifest.state in ("waiting", "running", "stopping"))
-    checkpoint = path / "journal.json"
-    _check_path(checkpoint, "journal.json")
     journal = {}
-    if checkpoint.exists():
-        documents["journal.json"] = checkpoint.read_bytes()
+    if "journal.json" in entries:
+        with _reading("journal.json"):
+            documents["journal.json"] = entries["journal.json"].read_bytes()
         try:
             journal = json.loads(documents["journal.json"])
         except (ValueError, RecursionError):
             journal = {}
     folder = OldFolder(path, manifest, (), interrupted, _boards(manifest, journal))
-    files = tuple(_inventory(folder, p, documents)
-                  for p in sorted(_files(path), key=lambda p: p.relative_to(path).as_posix()))
-    folder = replace(folder, files=files)
+    files = []
+    for name in sorted(entries):
+        with _reading(_role(name) or "session file"):
+            files.append(_inventory(folder, entries[name], documents))
+    folder = replace(folder, files=tuple(files))
     # Equal snapshots can outlive one another. Give each its own cache lifetime.
     _cache[id(folder)] = _Cache(journal if interrupted else {})
     finalize(folder, _cache.pop, id(folder))
