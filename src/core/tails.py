@@ -286,7 +286,7 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
                   file=sys.stderr)
             return 1
         try:
-            cache = sd.private_cache_dir("tails_images")
+            cache = sd.private_cache_dir("tails_images", on)
             img = download_image(info["url"], cache, on)
         except (requests.RequestException, ValueError, OSError) as exc:
             print(f"Download failed: {exc}\nDownload manually from tails.net and use --tails-image.",

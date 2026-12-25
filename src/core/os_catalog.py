@@ -698,7 +698,7 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
     print("Writes a verified bootable OS image to a removable USB. The ENTIRE target USB is erased.\n")
 
     try:
-        cache = sd.private_cache_dir(f"os_{entry.id}")
+        cache = sd.private_cache_dir(f"os_{entry.id}", on)
         prepared = prepare_os_image(entry, cache, on, local_image=image, sig_path=sig,
                                     online=not offline)
     except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:

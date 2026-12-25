@@ -283,6 +283,7 @@ def test_nonroot_linux_offers_no_os_erase_question(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(sd.platform, "system", lambda: "Linux")
     monkeypatch.setattr(sd.os, "geteuid", lambda: 1000, raising=False)
     monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [card()])
+    monkeypatch.setattr(sd, "private_cache_dir", lambda *_a: str(tmp_path))
     monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("erase question offered"))
 
     work = OSWorkService(lambda _event: None, scratch_root=tmp_path)

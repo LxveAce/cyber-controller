@@ -1233,28 +1233,65 @@ def verify_write(img_path: str, device: str, on_line: Line,
         return False
 
 
-def sd_cache_dir() -> str:
+def sd_cache_dir(on_line: Optional[Line] = None) -> str:
     """Return the folder Pi images are downloaded and unpacked in, made on first use."""
-    return private_cache_dir("sd_images")
+    return private_cache_dir("sd_images", on_line)
 
 
-def private_cache_dir(name: str) -> str:
+_APP_FOLDER = ".cyber-controller"
+_CACHES_ANNOUNCED: set = set()
+
+
+def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
     """The folder *name* in the app's own folder for this account, made on first use and
-    checked to be private.
+    checked to be private. *on_line* is told where it is the first time a run uses it.
 
     Images to be written to a drive are kept here, not in the shared temp folder: on Linux and
     macOS a drive is written as root, and a folder another account made or can write in would
     let that account swap the image or plant a link that root then writes through."""
-    d = kept_files.Kept(name, "").folder()
-    _require_private_dir(d)
+    say = on_line or log.info
+    usual = os.path.join(os.path.expanduser("~"), _APP_FOLDER)
+    if platform.system() in ("Linux", "Darwin") and _owner_of(usual) != os.geteuid():
+        # sudo keeps HOME on macOS and on some Linux setups, so a root run would write through
+        # the person's folder. Root keeps its images in its own home, from the password
+        # database and never from $HOME.
+        root = os.path.join(_own_home(os.geteuid()), _APP_FOLDER)
+        d = os.path.join(root, name)
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        _require_private_dir(root)
+        _require_private_dir(d)
+        if d not in _CACHES_ANNOUNCED:
+            say(f"[cache] {usual} belongs to another user; images for this run are kept in {d}")
+    else:
+        d = kept_files.Kept(name, "").folder()
+        _require_private_dir(d)
+    if d not in _CACHES_ANNOUNCED:
+        _CACHES_ANNOUNCED.add(d)
+        say(f"[cache] images are kept in {d} until removed; they used to sit in the "
+            "system's temp folder")
     return d
+
+
+def _owner_of(app_folder: str) -> int:
+    """The owner of the app's folder, or of the home it would be made in when it is not there
+    yet."""
+    try:
+        return os.lstat(app_folder).st_uid
+    except FileNotFoundError:
+        return os.lstat(os.path.dirname(app_folder)).st_uid
+
+
+def _own_home(uid: int) -> str:
+    import pwd
+
+    return pwd.getpwuid(uid).pw_dir
 
 
 def _require_private_dir(path: str) -> None:
     """Refuse *path* unless it is a real folder of the effective user that no one else can
-    write in. POSIX only: on Windows the app's folder is in the person's own profile, and
-    ``kept_files`` keeps it to the account with an owner-only ACL."""
-    if os.name != "posix":
+    write in. Linux and macOS only: on Windows the app's folder is in the person's own
+    profile, and ``kept_files`` keeps it to the account with an owner-only ACL."""
+    if platform.system() not in ("Linux", "Darwin"):
         return
     st = os.lstat(path)
     problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid())
@@ -1284,7 +1321,7 @@ def flash_sd(profile_id: str, asset: Dict, target: DriveTarget, on_line: Line,
     if not confirmed:
         raise ValueError("flash_sd requires confirmed=True — all data on the target will be destroyed")
 
-    cache = sd_cache_dir()
+    cache = sd_cache_dir(on_line)
 
     on_line(f"[sd] downloading {asset['name']}...")
     archive_path = download_image(asset["url"], cache, on_line, on_progress)

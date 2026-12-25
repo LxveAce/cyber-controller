@@ -167,7 +167,7 @@ def write_through_tails(image, target):
 
 
 def write_through_pi_image(image, target, monkeypatch):
-    monkeypatch.setattr(sd, "sd_cache_dir", lambda: str(image.parent))
+    monkeypatch.setattr(sd, "sd_cache_dir", lambda *_a: str(image.parent))
     monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
     monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
     asset = {"name": image.name, "url": "https://example.invalid/an-image.img"}
@@ -204,6 +204,7 @@ def test_the_engine_refuses_the_disk_the_computer_runs_from(monkeypatch, tmp_pat
     image = an_image(tmp_path)
     monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
     monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(sd, "sd_cache_dir", lambda *_a: str(tmp_path))
     said = []
 
     ok = FlashEngine().flash_sd_image(
@@ -531,3 +532,72 @@ def test_an_unchanged_cached_image_is_reused(tmp_path, monkeypatch, an_archive):
     sd.decompress(str(an_archive), str(cache), said.append)
     sd.decompress(str(an_archive), str(cache), said.append)
     assert any("already unpacked" in line for line in said)
+
+
+@pytest.fixture()
+def homes(monkeypatch, tmp_path):
+    """A person's home whose app folder belongs to uid 501, and root's home as the password
+    database gives it. Platform, effective user, password database and lstat are fakes; the
+    lstat answer for a path can be set by the test."""
+    person, root_home = tmp_path / "person", tmp_path / "root-home"
+    (person / ".cyber-controller").mkdir(parents=True)
+    root_home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(person))
+    answers = {}
+    euid = {"uid": 0}
+    real_lstat = os.lstat
+
+    def lstat(path, *a, **k):
+        path = os.path.normpath(str(path))
+        if path in answers:
+            mode, uid = answers[path]
+        elif path.startswith(str(person)):
+            mode, uid = stat.S_IFDIR | 0o700, 501
+        elif path.startswith(str(root_home)):
+            mode, uid = stat.S_IFDIR | 0o700, euid["uid"]
+        else:
+            return real_lstat(path, *a, **k)
+        return SimpleNamespace(st_mode=mode, st_uid=uid)
+
+    monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: "Darwin"))
+    monkeypatch.setattr(os, "geteuid", lambda: euid["uid"], raising=False)
+    monkeypatch.setattr(sd, "_own_home", lambda uid: str(root_home) if uid == 0 else str(person))
+    monkeypatch.setattr(sd.os, "lstat", lstat)
+    monkeypatch.setattr(sd, "_CACHES_ANNOUNCED", set())
+    monkeypatch.setattr(sd, "kept_files", SimpleNamespace(Kept=lambda name, ending: SimpleNamespace(
+        folder=lambda: str(person / ".cyber-controller" / name))))
+    return SimpleNamespace(person=person, root_home=root_home, answers=answers, euid=euid)
+
+
+def test_root_keeps_its_images_in_its_own_home_when_the_app_folder_is_the_persons(homes):
+    said = []
+    folder = sd.private_cache_dir("sd_images", said.append)
+
+    assert folder == os.path.join(str(homes.root_home), ".cyber-controller", "sd_images")
+    assert os.path.isdir(folder)
+    assert any("belongs to another user" in line and folder in line for line in said)
+    assert any("until removed" in line and folder in line for line in said)
+
+
+def test_the_owner_of_the_app_folder_keeps_the_usual_folder(homes):
+    homes.euid["uid"] = 501
+    said = []
+    folder = sd.private_cache_dir("sd_images", said.append)
+
+    assert folder == str(homes.person / ".cyber-controller" / "sd_images")
+    assert not any("belongs to another user" in line for line in said)
+    assert said == [f"[cache] images are kept in {folder} until removed; they used to sit in "
+                    "the system's temp folder"]
+
+
+@pytest.mark.parametrize("mode, problem", [
+    (stat.S_IFLNK | 0o777, "is a link"),
+    (stat.S_IFDIR | 0o770, "can be written by others"),
+])
+def test_a_root_home_folder_that_is_not_private_is_refused(homes, mode, problem):
+    folder = os.path.join(str(homes.root_home), ".cyber-controller", "sd_images")
+    homes.answers[os.path.normpath(folder)] = (mode, 0)
+
+    with pytest.raises(ValueError, match=problem):
+        sd.private_cache_dir("sd_images", lambda _l: None)

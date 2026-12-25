@@ -43,7 +43,7 @@ class Drive:
         monkeypatch.setattr(sd_backend, "subprocess", SimpleNamespace(
             run=self.step("a program started", None), Popen=self.step("a program started", None),
             PIPE=-1, STDOUT=-2, DEVNULL=-3))
-        monkeypatch.setattr(sd_backend, "sd_cache_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(sd_backend, "sd_cache_dir", lambda *_a: str(tmp_path))
         monkeypatch.setattr(sd_backend, "download_image",
                             self.step("download", str(tmp_path / ASSET["name"])))
         monkeypatch.setattr(sd_backend, "decompress", self.step("decompress", str(self.image)))
