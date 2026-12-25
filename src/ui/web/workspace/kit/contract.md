@@ -112,7 +112,11 @@ from its first request until its outcome: a second one is refused with
 act's request is sent with keepalive once it may run, and is written to
 the session's storage until its outcome is shown; the next document shows
 any left as sent with its result not seen. After a reload the page holds
-no act.
+no act. The server keeps the outcome of each act it starts under the act's
+request id, sent as `X-Workspace-Request`: `GET /api/work/outcomes` lists
+those no page has acknowledged, and `POST /api/work/outcomes/seen`
+acknowledges the ones shown. A request id names one act; sending it again
+is refused.
 Discard stale work on update and release listeners on unmount. Existing file
 views are read-only. Test through a signed-in client with CSRF, a current
 command snapshot, two different inputs and an expired revision.
