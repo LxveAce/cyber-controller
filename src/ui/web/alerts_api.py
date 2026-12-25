@@ -21,6 +21,7 @@ from src.core.field.codec import csv_field
 from src.ui.web import gate_api, incident_workspace_api
 
 MAX_WAV = 2 * 1024 * 1024
+PERSONAL_LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
 TONES = ("siren yelp chirp caw shutter ping blip scream hilo sonar laser owl horn "
          "whistle oolala powerup arcade sprinter boost beacon wrist").split()
 CHOICES = {
@@ -127,18 +128,40 @@ def _upload():
     return bytes(data)
 
 
-def _entries(values, size, width):
+def checked_entries(values, size, width):
     if not isinstance(values, list) or len(values) > size:
-        _fail(f"Use at most {size} entries.")
+        raise ValueError(f"Use at most {size} entries.")
     result = []
     for value in values:
         if (not isinstance(value, str) or not 0 < len(value.strip()) <= width
                 or not value.strip().isprintable()):
-            _fail(f"Use 1 to {width} printable characters per entry.")
+            raise ValueError(f"Use 1 to {width} printable characters per entry.")
         result.append(value.strip())
     if len(set(v.casefold() for v in result)) != len(result):
-        _fail("Duplicate entries are not allowed.")
+        raise ValueError("Duplicate entries are not allowed.")
     return result
+
+
+def _entries(values, size, width):
+    try:
+        return checked_entries(values, size, width)
+    except ValueError as error:
+        _fail(str(error))
+
+
+def saved_lists(raw):
+    values = {}
+    unreadable = []
+    for key, (_, size, width) in PERSONAL_LISTS.items():
+        try:
+            rows = checked_entries(raw[key], size, width)
+        except ValueError:
+            rows = None
+        if rows is None or rows != raw[key]:
+            unreadable.append(key)
+            rows = []
+        values[key] = rows
+    return values, unreadable
 
 
 def _check_prefs(data):
@@ -269,7 +292,10 @@ def register(app, ctx):
     @app.route("/api/alerts/lists")
     @ctx.requires_auth
     def alerts_lists():
-        return personal_lists()
+        values, unreadable = saved_lists(personal_lists())
+        if unreadable:
+            values["unreadable"] = unreadable
+        return values
 
     @app.route("/api/alerts/lists", methods=["POST"])
     @ctx.requires_auth

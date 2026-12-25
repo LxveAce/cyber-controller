@@ -350,6 +350,57 @@ def _request(hours, revision):
     return dict(hours, days=json.dumps(hours["days"]), revision=revision)
 
 
+def test_remote_quiet_hours_save_refused(desktop):
+    client, headers, _ = desktop
+    load = command(client, "notifications.hours", {})
+    revision = client.post(INVOKE, headers=headers, json=load).json["result"]["revision"]
+    with patch("src.ui.web.workspace.kit.dispatch.made_here", return_value=False):
+        event = command(client, "notifications.saveHours", _request(NIGHT, revision))
+        assert client.post(INVOKE, json=event, headers=headers).status_code == 403
+    assert "quiet_hours" not in settings.load_settings()["alerts"]
+
+
+@pytest.mark.parametrize("bad", [
+    "night", 1, [0], {"enabled": True}, dict(NIGHT, future=True),
+    dict(NIGHT, start="06:00"), dict(NIGHT, days=[0.0]),
+])
+def test_repair_unreadable_hours(desktop, tmp_path, bad):
+    client, headers, _ = desktop
+    settings.patch_settings({"alerts": {"quiet_hours": bad}})
+    load = command(client, "notifications.hours", {})
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime(2026, 1, 5, 23).timestamp()
+        assert _notice(_watch(tmp_path, bad), 1) == "new"
+    response = client.post(INVOKE, headers=headers, json=load)
+    assert response.status_code == 200
+    current = response.json["result"]
+    assert current["unreadable"] and current["hours"] == quiet_hours.DEFAULT_HOURS
+    save = dict(load, id="notifications.saveHours", request=_request(NIGHT, current["revision"]))
+    review = client.post(INVOKE, headers=headers, json=save)
+    settings.patch_settings({"alerts": {"quiet_hours": "changed"}})
+    assert confirm(client, headers, save, review).status_code == 409
+    settings.patch_settings({"alerts": {"quiet_hours": bad}})
+    review = client.post(INVOKE, headers=headers, json=save)
+    result = confirm(client, headers, save, review).json["result"]
+    assert result["written"] and not result["unreadable"]
+    assert settings.load_settings()["alerts"]["quiet_hours"] == NIGHT
+
+
+@pytest.mark.parametrize("bad", [[" Desk "], "desk", ["Lab", "lab"]])
+def test_repair_bad_list_preserves_other_list(desktop, bad):
+    client, headers, _ = desktop
+    settings.patch_settings({"alerts": {"watch": bad, "skip": ["Other"]}})
+    assert client.get("/api/alerts/lists").json == {
+        "watch": [], "skip": ["Other"], "unreadable": ["watch"]}
+    event = command(client, "notifications.add", dict(list="watch", entry="New"))
+    review = client.post(INVOKE, headers=headers, json=event)
+    assert "My alerts could not be read" in review.json["consequences"]
+    settings.patch_settings({"alerts": {"watch": ["changed "]}})
+    assert confirm(client, headers, event, review).status_code in (403, 409)
+    edit(desktop, "add", list="watch", entry="New")
+    assert client.get("/api/alerts/lists").json == {"watch": ["New"], "skip": ["Other"]}
+
+
 def test_reviewed_changes_apply_to_the_open_watch(desktop, tmp_path):
     client, headers, _ = desktop
     watch = _watch(tmp_path, None)
@@ -390,6 +441,7 @@ def test_review_quiet_hours_and_reject_stale(desktop):
             assert client.post(INVOKE, headers=headers, json=invalid).status_code == 409
             review = client.post(INVOKE, headers=headers, json=save)
             assert review.status_code == 428 and hours["start"] in review.json["consequences"]
+            assert "next time that device is heard" in review.json["consequences"]
             assert writes.call_count == count
             result = confirm(client, headers, save, review).json["result"]
             assert result["written"] and result["hours"] == hours
@@ -428,9 +480,12 @@ if __name__ == "__main__":
     assert root.resolve() == Path.home().resolve()
     with offline(root) as (client, _, changes):
         settings.patch_settings({"alerts": {
+            "quiet_hours": quiet_hours.DEFAULT_HOURS,
             "watch": [f"Desk {i}" for i in range(5)],
             "skip": [f"Silent {i}" for i in range(30)],
         }})
+        if os.environ.get("TEST_DAMAGED_NOTICES"):
+            settings.patch_settings({"alerts": {"quiet_hours": "night", "watch": [" Desk "]}})
         for line in sys.stdin:
             response = client.open(**json.loads(line))
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,

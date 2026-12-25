@@ -6,7 +6,6 @@ from contextlib import nullcontext
 from datetime import datetime
 
 from flask import abort
-from werkzeug.exceptions import HTTPException
 
 from src.config import settings
 from src.core.alerts import quiet_hours
@@ -15,9 +14,10 @@ from src.ui.web import alerts_api
 from src.ui.web.workspace.handlers import route_policy
 
 # Both lists are committed together by DriveWatch.set_lists.
-LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
+LISTS = alerts_api.PERSONAL_LISTS
 WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-HOURS_NOTICE = "Silenced alerts stay in the feed and do not play back when quiet hours end."
+HOURS_NOTICE = ("An alert held during quiet hours is announced the next time that device is heard "
+                "after they end.")
 
 
 def _now():
@@ -25,11 +25,7 @@ def _now():
 
 
 def _stored_hours(field):
-    value = field.load_settings().get("alerts", {}).get("quiet_hours", quiet_hours.DEFAULT_HOURS)
-    try:
-        return quiet_hours.validate(value)
-    except ValueError:
-        abort(409, "The saved quiet hours are invalid. Check notification settings.")
+    return field.load_settings().get("alerts", {}).get("quiet_hours", quiet_hours.DEFAULT_HOURS)
 
 
 def _requested_hours(call):
@@ -45,31 +41,26 @@ def _requested_hours(call):
         abort(400, str(error))
 
 
-def _hours_result(hours):
+def _hours_result(value):
+    hours, unreadable = quiet_hours.saved(value)
     now = _now()
     active, change = quiet_hours.timing(hours, now)
     return dict(kind="quietHours", hours=hours, active=active, nextChange=change,
                 checkedAt=now.isoformat(timespec="minutes"), notice=HOURS_NOTICE,
-                revision=route_policy._revision(hours)[0])
+                unreadable=unreadable, revision=route_policy._revision(value)[0])
 
 
 def _entries(key, entries):
     _, limit, width = LISTS[key]
     try:
-        return alerts_api._entries(entries, limit, width)
-    except HTTPException as error:
-        if error.response is None:
-            raise
-        abort(error.response.status_code, error.response.get_json()["error"])
+        return alerts_api.checked_entries(entries, limit, width)
+    except ValueError as error:
+        abort(400, str(error))
 
 
 def _lists(field):
     alerts = field.load_settings().get("alerts", {})
-    values = {key: alerts.get(key, []) for key in LISTS}
-    for key, rows in values.items():
-        if rows != _entries(key, rows):
-            abort(409, "Check the saved lists before editing.")
-    return values
+    return {key: alerts.get(key, []) for key in LISTS}
 
 
 def _subjects(values):
@@ -135,13 +126,11 @@ def bind(services):
         hours = _requested_hours(call)
         field = services.field
         watch = field.service("alert_watch")
-        # DriveWatch snapshots preferences at start. Keep an open drive in sync
-        # under the same lock order as list edits.
-        with watch._lock if watch is not None else nullcontext():
+        with watch.edit_preferences() if watch is not None else nullcontext():
             changes = {"quiet_hours": hours}
             written = route_policy._write(field, call, changes, hours_subjects)
             if watch is not None:
-                watch._settings = {**watch._settings, **changes}
+                watch.set_quiet_hours(hours)
         return dict(_hours_result(hours), written=written)
 
     save_hours.classify = classify_hours
@@ -161,32 +150,36 @@ def bind(services):
     def review(call):
         key = call.request["list"]
         title, limit, _ = LISTS[key]
-        values = _lists(services.field)
-        if _subjects(values) != call.subjects:
+        raw = _lists(services.field)
+        if _subjects(raw) != call.subjects:
             abort(409, "The lists changed. Reload preferences.")
+        values, unreadable = alerts_api.saved_lists(raw)
+        warning = "".join(f"{LISTS[name][0]} could not be read and will be replaced "
+                          "starting from an empty list. " for name in unreadable)
         _edit(call, values)
         action = call.command["id"]
         entry = call.request["entry"].strip()
         kind = _type(key, entry).lower()
         if action == "notifications.replace":
-            return (f"Replace the oldest silenced entry with this {kind}. "
+            return (f"{warning}Replace the oldest silenced entry with this {kind}. "
                     "The old entry can trigger notices again. Survey records stay unchanged.")
         if action == "notifications.remove":
             position = values[key].index(entry) + 1
-            return (f"Remove the {kind} in row {position} from {title}. "
+            return (f"{warning}Remove the {kind} in row {position} from {title}. "
                     "Survey records stay unchanged.")
-        return f"Add this {kind} to {title}. This uses {len(values[key]) + 1} of {limit} places."
+        return f"{warning}Add this {kind} to {title}. This uses {len(values[key]) + 1} of {limit} places."
 
     def save(call):
         watch = services.field.service("alert_watch")
         if watch is None or watch.patch_settings is None:
             abort(503, "Drive alert settings are unavailable.")
         # DriveWatch also takes its lock before reading or patching settings.
-        with watch._lock, settings._WRITE_LOCK:
+        with watch.edit_preferences(), settings._WRITE_LOCK:
             current = _lists(services.field)
             if _subjects(current) != call.subjects:
                 abort(409, "The lists changed. Reload preferences.")
-            updated = _edit(call, current)
+            values, _ = alerts_api.saved_lists(current)
+            updated = _edit(call, values)
             saved = watch.set_lists(updated["watch"], updated["skip"])
             written = settings.last_change_written()
         key = call.request["list"]
