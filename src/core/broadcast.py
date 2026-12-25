@@ -376,7 +376,6 @@ class BroadcastEngine:
         module = get_protocol_module(owed["firmware"])
         listener = _StopAnswer()
         listener.module = module
-        answer = listener.answer
         on_line = listener.on_line
         conn = binding.conn
 
@@ -406,7 +405,8 @@ class BroadcastEngine:
                  "unknown": "unknown", "busy": "not_sent"}[sent.outcome]
         detail = sent.detail
         if state == "sent":
-            detail = self._stop_sent_words(module, port, binding, detail, listen, answer)
+            detail = self._stop_sent_words(module, port, binding, detail, listen,
+                                           listener.answer)
         if sent.outcome == "refused" and not detail:
             detail = "STOP ALL was refused. Nothing was sent."
         result = {"state": state, "detail": detail, "written": sent.written,
@@ -414,8 +414,8 @@ class BroadcastEngine:
         if sent.selection is not None and sent.lines:
             result.update(firmware_chosen=sent.selection.forced,
                           firmware_unproven=not sent.selection.identified)
-        if answer:
-            result["said"] = answer[0][0]
+        if listener.answer:
+            result["said"] = listener.answer[0][0]
         self._publish("action.executed", {"port": port, "firmware": owed["firmware"],
                                         "command": as_shown(owed["lines"][-1]),
                                         "status": state, "detail": detail, "source": "broadcast"})
@@ -685,7 +685,6 @@ class BroadcastEngine:
                     conn = cc.binding.conn
                     listen = False
                     listener = _StopAnswer()
-                    answer = listener.answer
                     on_line = listener.on_line
 
                     try:
@@ -752,10 +751,10 @@ class BroadcastEngine:
                     if stopping.held and not written:
                         status, detail = BroadcastStatus.HELD, stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
-                        if listen and not detail and answer:
-                            said = answer[0][0]
+                        if listen and not detail and listener.answer:
+                            said = listener.answer[0][0]
                         detail = self._stop_sent_words(module, cc.port, cc.binding, detail,
-                                                       listen, answer)
+                                                       listen, listener.answer)
                     elif outcome == "busy" and stop:
                         if owed_id is not None:
                             kind = KIND_OWED
