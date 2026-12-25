@@ -12,6 +12,8 @@ on:
 jobs:
   pytest:
     runs-on: windows-latest
+    # A healthy run takes about two hours. One that hangs ends here, not at the six-hour limit.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
