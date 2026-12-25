@@ -1,0 +1,191 @@
+from itertools import product
+
+import pytest
+
+from src.core.drive import report, summary_csv
+from src.core.field.radio_units import wigle_auth
+from src.core.field.security import Security, SecurityLabel, parse_security
+from src.core.hostradio import wifi_sweep
+from src.core.qmnode import feed
+from src.core.qmnode.wire import WifiSeen
+
+LABELS = [
+    ("[ESS]", Security.OPEN, "Open", "OPEN", True, "open"),
+    ("[WPS][ESS]", Security.OPEN, "Open", "[WPS][ESS]", True, "open"),
+    ("[IBSS]", Security.OPEN, "Open", "[IBSS]", True, "open"),
+    ("OPEN", Security.OPEN, "Open", "OPEN", True, "open"),
+    ("open", Security.OPEN, "Open", "open", True, "open"),
+    ("None", Security.OPEN, "Open", "None", True, "open"),
+    ("[WEP][ESS]", Security.WEP, "WEP", "WEP", False, "weak"),
+    ("WEP", Security.WEP, "WEP", "WEP", False, "weak"),
+    ("[WPA-PSK-TKIP][ESS]", Security.WPA, "WPA", "WPA", False, "weak"),
+    ("WPA_PSK", Security.WPA, "WPA", "WPA_PSK", False, "weak"),
+    ("[WPA2-PSK-CCMP][ESS]", Security.WPA2, "WPA2", "WPA2", False, "strong"),
+    ("WPA2_PSK", Security.WPA2, "WPA2", "WPA2_PSK", False, "strong"),
+    ("WPA_WPA2_PSK", Security.WPA2, "WPA2", "WPA_WPA2_PSK", False, "strong"),
+    ("[RSN-CCMP][ESS]", Security.WPA2, "WPA2", "[RSN-CCMP][ESS]", False, "strong"),
+    ("WPA2", Security.WPA2, "WPA2", "WPA2", False, "strong"),
+    ("[RSN-SAE-CCMP][ESS]", Security.WPA3, "WPA3", "[RSN-SAE-CCMP][ESS]", False, "strong"),
+    ("WPA2/WPA3", Security.WPA3, "WPA2/3", "WPA2/WPA3", False, "strong"),
+    ("WPA2_WPA3_PSK", Security.WPA3, "WPA2/3", "WPA2_WPA3_PSK", False, "strong"),
+    ("OWE", Security.WPA3, "OWE", "OWE", False, "unknown"),
+    ("[WPA2-EAP-CCMP][ESS]", Security.ENTERPRISE, "EAP", "WPA2", False, "strong"),
+    ("WPA2_ENTERPRISE", Security.ENTERPRISE, "EAP", "WPA2_ENTERPRISE", False, "strong"),
+    ("WPA3_ENT_192", Security.ENTERPRISE, "WPA3", "WPA3_ENT_192", False, "strong"),
+    ("", Security.UNKNOWN, "Unknown", "", False, "unknown"),
+    ("unknown", Security.UNKNOWN, "Unknown", "unknown", False, "unknown"),
+    ("Misc [LE]", Security.UNKNOWN, "Unknown", "Misc [LE]", False, "unknown"),
+    (None, Security.UNKNOWN, "Unknown", "", False, "unknown"),
+    ("[OPEN]", Security.OPEN, "Open", "[OPEN]", True, "open"),
+    ("Open", Security.OPEN, "Open", "Open", True, "open"),
+    ("[WEP]", Security.WEP, "WEP", "WEP", False, "weak"),
+    ("[WPA_PSK]", Security.WPA, "WPA", "[WPA_PSK]", False, "weak"),
+    ("[WPA2_PSK]", Security.WPA2, "WPA2", "[WPA2_PSK]", False, "strong"),
+    ("[WPA_WPA2_PSK]", Security.WPA2, "WPA2", "[WPA_WPA2_PSK]", False, "strong"),
+    ("[WPA2]", Security.WPA2, "WPA2", "WPA2", False, "strong"),
+    ("[WPA3_PSK]", Security.WPA3, "WPA3", "[WPA3_PSK]", False, "strong"),
+    ("[WPA3]", Security.WPA3, "WPA3", "WPA3", False, "strong"),
+    ("[WPA2_WPA3_PSK]", Security.WPA3, "WPA2/3", "[WPA2_WPA3_PSK]", False, "strong"),
+    ("[WAPI_PSK]", Security.WAPI, "Unknown", "[WAPI_PSK]", False, "unknown"),
+    ("WPA", Security.WPA, "WPA", "WPA", False, "weak"),
+    ("WPA3", Security.WPA3, "WPA3", "WPA3", False, "strong"),
+    ("WPA/WPA2 Mixed", Security.WPA2, "WPA2", "WPA/WPA2 Mixed", False, "strong"),
+    ("WPA2 Enterprise", Security.ENTERPRISE, "EAP", "WPA2 Enterprise", False, "strong"),
+    ("WPA3 Enterprise", Security.ENTERPRISE, "EAP", "WPA3 Enterprise", False, "strong"),
+    ("WAPI", Security.WAPI, "Unknown", "WAPI", False, "unknown"),
+    ("Unknown", Security.UNKNOWN, "Unknown", "Unknown", False, "unknown"),
+    ("none", Security.OPEN, "Open", "none", True, "open"),
+    ("opn", Security.UNKNOWN, "Unknown", "opn", False, "unknown"),
+    ("-", Security.UNKNOWN, "Unknown", "-", False, "unknown"),
+    ("wep", Security.WEP, "WEP", "wep", False, "weak"),
+    ("WPA2+WPS", Security.WPA2, "WPA2", "WPA2+WPS", False, "weak"),
+    ("WPA-TKIP", Security.WPA, "WPA", "WPA-TKIP", False, "weak"),
+    ("WPA2-PSK", Security.WPA2, "WPA2", "WPA2-PSK", False, "strong"),
+    ("wpa2", Security.WPA2, "WPA2", "wpa2", False, "strong"),
+    ("WPA3-SAE", Security.WPA3, "WPA3", "WPA3-SAE", False, "strong"),
+    ("sae", Security.WPA3, "WPA3", "sae", False, "strong"),
+    ("RSN", Security.WPA2, "WPA2", "RSN", False, "strong"),
+    ("WPA2-Enterprise", Security.ENTERPRISE, "EAP", "WPA2-Enterprise", False, "strong"),
+    ("   ", Security.UNKNOWN, "Unknown", "   ", False, "unknown"),
+    ("???", Security.UNKNOWN, "Unknown", "???", False, "unknown"),
+    ("[WPA2-PSK-CCMP][WPS]", Security.WPA2, "WPA2", "WPA2", False, "weak"),
+    ("[WPA2-EAP]", Security.ENTERPRISE, "EAP", "WPA2", False, "strong"),
+    (" ", Security.UNKNOWN, "Unknown", " ", False, "unknown"),
+    ("OPN", Security.UNKNOWN, "Unknown", "OPN", False, "unknown"),
+    ("ESS", Security.UNKNOWN, "Unknown", "ESS", False, "unknown"),
+    ("WAPI_PSK", Security.WAPI, "Unknown", "WAPI_PSK", False, "unknown"),
+    ("RSN-OWE", Security.WPA3, "OWE", "RSN-OWE", False, "strong"),
+    ("EAP", Security.ENTERPRISE, "EAP", "EAP", False, "unknown"),
+    ("garbage", Security.UNKNOWN, "Unknown", "garbage", False, "unknown"),
+]
+
+
+@pytest.mark.parametrize("text, meaning, mode, summary, opened, grade", LABELS)
+def test_label_readers(text, meaning, mode, summary, opened, grade):
+    label = SecurityLabel.of(text)
+    assert label.text == (text or "")
+    assert label.means is parse_security(text) is meaning
+    assert label.known is meaning.known
+    assert label.is_protected is meaning.is_protected
+    assert label.report_mode == mode
+    assert label.summary_word == summary
+    assert (label.is_open, label.grade) == (opened, grade)
+    assert report._mode(label.text.upper()) == ("Open" if mode == "Unknown" else mode)
+    assert summary_csv._security(label.text) == summary
+
+
+ESP = {
+    -1: "[RSN-{cipher}]",
+    0: "",
+    1: "[WEP]",
+    2: "[WPA-PSK-{cipher}]",
+    3: "[WPA2-PSK-{cipher}]",
+    4: "[WPA-PSK-{cipher}][WPA2-PSK-{cipher}]",
+    5: "[WPA2-EAP-{cipher}]",
+    6: "[RSN-SAE-{cipher}]",
+    7: "[WPA2-PSK-{cipher}][RSN-SAE-{cipher}]",
+    8: "[WEP]",
+    9: "[RSN-OWE-{cipher}]",
+    10: "[WPA2-EAP-{cipher}]",
+    11: "[RSN-SAE-{cipher}]",
+    12: "[RSN-SAE-{cipher}]",
+    13: "[RSN-DPP-{cipher}]",
+    14: "[WPA2-EAP-{cipher}]",
+    15: "[WPA2-EAP-{cipher}]",
+    16: "[WPA-EAP-{cipher}]",
+    17: "[RSN-{cipher}]",
+    18: "[RSN-{cipher}]",
+    19: "[RSN-{cipher}]",
+}
+CIPHERS = {0: "CCMP", 3: "TKIP", 4: "CCMP", 5: "CCMP+TKIP", 8: "GCMP", 9: "GCMP-256", 99: "CCMP"}
+
+
+@pytest.mark.parametrize("auth, pairwise, wps", product(ESP, CIPHERS, (False, True)))
+def test_esp_label(auth, pairwise, wps):
+    seen = WifiSeen(1, 0, "", -60, 1, 2412, auth, pairwise, 4, 2 if wps else 0, "")
+    expected = ESP[auth].format(cipher=CIPHERS[pairwise]) + ("[WPS][ESS]" if wps else "[ESS]")
+    assert feed._auth(seen) == wigle_auth(auth, pairwise, seen.flags) == expected
+
+
+SUITES = {
+    ("RSN", (), "CCMP"): "[RSN-CCMP]",
+    ("RSN", (), "TKIP"): "[RSN-TKIP]",
+    ("RSN", (), ""): "[RSN]",
+    ("RSN", ("PSK",), "CCMP"): "[WPA2-PSK-CCMP]",
+    ("RSN", ("PSK",), "TKIP"): "[WPA2-PSK-TKIP]",
+    ("RSN", ("PSK",), ""): "[WPA2-PSK]",
+    ("RSN", ("EAP",), "CCMP"): "[WPA2-EAP-CCMP]",
+    ("RSN", ("EAP",), "TKIP"): "[WPA2-EAP-TKIP]",
+    ("RSN", ("EAP",), ""): "[WPA2-EAP]",
+    ("RSN", ("SAE",), "CCMP"): "[RSN-SAE-CCMP]",
+    ("RSN", ("SAE",), "TKIP"): "[RSN-SAE-TKIP]",
+    ("RSN", ("SAE",), ""): "[RSN-SAE]",
+    ("WPA", (), "CCMP"): "[WPA-CCMP]",
+    ("WPA", (), "TKIP"): "[WPA-TKIP]",
+    ("WPA", (), ""): "[WPA]",
+    ("WPA", ("PSK",), "CCMP"): "[WPA-PSK-CCMP]",
+    ("WPA", ("PSK",), "TKIP"): "[WPA-PSK-TKIP]",
+    ("WPA", ("PSK",), ""): "[WPA-PSK]",
+    ("WPA", ("EAP",), "CCMP"): "[WPA-EAP-CCMP]",
+    ("WPA", ("EAP",), "TKIP"): "[WPA-EAP-TKIP]",
+    ("WPA", ("EAP",), ""): "[WPA-EAP]",
+    ("WPA", ("SAE",), "CCMP"): "[WPA-SAE-CCMP]",
+    ("WPA", ("SAE",), "TKIP"): "[WPA-SAE-TKIP]",
+    ("WPA", ("SAE",), ""): "[WPA-SAE]",
+}
+SUFFIXES = {
+    (False, False): "[ESS]",
+    (False, True): "[IBSS]",
+    (True, False): "[WPS][ESS]",
+    (True, True): "[WPS][IBSS]",
+}
+
+
+@pytest.mark.parametrize("privacy, wps, ibss", product((False, True), repeat=3))
+def test_suite_labels(privacy, wps, ibss):
+    for count in range(3):
+        for suites in product(SUITES, repeat=count):
+            tokens = dict.fromkeys(SUITES[suite] for suite in suites)
+            prefix = "".join(tokens) if suites else ("[WEP]" if privacy else "")
+            expected = prefix + SUFFIXES[wps, ibss]
+            assert wifi_sweep._security(suites, privacy, wps, ibss) == expected, suites
+
+
+def test_label_rejects_inconsistent_fields():
+    with pytest.raises(ValueError):
+        SecurityLabel("WEP", Security.OPEN)
+    with pytest.raises(TypeError):
+        SecurityLabel(None, Security.UNKNOWN)
+
+
+def test_newer_label_wins_unless_it_says_less():
+    current = SecurityLabel.of("  wPa2 ")
+    assert current.text == "  wPa2 "
+    empty = SecurityLabel.of("")
+    unknown = SecurityLabel.of("???")
+    newer = SecurityLabel.of("[ESS]")
+    assert current.after(empty) is current
+    assert current.after(unknown) is current
+    assert current.after(newer) is newer
+    assert empty.after(unknown) is unknown
+    assert unknown.after(empty) is unknown
