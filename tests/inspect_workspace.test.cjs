@@ -10,6 +10,8 @@ const catalog = require("../src/ui/web/workspace/kit/routes.json");
 const panel = require("../src/ui/web/workspace/pages/analyze/offline/inspect.json");
 const [command] = panel.commands;
 globalThis.WorkspaceRoutes = routes;
+// The page loads its own script before its panels, and the panel reads the shared name check from it.
+globalThis.CCOffline = require("../src/ui/web/workspace/pages/analyze/offline.js");
 require("../src/ui/web/workspace/pages/analyze/offline/inspect.js");
 delete globalThis.WorkspaceRoutes;
 
