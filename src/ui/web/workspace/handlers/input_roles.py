@@ -4,12 +4,13 @@ import json
 import re
 from hashlib import sha256
 from math import ceil
-from time import monotonic
+from time import monotonic, time
 
 from flask import abort, current_app, session
 
 from src.config import settings
 from src.core.field import codec
+from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
 from src.core.field.source import SourceRef
 from src.core.hostradio import deepscan, service
@@ -21,12 +22,12 @@ from .wire_input_state import _state
 
 _PLANS = ("balanced", "flock")
 _RETRY_SECONDS = 30
-_TYPES = {"beacon": 0x80, "response": 0x50}
+_KINDS = ("beacon", "response")
 
 
 def _observation(line):
     kind, stamp, sample, mhz, signal = line.split()
-    if (kind not in _TYPES or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", stamp)
+    if (kind not in _KINDS or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", stamp)
             or not re.fullmatch(r"[0-9]{1,5}", sample) or not re.fullmatch(r"[0-9]{4}", mhz)
             or not re.fullmatch(r"-?[0-9]{1,3}", signal)):
         raise ValueError
@@ -35,11 +36,15 @@ def _observation(line):
     channel = mhz_to_channel(frequency)
     if channel is None:
         raise ValueError
-    frame = dict(subtype=_TYPES[kind], addr3=f"02:00:00:00:{sample >> 8:02X}:{sample & 255:02X}",
-                 freq_mhz=frequency, channel=channel, rssi=codec.integer(int(signal), -127, 0),
-                 ies=b"", ssid=f"Sample {sample}", protected=False,
-                 source=SourceRef("deepscan", "synthetic", "", None, False))
-    return deepscan._observation(frame, codec.epoch(float(stamp)))
+    # A sample row carries no capability field, so its security is unknown, never open.
+    return Observation(
+        kind="wifi", address=f"02:00:00:00:{sample >> 8:02X}:{sample & 255:02X}", address_type="",
+        name=f"Sample {sample}", name_hex=None, auth="", auth_raw=None, channel=channel,
+        frequency_mhz=frequency, band=band_of(frequency),
+        rssi=codec.integer(int(signal), -127, 0), rssi_estimated=False, flags=None, mfgr_id=None,
+        rcois="", heard_at=codec.epoch(float(stamp)), received_at=time(),
+        lat=None, lon=None, alt_m=None, accuracy_m=None,
+        source=SourceRef("deepscan", "synthetic", "", None, False), session_id=None, seq=None)
 
 
 def _survey(text):

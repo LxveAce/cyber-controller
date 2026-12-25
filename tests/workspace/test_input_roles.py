@@ -79,6 +79,7 @@ def test_survey(desk):
     assert report["omitted"] == 5
     first, second = map(Observation.from_json, report["records"])
     assert (first.kind, first.band, first.rssi) == ("wifi", "2.4", -55)
+    assert first.auth == second.auth == "" and first.auth_raw is None
     assert (second.channel, second.heard_at) == (36, 11.5)
     assert first.source.id == "synthetic" and second.address != first.address
     assert "nan" not in json.dumps(report)
