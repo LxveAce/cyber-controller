@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import gc
+import importlib
 import importlib.util
 import logging
 import os
@@ -48,6 +49,8 @@ def _temp_folder_of_the_run() -> dict:
     ``sys``, where the second import finds what the first one made. Another process (a worker
     of pytest-xdist, a Python a test starts) is started with the run's folder for its temp
     folder, and makes a folder of its own in it.
+
+    ``within`` holds the folders of the run, for ``_limit_the_data_folder``.
     """
     record = getattr(sys, "_cc_temp_folders", None)
     if record is None:
@@ -56,7 +59,7 @@ def _temp_folder_of_the_run() -> dict:
         for name in ("TMP", "TEMP", "TMPDIR"):
             os.environ[name] = run
         tempfile.tempdir = run
-        record = sys._cc_temp_folders = {"outer": outer, "run": run}
+        record = sys._cc_temp_folders = {"outer": outer, "run": run, "within": [run]}
     return record
 
 
@@ -71,10 +74,16 @@ def pytest_configure(config):
     pytest would put them in the run's folder too, in a folder of the user's name and one
     numbered for the run: one level deeper than before the run had a folder of its own, and
     closer to the 260 signs a path on Windows may have. A test that builds deep folders under
-    ``tmp_path`` fails there.
+    ``tmp_path`` fails there. A folder the run was told lies elsewhere, so it is one more that
+    the app's data may lie in.
     """
+    folders = _temp_folder_of_the_run()
     if config.option.basetemp is None:
-        config.option.basetemp = os.path.join(_temp_folder_of_the_run()["run"], "tmp")
+        config.option.basetemp = os.path.join(folders["run"], "tmp")
+    base = os.path.realpath(config.option.basetemp)
+    if not any(Path(base).is_relative_to(folder) for folder in folders["within"]):
+        folders["within"].append(base)
+        _limit_the_data_folder()
 
 
 def writable_and_again(function, path, _error) -> None:
@@ -130,6 +139,21 @@ def _isolate_home() -> Path:
 TEST_HOME = _isolate_home()
 
 
+def _limit_the_data_folder() -> None:
+    """Keep the app's data folder inside the folders of this run, whatever becomes of the home.
+
+    With ``CC_DATA_WITHIN`` set, ``src/core/storage/paths.py`` refuses a data folder that lies
+    anywhere else. The throwaway home keeps a test out of a real folder while it is the home. This
+    holds when a test, or a fault in ``_isolate_home``, makes the home another folder, and in every
+    Python a test starts, which inherits the variable. It is set once the ``CC_`` variables of the
+    shell are gone, and the second import of this file sets it to the same folders.
+    """
+    os.environ["CC_DATA_WITHIN"] = os.pathsep.join(_temp_folder_of_the_run()["within"])
+
+
+_limit_the_data_folder()
+
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 if str(_REPO_ROOT) not in sys.path:
@@ -159,6 +183,50 @@ def _isolate_captures_dir(tmp_path, monkeypatch):
     body, so this fixture is transparent to them.
     """
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "captures"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _load_the_modules_that_fix_a_path():
+    """Load the modules that work a path out when they are loaded, before any test runs.
+
+    A test can move the data folder with ``CC_DATA_DIR``. A module that is loaded for the first
+    time in such a test would keep that test's folder for the rest of the run.
+    """
+    for name in ("src.config.settings", "src.core.firmware_vault", "src.core.install",
+                 "src.core.macro_recorder", "src.security.physical_key",
+                 "src.security.secure_store", "src.security.vault", "src.security.web_auth"):
+        importlib.import_module(name)
+
+
+@pytest.fixture(autouse=True)
+def _root_has_the_throwaway_home(monkeypatch):
+    """Give root the throwaway home too.
+
+    As root on Linux and macOS the app keeps the images it writes to a drive in root's own home,
+    which it asks the password database for and not ``HOME``. That is a real folder, outside the
+    run's own, and a run as root would be refused it.
+    """
+    from src.core.storage import paths
+
+    monkeypatch.setattr(paths, "own_home", lambda uid: str(TEST_HOME))
+
+
+@pytest.fixture()
+def data_root(tmp_path, monkeypatch):
+    """Move the app's data folder to an empty one for this test, and give its path.
+
+    What still answers under the throwaway home: the names that are filled when their module is
+    loaded (``settings.SETTINGS_DIR`` and ``SETTINGS_PATH``, ``_CONFIG_DIR`` of ``install``,
+    ``web_auth`` and ``physical_key``, ``web_auth._SECRET_KEY_FILE`` and ``_WEB_AUTH_FILE``,
+    ``vault._DEFAULT_DIR``, ``secure_store._DIR`` and ``_MACRO_DIR``,
+    ``firmware_vault._DEFAULT_VAULT_DIR``, ``macro_recorder._DEFAULT_MACROS_DIR``) and the getters
+    built on them: ``install.config_dir`` and the eight folders of ``install``, ``vault._dir``,
+    ``physical_key._config_path`` and ``secure_store.container_dir``. A test of one of those
+    replaces the name.
+    """
+    root = tmp_path / "data"
+    monkeypatch.setenv("CC_DATA_DIR", str(root))
+    return root
 
 
 @pytest.fixture(autouse=True)
