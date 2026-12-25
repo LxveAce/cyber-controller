@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
+from .field.security import SecurityLabel
+
 # Bound both tables because nearby devices can flood them with spoofed addresses.
 _MAX_APS = 4096            # stalest AP is evicted when a new BSSID arrives at the cap
 _MAX_CLIENTS_PER_AP = 512  # per-AP associated-station set cap (a spoofed station flood is bounded)
@@ -23,9 +25,6 @@ _DEFAULT_TTL = 30.0        # seconds since last_seen after which an AP is consid
 # RSSI → signal-bar thresholds, matching SignalBarsDelegate so graph/table agree on "strong":
 # > -50 = 4 bars, > -65 = 3, > -75 = 2, else 1. A missing reading is 0 bars.
 _BAR_THRESHOLDS = ((-50, 4), (-65, 3), (-75, 2))
-
-# Only an explicit firmware label establishes that a network is open.
-_OPEN_TOKENS = frozenset({"open", "none", "opn", "-"})
 
 
 def _as_int(value: object) -> Optional[int]:
@@ -98,30 +97,11 @@ def encryption_of(data: dict) -> str:
 
 
 def is_open(enc: str) -> bool:
-    """True only when the encryption label explicitly says open. An empty/unknown label is NOT open
-    (we don't know), so a scan that never reported encryption
-    reports zero open networks, not all."""
-    return isinstance(enc, str) and enc.strip().lower() in _OPEN_TOKENS
+    return SecurityLabel.of(enc).is_open
 
 
 def security_grade(enc: str) -> str:
-    """Match tokens within combined firmware labels. Check WEP and WPS first because a broken
-    cipher or insecure setup downgrades even a WPA2 or WPA3 label. These and deprecated
-    WPA1/TKIP are weak (yellow). WPA2, WPA3, SAE and RSN are strong (green). Open, none, opn
-    and - indicate open (red). Empty or unrecognized labels stay unknown.
-    """
-    if not isinstance(enc, str) or not enc.strip():
-        return "unknown"
-    e = enc.strip().lower()
-    if e in _OPEN_TOKENS:
-        return "open"
-    if "wep" in e or "wps" in e:  # weak regardless of WPA level
-        return "weak"
-    if "wpa3" in e or "sae" in e or "wpa2" in e or "rsn" in e:
-        return "strong"
-    if "wpa" in e:  # deprecated WPA1 or TKIP
-        return "weak"
-    return "unknown"
+    return SecurityLabel.of(enc).grade
 
 
 def rssi_bars(rssi: Optional[int]) -> int:

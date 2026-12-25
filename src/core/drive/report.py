@@ -11,10 +11,10 @@ from src.core.field.drive import DriveSession
 from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
+from src.core.field.security import SecurityLabel
 from src.core.field.source import FileKind
 
 from .store import SessionStore
-
 
 _LIMIT = 120_000
 _BANDS = ("2.4", "5", "6")
@@ -27,18 +27,8 @@ _cache = BoundedTable(4, retire_first=lambda entry: (entry["at"],))
 
 
 def _mode(auth: str) -> str:
-    if "EAP" in auth or "ENTERPRISE" in auth:
-        return "EAP"
-    if "OWE" in auth:
-        return "OWE"
-    if "WEP" in auth:
-        return "WEP"
-    if "WPA3" in auth or "SAE" in auth or "WPA2/3" in auth:
-        mixed = "WPA2" in auth or ("SAE" in auth and "PSK" in auth)
-        return "WPA2/3" if mixed else "WPA3"
-    if "WPA2" in auth or "RSN" in auth:
-        return "WPA2"
-    return "WPA" if "WPA" in auth else "Open"
+    mode = SecurityLabel.of(auth).report_mode
+    return "Open" if mode == "Unknown" else mode
 
 
 def _band(obs: Observation) -> str:

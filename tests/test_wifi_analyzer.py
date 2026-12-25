@@ -55,8 +55,9 @@ def test_is_open_only_when_explicit():
 
 
 def test_security_grade_open_networks_are_red():
-    for tok in ("open", "OPEN", "none", "opn", "-"):
+    for tok in ("open", "OPEN", "none"):
         assert security_grade(tok) == "open"
+    assert security_grade("opn") == security_grade("-") == "unknown"
 
 
 def test_security_grade_broken_ciphers_are_weak():

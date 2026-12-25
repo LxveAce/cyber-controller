@@ -1,7 +1,9 @@
 from itertools import product
+from pathlib import Path
 
 import pytest
 
+from src.core import wifi_analyzer
 from src.core.drive import report, summary_csv
 from src.core.field.security import Security, SecurityLabel, parse_security
 from src.core.hostradio import wifi_sweep
@@ -89,6 +91,7 @@ def test_label_readers(text, meaning, mode, summary, opened, grade):
     assert label.report_mode == mode
     assert label.summary_word == summary
     assert (label.is_open, label.grade) == (opened, grade)
+    assert (wifi_analyzer.is_open(text), wifi_analyzer.security_grade(text)) == (opened, grade)
     assert report._mode(label.text.upper()) == ("Open" if mode == "Unknown" else mode)
     assert summary_csv._security(label.text) == summary
 
@@ -190,3 +193,11 @@ def test_newer_label_wins_unless_it_says_less():
     assert current.after(newer) is newer
     assert empty.after(unknown) is unknown
     assert unknown.after(empty) is unknown
+
+
+def test_readers_leave_label_rules_to_security_label():
+    src = Path(__file__).resolve().parents[1] / "src"
+    drive = src / "core" / "drive"
+    assert not [path for path in src.rglob("*.py") if b"_OPEN_TOKENS" in path.read_bytes()]
+    assert b'"EAP" in' not in (drive / "report.py").read_bytes()
+    assert b'f"[{mode}-"' not in (drive / "summary_csv.py").read_bytes()

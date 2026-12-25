@@ -7,9 +7,8 @@ from dataclasses import dataclass
 
 from src.core.field import codec
 from src.core.field.observation import Observation
-from src.core.field.security import keep_label
+from src.core.field.security import SecurityLabel, keep_label
 from src.core.wardrive import csv_line, wigle_time
-
 
 HEADER = (
     "MAC", "Type", "Name", "Security", "Channel", "FrequencyMHz", "Band",
@@ -88,11 +87,7 @@ def _point(obs: Observation | None) -> tuple[str, ...]:
 
 
 def _security(auth: str) -> str:
-    if auth == "[ESS]":
-        return "OPEN"
-    modes = [mode for mode in ("WPA3", "WPA2", "WPA", "WEP", "OWE")
-             if f"[{mode}-" in auth or f"[{mode}]" in auth]
-    return "/".join(modes) or auth
+    return SecurityLabel.of(auth).summary_word
 
 
 @dataclass
