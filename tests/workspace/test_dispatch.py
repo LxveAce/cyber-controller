@@ -228,7 +228,7 @@ def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):
         assert "file is not a database" in caplog.text and "Traceback" in caplog.text
 
 
-def test_calculator_uses_the_browser_without_opening_a_server_command():
+def test_calculator_is_answered_by_its_declared_server_command():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True
         client, headers = sign_in(app)
@@ -240,7 +240,8 @@ def test_calculator_uses_the_browser_without_opening_a_server_command():
         event = dict(id=name, documentId=boot["documentId"], revision=boot["revision"],
                      registryRevision=registry["revision"], request=dict(freq=433, unit="mhz", vf=1))
         reply = client.post(INVOKE, headers=headers, json=event)
-        assert reply.status_code == 403 and "Local action only" in reply.json["error"]
+        assert reply.status_code == 200 and reply.json["result"]["freq_label"] == "433 MHz"
+        assert reply.json["type"] == "antenna-lengths" and reply.json["requestId"]
 
 
 def test_preview_only_monitoring_pages_use_their_installed_legacy_view():

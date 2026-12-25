@@ -85,7 +85,8 @@
       const { registry } = state;
       const command = registry.commands.find(item => item.id === commandId);
       button.textContent = command?.label || "Calculate";
-      const reason = registry.reason(commandId, state) || (!state.fetch && "Calculator unavailable.");
+      const reason = registry.reason(commandId, state) ||
+        (typeof state.emit !== "function" && "Calculator unavailable.");
       button.disabled = Boolean(reason);
       message(reason || "Enter a frequency and press Calculate.", Boolean(reason));
     }
@@ -132,18 +133,14 @@
       const { registry, revision, documentId } = state;
       message("Calculating…");
       try {
-        registry.resolve({ id: commandId, documentId, revision, registryRevision: registry.revision,
-          request: inputs.request }, state);
-        const response = await state.fetch("/api/antenna?" + new URLSearchParams(inputs.request));
+        const command = { id: commandId, documentId, revision, registryRevision: registry.revision,
+          request: inputs.request };
+        registry.resolve(command, state);
+        // The shell sends it as any other command and says in its status line why a send that
+        // resolves to nothing was refused or may not have run.
+        const data = await state.emit({ type: "invoke", command });
         if (current !== generation) return;
-        if (response.status === 401 || response.status === 403) {
-          message("Access denied. Check your sign-in and role.", true);
-          return;
-        }
-        const data = await response.json();
-        if (current !== generation) return;
-        if (response.ok && validReport(data, inputs)) show(data);
-        else if (response.status === 400 && typeof data?.error === "string") message(data.error, true);
+        if (validReport(data, inputs)) show(data);
         else message("Calculation failed. Check the values and try again.", true);
       } catch {
         if (current === generation) message("Calculation failed. Try again.", true);

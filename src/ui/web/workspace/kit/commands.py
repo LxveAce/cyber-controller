@@ -430,7 +430,8 @@ def item_of(declared: Declared, id: str) -> dict:
     """The registry item, exactly the fifteen fields the registry validates.
 
     menuPath   `menu_path` when given, else `menu` followed by the label and, for a reviewed
-               command, " · " and its classes and qualifiers, the form today's manifests use
+               command, " · " and its classes joined by " + ", then " · " and its qualifier,
+               the form today's manifests use
     context    `[page]` unless given
     handler    the id unless given
     hosts      browser, webview, qtwebengine unless given
@@ -443,7 +444,7 @@ def item_of(declared: Declared, id: str) -> dict:
     qualifiers = [grade.value] if grade is not Grade.PLAIN else []
     path = list(declared.menu_path)
     if declared.derived_path and declared.confirmation == "required":
-        path[-1] = " · ".join([path[-1], *declared.classes, *qualifiers])
+        path[-1] = " · ".join([path[-1], " + ".join(declared.classes), *qualifiers])
     return {
         "id": id,
         "label": declared.label,

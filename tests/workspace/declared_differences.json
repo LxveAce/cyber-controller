@@ -1,0 +1,4 @@
+[
+  {"id": "calculator.calculate", "field": "handler",
+   "why": "The command is answered by its declared server handler, not by the page alone."}
+]

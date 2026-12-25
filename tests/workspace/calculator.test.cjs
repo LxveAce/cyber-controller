@@ -12,10 +12,20 @@ const manifest = require("../../src/ui/web/workspace/pages/operate/calculator.js
 const { parseInputs } = require("../../src/ui/web/workspace/pages/operate/calculator.js");
 
 const catalog = {
-  pages: ["calculator"], contexts: ["document"], handlers: ["browser"],
+  pages: ["calculator"], contexts: ["document"], handlers: ["calculator.calculate"],
   roles: ["operator", "viewer"], capabilities: [],
 };
-const snapshot = { version: 1, revision: "example", commands: manifest.commands, disabled: {} };
+// The command is declared in handlers/calculator.py. This is the item the server derives.
+const calculate = {
+  id: "calculator.calculate", label: "Calculate", page: "calculator",
+  menuPath: ["Tools", "Operate", "Calculator", "Calculate"], shortcut: null,
+  dangerClass: ["READ"], qualifiers: [], prerequisites: [],
+  roles: ["operator", "viewer"], hosts: ["browser", "webview", "qtwebengine"],
+  context: ["document"], handler: "calculator.calculate",
+  requestSchema: { freq: "number", unit: "string", vf: "number" },
+  confirmation: "none", outputs: [{ type: "antenna-lengths", redact: [] }],
+};
+const snapshot = { version: 1, revision: "example", commands: [calculate], disabled: {} };
 const access = { role: "viewer", context: "document", host: "browser", capabilities: {} };
 
 test("the Antenna tab resolves to the registered read-only calculator without a device", () => {
@@ -94,8 +104,14 @@ async function mount(page, harness) {
       connected: true, devices: [], safety: null, page: "Calculator", breadcrumb: "Operate / Calculator" };
     WorkspaceFrame.mount(document, { initial, fetch: harness.fetch });
     document.querySelector(".stage").replaceChildren(CCWorkspaceTokens.symbol("operate"), "Operate");
+    // The shell's command path: the page's event is sent, and a refusal resolves to nothing.
+    const emit = async ({ type, command }) => {
+      if (type !== "invoke") return undefined;
+      const response = await harness.fetch("/api/antenna?" + new URLSearchParams(command.request));
+      return response.ok ? response.json() : undefined;
+    };
     window.panel = await router.mountPage(slug, CCCalculator, document.getElementById("document"), {
-      ...initial, registry: CCCommandRegistry.createRegistry(snapshot, catalog), fetch: harness.fetch,
+      ...initial, registry: CCCommandRegistry.createRegistry(snapshot, catalog), emit,
     });
   }, { harness, routes, catalog, snapshot, access });
 }
@@ -149,7 +165,7 @@ async function exercise(page, harness, capture) {
   assert.equal(await vf.getAttribute("aria-invalid"), "true");
   assert.equal(await harness.evaluate(h => h.calls.length), 2);
   await vf.fill(".95");
-  for (const [value, message] of [["1", /Check <frequency>/], ["2", /denied/i], ["3", /failed/i]]) {
+  for (const [value, message] of [["1", /failed/i], ["2", /failed/i], ["3", /failed/i]]) {
     await frequency.fill(value);
     await calculate.click();
     await status.filter({ hasText: message }).waitFor();
@@ -157,7 +173,7 @@ async function exercise(page, harness, capture) {
     assert.equal(await rows.count(), 0);
   }
   await page.evaluate(() => {
-    panel.update({ documentId: "sample", revision: 2, fetch: () => new Promise(resolve => {
+    panel.update({ documentId: "sample", revision: 2, emit: () => new Promise(resolve => {
       window.reply = resolve;
     }) });
   });
@@ -165,7 +181,7 @@ async function exercise(page, harness, capture) {
   await frequency.press("Enter");
   assert.match(await status.innerText(), /Calculating/);
   await frequency.fill("433");
-  await page.evaluate(data => { reply(Response.json(data)); }, answer);
+  await page.evaluate(data => { reply(data); }, answer);
   assert.equal(await status.innerText(), "Enter a frequency and press Calculate.");
   assert.equal(await rows.count(), 0);
   await page.evaluate(() => {

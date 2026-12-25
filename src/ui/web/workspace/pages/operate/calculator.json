@@ -1,16 +1,4 @@
 {
   "version": 1,
-  "slug": "calculator",
-  "commands": [
-    {
-      "id": "calculator.calculate", "label": "Calculate", "page": "calculator",
-      "menuPath": ["Tools", "Operate", "Calculator", "Calculate"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "browser",
-      "requestSchema": {"freq": "number", "unit": "string", "vf": "number"},
-      "confirmation": "none",
-      "outputs": [{"type": "antenna-lengths", "redact": []}]
-    }
-  ]
+  "slug": "calculator"
 }
