@@ -69,7 +69,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Listen commands in the menus and the command palette point to the notice when it needs acknowledging. They used to give a general message about command input.
 - Live readings on Drive, Listen, Bluetooth, Hosts, Spectrum and Wi-Fi keep updating while a confirmation opened from another panel, a menu, the command palette or a key is on screen. They used to stop behind any open dialog. A panel may still hold its own reading while its own command is being confirmed.
 - A Flipper flashed through a custom profile on the esptool backend has qFlipper-cli found or fetched before the write begins. A cancel during that preparation needs no confirmation and prevents the write; if the fetch fails first, the flash reports that failure. A missing CLI, a failed fetch or a bad package is reported with nothing written. These used to be reported as a flash that may have written.
-- On Windows the `full` and `qtweb` extras install PyQt5 below 5.15.12 and PyQtWebEngine below 5.15.8. With PyQt5 5.15.12 the Qt window shell and the Qt dialogs fail as they start.
+- On Windows, the `full` and `qtweb` extras hold PyQt5 below 5.15.12 and PyQtWebEngine below 5.15.8 after a PyQt5 5.15.12 install failed at Qt application startup in testing.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
