@@ -63,10 +63,16 @@ CODE_OF_STATUS = {400: "invalid", 401: "denied", 403: "denied", 404: "missing", 
 
 
 def _own() -> dict:
-    """What this module keeps for one request. It is held on the request: `flask.g` belongs
-    to the application context, which a request made while another is being served shares,
-    so one request's id and extras would answer for both."""
-    return request.environ.setdefault("cc.workspace", {})
+    """What this module keeps for one request, held on the request object itself. `flask.g`
+    belongs to the application context, which a request made while another is being served
+    can share, and a handler that calls an older view copies the environ with all it holds.
+    Under either, one request's id and extras would answer for another."""
+    served = request._get_current_object()
+    try:
+        return served.cc_workspace
+    except AttributeError:
+        served.cc_workspace = {}
+        return served.cc_workspace
 
 
 def attach(extras: dict) -> None:

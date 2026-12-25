@@ -3,7 +3,7 @@ from itertools import count
 from types import SimpleNamespace
 
 import pytest
-from flask import Flask
+from flask import Flask, request
 from werkzeug.exceptions import Conflict, HTTPException
 
 from src.ui.web.workspace.kit import commands, envelope
@@ -536,4 +536,8 @@ def test_a_request_made_while_another_is_served_has_its_own_id_and_extras(app):
         with app.test_request_context("/api/work/invoke", method="POST"):
             inner, code = refusal()
         assert inner != outer and code == "invalid"
+        # A handler that calls an older view serves it from a copy of its own environ.
+        with app.request_context(dict(request.environ)):
+            copied, code = refusal()
+        assert copied not in (outer, inner) and code == "invalid"
         assert refusal() == (outer, "conflict")
