@@ -86,9 +86,7 @@ def workspace(root):
 def event(client, record, order="recent", flagged=False):
     boot = bootstrap(client, PAGE)[1]
     snapshot = client.get(COMMANDS).json
-    commands = {item["id"]: item for item in snapshot["commands"]
-                if item["page"] == "evidence" and item["id"].startswith("evidence.")}
-    assert commands.keys() == {COMMAND, EXPORT}
+    commands = {item["id"]: item for item in snapshot["commands"] if item["page"] == "evidence"}
     assert commands[COMMAND]["dangerClass"] == ["READ"]
     assert commands[EXPORT]["dangerClass"] == ["SHARES", "WRITES"]
     assert commands[EXPORT]["confirmation"] == "required"

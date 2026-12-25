@@ -7,6 +7,7 @@ const {writeFile} = require("node:fs/promises");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 const {chromium} = require("playwright-core");
+const workspaceRoute = require("./workspace-route.cjs");
 
 const origin = "https://workspace.invalid";
 const path = "/work/analyze/evidence";
@@ -34,7 +35,7 @@ test("Evidence reads the selected history once, clears refusals and unmounts", {
   let snapshot;
   let refusal;
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await workspaceRoute(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||
