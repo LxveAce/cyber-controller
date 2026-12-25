@@ -169,7 +169,11 @@ def test_gate_status_returns_booleans_never_secrets():
     from src.security import access_gate
     c = _client(DeviceManager())
     data = c.get("/api/gate-status").get_json()
-    assert set(data) == set(access_gate.gate_state()) | {"configured", "recovery_proven"}
+    assert set(data) == set(access_gate.gate_state()) | {"configured", "recovery_proven",
+                                                         "unprotected_files"}
+    unprotected = data["unprotected_files"]
+    assert set(unprotected) <= {"count", "files"} and type(unprotected["count"]) is int
+    assert all(set(item) == {"kind", "reason"} for item in unprotected.get("files", ()))
     assert data["state"] in ("unconfigured", "configured", "corrupt")
     assert data["configured"] is (data["state"] == "configured")
     assert "password" not in data and "key" not in data and "verifier" not in data
