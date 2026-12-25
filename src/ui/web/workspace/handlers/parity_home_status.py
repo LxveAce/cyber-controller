@@ -34,12 +34,13 @@ def bind(services):
             abort(400, "Choose the last 5 or 20 launcher records.")
         observed = time()
         status = snapshot(current_app.extensions["cc_workspace_status"], home=True)
-        if status.jobs.value is None:
-            abort(503, "Running jobs are unknown. Refresh home status.")
+        jobs = status.jobs.value
         return dict(kind="homeStatus", observedAt=observed, limit=limit,
                     faults=_faults(status.faults.value, limit), freeBytes=status.free_bytes.value,
-                    jobs=[dict(kind=job.kind, mustFinish=job.must_finish)
-                          for job in status.jobs.value],
+                    jobsComplete=status.jobs.complete,
+                    jobs=None if jobs is None else [
+                        dict(kind=job.kind, label=job.label, mustFinish=job.must_finish)
+                        for job in jobs],
                     drive=_recording(status.drive.value), receivers=status.receivers.value,
                     uploads=status.uploads.value)
 

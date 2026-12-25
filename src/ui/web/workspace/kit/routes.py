@@ -339,6 +339,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         context = {}
         app.update_template_context(context)
         boot = open_document(route)
+        boot["jobLabels"] = status.JOB_LABELS
         # Every workspace address opens here, so the authorized use notice is due here as well.
         notice = (safety.legal_disclaimer_text().split("\n\n")
                   if safety.needs_first_run_disclaimer(services.field.load_settings()) else None)

@@ -561,7 +561,7 @@ def create_app(
     def _start_scan_thread(run, label):
         work.dispatch(
             lambda body: threading.Thread(target=body, name="recon-scan", daemon=True).start(),
-            run, label)
+            run, label, kind="scan")
 
     if recon is None:
         def recon(start_thread):
@@ -3195,7 +3195,7 @@ def create_app(
         patch_settings=lambda changes: app_settings.patch_settings(changes),
         device_manager=device_manager, event_bus=event_bus, ingestor=analyzer_ingestor,
         gps_tracker=_gps_tracker, health=_field_health, vault=node_provision.current_vault,
-        work_dispatch=work.dispatch, app_version=__version__,
+        work_dispatch=functools.partial(work.dispatch, kind="sdr"), app_version=__version__,
     )
     app.extensions["cc_field"] = field_ctx
     field_wiring.register_field_routes(app, field_ctx)
@@ -4514,7 +4514,7 @@ def create_app(
                 return _closing_answer()
             if replies is not None:
                 listen(replies.feed)
-            release_work = work.reserve()
+            release_work = work.reserve(kind="macro")
 
             def _leave() -> None:
                 if replies is not None:

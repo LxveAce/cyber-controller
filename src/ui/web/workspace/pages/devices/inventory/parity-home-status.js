@@ -49,7 +49,7 @@ WorkspaceRoutes.registerExtension("inventory", "parity-home-status", (root, cont
     return new Date(seconds * 1000).toLocaleString();
   }
 
-  function show({drive, jobs, receivers, uploads, freeBytes, faults, limit}) {
+  function show({drive, jobs, jobsComplete, receivers, uploads, freeBytes, faults, limit}) {
     records.replaceChildren();
     const recording = section("Drive recordings", drive && Number(drive.active));
     if (drive?.active) {
@@ -59,9 +59,9 @@ WorkspaceRoutes.registerExtension("inventory", "parity-home-status", (root, cont
         " · " + drive.stored + " rows stored · " + position);
     } else if (drive) add(recording, "p", "No Drive recording in progress.");
 
-    const work = section("Jobs", jobs.length);
-    if (!jobs.length) add(work, "p", "No tracked background jobs.");
-    jobs.forEach((job, i) => add(work, "p", "Job " + (i + 1) + " · " + job.kind +
+    const work = section("Jobs", jobsComplete ? jobs.length : jobs?.length ? jobs.length + "+" : null);
+    if (jobsComplete && !jobs.length) add(work, "p", "No tracked background jobs.");
+    jobs?.forEach((job, i) => add(work, "p", "Job " + (i + 1) + " · " + job.label +
       (job.mustFinish ? " · Must finish before closing" : "")));
 
     const radio = section("Receivers in use", receivers?.length);
@@ -74,7 +74,7 @@ WorkspaceRoutes.registerExtension("inventory", "parity-home-status", (root, cont
     const queue = section("Uploads", uploads && uploads.waiting.length + " waiting");
     if (uploads) {
       add(queue, "p", (uploads.mode === "auto" ? "Automatic" : "Manual") +
-        (uploads.running ? " · Sending" : " · Idle"));
+        (uploads.running ? " uploads" : " uploads · Idle"));
       for (const row of uploads.waiting) {
         const states = Object.entries(row.services).map(([name, state]) => name + " · " + state);
         add(queue, "p", ["File " + row.ref, ...states, row.ready ? "Queued" : "Queue again to send"]

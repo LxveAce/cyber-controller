@@ -102,7 +102,7 @@ test("Home status links both samples to records and refuses expired reads", asyn
   await panel.getByRole("button", {name: "Refresh home status"}).press("Enter");
   await panel.getByText("Drive recordings · 1", {exact: true}).waitFor();
   await disclose(panel, "Drive recordings · 1", /waiting.*123 s old/s);
-  await disclose(panel, "Jobs · 2", /board.*Must finish before closing/);
+  await disclose(panel, "Jobs · 4", /board.*Must finish before closing.*Drive alert watch.*Drive session/s);
   await disclose(panel, "Receivers in use · 1", /rtlsdr.*2 leases/);
   await disclose(panel, "Uploads · 1 waiting", /wigle.*pending/);
   await disclose(panel, "Storage · 64 MiB free", /67108864 bytes/);

@@ -1,17 +1,20 @@
 """Current workspace evidence, independent of document and command revisions."""
 
+import logging
 import re
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from threading import Lock
 from time import time
 from typing import Callable, Generic, TypeVar
+from uuid import uuid4
 
 from flask import copy_current_request_context, request
 
 from src.core import diagnostics, log_files
 from src.core.drive.service import free_bytes
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T")
 SafetyState = dict
 LIFETIME = 30
@@ -46,9 +49,15 @@ class Stop:
 @dataclass(frozen=True)
 class JobLine:
     kind: str
+    label: str
     must_finish: bool = False
     progress: float | None = None
     stop: Stop | None = None
+
+
+@dataclass(frozen=True)
+class Jobs(Reading[tuple[JobLine, ...]]):
+    complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -75,12 +84,13 @@ class DriveLine:
 
 @dataclass(frozen=True)
 class Status:
+    instance: str
     revision: int
     at: float = field(compare=False)
     safety: Reading[SafetyState]
     transmitting: Reading[Count]
     recordings: Reading[Count]
-    jobs: Reading[tuple[JobLine, ...]]
+    jobs: Jobs
     warnings: Reading[tuple[WarningLine, ...]]
     drive: Reading[DriveLine]
     alerts: Reading[tuple[AlertLine, ...]]
@@ -106,6 +116,7 @@ class Sources:
     faults: Callable = lambda: None
     load: Callable | None = None
     clock: Callable = time
+    instance: str = field(default_factory=lambda: uuid4().hex)
     lock: Lock = field(default_factory=Lock)
     last: Status | None = None
 
@@ -151,7 +162,7 @@ def _count(*parts):
 def _log_tail():
     ring = diagnostics.get_ring_handler()
     if ring is None:
-        return None
+        return ()
     # Messages can contain device text, command arguments and exception details.
     header = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} [A-Z]+ [\w.-]+(?=:)")
     return tuple(match[0] for line in ring.records()[-50:] if (match := header.match(line)))
@@ -163,29 +174,44 @@ def _alerts(watch):
                  if row["state"] in ("new", "shown"))
 
 
-def _runtime_job(row, surveys, stoppable):
-    if row.label.startswith("scan "):
-        key = row.label.removeprefix("scan ")
-        mode = surveys.get(key)
-        if mode:
-            command = "wifi.stop" if mode == "wifi" else "ble.stopSurvey"
-            return JobLine(mode + " survey", stop=Stop(command, {"runId": key}))
-        return JobLine("Scan")
-    if row.label == "SDR decoder":
-        return JobLine(row.label)
-    work = stoppable.get(row.target)
-    if work and row.must_finish and re.fullmatch("[0-9a-f]{8}", work):
-        return JobLine(row.kind, True, stop=Stop("firmware-jobs.stop",
-                                                 {"port": row.target, "work": work}))
-    return JobLine(row.kind, row.must_finish)
-
-
-FIELD_JOBS = {
-    "hostradio": "Host radio", "host_ble": "Bluetooth", "deepscan": "Deep scan",
-    "scanners": "Scanners", "qm_hub": "Partner session", "aircraft": "Aircraft",
-    "lora": "LoRa", "finder": "Finder", "recon": "Alert monitoring",
-    "uploads": "Upload", "listen": "Listen", "alert_watch": "Drive alerts",
+JOB_LABELS = {
+    "macro": "the macro being played", "drive": "the Drive session",
+    "boards": "the boards' feed to Drive", "sdr": "SDR decoder", "listen": "Listen",
+    "aircraft": "the aircraft receiver", "capture_library": "the aircraft recording",
+    "lora": "LoRa listening", "lora_sender": "the LoRa message being sent",
+    "hostradio": "this computer's radios", "host_ble": "this computer's Bluetooth LE scan",
+    "deepscan": "the deep scan", "scanners": "the scanner nodes",
+    "alert_watch": "the Drive alert watch", "recon": "the field survey",
+    "finder": "the signal finder", "uploads": "the upload queue", "qm_hub": "Partner session",
+    "live_capture": "Live capture", "audio": "Audio recording", "macro_recording": "Macro recording",
+    "image": "OS image", "wifi": "Wi-Fi survey", "bluetooth": "Bluetooth survey",
+    "scan": "Scan", "work": "Background work",
 }
+
+FIELD_JOBS = ("hostradio", "host_ble", "deepscan", "scanners", "qm_hub", "aircraft",
+              "lora", "finder", "recon", "uploads", "listen", "alert_watch")
+
+
+def _job(kind, must_finish=False, stop=None):
+    return JobLine(kind, JOB_LABELS.get(kind, kind), must_finish, stop=stop)
+
+
+def _runtime_jobs(rows, surveys, stoppable):
+    # Survey ids come from the active registry. The tracker also counts those scans.
+    active = iter(surveys.items())
+    for row in rows:
+        if row.kind == "scan":
+            survey = next(active, None)
+            if survey:
+                key, mode = survey
+                command = "wifi.stop" if mode == "wifi" else "ble.stopSurvey"
+                yield _job(mode, stop=Stop(command, {"runId": key}))
+                continue
+        work = stoppable.get(row.target)
+        stop = None
+        if row.must_finish and isinstance(work, str) and re.fullmatch("[0-9a-f]{8}", work):
+            stop = Stop("firmware-jobs.stop", {"port": row.target, "work": work})
+        yield _job(row.kind, row.must_finish, stop)
 
 
 def snapshot(services: Sources, *, home=False) -> Status:
@@ -193,27 +219,31 @@ def snapshot(services: Sources, *, home=False) -> Status:
         previous = services.last
         failures = []
 
-        def read(name, query):
+        def read(name, query, *, optional=False):
             try:
                 value = query()
                 if value is not None:
                     return Reading(value, services.clock())
+                if optional:
+                    return Reading(None, None, unknown_because=f"{name} unavailable")
                 reason = "unavailable"
             except Exception:
+                logger.exception("Workspace status could not read %s", name)
                 reason = "read failed"
             if not any(failure.name == name for failure in failures):
                 failures.append(ServiceFailure(name, reason))
             return Reading(None, None, unknown_because=f"{name} {reason}")
 
-        def service(name, query):
-            def ask():
-                lookup = services.service
-                if home and services.load and name in ("receiver_owner", "drive_store", "uploads"):
-                    lookup = services.load
-                instance = lookup(name)
-                return query(instance) if instance is not None else None
+        def service(name, query, idle):
+            load = home and services.load and name in ("receiver_owner", "drive_store", "uploads")
 
-            return read(name, ask)
+            def ask():
+                instance = services.load(name) if load else services.service(name)
+                if instance is None:
+                    return None if load else idle
+                return query(instance)
+
+            return read(name, ask, optional=idle is None and not load)
 
         def running(instance):
             return Count(int(instance.running()), True)
@@ -225,43 +255,47 @@ def snapshot(services: Sources, *, home=False) -> Status:
         safety = read("safety", services.safety)
         boards = (read("boards", lambda: _boards(safety.value))
                   if safety.value is not None else safety)
-        sender = service("lora_sender", running)
-        drive = service("drive", _drive)
+        before_jobs = len(failures)
+        idle = Count(0, True)
+        sender = service("lora_sender", running, idle)
+        drive = service("drive", _drive, DriveLine(False))
         drive_count = (Reading(Count(int(drive.value.active), True), drive.at)
                        if drive.value else drive)
         macro = read("macro", services.macro)
         macro_count = (Reading(Count(int(macro.value), True), macro.at)
                        if macro.value is not None else macro)
-        audio = service("listen", lambda item: item.active_recordings())
+        audio = service("listen", lambda item: item.active_recordings(), ())
         audio_count = (Reading(Count(len(audio.value), True), audio.at)
                        if audio.value is not None else audio)
-        captures = service("capture_library", running)
-        live = service("live_capture", running)
-        storage = service("drive_store", free_bytes)
-        receivers = service("receiver_owner", services.leases)
-        uploads = service("uploads", _uploads)
-        faults = read("launcher log", services.faults)
+        captures = service("capture_library", running, idle)
+        live = service("live_capture", running, idle)
         surveys = read("surveys", services.surveys).value or {}
         stoppable = read("board jobs", services.stoppable).value or {}
-        jobs = read("runtime", lambda: tuple(_runtime_job(row, surveys, stoppable)
-                                             for row in services.work()))
+        runtime = read("runtime", lambda: tuple(_runtime_jobs(services.work(), surveys, stoppable)))
         extra = []
         for run, record in audio.value or ():
             stop = Stop("listen.finishAudio", {"runId": run, "record": record}) if record else None
-            extra.append(JobLine("Audio recording", stop=stop))
-        for name, label in FIELD_JOBS.items():
+            extra.append(_job("audio", stop=stop))
+        for name in FIELD_JOBS:
             if read(name, lambda: busy(name)).value:
                 stop = Stop("partners.stop", {}) if name == "qm_hub" else None
-                extra.append(JobLine(label, stop=stop))
-        for source, label in ((sender, "LoRa send"), (drive_count, "Drive recording"),
-                              (macro_count, "Macro recording"), (live, "Live capture"),
-                              (captures, "Aircraft recording")):
+                extra.append(_job(name, stop=stop))
+        for source, kind in ((sender, "lora_sender"), (drive_count, "drive"),
+                             (macro_count, "macro_recording"), (live, "live_capture"),
+                             (captures, "capture_library")):
             if source.value:
-                extra.extend(JobLine(label) for _ in range(source.value.n))
-        images = read("OS images", lambda: tuple(JobLine("OS image") for _ in services.images()))
-        if jobs.value is not None:
-            jobs = replace(jobs, value=jobs.value + tuple(extra) + (images.value or ()))
-        alerts = service("alert_watch", _alerts)
+                extra.extend(_job(kind) for _ in range(source.value.n))
+        images = read("OS images", lambda: tuple(_job("image") for _ in services.images()))
+        rows = (runtime.value or ()) + tuple(extra) + (images.value or ())
+        complete = len(failures) == before_jobs
+        jobs = Jobs(rows, services.clock(), complete=complete)
+        if runtime.value is None and not rows:
+            jobs = Jobs(None, None, unknown_because=runtime.unknown_because, complete=False)
+        storage = service("drive_store", free_bytes, None)
+        receivers = service("receiver_owner", services.leases, ())
+        uploads = service("uploads", _uploads, dict(waiting=[], running=False))
+        faults = read("launcher log", services.faults, optional=True)
+        alerts = service("alert_watch", _alerts, ())
         log = read("log", services.log)
         if faults.value:
             events = tuple(f'{row["stage"]} · {row["error"]}' for row in faults.value)
@@ -272,29 +306,22 @@ def snapshot(services: Sources, *, home=False) -> Status:
         now = services.clock()
         revision = previous.revision if previous else 0
         status = Status(
-            revision=revision, at=now, safety=safety,
+            instance=services.instance, revision=revision, at=now, safety=safety,
             transmitting=_count(boards, sender),
             recordings=_count(drive_count, macro_count, audio_count, captures, live),
             jobs=jobs, warnings=Reading(tuple(warnings), now), drive=drive,
             alerts=alerts, log=log, uploads=uploads, free_bytes=storage,
             receivers=receivers, faults=faults, failures=tuple(failures),
         )
-        # Renew unchanged evidence before expiry, without advancing on every reader's poll.
-        if status == previous and 0 <= now - previous.at < LIFETIME / 2:
-            return previous
-        services.last = replace(status, revision=revision + 1)
+        services.last = status if status == previous else replace(status, revision=revision + 1)
         return services.last
 
 
 def register(app, bp, services, requires_auth, enabled):
-    def service(name):
-        if name == "drive":
-            return services.field.service(name)
-        return services.field.loaded_service(name)
-
     sources = Sources(
         safety=lambda: app.extensions["cc_safety_state"](),
-        service=service, load=lambda name: services.field.service(name),
+        service=lambda name: services.field.loaded_service(name),
+        load=lambda name: services.field.service(name),
         work=lambda: app.extensions["cc_runtime_work"].snapshot(),
         macro=lambda: app.extensions["cc_macro_recording"](),
         log=_log_tail, faults=log_files.launcher_events,
@@ -311,7 +338,8 @@ def register(app, bp, services, requires_auth, enabled):
         if drive.value:
             drive = replace(drive, value=DriveLine(drive.value.active, drive.value.state,
                                                   warnings=drive.value.warnings))
-        if services.role() != "operator":
+        operator = services.role() == "operator"
+        if not operator:
             restricted = Reading(None, None, unknown_because="Local operator access required.")
             jobs = status.jobs
             if jobs.value:
@@ -323,6 +351,7 @@ def register(app, bp, services, requires_auth, enabled):
         public = asdict(replace(status, drive=drive, uploads=uploads))
         for key in ("receivers", "faults", "free_bytes"):
             public.pop(key)
+        public["operator"] = operator
         return public
 
     bp.get("/api/work/status")(requires_auth(payload))

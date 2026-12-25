@@ -111,10 +111,12 @@ def test_recording_leases_storage_queue_and_jobs(tmp_path):
         assert first["drive"] == {"active": False}
         assert first["receivers"] == [] and first["uploads"]["waiting"] == []
         assert first["freeBytes"] == 128 * 1024**2
-        assert first["jobs"] == [{"kind": "backup", "mustFinish": False}]
+        assert first["jobs"] == [{"kind": "backup", "label": "backup", "mustFinish": False}]
         assert not desk.drive.running()
         record = change(desk)
         second = read(desk)
+        assert second["jobsComplete"]
+        assert {row["kind"] for row in second["jobs"]} == {"backup", "board", "drive", "alert_watch"}
         assert second["drive"]["id"] == record
         assert second["drive"]["state"] == "waiting"
         assert second["drive"]["positionAge"] == 123
@@ -161,7 +163,9 @@ def test_launcher_never_reads_past_its_window_or_counts_incomplete_lines(tmp_pat
 
 def test_missing_evidence_is_unknown(tmp_path):
     with desktop(tmp_path) as desk:
-        desk.field._services.update(drive=None, uploads=None, receiver_owner=None)
+        for name in ("drive", "uploads", "receiver_owner"):
+            desk.field._services.pop(name)
+            desk.field._failed[name] = (float("inf"), "Build failed")
         with patch.object(service.shutil, "disk_usage", side_effect=OSError):
             result = read(desk)
         for key in ("drive", "uploads", "receivers", "freeBytes"):

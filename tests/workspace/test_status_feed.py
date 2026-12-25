@@ -25,7 +25,8 @@ def test_status_uses_workspace_access_and_only_replies_to_the_requester():
         peer.emit("watch_workspace_status")
         event, = peer.get_received()
         assert event["name"] == "workspace_status"
-        assert event["args"][0]["safety"] == response.json["safety"]
+        assert event["args"][0]["safety"]["value"] == response.json["safety"]["value"]
+        assert event["args"][0]["instance"] == response.json["instance"]
         watch, = socket.start_background_task.call_args.args
         app.extensions["cc_safety_state"] = lambda: {"armed_rules": ["changed"]}
         watch(wait=Mock(side_effect=[False, True]))
@@ -39,7 +40,7 @@ def test_status_uses_workspace_access_and_only_replies_to_the_requester():
         other.disconnect()
 
 
-def test_revisions_change_for_new_evidence_and_renewal_only():
+def test_revisions_change_only_for_new_evidence():
     from src.ui.web.workspace.kit.status import Sources, snapshot
 
     clock = Mock(return_value=100)
@@ -47,7 +48,9 @@ def test_revisions_change_for_new_evidence_and_renewal_only():
     sources = Sources(safety=read, clock=clock)
     first = snapshot(sources)
     clock.return_value += 1
-    assert snapshot(sources).revision == first.revision
+    same = snapshot(sources)
+    assert same.revision == first.revision
+    assert same.at == same.safety.at == 101
     read.side_effect = ValueError("private")
     failed = snapshot(sources)
     assert failed.revision > first.revision
@@ -57,7 +60,8 @@ def test_revisions_change_for_new_evidence_and_renewal_only():
     renewed = snapshot(sources)
     assert renewed.revision > failed.revision
     clock.return_value += 15
-    assert snapshot(sources).safety.at > renewed.safety.at
+    latest = snapshot(sources)
+    assert latest.safety.at > renewed.safety.at and latest.revision == renewed.revision
 
 
 def test_missing_sources_never_prove_zero_and_other_readings_survive():
@@ -68,7 +72,9 @@ def test_missing_sources_never_prove_zero_and_other_readings_survive():
     drive.running.return_value = False
     sender = Mock()
     sender.running.side_effect = OSError("private")
-    services = {"drive": drive, "lora_sender": sender}
+    services = {"drive": drive, "lora_sender": sender,
+                "listen": Mock(active_recordings=Mock(side_effect=OSError("private")),
+                               running=lambda: False)}
     sources = Sources(lambda: safe, service=services.get, work=lambda: (), macro=lambda: True)
     partial = snapshot(sources)
     assert partial.transmitting.value == Count(1, False)
@@ -93,7 +99,9 @@ def test_job_sources_log_and_alerts_fail_independently():
     from src.ui.web.workspace.kit.status import Sources, snapshot
 
     work = TrackedWork("private", True, "flash", "private")
-    services = {"qm_hub": Mock(running=lambda: True)}
+    services = {"qm_hub": Mock(running=lambda: True),
+                "alert_watch": Mock(running=lambda: False,
+                                    recent_alerts=Mock(side_effect=OSError("private")))}
     sources = Sources(lambda: None, service=services.get, work=lambda: (work,),
                       log=lambda: ("App ready",))
     status = snapshot(sources)
@@ -110,7 +118,7 @@ def test_only_exact_stop_requests_and_no_private_work_labels():
     from src.ui.web.server_lifecycle import TrackedWork
     from src.ui.web.workspace.kit.status import Sources, snapshot
 
-    rows = (TrackedWork("scan abc", False, "work", "private"),
+    rows = (TrackedWork("private", False, "scan", "abc"),
             TrackedWork("private", True, "flash", "board"))
     audio = Mock(active_recordings=lambda: (("run", "record"), ("old", None)),
                  running=lambda: True)
@@ -171,3 +179,60 @@ def test_drive_watch_and_log_details_use_only_approved_fields():
     assert status.drive.value.stored == 10 and status.recordings.value.n == 1
     assert status.log.value == ("2026-01-01 01:01:01,000 INFO src.example",)
     assert any(row.message == "Drive storage" for row in status.warnings.value)
+
+
+def test_idle_services_and_failed_build_are_distinct(caplog):
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(app)
+        fresh = client.get(PATH).json
+        assert fresh["failures"] == []
+        assert fresh["transmitting"]["value"] == {"n": 0, "complete": True}
+        assert fresh["recordings"]["value"] == {"n": 0, "complete": True}
+        assert fresh["jobs"]["complete"] and fresh["alerts"]["value"] == []
+        app.extensions["cc_field"]._failed["lora_sender"] = (100, "build failed")
+        failed = client.get(PATH).json
+        assert not failed["transmitting"]["value"]["complete"]
+        assert not failed["jobs"]["complete"]
+        assert any("lora_sender" in row.message and row.exc_info for row in caplog.records)
+
+
+def test_bad_job_does_not_hide_storage_or_other_readings(tmp_path, caplog):
+    from tests.workspace.test_parity_home_status import desktop, read
+
+    with desktop(tmp_path) as desk:
+        sources = desk.client.application.extensions["cc_workspace_status"]
+        sources.work = Mock(side_effect=OSError("private-detail"))
+        result = read(desk)
+        assert result["jobs"] is None and result["freeBytes"] == desk.usage.free
+        assert any("runtime" in row.message and row.exc_info for row in caplog.records)
+
+
+def test_job_kinds_and_partial_list_ignore_display_text():
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    rows = (TrackedWork("scan private", False, "sdr", "private"),)
+    sources = Sources(lambda: None, work=lambda: rows,
+                      images=Mock(side_effect=ValueError("private")))
+    status = snapshot(sources)
+    assert not status.jobs.complete
+    job, = status.jobs.value
+    assert job.kind == "sdr" and "SDR" in job.label
+    assert "private" not in str(status)
+    assert snapshot(Sources(lambda: None)).instance != status.instance
+
+
+def test_viewer_payload_withholds_actions_alerts_and_log():
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, _ = sign_in(app)
+        sources = app.extensions["cc_workspace_status"]
+        sources.log = lambda: ("local",)
+        app.extensions["cc_field"]._services["qm_hub"] = Mock(running=lambda: True)
+        local = client.get(PATH).json
+        assert local["jobs"]["value"][0]["stop"]["id"] == "partners.stop"
+        remote = client.get(PATH, headers={"Forwarded": "for=192.0.2.1"}).json
+        assert local["operator"] and not remote["operator"]
+        assert remote["jobs"]["value"][0]["stop"] is None
+        assert remote["log"]["value"] is None and remote["alerts"]["value"] is None
