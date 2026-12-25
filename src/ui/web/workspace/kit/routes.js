@@ -1,8 +1,9 @@
 (function (root, factory) {
   "use strict";
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else {
-    root.WorkspaceRoutes = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./tickets.js"));
+  } else {
+    root.WorkspaceRoutes = factory(root.CCTickets);
     root.document?.addEventListener?.("DOMContentLoaded", async () => {
       const config = root.document.getElementById("workspace-config");
       if (!config) return;
@@ -14,7 +15,7 @@
       }
     }, {once: true});
   }
-})(globalThis, function () {
+})(globalThis, function (CCTickets) {
   "use strict";
 
   class LocationError extends Error {}
@@ -729,9 +730,9 @@
       if (/^terminal\.line(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
     }
     let pending;
-    const reads = win.CCTickets.createReads();
+    const reads = CCTickets.createReads();
     // Only the act that is asking or reviewing can be ended, and the open dialog is its own.
-    const gate = win.CCTickets.createGate({ended: () => pending?.close()});
+    const gate = CCTickets.createGate({ended: () => pending?.close()});
     // The panel each command was sent from. The event's own shape is fixed by the registry.
     const askedBy = new WeakMap();
     let palette;
@@ -1181,7 +1182,7 @@
       }
       if (!canSend(command)) return REFUSED;
       const panel = askedBy.get(event) || "shell";
-      const lane = win.CCTickets.laneOf(command);
+      const lane = CCTickets.laneOf(command);
       if (lane === "stop") gate.advance("stop");
       const ticket = lane === "read" ? reads.take(panel, command.id) : null;
       const act = lane === "act" ? gate.begin(command, panel) : null;
