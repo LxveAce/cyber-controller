@@ -1,5 +1,8 @@
 import time
 
+import pytest
+
+from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog, export_redacted, read_jsonl
 from src.core.field.alert import Alert
@@ -55,6 +58,68 @@ def test_quiet_keeps_record_and_no_duplicate_alert(tmp_path):
     time.sleep(0.05)
     assert len(watch.feed().rows) == 1
     watch.stop()
+
+
+@pytest.fixture
+def notices(tmp_path):
+    watch = DriveWatch(FieldHub(), dict, tmp_path)
+    watch._settings = {"categories": ["mine", "tile", "airtag", "deauth", "eviltwin", "hacker"]}
+    watch._evidence = []
+    published = []
+    watch.hub.subscribe("alert", published.append)
+
+    def hear(category, when, incident=""):
+        watch._consider("ble", "10:20:30:40:50:60", "Example", -60, when, SOURCE,
+                        [Verdict(category, "Example", "high", "Example")], None, "public",
+                        incident=incident)
+        return [row["state"] for row in watch.feed().rows]
+
+    return watch, hear, published
+
+
+@pytest.mark.parametrize("category, incident", [
+    ("deauth", "deauth"), ("eviltwin", "eviltwin"), ("hacker", "burst"),
+])
+def test_held_incident_is_announced_once(notices, category, incident):
+    watch, hear, published = notices
+    watch.quiet(10)
+    assert hear(category, 100, incident) == ["silenced"]
+    assert hear(category, 101, incident) == ["silenced"]
+    assert watch.feed().rows[0]["count"] == 2
+    watch.quiet(0)
+    assert hear(category, 102, incident) == ["silenced", "new"]
+    assert hear(category, 103, incident) == ["silenced", "new"]
+    assert [row.state for row in published] == ["silenced", "silenced", "new"]
+
+
+def test_held_tile_keeps_its_threshold_after_a_gap(notices):
+    watch, hear, _ = notices
+    watch.quiet(10)
+    assert hear("tile", 100) == []
+    assert hear("tile", 101) == ["silenced"]
+    watch.quiet(0)
+    assert hear("tile", 200) == ["silenced", "new"]
+
+
+def test_new_category_still_needs_two_sightings(notices):
+    watch, hear, _ = notices
+    watch.quiet(10)
+    assert hear("mine", 100) == ["silenced"]
+    watch.quiet(0)
+    assert hear("airtag", 200) == ["silenced"]
+    assert hear("airtag", 201) == ["silenced", "new"]
+
+
+def test_held_repeat_preserves_the_last_delivery_time(notices):
+    watch, hear, _ = notices
+    watch._settings["again"] = 600
+    assert hear("mine", 100) == ["new"]
+    watch.quiet(10)
+    assert hear("mine", 701) == ["new", "silenced"]
+    assert watch._devices.get(("ble", "public", "10:20:30:40:50:60"))["notified_at"] == 100
+    watch.quiet(0)
+    assert hear("mine", 702) == ["new", "silenced", "new"]
+    assert hear("mine", 703) == ["new", "silenced", "new"]
 
 
 def test_evidence_redacts_sensitive_fields(tmp_path):
