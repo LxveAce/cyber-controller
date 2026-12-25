@@ -15,7 +15,7 @@ from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 from src.core.observe.bridge import typed
-from src.core.observe.feed import AtClose, EventFeed, Heard, Link, Listening
+from src.core.observe.feed import AtClose, Closing, EventFeed, Heard, Link, Listening
 from src.protocols.dragon_detector import NAME as DRAGON
 from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
@@ -438,3 +438,75 @@ def test_mailbox_loss_can_include_an_unchosen_port(road, monkeypatch):
         assert road.source.status()["lost"] == 1
     assert road.source.stop() == stopped(1)
     assert len(road.rows) == 1 and road.rows[0].source.id == "board"
+
+
+def test_a_call_dispatched_before_the_deadline_can_begin_after_it(road, monkeypatch):
+    entered, release = Event(), Event()
+    observe = board_feed._Run.observe
+    wait = Closing.wait
+
+    def dispatched(run, event, heard):
+        entered.set()
+        assert release.wait(5)
+        observe(run, event, heard)
+
+    def after_deadline(closing, timeout):
+        assert timeout == 0.1
+        assert road.source.start("next", {}) == dict(ok=False, reason="Board input is still stopping.")
+        release.set()
+        return wait(closing, timeout)
+
+    monkeypatch.setattr(board_feed._Run, "observe", dispatched)
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0)
+    monkeypatch.setattr(Closing, "wait", after_deadline)
+    road.source.start("drive", {})
+    try:
+        send(road)
+        assert entered.wait(2)
+        assert road.source.stop() == stopped(1)
+    finally:
+        release.set()
+    assert road.feed.idle(2) and not road.rows
+
+
+def test_a_draining_passive_capture_refuses_start_but_answers_status(road, monkeypatch):
+    entered = Event()
+    close = Listening.close
+
+    def closing(listening, deadline):
+        entered.set()
+        return close(listening, deadline)
+
+    monkeypatch.setattr(Listening, "close", closing)
+    road.source.start(None, {})
+    with ThreadPoolExecutor(2) as pool, held_reader(road) as release:
+        send(road, 2)
+        result = pool.submit(road.source.stop)
+        assert entered.wait(2)
+        assert not pool.submit(road.source.status).result(2)["running"]
+        start = road.source.start("next", {})
+        assert start == dict(ok=False, reason="Board input is still stopping.")
+        release.set()
+        assert result.result(2) == stopped()
+    assert len(road.rows) == 3 and all(row.session_id is None for row in road.rows)
+    assert road.source.start("next", {})["running"]
+    assert road.source.stop() == stopped()
+
+
+def test_a_reader_cannot_orphan_its_own_listening(road):
+    refused = []
+
+    def stop_inside(row):
+        try:
+            road.source.stop()
+        except RuntimeError as error:
+            refused.append(str(error))
+
+    road.hub.subscribe("observation", stop_inside)
+    started = road.source.start("drive", {"ports": ["board"]})
+    send(road)
+    assert road.feed.idle(2)
+    assert refused == ["a handler cannot close its own listening from inside its own call"]
+    assert road.source.running() and road.source.status() == started
+    assert road.source.stop() == stopped()
+    assert not road.feed.handlers()

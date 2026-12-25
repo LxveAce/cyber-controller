@@ -67,6 +67,8 @@ class _Run:
         self.begun = self.done = 0
         self.gate = Lock()
         self.stop_lock = Lock()
+        self.stop_requests = 0
+        self.stopped = False
         self.lost = None
         self.unsettled = False
         self.listening = feed.on(self.observe, ApSeen, ApListed, ClientSeen, BleSeen, BleReport,
@@ -86,7 +88,7 @@ class _Run:
         except (ValueError, TypeError):
             item = None
         with self.gate:
-            if self.lost is not None:
+            if self.stopped:
                 return
             self.done += 1
             if item is None:
@@ -108,11 +110,15 @@ class _Run:
             lost = self.mailbox_loss() + closing.lost
             if self.gate.acquire(timeout=max(0, deadline - monotonic())):
                 try:
-                    self.lost = lost + (self.begun - self.done)
+                    self.stopped = True
                 finally:
                     self.gate.release()
+                # The feed can dispatch a call just before observe increments begun.
+                closing.wait(0.1)
+                self.lost = lost + (self.begun - self.done)
             else:
                 # Only the recorder knows whether it accepted the row inside publish.
+                self.stopped = True
                 self.unsettled = True
                 self.lost = lost
 
@@ -134,8 +140,7 @@ class BoardSource:
         self._hub = hub
         self._devices = devices
         self._lock = RLock()
-        self._active = None
-        self._last = None
+        self._run = None
 
     def connected(self):
         if self._devices is None or self._ingestor is None:
@@ -156,9 +161,9 @@ class BoardSource:
 
     def status(self) -> dict:
         with self._lock:
-            run = self._active or self._last
+            run = self._run
             if run is not None:
-                return run.status(self._active is not None)
+                return run.status(run.stop_requests == 0)
             available = self._ingestor is not None
             return dict(ok=available, reason="" if available else "Board input unavailable.",
                         running=False, session_id=None, dropped=0, ports=None,
@@ -167,30 +172,40 @@ class BoardSource:
     def start(self, session_id: str | None, request: dict) -> dict:
         selected = selected_ports(request)
         with self._lock:
-            if self._ingestor is not None and self._active is None:
+            run = self._run
+            if run is not None and run.lost is None:
+                if run.stop_requests:
+                    return dict(ok=False, reason="Board input is still stopping.")
+                return run.status(True)
+            if self._ingestor is not None:
                 started = None
                 if selected is not None:
                     connected = set(self.connected())
                     started = tuple(port for port in selected if port in connected)
                     if not started:
                         return dict(ok=False, reason="None of the selected boards is available.")
-                self._active = _Run(self._ingestor.feed, self._hub, session_id, started)
+                self._run = _Run(self._ingestor.feed, self._hub, session_id, started)
             return self.status()
 
     def stop(self) -> dict:
         with self._lock:
-            if self._active is not None:
-                self._last = self._active
-                self._active = None
-            run = self._last
-            if run is None:
+            run = self._run
+            if run is None or run.lost is not None:
                 return self.status()
-        run.stop()
+            run.stop_requests += 1
+        try:
+            run.stop()
+        except RuntimeError:
+            # A reader cannot close itself. Keep any other caller's stop in force.
+            with self._lock:
+                run.stop_requests -= 1
+            raise
         return run.status(False)
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
-        return self._active is not None
+        run = self._run
+        return run is not None and run.stop_requests == 0
 
     def cancel_all(self) -> None:
         self.stop()
