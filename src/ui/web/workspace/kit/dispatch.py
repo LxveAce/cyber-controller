@@ -1,5 +1,6 @@
 """Resolve commands against the signed-in user's current document and services."""
 
+import builtins
 import hashlib
 import json
 import logging
@@ -151,28 +152,29 @@ def redact(value, withheld):
     return value
 
 
-def _where(error):
-    """Where *error* and each exception it came from were raised, in names loaded modules define.
+_BUILT_IN = frozenset(item for item in vars(builtins).values()
+                      if isinstance(item, type) and issubclass(item, BaseException))
 
-    A frame is written as module:line in function only when its code is that loaded module's
-    own, and a class only when a loaded module defines it. Anything else gets a fixed label, so
-    no file path and no name made at run time is written."""
+
+def _where(error):
+    """Where *error* and each exception it came from were raised, in text fixed before any run.
+
+    A class is written as its nearest built-in ancestor, and a frame as the name its module was
+    imported under and the line. No message, file path, function name or class of the app's own
+    is written: each of those can be made at run time from what a board or the air supplied."""
     def frame_line(frame, line):
         name = frame.f_globals.get("__name__")
         module = sys.modules.get(name) if isinstance(name, str) else None
-        known = (module is not None and vars(module) is frame.f_globals
-                 and all(part.isidentifier() for part in name.split("."))
-                 and frame.f_code.co_name.strip("<>").isidentifier())
-        return f"  {name}:{line} in {frame.f_code.co_name}\n" if known else "  other code\n"
-
-    def class_name(kind):
-        module = sys.modules.get(kind.__module__) if isinstance(kind.__module__, str) else None
-        return kind.__name__ if getattr(module, kind.__name__, None) is kind else "an exception"
+        spec = getattr(module, "__spec__", None)
+        known = (spec is not None and spec.name == name and vars(module) is frame.f_globals
+                 and all(part.isidentifier() for part in name.split(".")))
+        return f"  {name}:{line}\n" if known else "  other code\n"
 
     parts = []
     while error is not None and len(parts) < 8:
+        kind = next(item for item in type(error).__mro__ if item in _BUILT_IN)
         frames = "".join(frame_line(*item) for item in traceback.walk_tb(error.__traceback__))
-        parts.append(f"{class_name(type(error))}\n{frames}")
+        parts.append(f"{kind.__name__}\n{frames}")
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
     return "raised while handling\n".join(parts) + ("more omitted\n" if error is not None else "")
 

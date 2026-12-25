@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import re
+import sys
 import tomllib
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -55,31 +56,40 @@ def test_stop_ignores_stale_or_missing_document(live):
         field.limited.assert_not_called()
 
 
-def test_failure_log_names_only_what_a_loaded_module_defines():
-    scope = {}
+def test_failure_log_holds_no_name_made_at_run_time():
+    here = sys.modules[__name__]
+    apart = {}
     exec(compile("def job():\n    raise ValueError('heard')\n",
-                 str(Path.home() / "job.py"), "exec"), scope)
+                 str(Path.home() / "job.py"), "exec"), apart)
+    exec(compile("def heard_inside():\n    raise ValueError('heard')\n", "heard.py", "exec"),
+         vars(here))
+    made = type("HomeWiFi5G", (RuntimeError,), {})
+    here.HomeWiFi5G = made
 
-    def chain(depth):
+    def chain(depth, job):
         try:
-            chain(depth - 1) if depth else scope["job"]()
+            chain(depth - 1, job) if depth else job()
         except Exception as error:
-            raise type("HomeWiFi5G", (RuntimeError,), {})("heard") from error
+            raise made("heard") from error
 
-    def where(depth):
+    def where(depth, job):
         try:
-            chain(depth)
+            chain(depth, job)
         except Exception as error:
             return dispatch._where(error)
 
-    name = re.escape(__name__)
-    assert re.fullmatch(
-        rf"an exception\n  {name}:\d+ in where\n  {name}:\d+ in chain\n"
-        rf"raised while handling\nValueError\n  {name}:\d+ in chain\n  other code\n", where(0))
-    deep = where(9)
-    assert deep.count("raised while handling") == 7 and deep.endswith("more omitted\n")
-    for held in ("heard", "HomeWiFi", "job", str(Path.home())):
-        assert held not in where(0) + deep
+    try:
+        name = re.escape(__name__)
+        outer = rf"RuntimeError\n  {name}:\d+\n  {name}:\d+\nraised while handling\nValueError\n"
+        assert re.fullmatch(outer + rf"  {name}:\d+\n  other code\n", where(0, apart["job"]))
+        inside = where(0, here.heard_inside)
+        assert re.fullmatch(outer + rf"  {name}:\d+\n  {name}:2\n", inside)
+        deep = where(9, apart["job"])
+        assert deep.count("raised while handling") == 7 and deep.endswith("more omitted\n")
+        for held in ("heard", "HomeWiFi", "job", "chain", "where", str(Path.home())):
+            assert held not in where(0, apart["job"]) + inside + deep
+    finally:
+        del here.HomeWiFi5G, here.heard_inside
 
 
 def test_same_installed_file_under_alias():
@@ -288,7 +298,7 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert not failed.json.get("interrupted") and b"read failed" not in failed.data
         logged = caplog.text
         assert logged.index("RuntimeError") < logged.index("ValueError")
-        assert logged.count(f"  {__name__}:") == 2 and logged.count(" in fail\n") == 2
+        assert logged.count(f"  {__name__}:") == 2 and "fail\n" not in logged
         assert str(Path.home()) not in logged and Path(__file__).name not in logged
         for held in ("read failed", "USB-A", "private", "Home WiFi", "invalid literal"):
             assert held not in logged

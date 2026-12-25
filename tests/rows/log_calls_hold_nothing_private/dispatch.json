@@ -3,6 +3,6 @@
     "table": "ALLOWED",
     "file": "src/ui/web/workspace/kit/dispatch.py",
     "call": "logging.getLogger(__name__).error(\"Workspace command %s failed [%s]\\n%s\", call.command[\"id\"], reference, _where(error))",
-    "why": "Identify a failed check or handler by the installed registry ID, the reference the person is shown, and where it failed: each exception's class when a loaded module defines it, and each frame as module, line and function when its code is that loaded module's own. Any other class or frame gets a fixed label. No message, no file path and no request value is written."
+    "why": "Identify a failed check or handler by the installed registry ID, the reference the person is shown, and where it failed: for each exception its nearest built-in class, and for each frame the name its module was imported under and the line number, or a fixed label when the frame runs outside an imported module's namespace. No message, file path, function name, class of the app's own or request value is written."
   }
 ]
