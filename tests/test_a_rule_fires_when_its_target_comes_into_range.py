@@ -106,3 +106,32 @@ def test_a_hundred_refusals_keep_the_record_of_a_fire_and_make_few_records():
     rules = [r for r in history.read(0)["records"] if r["topic"].startswith("route.")]
     assert [r["topic"] for r in rules].count("route.fired") == 1
     assert len([r for r in rules if r["topic"] == "route.refused"]) <= 2
+
+
+def test_a_new_reason_for_the_same_rule_and_target_is_recorded_at_once():
+    pool, router, tried, _, refused = _router(
+        ["COM7 is running another action.", "No active connection on COM7.",
+         "COM7 is running another action."])
+    router.add_rule(RoutingRule(name="r", device_port="COM7", command_template="info",
+                                cooldown=0.0))
+
+    for _ in range(3):
+        _seen(pool, -50)
+
+    assert len(tried) == 3
+    assert [event["reason"] for event in refused] == [
+        "COM7 is running another action.", "No active connection on COM7."]
+
+
+def test_a_standing_refusal_that_changes_its_reason_is_recorded_at_once():
+    pool, router, tried, _, refused = _router([])
+    router.add_rule(RoutingRule(name="r", device_port="COM7", command_template="attack -t deauth",
+                                cooldown=0.0))
+    reasons = iter(["the first reason", "a second reason", "the first reason"])
+    router._refusal = lambda rule, ssid, cmd: next(reasons)
+
+    for _ in range(3):
+        _seen(pool, -50)
+
+    assert tried == []
+    assert [event["reason"] for event in refused] == ["the first reason", "a second reason"]

@@ -357,8 +357,8 @@ class AutoRouter:
         # Fires being tried now. Two radios can report one target at once, and only one of
         # them tries the rule.
         self._trying: set[tuple[str, str]] = set()
-        # (rule.name, target_key) -> when its last refusal was recorded, and why.
-        self._refused: dict[tuple[str, str], tuple[float, str, str]] = {}
+        # (rule.name, target_key, reason) -> when that refusal was last recorded, and its kind.
+        self._refused: dict[tuple[str, str, str], tuple[float, str]] = {}
         self._lock = threading.Lock()
 
         from src.core.lifecycle import CallbackScope
@@ -420,11 +420,10 @@ class AutoRouter:
             # Reader threads publish synchronously, so the check and the claim are one step.
             with self._lock:
                 last = self._cooldowns.get(cooldown_key)
-                refused = self._refused.get(cooldown_key)
+                # A refusal is not checked here: its reason is only known once the rule is
+                # tried, and a new reason must be recorded at once.
                 if cooldown_key in self._trying or (
-                        last is not None and now - last < rule.cooldown) or (
-                        refused is not None and refused[1] == _STANDING
-                        and now - refused[0] < REFUSAL_QUIET_SECONDS):
+                        last is not None and now - last < rule.cooldown):
                     continue
                 self._trying.add(cooldown_key)
             try:
@@ -444,13 +443,13 @@ class AutoRouter:
         tried again on the next sighting. A refusal not *publish*ed is only logged by the
         caller. Gives whether it was recorded."""
         now = time.monotonic()
-        key = (rule.name, target_key)
+        key = (rule.name, target_key, reason)
         with self._lock:
             earlier = self._refused.get(key)
-            if earlier is not None and earlier[1:] == (kind, reason) and (
+            if earlier is not None and earlier[1] == kind and (
                     now - earlier[0] < REFUSAL_QUIET_SECONDS):
                 return False
-            self._refused[key] = (now, kind, reason)
+            self._refused[key] = (now, kind)
             if len(self._refused) > 4096:
                 self._refused = {k: t for k, t in self._refused.items()
                                  if now - t[0] < REFUSAL_QUIET_SECONDS}
@@ -465,7 +464,7 @@ class AutoRouter:
         """Start the cooldown of a fire that went out, or may have."""
         with self._lock:
             self._cooldowns[cooldown_key] = now
-            self._refused.pop(cooldown_key, None)
+            self._refused = {k: t for k, t in self._refused.items() if k[:2] != cooldown_key}
             # Entries older than the longest cooldown have expired for every rule. Keeping
             # them would grow the map indefinitely.
             if len(self._cooldowns) > 4096:
