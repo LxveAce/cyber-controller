@@ -25,12 +25,18 @@ from src.core.observe.feed import (
     Link,
 )
 from src.protocols.events import (
+    ApListed,
     ApSeen,
+    BleReport,
+    BleSeen,
     BoardSaid,
+    ClientSeen,
     Event,
     Length,
     LineKind,
     Mac,
+    ReportForm,
+    RfidSeen,
     Sighting,
     TextLine,
     record,
@@ -96,9 +102,24 @@ def nothing(event: Event, heard: Heard) -> None:
 
 def state(**given) -> HandlerState:
     """A state with every count at nought but for what the test gives."""
-    values = dict(waiting=0, dropped=0, raw_dropped=0, late=0, lost=0, failed=0, in_flight=0,
-                  slowest_ms=0.0, raw=False)
+    values = dict(waiting=0, waiting_bytes=0, dropped=0, raw_dropped=0, late=0, lost=0,
+                  failed=0, in_flight=0, slowest_ms=0.0, raw=False)
     return HandlerState(**{**values, **given})
+
+
+def weighed(event: Event, raw: str | None = None) -> int:
+    """The bytes a mailbox counts for one waiting record, with *raw* when its handler takes
+    the line. A feed of its own says it, behind a call the test holds."""
+    feed, slow = EventFeed(), Held()
+    feed.open(1)
+    box = feed.on(slow, name="scale", queue=2, at_close=AtClose.DROP, raw=raw is not None)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+    feed.publish(event, heard(1, 2), raw or "")
+    counted = box.state().waiting_bytes
+    slow.free.set()
+    assert feed.shutdown(deadline_s=1.0).wait(PATIENCE)
+    return counted
 
 
 def counts(listening) -> dict:
@@ -236,6 +257,7 @@ def test_a_held_mailbox_never_holds_the_reader(feed, held):
     assert done.wait(PATIENCE), "publish waited on a full mailbox"
     assert said == [10_001]
     assert box.state() == state(name="slow", queue=8, at_close=AtClose.DROP, waiting=8,
+                                waiting_bytes=7 * weighed(seen()) + weighed(ready()),
                                 dropped=10_001 - 1 - 8, in_flight=1)
     assert slow.got == [1]
 
@@ -274,7 +296,7 @@ def test_a_full_mailbox_lets_its_oldest_go_and_counts_it(feed, held):
         feed.publish(seen(), heard(1, seq), "")
 
     assert box.state() == state(name="slow", queue=3, at_close=AtClose.DRAIN, waiting=3,
-                                dropped=3, in_flight=1)
+                                waiting_bytes=3 * weighed(seen()), dropped=3, in_flight=1)
     slow.free.set()
     assert feed.idle(PATIENCE)
     assert slow.got == [1, 5, 6, 7]
@@ -686,7 +708,7 @@ def test_two_listenings_that_share_a_name_each_give_their_own_state(feed, held):
     assert done.wait(PATIENCE)
 
     assert first.state() == state(name="same", queue=2, at_close=AtClose.DROP, waiting=2,
-                                  dropped=2, in_flight=1)
+                                  waiting_bytes=2 * weighed(seen()), dropped=2, in_flight=1)
     assert (second.state().at_close, second.state().waiting, second.state().dropped) == (
         AtClose.DRAIN, 0, 0)
     assert [each.name for each in feed.handlers()] == ["same", "same"]
@@ -851,8 +873,9 @@ def test_a_line_that_one_mailbox_has_no_room_for_is_left_out_and_counted(feed, k
     got = []
     box = feed.on(lambda event, heard, raw: got.append((heard.seq, raw)), name="box", queue=4,
                   at_close=AtClose.DRAIN, raw=True)
-    # The text of a class under str takes a little more than a str of the same length.
-    room = EventFeed.RAW_BYTES - str.__sizeof__(kind(""))
+    # What is left for the text of a line beside its record. The text of a class under str
+    # takes a little more than a str of the same length.
+    room = EventFeed.MAILBOX_BYTES - weighed(seen()) - str.__sizeof__(kind(""))
     most, over = kind("x" * room), kind("x" * (room + 1))
 
     for seq, read in enumerate((most, over, "a short line"), start=1):
@@ -865,29 +888,32 @@ def test_a_line_that_one_mailbox_has_no_room_for_is_left_out_and_counted(feed, k
         state(name="box", queue=4, at_close=AtClose.DRAIN, raw=True, raw_dropped=1))
 
 
-def test_lines_that_together_pass_the_bound_are_left_out_until_there_is_room(feed, held):
+def test_lines_and_records_wait_within_one_bound_and_a_line_gives_way_first(
+        feed, held, monkeypatch):
+    long = "x" * 65_536
+    one, both = weighed(seen()), weighed(seen(), long)
+    assert EventFeed.MAILBOX_BYTES // both > 100, "the bound holds many lines of the longest"
+    monkeypatch.setattr(EventFeed, "MAILBOX_BYTES", 10 * both + 5 * one)
     slow = held()
     box = feed.on(slow, name="slow", queue=100, at_close=AtClose.DRAIN, raw=True)
     feed.publish(seen(), heard(1, 1), "first")
     assert slow.entered.wait(PATIENCE)
-    long = "x" * 65_536
-    fit = EventFeed.RAW_BYTES // sys.getsizeof(long)
-    assert 8 < fit < 90, "the bound holds some lines of the longest a reader cuts, and not all"
 
-    for seq in range(2, fit + 7):
+    for seq in range(2, 17):
         feed.publish(seen(), heard(1, seq), long)
 
     assert box.state() == state(name="slow", queue=100, at_close=AtClose.DRAIN, raw=True,
-                                waiting=fit + 5, raw_dropped=5, in_flight=1)
+                                waiting=15, waiting_bytes=10 * both + 5 * one, raw_dropped=5,
+                                in_flight=1)
+    feed.publish(seen(), heard(1, 17), long)
+    assert box.state() == state(name="slow", queue=100, at_close=AtClose.DRAIN, raw=True,
+                                waiting=15, waiting_bytes=10 * both + 5 * one, dropped=1,
+                                raw_dropped=5, in_flight=1), "no record went to make room"
     slow.free.set()
     assert feed.idle(PATIENCE)
-    assert slow.got == list(range(1, fit + 7))
-    assert slow.lines == ["first", *[long] * fit, *[None] * 5]
-
-    feed.publish(seen(), heard(1, fit + 7), long)
-    assert feed.idle(PATIENCE)
-    assert slow.lines[-1] is long, "a mailbox that emptied had no room for a line"
-    assert box.state().raw_dropped == 5
+    assert slow.got == [1, *range(3, 18)]
+    assert slow.lines == ["first", *[long] * 9, *[None] * 5, long]
+    assert box.state().waiting_bytes == 0
 
 
 def test_a_record_pushed_out_of_a_full_mailbox_gives_back_the_room_of_its_line(feed, held):
@@ -895,22 +921,132 @@ def test_a_record_pushed_out_of_a_full_mailbox_gives_back_the_room_of_its_line(f
     box = feed.on(slow, name="slow", queue=2, at_close=AtClose.DRAIN, raw=True)
     feed.publish(seen(), heard(1, 1), "first")
     assert slow.entered.wait(PATIENCE)
-    big = "x" * (EventFeed.RAW_BYTES * 2 // 3)
+    big = "x" * (EventFeed.MAILBOX_BYTES * 2 // 3)
 
     for seq in (2, 3, 4):
         feed.publish(seen(), heard(1, seq), big)
 
     assert box.state() == state(name="slow", queue=2, at_close=AtClose.DRAIN, raw=True,
-                                waiting=2, dropped=1, raw_dropped=1, in_flight=1)
+                                waiting=2, waiting_bytes=weighed(seen()) + weighed(seen(), big),
+                                dropped=1, raw_dropped=1, in_flight=1)
     slow.free.set()
     assert feed.idle(PATIENCE)
     assert list(zip(slow.got, slow.lines, strict=True)) == [(1, "first"), (3, None), (4, big)]
 
 
+def test_what_waits_is_weighed_with_its_heard_and_counted_in_each_mailbox_it_waits_in(
+        feed, held):
+    slow, other = held(), held()
+    box = feed.on(slow, name="slow", queue=8, at_close=AtClose.DROP)
+    with_line = feed.on(other, name="other", queue=8, at_close=AtClose.DROP, raw=True)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE) and other.entered.wait(PATIENCE)
+    assert (box.state().waiting_bytes, with_line.state().waiting_bytes) == (0, 0)
+    short, long, read = seen(), long_line(), "a line as it was read"
+    where = heard(1, 2)
+
+    feed.publish(short, where, read)
+    feed.publish(long, heard(1, 3), read)
+
+    assert sys.getsizeof(short) + sys.getsizeof(where) < weighed(short) < 2_000
+    assert box.state().waiting_bytes == weighed(short) + weighed(long)
+    assert weighed(long) - weighed(short) > 59_000, "a record's text is no part of its weight"
+    assert with_line.state().waiting_bytes == weighed(short, read) + weighed(long, read)
+    assert weighed(short, read) == weighed(short) + sys.getsizeof(read)
+    for handler in (slow, other):
+        handler.free.set()
+    assert feed.idle(PATIENCE)
+    assert (box.state().waiting_bytes, with_line.state().waiting_bytes) == (0, 0)
+
+
+def test_what_a_close_finds_waiting_is_no_longer_counted(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=8, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+    feed.publish(long_line(), heard(1, 2), "")
+    assert box.state().waiting_bytes > 60_000
+
+    box.close(deadline_s=0.0)
+
+    assert (box.state().lost, box.state().waiting, box.state().waiting_bytes) == (1, 0, 0)
+
+
+WIDE = "\U0001F4E1"
+MOST = 999_999_999
+ADDRESS = Mac("AA:BB:CC:DD:EE:FF")
+#: Each sighting the first readers take, at every bound its class states and in characters
+#: of four bytes.
+HEAVIEST = [
+    ApSeen(address=ADDRESS, name=WIDE * 64, name_incomplete=True, channel=MOST, rssi=-128,
+           auth=WIDE * 160, band=WIDE * 32, rogue=True, run=MOST, number=MOST),
+    ApListed(run=MOST, number=MOST, name=WIDE * 64, name_incomplete=True,
+             said_address=WIDE * 32, channel=MOST, rssi=-128),
+    ClientSeen(address=ADDRESS, ap=ADDRESS, channel=MOST, rssi=-128, run=MOST, number=MOST),
+    BleSeen(address=ADDRESS, address_type=WIDE * 32, name=WIDE * 64, name_incomplete=True,
+            label=WIDE * 64, label_incomplete=True, rssi=-128, company=65535, appearance=65535,
+            seen_as=WIDE * 32, tracker=True),
+    BleReport(label=WIDE * 256, rssi=-128, form=ReportForm.LIST, run=MOST, number=MOST,
+              label_truncated=True),
+]
+
+
+@pytest.mark.parametrize("heaviest", HEAVIEST, ids=lambda made: type(made).__name__)
+def test_the_largest_mailbox_of_the_heaviest_sightings_meets_its_item_bound_first(heaviest):
+    assert 4096 * weighed(heaviest) <= EventFeed.MAILBOX_BYTES
+
+
+def test_a_mailbox_has_room_for_several_of_the_heaviest_record_any_class_allows():
+    whole = WIDE * 65_536
+    heaviest = RfidSeen(serial=whole, tag_type=WIDE * 64, contents=whole)
+
+    assert 8 * weighed(heaviest, whole) <= EventFeed.MAILBOX_BYTES
+
+
+def long_line() -> TextLine:
+    """A record of some 60,000 bytes, so three wait within 200,000 and a fourth does not."""
+    return TextLine(text="x" * 60_000, kind=LineKind.INFO)
+
+
+def test_a_mailbox_at_its_bytes_lets_its_oldest_records_go_and_counts_them(
+        feed, held, monkeypatch):
+    monkeypatch.setattr(EventFeed, "MAILBOX_BYTES", 200_000, raising=False)
+    slow = held()
+    box = feed.on(slow, name="slow", queue=100, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+
+    for seq in range(2, 8):
+        feed.publish(long_line(), heard(1, seq), "")
+
+    assert (box.state().waiting, box.state().dropped) == (3, 3), "records waited past the bytes"
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert slow.got == [1, 5, 6, 7], "the oldest are the ones let go"
+
+
+def test_a_record_heavier_than_a_whole_mailbox_is_counted_and_lets_nothing_go(
+        feed, held, monkeypatch):
+    monkeypatch.setattr(EventFeed, "MAILBOX_BYTES", 50_000, raising=False)
+    slow = held()
+    box = feed.on(slow, name="slow", queue=100, at_close=AtClose.DRAIN)
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+
+    feed.publish(seen(), heard(1, 2), "")
+    feed.publish(long_line(), heard(1, 3), "")
+    feed.publish(seen(), heard(1, 4), "")
+
+    assert (box.state().waiting, box.state().dropped) == (2, 1)
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert slow.got == [1, 2, 4], "what waited was let go for a record no room could be made for"
+
+
 def test_a_handler_on_the_readers_thread_gets_the_whole_line_whatever_its_length(feed):
     got = []
     said = feed.on(lambda event, heard, raw: got.append(raw), Ready, name="said", raw=True)
-    long = "x" * (EventFeed.RAW_BYTES + 1)
+    long = "x" * (EventFeed.MAILBOX_BYTES + 1)
 
     feed.publish(ready(), heard(1, 1), long)
 
@@ -1000,8 +1136,8 @@ def test_a_heard_and_a_state_cannot_be_changed_and_hold_no_dict():
     assert [field.name for field in dataclasses.fields(Heard)] == [
         "session", "seq", "port", "firmware", "link", "at", "wall"]
     assert [field.name for field in dataclasses.fields(HandlerState)] == [
-        "name", "queue", "at_close", "raw", "waiting", "dropped", "raw_dropped", "late", "lost",
-        "failed", "in_flight", "slowest_ms"]
+        "name", "queue", "at_close", "raw", "waiting", "waiting_bytes", "dropped",
+        "raw_dropped", "late", "lost", "failed", "in_flight", "slowest_ms"]
     assert [(kind.name, kind.value) for kind in (*Link, *AtClose)] == [
         ("WIRED", "wired"), ("NODE", "node"), ("DRAIN", "drain"), ("DROP", "drop")]
 

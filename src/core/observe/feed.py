@@ -2,12 +2,15 @@
 
 A reader publishes a record and goes back to its port. What a board says of itself reaches its
 handlers on the reader's own thread, in the order they registered, under the lock of the
-reader's session. Every other record waits in a bounded mailbox that has a thread of its own,
-so a slow listener loses counted records and never holds a reader.
+reader's session. Every other record waits in a mailbox that has a thread of its own and is
+bounded twice, in records and in bytes, so a slow listener loses counted records and never
+holds a reader or grows without end.
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
+import sys
 import threading
 import time
 import traceback
@@ -66,7 +69,12 @@ class HandlerState:
     raw: bool
     #: Records in the mailbox.
     waiting: int
-    #: Records a full mailbox let go, oldest first.
+    #: The bytes counted for what waits there: each record with its fields and its ``Heard``,
+    #: and each line kept. A record that waits in two mailboxes is counted in both, so this
+    #: is never less than the memory held and is often more.
+    waiting_bytes: int
+    #: Records a mailbox let go for want of room, in records or in bytes: the oldest, and a
+    #: record too heavy for an empty mailbox.
     dropped: int
     #: Lines a mailbox had no room for. Each record was handed over without its line.
     raw_dropped: int
@@ -83,8 +91,23 @@ class HandlerState:
 
 
 #: A record, where it was heard, its line when the mailbox keeps it, and the bytes counted
-#: for that line.
+#: for the three.
 _Item = tuple[Event, Heard, str | None, int]
+
+
+def _weight(thing: object) -> int:
+    """The bytes *thing* takes with all it holds: a record or a ``Heard`` with each field, a
+    tuple with each item. What is held from two places is counted twice."""
+    if isinstance(thing, str):
+        # Asked of str, so a class under it cannot answer less.
+        return str.__sizeof__(thing)
+    size = sys.getsizeof(thing)
+    if isinstance(thing, tuple):
+        return size + sum(map(_weight, thing))
+    if isinstance(thing, (Event, Heard)):
+        return size + sum(_weight(getattr(thing, each.name))
+                          for each in dataclasses.fields(thing))
+    return size
 
 
 def _raised_at(error: BaseException) -> str:
@@ -113,7 +136,7 @@ class _Reader:
         self.at_close = at_close
         self.raw = raw
         self.items: deque[_Item] = deque()
-        #: The bytes of the lines in ``items``.
+        #: The bytes counted for what is in ``items``.
         self.held = 0
         #: Tells the mailbox's thread that a record waits or that the mailbox has closed.
         self.wake = threading.Condition(lock)
@@ -129,23 +152,29 @@ class _Reader:
     def takes(self, event: Event) -> bool:
         return not self.types or isinstance(event, self.types)
 
-    def put(self, event: Event, heard: Heard, raw: str) -> None:
-        # A reader's thread makes the put, so it never waits for room.
-        if len(self.items) >= self.queue:
+    def put(self, event: Event, heard: Heard, raw: str, weight: int) -> None:
+        """Take a record that weighs *weight* bytes with its ``Heard``. A reader's thread
+        makes the put, so it never waits for room."""
+        most = EventFeed.MAILBOX_BYTES
+        if weight > most:
+            # No room could be made for it, so nothing that waits is let go for it.
+            self.dropped += 1
+            return
+        while self.items and (len(self.items) >= self.queue or self.held + weight > most):
             self.held -= self.items.popleft()[3]
             self.dropped += 1
-        line, size = None, 0
+        line = None
         if self.raw:
-            # What the text itself takes, asked of str so a class under it cannot answer less.
-            size = str.__sizeof__(raw)
-            if self.held + size <= EventFeed.RAW_BYTES:
+            size = _weight(raw)
+            if self.held + weight + size <= most:
                 line = raw
-                self.held += size
+                weight += size
             else:
                 # Part of a line would pass for the whole of another, so none of it is kept.
-                size = 0
+                # No record is let go for a line.
                 self.raw_dropped += 1
-        self.items.append((event, heard, line, size))
+        self.held += weight
+        self.items.append((event, heard, line, weight))
         self.wake.notify()
 
     def let_go(self) -> None:
@@ -161,8 +190,8 @@ class _Reader:
         counts = {"dropped": self.dropped, "raw_dropped": self.raw_dropped, "late": self.late,
                   "lost": self.lost, "failed": self.failed}
         return HandlerState(name=self.name, queue=self.queue, at_close=self.at_close,
-                            raw=self.raw, waiting=len(self.items), in_flight=len(self.running),
-                            slowest_ms=self.slowest_ms, **counts)
+                            raw=self.raw, waiting=len(self.items), waiting_bytes=self.held,
+                            in_flight=len(self.running), slowest_ms=self.slowest_ms, **counts)
 
 
 class Closing:
@@ -243,10 +272,17 @@ class Listening:
 class EventFeed:
     """The sessions that publish and the handlers that listen."""
 
-    #: The most memory, in bytes, that the lines waiting in one mailbox take. A full mailbox
-    #: of ordinary lines stays well inside it, and a board that floods long ones cannot grow
-    #: a slow listener past it.
-    RAW_BYTES: typing.ClassVar[int] = 4 * 1024 * 1024
+    #: The most bytes that wait in one mailbox: its records, each with its ``Heard``, and the
+    #: lines it keeps. A mailbox of 4,096 records stays inside it when every one is the
+    #: heaviest sighting its class allows, so sightings meet the bound on records first.
+    #: Lines, and the records that carry what a whole line did, meet this one, and a board
+    #: that floods them cannot grow a slow listener past it.
+    #:
+    #: The count is an upper bound on memory and is not exact. A record that waits in
+    #: several mailboxes is one object and is counted in each. Beside what waits, a mailbox
+    #: holds the one record its handler has been handed, which was inside this bound while
+    #: it waited.
+    MAILBOX_BYTES: typing.ClassVar[int] = 8 * 1024 * 1024
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -298,10 +334,13 @@ class EventFeed:
         with *at_close* what becomes of the records that wait at a close. It is called with
         the record and its ``Heard``, and with the line as well when *raw* is true.
 
-        A mailbox keeps a line only for a handler that asked, and at most ``RAW_BYTES`` of
-        lines at once. A line there is no room for is not kept: its record is handed over
-        with None for the line, and ``raw_dropped`` counts it. A handler on the reader's
-        thread is called with the whole line, whatever its length.
+        A mailbox holds at most *queue* records and at most ``MAILBOX_BYTES`` of records
+        and lines together. For a record there is no room for, the oldest go until there
+        is, and ``dropped`` counts each. A record too heavy for an empty mailbox is not
+        taken, and ``dropped`` counts it. A line is kept only for a handler that asked. A
+        line there is no room for is not kept and lets no record go: its record is handed
+        over with None for the line, and ``raw_dropped`` counts it. A handler on the
+        reader's thread is called with the whole line, whatever its length.
 
         Raises:
             ValueError: The registration breaks one of those rules.
@@ -344,9 +383,9 @@ class EventFeed:
 
         What a board says of itself goes to its handlers on this thread, in the order they
         registered. The record is then put in each mailbox that takes it, which never waits:
-        a full mailbox lets its oldest record go and counts it. A record for a session that
-        is not open goes to nobody, and each handler it was for counts it late. A handler
-        that raises is counted as failed and logged by name, and stops no other.
+        a mailbox with no room lets its oldest records go and counts them. A record for a
+        session that is not open goes to nobody, and each handler it was for counts it late.
+        A handler that raises is counted as failed and logged by name, and stops no other.
 
         Raises:
             TypeError: The record, its ``Heard`` or the line is of another kind. Nothing is
@@ -376,10 +415,15 @@ class EventFeed:
                         continue
                     reader.running.append(threading.get_ident())
                 self._deliver(reader, [event, heard, raw])
+            # Which classes a mailbox takes never changes, so this needs no lock.
+            if not any(reader.queue and reader.takes(event) for reader in readers):
+                return
+            # Weighed once for every mailbox, and not under the lock they share.
+            weight = _weight((event, heard))
             with self._lock:
                 for reader in readers:
                     if reader.queue and self._reaches(reader, event, heard):
-                        reader.put(event, heard, raw)
+                        reader.put(event, heard, raw, weight)
 
     def handlers(self) -> tuple[HandlerState, ...]:
         """The state of each listening that is open or whose close has not resolved, in the

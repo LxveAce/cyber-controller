@@ -8,7 +8,7 @@
     "_Reader.put": {
       "reason": "A_LIVE_LIST",
       "counts": {"popleft": 1},
-      "why": "A full mailbox lets its oldest record go for the new one, so a reader's thread never waits for room.",
+      "why": "A mailbox full by its count of records or by its bytes lets its oldest records go until the new one has room, so a reader's thread never waits for room and a slow listener never grows past its bound.",
       "count": "dropped"
     }
   }
