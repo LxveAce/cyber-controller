@@ -470,6 +470,10 @@ def test_a_bad_pattern_in_one_macro_leaves_the_others_listed(tmp_path):
     assert [entry["name"] for entry in recorder.list_saved_macros()] == ["fine"]
 
 
+# Characters beyond U+FFFF, which a class tests one by one.
+WIDE = "".join(chr(0x10000 + i * 37) for i in range(60))
+CATEGORIES = r"\w\W\s\S\d\D" * 40
+
 WORST_ACCEPTED = {
     "four ways before an open repeat": "[ab]{0,3}.*[ab][XY]",
     "an open repeat then classes": ".*" + "[ab]" * 7 + "[XY]",
@@ -478,15 +482,23 @@ WORST_ACCEPTED = {
     "a required open repeat then classes": "[ab]+" + "[ab]" * 7 + "[XY]",
     "an open repeat then letters": ".*aaaaaaaX",
     "sixteen ways and no open repeat": "(ab|a)(ab|a)(ab|a)(ab|a)" + "a" * 200 + "X",
+    "an open repeat then empty groups": ".*" + "(?:)" * 60 + "X",
+    "an open repeat of eight emoji and categories": "[" + WIDE[:8] + CATEGORIES[:200] + "]*X",
+    "an open repeat then a category": r".*\W[ab]{3}X",
+    "an open repeat then classes ignoring case": r"(?i).*[ab]{3}X",
 }
 
 
 def _replies():
-    """Replies a search does the most work on: the pattern's own letters, and runs of them
-    broken by a letter no class takes, at several spacings."""
+    """Replies a search does the most work on: the pattern's own letters, runs of them broken
+    by a letter or a space at several spacings, emoji, and letters that change with case."""
     size = 1024
     yield ("ab" * size)[:size]
     yield "a" * size
+    yield ("a " * size)[:size]
+    yield "\U0001F600" * size
+    yield ("\U0001F600a 7" * size)[:size]
+    yield ("\u00e9\u0130\u212a" * size)[:size]
     for every in (2, 32, 128, 341):
         run = ("ab" * every)[:every - 1] + "z"
         yield (run * (size // every + 1))[:size]
@@ -503,19 +515,34 @@ def test_the_slowest_accepted_patterns_search_a_full_reply_quickly(pattern):
     for reply in _replies():
         began = time.perf_counter()
         compiled.search(reply[-REPLY_SEARCHED:])
-        # Measured at most about 33 ms here; the ceiling leaves room for a busy machine.
+        # Measured at most about 31 ms here; the ceiling leaves room for a busy machine.
         assert time.perf_counter() - began < 0.25
 
 
 @pytest.mark.parametrize("pattern, rule", [
     (r".*[ab]{341,}", "more than one open-ended repeat"),
+    ("[ab ]{0,3}.*" + r"\b" * 120 + "X", "searched quickly"),
+    (".*" + "()" * 120 + "X", "searched quickly"),
+    ("[ab]{0,3}.*" + "a{0}" * 60 + "X", "searched quickly"),
+    ("[ab]{0,3}.*" + "^" * 240 + "X", "searched quickly"),
+    ("[^" + WIDE[:40] + "]*X", "beyond U+FFFF"),
+    ("[ab]{0,3}.*[" + WIDE[:9] + "]", "beyond U+FFFF"),
+    (".*[^" + WIDE[:8] + "]{7}X", "searched quickly"),
+    (r".*\W{7}X", "searched quickly"),
+    (r"(?i).*[ab]{7}X", "searched quickly"),
+    (r".*(?i:[a-z]{7})X", "searched quickly"),
     (r"a{0,2}a{0,2}.*[ab]{341,}", "more than one open-ended repeat"),
     (r"[ab]{500,}[ab]{500,}", "more than one open-ended repeat"),
     (r"[ab]{0,7}.*[XY]", "searched quickly"),
     (r"[ab]{0,15}.*[XY]", "searched quickly"),
     (".*" + "[ab]" * 9 + "[XY]", "searched quickly"),
     (".*" + "a" * 70 + "X", "searched quickly"),
-], ids=["a long required repeat at the end", "choices then a long required repeat at the end",
+], ids=["a long required repeat at the end", "boundaries after an open repeat",
+        "empty groups after an open repeat", "empty repeats after an open repeat",
+        "a run of anchors after an open repeat", "a negated class of forty emoji",
+        "a class of nine emoji", "a negated class of eight emoji after an open repeat",
+        "a category after an open repeat", "classes ignoring case after an open repeat",
+        "a group ignoring case after an open repeat", "choices then a long required repeat at the end",
         "two long required repeats", "eight ways before an open repeat",
         "sixteen ways before an open repeat", "ten classes after an open repeat",
         "seventy letters after an open repeat"])

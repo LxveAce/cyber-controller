@@ -371,6 +371,11 @@ MAX_WORK = 8
 #: The ways an attempt may branch when it holds an open-ended repeat: each way scans the reply
 #: again from every place that repeat can stop.
 MAX_WAYS_OPEN = 4
+#: Members above U+FFFF a class may hold: each is tested one by one, not looked up, so every
+#: two of them cost one plain character more.
+MAX_WIDE = 8
+#: What testing one category such as \w costs, counted in plain characters.
+CATEGORY_WEIGHT = 4
 
 _C = _re_constants
 _ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
@@ -387,16 +392,34 @@ PATTERN_WAYS = "This pattern can match the same text in too many ways."
 PATTERN_OPEN = "This pattern has more than one open-ended repeat before its end."
 PATTERN_WORK = ("This pattern holds too many characters or choices around its open-ended "
                 "repeat to be searched quickly.")
+PATTERN_WIDE = (f"A class in a reply pattern may hold at most {MAX_WIDE} characters beyond "
+                "U+FFFF, such as emoji.")
 
 
 class _Refused(Exception):
     pass
 
 
-def _cost(items, tail: bool = True) -> tuple[int, int, int, int | None]:
+def _weight(op, av, folded: bool) -> int:
+    """What testing one character against *op* costs, in plain characters. A class that ignores
+    case (*folded*) tests each character in more than one case, which costs about twice as much."""
+    if op is not _C.IN:
+        return 1
+    wide = sum(1 for kind, value in av
+               if (kind is _C.LITERAL and value > 0xFFFF)
+               or (kind is _C.RANGE and value[1] > 0xFFFF))
+    if wide > MAX_WIDE:
+        raise _Refused(PATTERN_WIDE)
+    categories = sum(1 for kind, _value in av if kind is _C.CATEGORY)
+    weight = 1 + (CATEGORY_WEIGHT - 1) * categories + wide // 2
+    return 2 * weight if folded else weight
+
+
+def _cost(items, tail: bool = True, folded: bool = False) -> tuple[int, int, int, int | None]:
     """For one attempt at *items*: the ways it can branch, the open-ended repeats it can stack,
-    the characters it matches one by one (a repeat by its most, or its least when open-ended,
-    every choice together), and those of them after its last stacked open-ended repeat, which
+    the parts it tests one by one (a repeat by its most, or its least when open-ended, every
+    choice together, and an anchor, a group or an empty repeat as one each, since the search
+    still steps through them), and those of them after its last stacked open-ended repeat, which
     a search tries again at each place that repeat can stop (``None`` with no such repeat).
     Whatever is not allowed by name is refused. An open-ended repeat at the very end of the
     pattern (*tail*) that may match nothing is not stacked: nothing after it can fail and send
@@ -406,31 +429,37 @@ def _cost(items, tail: bool = True) -> tuple[int, int, int, int | None]:
     for index, (op, av) in enumerate(items):
         at_end = tail and index == last
         if op in _ONE_CHARACTER:
-            part = (1, 0, 1, None)
+            weight = _weight(op, av, folded)
+            part = (1, 0, weight, None)
         elif op is _C.AT:
             if av not in _ANCHORS:
                 raise _Refused(PATTERN_PARTS)
-            continue
+            part = (1, 0, 1, None)
         elif op in _REPEATS:
             low, high, body = av
             if len(body) != 1 or body[0][0] not in _ONE_CHARACTER:
                 raise _Refused(PATTERN_REPEATS_GROUP)
+            weight = _weight(*body[0], folded)
             if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
                 raise _Refused(PATTERN_COUNT)
             if high != _C.MAXREPEAT:
-                part = (high - low + 1, 0, high, None)
+                part = (high - low + 1, 0, max(high, 1) * weight, None)
             elif at_end and low == 0:
                 part = (1, 0, 1, None)
             else:
                 # What it must match before it can stop is tried again after any earlier one.
-                units += max(low, 1)
+                units += max(low, 1) * weight
                 stacked += 1
                 after = 0
                 continue
         elif op is _C.SUBPATTERN:
-            part = _cost(av[3], at_end)
+            _group, add, remove, inner = av
+            inside = (folded or bool(add & re.IGNORECASE)) and not remove & re.IGNORECASE
+            inner_ways, inner_stacked, inner_units, inner_after = _cost(inner, at_end, inside)
+            part = (inner_ways, inner_stacked, inner_units + 1,
+                    None if inner_after is None else inner_after + 1)
         elif op is _C.BRANCH:
-            parts = [_cost(branch, at_end) for branch in av[1]]
+            parts = [_cost(branch, at_end, folded) for branch in av[1]]
             afters = [part[3] for part in parts if part[3] is not None]
             part = (sum(part[0] for part in parts), max(part[1] for part in parts),
                     sum(part[2] for part in parts), max(afters) if afters else None)
@@ -460,7 +489,8 @@ def pattern_refusal(pattern: str, *, length: bool = True) -> str:
     try:
         parsed = _re_parser.parse(pattern)
         re.compile(pattern)
-        ways, stacked, _units, after = _cost(parsed)
+        ways, stacked, _units, after = _cost(
+            parsed, folded=bool(parsed.state.flags & re.IGNORECASE))
         if stacked > MAX_OPEN:
             return PATTERN_OPEN
         if after is not None and (ways > MAX_WAYS_OPEN or ways * after > MAX_WORK):
