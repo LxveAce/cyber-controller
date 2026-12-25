@@ -983,9 +983,10 @@
           prerequisites: state.capabilities};
         const event = {...addressed("withdraw", data), registryRevision: registry.revision};
         // The frame draws this result, and says so by calling shown.
-        const unseen = {};
-        const outcome = await settle(event, true, false, access, unseen);
-        const shown = () => outcomes.shown(unseen);
+        let shown;
+        const outcome = await settle(event, true, false, access, entry => {
+          shown = () => outcomes.shown(entry);
+        });
         if (outcome.state === "done") return {...outcome.result, shown};
         if (outcome === UNKNOWN) return {status: 0, shown};
         return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}, shown};
@@ -1283,7 +1284,7 @@
       return false;
     }
 
-    async function settle(event, quiet = false, own = false, access = snapshot, unseen) {
+    async function settle(event, quiet = false, own = false, access = snapshot, onResult = outcomes.shown) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
         gate.advance("stop");
@@ -1304,7 +1305,7 @@
         return REFUSED;
       }
       try {
-        return await runCommand(event, command, mapCommand, quiet, own, unseen);
+        return await runCommand(event, command, mapCommand, quiet, own, onResult);
       } finally {
         refreshAfter(command);
       }
@@ -1316,7 +1317,7 @@
       }
     }
 
-    async function runCommand(event, command, mapCommand, quiet, own, drawnElsewhere) {
+    async function runCommand(event, command, mapCommand, quiet, own, onResult) {
       if (mapCommand) {
         if (command.page !== route.slug || command.confirmation !== "none" ||
             command.dangerClass.length !== 1 || command.dangerClass[0] !== "READ") return REFUSED;
@@ -1337,18 +1338,24 @@
         return REFUSED;
       }
       let outcome = UNKNOWN;
-      // A caller that draws the outcome itself crosses the entry out once it has.
-      const unseen = drawnElsewhere || {};
       try {
-        outcome = await exchange(event, command, quiet, own, ticket, act, unseen);
-        if (!drawnElsewhere && unseen.requestId) outcomes.shown(unseen);
+        const result = await exchange(event, command, quiet, own, ticket, act);
+        outcome = result.outcome;
+        if (result.requestId) onResult(result);
         return outcome;
       } finally {
         act?.settle(outcome);
       }
     }
 
-    async function exchange(event, command, quiet, own, ticket, act, unseen) {
+    function heard(reply, event, id, ok) {
+      if (!id || reply?.requestId !== id) return false;
+      if (reply.id !== undefined && reply.id !== event.id) return false;
+      if (reply.documentId !== undefined && reply.documentId !== event.documentId) return false;
+      return ok || !!(reply.refused || reply.interrupted || reply.reference);
+    }
+
+    async function exchange(event, command, quiet, own, ticket, act) {
       // Still wanted: the page shows the display revision it was asked under, and no newer read
       // of its panel, edit, stop or other act has ended it. Nothing ends a committed act.
       const current = () => !signal.aborted && snapshot.revision === event.revision &&
@@ -1359,14 +1366,12 @@
       // The browser finishes a keepalive request after its document is gone, but refuses one
       // past 64 KiB of bodies in flight; a larger request is sent plainly.
       const keepalive = new TextEncoder().encode(body).length <= 60000;
+      let sentId, key;
       const send = extra => {
         const id = requestId();
-        if (ran()) {
-          unseen.requestId = id;
-          unseen.heard = false;
-        }
+        if (ran()) sentId = id;
         if (act?.phase !== "committed") return postCommand(body, {signal}, extra, id);
-        unseen.key = outcomes.sent({requestId: id, label: command.label, page: page.label,
+        key = outcomes.sent({requestId: id, label: command.label, page: page.label,
           port: event.request?.port});
         return postCommand(body, keepalive ? {keepalive: true} : {}, extra, id);
       };
@@ -1385,48 +1390,46 @@
         return lost();
       };
       let response, reply;
+      const finish = (outcome, shown) => ({outcome, key, requestId: sentId,
+        heard: heard(shown, event, sentId, response?.ok)});
       try {
         response = await send();
         reply = await response.json().catch(() => ({}));
         if (reviewed && response.status === 428 && reply.decision) {
-          if (!current()) return REFUSED;
+          if (!current()) return finish(REFUSED);
           act.reviewing();
           if (!await review(command, event.request, reply.consequences) ||
-              !current() || !canSend(command)) return REFUSED;
+              !current() || !canSend(command)) return finish(REFUSED);
           act.commit();
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));
         }
       } catch {
-        if (ran()) return interrupted();
+        if (ran()) return finish(interrupted());
         if (current()) {
           status.textContent = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
         }
-        return REFUSED;
+        return finish(REFUSED);
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
-      if (!ran() && !current()) return REFUSED;
-      const heard = ran() && reply?.requestId === unseen.requestId;
+      if (!ran() && !current()) return finish(REFUSED);
       if (!response.ok) {
-        unseen.heard = heard && (reply.id === undefined || reply.id === event.id) &&
-          (reply.documentId === undefined || reply.documentId === event.documentId) &&
-          !!(reply.refused || reply.interrupted || reply.reference);
         const given = typeof reply?.error === "string" && reply.error;
         if (given && reply.reference) {
           status.textContent = given;
-          return UNKNOWN;
+          return finish(UNKNOWN, reply);
         }
         // A command that may have run did not only when the door refused it, marked "refused",
         // or the app asked for a sign-in or a review instead. Anything else, such as a gateway's
         // timeout with a reason of its own, is unknown.
         if (ran() && (reply?.interrupted ||
             reply?.refused !== true && ![401, 428].includes(response.status))) {
-          return interrupted();
+          return finish(interrupted(), reply);
         }
         const reason = given || "Command unavailable.";
         if (reply?.reopen) {
           offerReopen(reason);
-          return REFUSED;
+          return finish(REFUSED, reply);
         }
         status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
         if (response.status === 409 && reply?.stale && reviewed) {
@@ -1436,26 +1439,25 @@
               "Refused. Could not refresh the command list.";
           }
         }
-        return REFUSED;
+        return finish(REFUSED, reply);
       }
       if (reply?.documentId !== event.documentId || reply.id !== event.id ||
-          (reviewed && reply.revision !== revision)) return ran() ? interrupted() : REFUSED;
+          (reviewed && reply.revision !== revision)) return finish(ran() ? interrupted() : REFUSED);
       if (event.id === "inventory.owners" && route.slug === "inventory") {
         snapshot = {...snapshot, devices: reply.result.devices};
         drawBoards(live.state());
         if (reply.revision !== wireRevision) {
           try { await refresh(current); }
           catch (error) {
-            if (error?.older !== true) return lost();
+            if (error?.older !== true) return finish(lost());
             status.textContent = error.message;
-            return UNKNOWN;
+            return finish(UNKNOWN);
           }
-          if (reply.revision !== wireRevision) return lost();
+          if (reply.revision !== wireRevision) return finish(lost());
         }
       }
       if (!quiet) render(reply.result, event.id, own);
-      unseen.heard = heard;
-      return {state: "done", result: reply.result};
+      return finish({state: "done", result: reply.result}, reply);
     }
 
     const pageHost = add(host, "section");

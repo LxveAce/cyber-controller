@@ -180,6 +180,21 @@ for (const field of ["id", "documentId", "requestId"]) {
   });
 }
 
+for (const [name, fields] of [
+  ["another command", {id: "lanes.halt", refused: true}],
+  ["another document", {documentId: "other", interrupted: true}],
+  ["no outcome", {}]
+]) {
+  test("an error reply with " + name + " stays unseen despite a matching request id", async t => {
+    const view = await open(t, {intercept(route, entry) {
+      return route.fulfill({status: 503, json: {...fields, requestId: entry.requestId, error: "Failed."}});
+    }});
+    assert.equal(await view.attempt("probe"), fields.refused ? "refused" : "unknown");
+    assert.deepEqual(await view.acks(), []);
+    assert.ok((await view.record()).some(row => row.requestId === view.sent[0].requestId));
+  });
+}
+
 test("the server's own refusal and interruption are heard, a read is never acknowledged", async t => {
   const view = await open(t);
   assert.equal(await view.attempt("read"), "done");
