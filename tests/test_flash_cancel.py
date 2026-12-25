@@ -175,7 +175,7 @@ def test_a_write_is_stopped_in_its_middle_only_when_the_cancel_says_it_is_meant(
     engine = FlashEngine()
 
     with engine._port_guard(PORT, "restore", WORK):
-        assert engine._writing() is True
+        assert isinstance(engine._writing(), tool_process.WriteMark)
         assert engine.cancel(PORT, WORK) == "confirm"
         assert tool_process.stop_asked() is False, "without the word the write goes on"
         assert engine.cancel(PORT, WORK, meant=True) == "asked"
@@ -187,12 +187,12 @@ def test_work_asked_to_stop_before_its_write_is_not_marked_as_writing():
 
     with engine._port_guard(PORT, "erase", WORK):
         assert engine.cancel(PORT) == "asked"
-        assert engine._writing() is False
+        assert engine._writing() is None
         assert engine._busy_ports[PORT].writing is False
 
 
 def test_work_that_holds_no_port_is_never_asked_to_stop():
-    assert FlashEngine()._writing() is True
+    assert isinstance(FlashEngine()._writing(), tool_process.WriteMark)
 
 
 def test_closing_asks_all_work_to_stop_but_a_write():
@@ -200,7 +200,7 @@ def test_closing_asks_all_work_to_stop_but_a_write():
 
     with engine._port_guard("COM1", "backup"), engine._port_guard("COM2", "board"):
         with engine._port_guard("COM3", "flash"):
-            assert engine._writing() is True
+            assert isinstance(engine._writing(), tool_process.WriteMark)
             engine.cancel_all()
             assert [engine._busy_ports[port].stop.is_set()
                     for port in ("COM1", "COM2", "COM3")] == [True, True, False]
@@ -213,7 +213,7 @@ def test_work_that_comes_in_while_the_app_closes_is_asked_to_stop_as_it_comes_in
 
     engine.cancel_all()
     with engine._port_guard(PORT, "board", WORK):
-        assert (tool_process.stop_asked(), engine._writing()) == (True, False)
+        assert (tool_process.stop_asked(), engine._writing()) == (True, None)
 
     engine.let_work_in()
     with engine._port_guard(PORT, "board", WORK):
@@ -253,7 +253,7 @@ def test_a_cancel_just_before_the_mark_stops_the_work_before_its_tool_gets_the_b
 
     with engine._port_guard(PORT, "flash", WORK):
         engine._lock = meanwhile = Meanwhile(engine, "take")
-        assert engine._writing() is False
+        assert engine._writing() is None
         engine._lock = meanwhile.lock
     assert meanwhile.answers == ["asked"]
 
@@ -263,7 +263,7 @@ def test_a_cancel_just_after_the_mark_finds_the_work_writing():
 
     with engine._port_guard(PORT, "flash", WORK):
         engine._lock = meanwhile = Meanwhile(engine, "let go")
-        assert engine._writing() is True
+        assert isinstance(engine._writing(), tool_process.WriteMark)
         engine._lock = meanwhile.lock
         assert tool_process.stop_asked() is False
     assert meanwhile.answers == ["confirm"]
@@ -319,7 +319,7 @@ def test_a_stop_is_set_in_one_step_with_the_look_at_the_mark(how):
             held.stop = HandedOver(go, turn)
             entered.set()
             go.wait(HANG)
-            marked.append(engine._writing())
+            marked.append(engine._writing() is not None)
             turn.set()
             cancelled.wait(HANG)
             state.append((held.writing, held.stop.is_set()))
@@ -368,7 +368,8 @@ def test_the_work_noted_for_a_thread_is_that_threads_alone():
 
     def with_no_work():
         step["cancelled"].wait(HANG)
-        seen["no work"] = (tool_process.stop_asked(), engine._writing())
+        seen["no work"] = (tool_process.stop_asked(),
+                           isinstance(engine._writing(), tool_process.WriteMark))
         step["seen"].set()
 
     threads = [threading.Thread(target=run, daemon=True) for run in (first, second, with_no_work)]
@@ -492,7 +493,7 @@ def test_work_inside_other_work_leaves_the_engine_the_other_work_after_it():
     with engine._port_guard("COM9", "restore", WORK):
         with engine._port_guard("COM3", "board"):
             pass
-        assert engine._writing() is True
+        assert isinstance(engine._writing(), tool_process.WriteMark)
         assert engine._busy_ports["COM9"].writing is True
 
 

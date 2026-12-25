@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 flash_engine = pytest.importorskip("src.core.flash_engine")
-from src.core import flash_core  # noqa: E402
+from src.core import flash_core, tool_process  # noqa: E402
 from src.core.flash_engine import FirmwareProfile, FlashEngine  # noqa: E402
 from tests.esp_image_vectors import MIB, binary_partition_table, esp_image_bytes  # noqa: E402
 
@@ -22,7 +22,7 @@ def _capture_argv(prof, chip="esp32", **kw) -> list[str]:
 
     flash_core._run_stream = fake  # type: ignore[assignment]
     try:
-        prof.flash_assets("PORTX", chip, "APP.bin", lambda s: None, **kw)
+        prof.flash_assets("PORTX", chip, "APP.bin", lambda s: None, mark=tool_process._write_mark("a write of the test", lambda: True), **kw)
     finally:
         flash_core._run_stream = real  # type: ignore[assignment]
     return captured["argv"]
@@ -93,7 +93,8 @@ def test_flash_engine_threads_profile_extra_args_to_flash_assets(monkeypatch, tm
             return "0x10000"
 
         def flash_assets(self, port, chip, app_path, on_line, mode="app", baud=921600,
-                         support=None, app_offset=None, flash_freq=None, extra_args=None):
+                         support=None, app_offset=None, flash_freq=None, extra_args=None, *,
+                         mark):
             captured["extra_args"] = extra_args
             return 0
 

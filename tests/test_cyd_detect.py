@@ -10,6 +10,11 @@ cyd_detect = pytest.importorskip("src.core.cyd_detect")
 from src.core.cyd_detect import PROBE_BIN, parse_report  # noqa: E402
 
 
+def a_mark():
+    """The mark of the probe's write, as the work that holds the board gives it."""
+    return cyd_detect.tool_process._write_mark("a write of the test", lambda: True)
+
+
 @pytest.mark.parametrize("answer, word", [
     (7, "exit 7"),
     (cyd_detect.tool_process.NOT_STARTED, "could not start"),
@@ -27,7 +32,7 @@ def test_flash_probe_uses_owned_runner_and_reports_failure(monkeypatch, answer, 
     monkeypatch.setattr(cyd_detect.tool_process, "run", run)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
     with pytest.raises(RuntimeError) as error:
-        cyd_detect._flash_probe("PORT-OF-A-TEST", timeout=17)
+        cyd_detect._flash_probe("PORT-OF-A-TEST", a_mark(), timeout=17)
     assert word in str(error.value).lower()
     assert str(PROBE_BIN) not in str(error.value)
     assert seen[0]["whole"] == 17
@@ -42,7 +47,7 @@ def test_flash_probe_refuses_a_tree_not_seen_gone(monkeypatch):
     monkeypatch.setattr(cyd_detect.tool_process, "run", run)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
     with pytest.raises(RuntimeError, match="may still hold the port"):
-        cyd_detect._flash_probe("PORT-OF-A-TEST")
+        cyd_detect._flash_probe("PORT-OF-A-TEST", a_mark())
 
 
 def test_flash_probe_succeeds_only_for_a_gone_tree(monkeypatch):
@@ -55,7 +60,7 @@ def test_flash_probe_succeeds_only_for_a_gone_tree(monkeypatch):
 
     monkeypatch.setattr(cyd_detect.tool_process, "run", run)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
-    assert cyd_detect._flash_probe("PORT-OF-A-TEST") is None
+    assert cyd_detect._flash_probe("PORT-OF-A-TEST", a_mark()) is None
     assert seen[0]["whole"] == 120
 
 
@@ -67,7 +72,7 @@ def test_flash_probe_keeps_only_the_last_400_error_characters(monkeypatch):
     monkeypatch.setattr(cyd_detect.tool_process, "run", run)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
     with pytest.raises(RuntimeError) as error:
-        cyd_detect._flash_probe("PORT-OF-A-TEST")
+        cyd_detect._flash_probe("PORT-OF-A-TEST", a_mark())
     assert str(error.value).endswith(" last failure")
     assert len(str(error.value).split(": ", 1)[1]) == 400
 
@@ -81,7 +86,7 @@ def test_flash_probe_says_when_a_timed_out_tree_may_still_hold_the_port(monkeypa
     monkeypatch.setattr(cyd_detect.tool_process, "run", run)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
     with pytest.raises(RuntimeError, match="may still hold the port"):
-        cyd_detect._flash_probe("PORT-OF-A-TEST")
+        cyd_detect._flash_probe("PORT-OF-A-TEST", a_mark())
 
 
 def _block(cyd, conf, ctrl, touch, variant, alive, ldr, r04="0x00000000", cap="0x00"):

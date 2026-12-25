@@ -35,7 +35,7 @@ class _SizeCheckOnlyEngine(FlashEngine):
         self._declared_mb, self._detected_line, self._rc = declared_mb, detected_line, rc
 
     def _do_flash(self, port, profile, progress):
-        def run(capture):
+        def run(capture, mark):
             capture(self._detected_line)
             return self._rc
 

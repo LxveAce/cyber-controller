@@ -58,7 +58,7 @@ def test_detect_cyd_reserves_the_port_during_the_probe(monkeypatch):
     fe = FlashEngine()
     seen: dict = {}
 
-    def fake_detect(port, *, flash_probe=True, read_secs=6.0, progress=None):
+    def fake_detect(port, *, flash_probe=True, mark=None, read_secs=6.0, progress=None):
         seen["busy_mid_probe"] = fe.is_port_busy(port)  # the guard must hold WHILE the probe runs
         return "RESULT"
 

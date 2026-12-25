@@ -1,11 +1,13 @@
-"""test_every_tool_start_is_listed.py checks source order. A skipped mark or an ignored
-refusal can still pass that check. At each fake tool start, verify the thread's reservation,
-write mark, cancellation policy and actual target. TOLD covers tools that discover their own
-board and UF2 copies to a detected drive.
+"""Each board write the engine starts, run to a fake tool start: the thread's reservation, the
+note that the work is writing, the cancellation policy, the actual target, and the mark the
+command carries, which has to be the one the engine made for that write. TOLD covers tools
+that discover their own board and UF2 copies to a detected drive.
 
-Only calls from the listed function count. Other calls use the test bench's runner.
-CALLED_FROM tracks direct callers and requires a test path through each. It cannot see
-getattr calls. No tool runs and no port opens.
+Only calls from the row's own function count. Other calls use the test bench's runner. A
+caller of a board writer needs a mark by the writer's signature, so callers are not pinned
+here. The UF2 copy and the image writer start no tool and take no mark: CALLED_FROM tracks
+their direct callers and requires a test path through each. It cannot see getattr calls. No
+tool runs and no port opens.
 """
 from __future__ import annotations
 
@@ -28,11 +30,9 @@ from tests.test_an_image_written_to_a_drive_is_marked_as_writing import (
 from tests.test_every_tool_start_is_listed import (
     RUNNERS,
     STARTS,
-    WRITES,
     Reference,
     callers_wrong,
     named_as,
-    reached_by_nothing,
     references,
     sources_under,
 )
@@ -61,16 +61,21 @@ class Seen(NamedTuple):
     reserved: str | None
     #: Target from the tool arguments, or None for automatic discovery.
     told: str | None
+    #: What the command the tool was started with says it touches: the engine's mark for a
+    #: write. None for a write that starts no tool.
+    touches: object = None
 
 
 class Row(NamedTuple):
     """Each way builds an engine and a call to its entry point. cancelled holds the
-    expected result if cancellation wins the race with the write mark.
+    expected result if cancellation wins the race with the write mark. runner is what starts
+    the write's tool, as RUNNER_AT names it.
     """
 
     can_stop: bool
     ways: dict[str, Callable]
     cancelled: tuple
+    runner: str = ""
 
 
 #: What a flash, and a restore, answer when they were asked to stop before they wrote.
@@ -249,38 +254,40 @@ def told_as(way: str, reserved: str, tmp_path: Path) -> str | None:
         return reserved
     return None if TOLD[way] is None else str(tmp_path / TOLD[way])
 
-#: Each write of kind WRITES in the list, by its file and place there.
+#: Each board write that starts a tool, by the file and the function its start is in.
 ROWS = {
     (CORE, "erase"): Row(
         True, {"an erase": an_erase(), f"an erase {WITH_THE_WORK_ID}": an_erase(WORK)},
-        ("Cancelled. Nothing was erased.", False, "cancelled")),
+        ("Cancelled. Nothing was erased.", False, "cancelled"), "flash_core._run_stream"),
     (CORE, "FirmwareProfile.flash_assets"): Row(True, {
         "a firmware of the list": a_firmware_of_the_list(),
         f"a firmware of the list {WITH_THE_WORK_ID}": a_firmware_of_the_list(WORK),
         "the app alone of a firmware of the list": the_app_alone_of_a_firmware_of_the_list,
         "a firmware of a file of this computer": a_firmware_of_a_file_here,
         "a whole image of the person's own": a_whole_image_of_the_persons_own,
-    }, NOTHING_WRITTEN),
+    }, NOTHING_WRITTEN, "flash_core._run_stream"),
     (ENGINE, "FlashEngine._tool_writes"): Row(
         True, {**{backend: a_tool_write(backend) for backend in sorted(set(OTHERS) - {"uf2"})},
                **{way: a_tool_write(backend, "") for way, backend in NO_PORT.items()
                   if backend != "uf2"},
                # The older nrfutil is told the port in a command of its own shape.
                "nrf_dfu, by the older nrfutil": a_tool_write("nrf_dfu", nrf_dfu_tool="nrfutil")},
-        NOTHING_WRITTEN),
+        NOTHING_WRITTEN, "flash_core._run_stream"),
     (ENGINE, "FlashEngine._restore_from_the_store"): Row(
         True, {"a restore": a_restore(), f"a restore {WITH_THE_WORK_ID}": a_restore(WORK)},
-        NOTHING_WRITTEN),
+        NOTHING_WRITTEN, "flash_core._run_stream"),
     (ENGINE, "FlashEngine._flash_a_file.as_it_is"): Row(True, {
         "a file of the person's own at a place": a_file_at_a_place(),
         f"a file of the person's own at a place {WITH_THE_WORK_ID}": a_file_at_a_place(WORK),
-    }, NOTHING_WRITTEN),
+    }, NOTHING_WRITTEN, "flash_core._run_stream"),
     (CYD, "_flash_probe"): Row(
         True, {"the CYD probe": the_cyd_probe},
-        ("Detection probe was cancelled before its write started.", None, "")),
+        ("Detection probe was cancelled before its write started.", None, ""),
+        "tool_process.run"),
     # Once marked, a cancel cannot cut it. Before its mark it is stopped as every write is.
     (REALTEK, "flash_ambd"): Row(
-        False, {"the Realtek tool": the_realtek_tool}, NOTHING_WRITTEN),
+        False, {"the Realtek tool": the_realtek_tool}, NOTHING_WRITTEN,
+        "rtl8720_backend._run_stream"),
 }
 #: UF2 copies start no tool but still need a mark. Like Realtek writes, they cannot stop once
 #: marked.
@@ -300,32 +307,10 @@ COPIES[(SD_BACKEND, "write_image")] = Row(
 DONE_BY = {(ENGINE, "FlashEngine._flash_uf2"): "shutil.copyfile",
            (SD_BACKEND, "write_image"): "sd_backend._write_posix"}
 
-#: Count references by caller, including functions passed as values. Follow callers back to the
-#: engine where work is reserved and marked. Method lookup uses the first match by name.
+#: Count references by caller, including functions passed as values, for the writes that start
+#: no tool and so take no mark. Follow callers back to the engine where work is reserved and
+#: marked. Method lookup uses the first match by name.
 CALLED_FROM = {
-    (CORE, "erase"): {(ENGINE, "FlashEngine._erase_the_board"): 1},
-    (CORE, "FirmwareProfile.flash_assets"): {
-        (CORE, "Esp32DivProfile.flash_assets"): 1,
-        (CORE, "CustomLocalProfile.flash_local"): 1,
-        (CORE, "UnleashedProfile.flash_assets"): 1,
-        (CORE, "GenericProfile.flash_assets"): 1,
-        (CORE, "flash"): 1,
-        (ENGINE, "FlashEngine._flash_esptool"): 1,
-        (ENGINE, "FlashEngine._flash_esptool.write"): 1,
-    },
-    (CORE, "CustomLocalProfile.flash_local"): {
-        (CORE, "GenericProfile.flash_local"): 1,
-        (ENGINE, "FlashEngine._flash_esptool"): 1,
-        (ENGINE, "FlashEngine._flash_a_file.write"): 1,
-    },
-    (ENGINE, "FlashEngine._tool_writes"): {
-        (ENGINE, f"FlashEngine._flash_{backend}"): 1
-        for backend in ("cc2538_bsl", "dfu", "hackrf_spiflash", "nrf_dfu", "qflipper")},
-    (ENGINE, "FlashEngine._restore_from_the_store"): {(ENGINE, "FlashEngine.restore_outcome"): 1},
-    (ENGINE, "FlashEngine._flash_a_file.as_it_is"): {(ENGINE, "FlashEngine._flash_a_file"): 1},
-    (CYD, "_flash_probe"): {(CYD, "detect_cyd"): 1},
-    (CYD, "detect_cyd"): {(ENGINE, "FlashEngine.detect_cyd"): 1},
-    (REALTEK, "flash_ambd"): {(ENGINE, "FlashEngine._flash_rtl8720"): 1},
     (ENGINE, "FlashEngine._flash_uf2"): {(ENGINE, "FlashEngine.__init__"): 1},
     (SD_BACKEND, "write_image"): {
         (SD_BACKEND, "flash_sd"): 1,
@@ -334,10 +319,6 @@ CALLED_FROM = {
     },
     (SD_BACKEND, "flash_sd"): {(ENGINE, "FlashEngine.flash_sd_image"): 1},
 }
-#: Places that call a write and that nothing of the app reaches: their class or their function is
-#: named nowhere else. The older profile classes stay as the oracle of the profiles' tests.
-REACHED_BY_NOTHING = {(CORE, "Esp32DivProfile.flash_assets"),
-                      (CORE, "UnleashedProfile.flash_assets"), (CORE, "flash")}
 #: Places that write a drive held by something other than the engine, so no work of the engine is
 #: there to be marked.
 ANOTHER_HOLDER = {
@@ -388,6 +369,8 @@ TOLD_BY = {
 def runner_of(file: str, place: str) -> str:
     if (file, place) in COPIES:
         return DONE_BY[(file, place)]
+    if (file, place) in ROWS:
+        return ROWS[(file, place)].runner
     (name,) = STARTS[file][place].calls
     return name if "." in name else f"{RUNNERS[file][0]}.{name}"
 
@@ -432,7 +415,8 @@ def stand_in(monkeypatch, engine: FlashEngine, file: str,
                          writing=work is not None and work.writing,
                          can_stop=work is not None and work.can_stop,
                          reserved=None if work is None else work.port,
-                         told=TOLD_BY[runner](*args, **kwargs)))
+                         told=TOLD_BY[runner](*args, **kwargs),
+                         touches=getattr(args[0], "touches", None)))
         ways.append(the_way_here(caller))
         return ended(*args, **kwargs)
 
@@ -455,9 +439,20 @@ def leading_to(sources: dict[str, str], write: tuple[str, str]) -> list[tuple[st
             continue
         found.append(function)
         todo += [pinned[named_as(sources, *caller)] for caller in CALLED_FROM[function]
-                 if caller[0] != ENGINE and caller not in REACHED_BY_NOTHING
-                 and caller not in ANOTHER_HOLDER]
+                 if caller[0] != ENGINE and caller not in ANOTHER_HOLDER]
     return found
+
+
+def noting_marks(monkeypatch, engine: FlashEngine) -> list:
+    """Each mark the engine makes for this test's write, or None where it made none."""
+    made, writing = [], engine._writing
+
+    def noted(stoppable=True):
+        made.append(writing(stoppable))
+        return made[-1]
+
+    monkeypatch.setattr(engine, "_writing", noted)
+    return made
 
 
 def off_the_ways(found: list[Reference], ways: list[list]) -> list[Reference]:
@@ -471,25 +466,21 @@ def off_the_ways(found: list[Reference], ways: list[list]) -> list[Reference]:
                 else HANDED_ON.get((ref.file, ref.place), (ref.file, ref.place)) not in through)]
 
 
-def test_the_rows_are_the_writes_of_the_list():
-    assert set(ROWS) == {(file, place) for file, places in STARTS.items()
-                         for place, entry in places.items() if entry.kind == WRITES}
-    assert not set(COPIES) & {(file, place) for file, places in STARTS.items()
-                              for place in places}
-
-
 @pytest.mark.parametrize("file, place, way", EACH_WAY, ids=[
     f"{place} by {way}" for _file, place, way in EACH_WAY])
 def test_a_write_is_marked_when_its_tool_is_started(monkeypatch, tmp_path, file, place, way):
     row = {**ROWS, **COPIES}[(file, place)]
     engine, start = row.ways[way](monkeypatch, tmp_path)
     seen, _ways = stand_in(monkeypatch, engine, file, place)
+    made = noting_marks(monkeypatch, engine)
     reserved = HELD_AS.get(way, PORT)
 
     start()
 
+    assert made and isinstance(made[-1], tool_process.WriteMark)
     assert seen == [Seen(held=True, writing=True, can_stop=row.can_stop, reserved=reserved,
-                         told=told_as(way, reserved, tmp_path))]
+                         told=told_as(way, reserved, tmp_path),
+                         touches=made[-1] if (file, place) in ROWS else None)]
 
 
 @pytest.mark.parametrize("file, place, way", EACH_WAY, ids=[
@@ -525,19 +516,17 @@ def test_a_place_outside_the_engine_that_calls_a_write_has_its_own_callers_pinne
     sources = sources_under(ROOT)
     pinned = {named_as(sources, *function) for function in CALLED_FROM}
 
-    assert set(ROWS) | set(COPIES) <= set(CALLED_FROM)
+    assert set(COPIES) <= set(CALLED_FROM)
     assert [caller for callers in CALLED_FROM.values() for caller in callers
-            if caller[0] != ENGINE and caller not in REACHED_BY_NOTHING
-            and caller not in ANOTHER_HOLDER and named_as(sources, *caller) not in pinned] == []
-    assert [place for place in REACHED_BY_NOTHING
-            if not reached_by_nothing(sources, *place)] == []
+            if caller[0] != ENGINE and caller not in ANOTHER_HOLDER
+            and named_as(sources, *caller) not in pinned] == []
 
 
-@pytest.mark.parametrize("file, place", sorted({**ROWS, **COPIES}),
-                         ids=[place for _file, place in sorted({**ROWS, **COPIES})])
+@pytest.mark.parametrize("file, place", sorted(COPIES),
+                         ids=[place for _file, place in sorted(COPIES)])
 def test_every_place_that_calls_a_write_is_gone_through_by_one_of_its_ways(tmp_path, file,
                                                                             place):
-    row, ways = {**ROWS, **COPIES}[(file, place)], []
+    row, ways = COPIES[(file, place)], []
     for number, way in enumerate(row.ways):
         with pytest.MonkeyPatch.context() as monkeypatch:
             folder = tmp_path / str(number)
@@ -549,25 +538,7 @@ def test_every_place_that_calls_a_write_is_gone_through_by_one_of_its_ways(tmp_p
     sources = sources_under(ROOT)
     found = [ref for function in leading_to(sources, (file, place))
              for ref in references(sources, *function)
-             if (ref.file, ref.place) not in REACHED_BY_NOTHING
-             and (ref.file, ref.place) not in ANOTHER_HOLDER]
+             if (ref.file, ref.place) not in ANOTHER_HOLDER]
 
     assert found
     assert off_the_ways(found, ways) == []
-
-
-def test_a_second_caller_of_a_write_beside_the_first_fails_by_its_name():
-    """An erase asked with a work id goes to esptool's erase a second time, the port held and
-    the work not marked: the reading names the place."""
-    sources = sources_under(ROOT)
-    first = "            lambda: self._erase_the_board(port, progress_callback, chip),\n"
-    assert sources[ENGINE].count(first) == 1
-    sources[ENGINE] = sources[ENGINE].replace(first, (
-        "            lambda: (work_id and flash_core.erase(port, chip, print))\n"
-        "            or self._erase_the_board(port, progress_callback, chip),\n"))
-
-    assert callers_wrong(sources, CALLED_FROM) == [
-        "src/core/flash_engine.py, in FlashEngine.erase_outcome: 1 call(s) of erase of "
-        "src/core/flash_core.py, where the list of its callers holds 0. A write reached by a way "
-        "that no test runs is not seen to be marked: give the place a way that runs it, and pin "
-        "it."]

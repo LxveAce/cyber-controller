@@ -1418,9 +1418,9 @@ class FlashEngine:
         finally:
             self._here.work = before
             with self._lock:
-                if work.held:
-                    work.over = True
-                else:
+                # Over also for work that lets go of its port here: its marks are stale.
+                work.over = True
+                if not work.held:
                     work.ownership.close()
                     del self._busy_ports[port]
 
@@ -1476,23 +1476,26 @@ class FlashEngine:
             return ""
         return _not_gone(work.port)
 
-    def _writing(self, stoppable: bool = True) -> bool:
-        """Mark the work of this thread as writing, just before a tool gets the board, in one
-        step with a look at whether it was asked to stop. So a cancel finds the work writing, or
-        stops it before the tool is started, and never both. False when it was asked to stop.
-        A tool that is not *stoppable* cannot be cut by a user's cancel once it has the board,
-        and the work stays so until it ends, whatever a later mark says.
+    def _writing(self, stoppable: bool = True) -> tool_process.WriteMark | None:
+        """Note that the work of this thread is writing, just before a tool gets the board, in
+        one step with a look at whether it was asked to stop, and give the mark for that
+        write. So a cancel finds the work writing, or stops it before the tool is started, and
+        never both. None when it was asked to stop: no tool is started and nothing was
+        written. A tool that is not *stoppable* cannot be cut by a user's cancel once it has
+        the board, and the work stays so until it ends, whatever a later mark says.
 
-        Work that holds no port has no mark, and nothing can ask it to stop."""
+        Work that holds no port is noted nowhere, nothing can ask it to stop, and it still gets
+        a mark."""
         work = getattr(self._here, "work", None)
         if work is None:
-            return True
+            return tool_process._write_mark("work that holds no port", lambda: True)
         tool_process.check_port()
         with self._lock:
             if work.stop.is_set():
-                return False
+                return None
             work.writing, work.can_stop = True, work.can_stop and stoppable
-            return True
+            return tool_process._write_mark(f"{work.kind} on {work.port}",
+                                             lambda: not work.over)
 
     @classmethod
     def _cancelled_here(cls, progress: ProgressCallback | None,
@@ -1503,17 +1506,20 @@ class FlashEngine:
             return None
         return cls._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
 
-    def _cancelled_at_the_write(self, progress: ProgressCallback | None, chip: str = "", *,
-                                stoppable: bool = True) -> FlashOutcome | None:
-        """Mark the work of this thread as writing (``_writing``), just before a tool gets the
-        board. Or, for work that was asked to stop, the end of the flash: nothing was written,
-        and no tool is started. So too while a tool the work ran before may still hold the
-        port (``_left_on_the_port``). None when the flash goes on."""
+    def _cancelled_at_the_write(
+            self, progress: ProgressCallback | None, chip: str = "", *,
+            stoppable: bool = True) -> FlashOutcome | tool_process.WriteMark:
+        """Note the work of this thread as writing (``_writing``), just before a tool gets the
+        board, and give the mark for that write. Or, for work that was asked to stop, the end
+        of the flash: nothing was written, and no tool is started. So too while a tool the work
+        ran before may still hold the port (``_left_on_the_port``)."""
         if held := self._left_on_the_port():
             return self._refused(progress, held, chip=chip)
-        if self._writing(stoppable):
-            return None
-        return self._refused(progress, _cancelled("flash"), chip=chip, stopped=STOPPED_CANCELLED)
+        mark = self._writing(stoppable)
+        if mark is None:
+            return self._refused(progress, _cancelled("flash"), chip=chip,
+                                 stopped=STOPPED_CANCELLED)
+        return mark
 
     def flash(
         self,
@@ -1694,9 +1700,9 @@ class FlashEngine:
                 getattr(custom, "image_model", None), profile.local_path, chip)
             return self._flash_with_size_warning(
                 image, on_line, progress,
-                lambda capture: custom.flash_local(
+                lambda capture, mark: custom.flash_local(
                     port, chip, profile.local_path, capture, baud=profile.baud,
-                    extra_args=options or None),
+                    extra_args=options or None, mark=mark),
                 flash_mb=flash_mb, chip=chip, files=(profile.local_path,),
             )
 
@@ -1842,10 +1848,10 @@ class FlashEngine:
             def write(files_at: dict, app_at: int) -> FlashOutcome:
                 return replace(self._flash_with_size_warning(
                     None, on_line, progress,
-                    lambda capture: core.flash_assets(
+                    lambda capture, mark: core.flash_assets(
                         port, chip, app_path, capture, mode="full" if files_at else "app",
                         baud=profile.baud, support=files_at or None, app_offset=hex(app_at),
-                        extra_args=options or None),
+                        extra_args=options or None, mark=mark),
                     done, flash_mb=flash_mb, chip=chip, files=(app_path, *files_at.values())),
                     mode="app")
 
@@ -1895,9 +1901,9 @@ class FlashEngine:
             image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
         outcome = self._flash_with_size_warning(
             image, on_line, progress,
-            lambda capture: core.flash_assets(
+            lambda capture, mark: core.flash_assets(
                 port, chip, app_path, capture, mode=mode, baud=profile.baud,
-                support=support, app_offset=app_offset, extra_args=options or None,
+                support=support, app_offset=app_offset, extra_args=options or None, mark=mark,
             ),
             done, flash_mb=flash_mb, chip=chip, files=(app_path, *(support or {}).values()),
         )
@@ -1963,15 +1969,17 @@ class FlashEngine:
         """Mark the work as writing (``_cancelled_at_the_write``), run the tool *program* by
         *argv* on the board, and end the flash by what came of it (``_tool_ended``). A tool that
         a cancel kept from starting wrote nothing: the runner says so in the run's one line."""
-        if cancelled := self._cancelled_at_the_write(progress):
-            return cancelled
+        mark = self._cancelled_at_the_write(progress)
+        if isinstance(mark, FlashOutcome):
+            return mark
         said: list[str] = []
 
         def capture(line: str) -> None:
             said.append(line)
             on_line(line)
 
-        result = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True), said)
+        result = flash_core.stream_result(flash_core._run_stream(
+            tool_process.Command(argv, mark), capture, result=True), said)
         code, seen_gone = result
         if flash_core.cancelled(said) and not flash_core.ended_said(said):
             return self._refused(progress, _cancelled("flash"), stopped=STOPPED_CANCELLED)
@@ -2047,7 +2055,7 @@ class FlashEngine:
         image: flash_core.MergedImage | None,
         on_line: Callable[[str], None],
         progress: ProgressCallback | None,
-        run: Callable[[Callable[[str], None]], int],
+        run: Callable[[Callable[[str], None], tool_process.WriteMark], int],
         done: str = "",
         *,
         flash_mb: int | None = None,
@@ -2058,8 +2066,9 @@ class FlashEngine:
         A 16 MB build can write and verify on a 4 MB board yet fail to boot.
         What an image asks is in
         ``flash_core.MergedImage``: its partition table always, and its bootloader's header where
-        esptool does not set that to the board's size in the write. The work is marked as
-        writing just before *run* is made, and work that was asked to stop is not.
+        esptool does not set that to the board's size in the write. The work is noted as
+        writing just before *run* is made, and *run* is handed the mark for its write. Work
+        that was asked to stop is not noted, and *run* is not made.
 
         *flash_mb* is the size the board gave when its chip was read. With it the image is held
         against the board before anything is written. Without it the size is the one esptool
@@ -2103,9 +2112,10 @@ class FlashEngine:
             said.append(line)
             on_line(line)
 
-        if cancelled := self._cancelled_at_the_write(progress, chip):
-            return cancelled
-        result = flash_core.stream_result(run(capture), said)
+        mark = self._cancelled_at_the_write(progress, chip)
+        if isinstance(mark, FlashOutcome):
+            return mark
+        result = flash_core.stream_result(run(capture, mark), said)
         rc = result.code
         if rc is tool_process.NOT_STARTED:
             return self._refused(progress, _not_started("esptool"), chip=chip)
@@ -2575,7 +2585,8 @@ class FlashEngine:
         on_line(f"[nrf_dfu] building DFU package from raw hex {os.path.basename(hex_path)}")
         # Packaging uses local files only. The port stays closed.
         with tool_process.off_the_port():
-            result = flash_core.stream_result(flash_core._run_stream(argv, on_line, result=True))
+            result = flash_core.stream_result(flash_core._run_stream(
+                tool_process.Command(argv, tool_process.Touch.COMPUTER), on_line, result=True))
         if result.code != 0 or not result.seen_gone:
             on_line("[nrf_dfu] pkg generate failed — cannot build the DFU package from the hex.")
             return None
@@ -2623,8 +2634,10 @@ class FlashEngine:
             return self._refused(progress, _more_than_one_uf2_board(boards))
         drive, _info = boards[0]
         on_line(f"[uf2] found UF2 bootloader volume: {drive}")
-        if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
-            return cancelled
+        # A copy starts no tool, so its mark is handed to nothing.
+        if isinstance(ended := self._cancelled_at_the_write(progress, stoppable=False),
+                      FlashOutcome):
+            return ended
         try:
             # Copy only the bytes. The board can restart on the last block and unmount before a
             # timestamp update.
@@ -2739,11 +2752,12 @@ class FlashEngine:
                         return self._refused(progress, _not_the_pinned_file(a["name"]))
             bundle_dir = scratch
 
-        if cancelled := self._cancelled_at_the_write(progress, stoppable=False):
-            return cancelled
+        mark = self._cancelled_at_the_write(progress, stoppable=False)
+        if isinstance(mark, FlashOutcome):
+            return mark
         try:
             # auto=True: the BW16 auto-enters download mode via DTR/RTS (validated on HW).
-            result = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line)
+            result = rtl.flash_ambd(port, bundle_dir, auto=True, on_line=on_line, mark=mark)
         except FileNotFoundError as exc:
             # No tool, or a bundle that is not whole: flash_ambd starts nothing then.
             return self._refused(progress, f"Nothing was written. {exc}")
@@ -2811,8 +2825,9 @@ class FlashEngine:
         on_line, on_progress = _sd_line_progress_adapters(progress_callback)
 
         def before_open() -> None:
-            # Nothing the app has stops the write once it has the drive.
-            if not self._writing(stoppable=False):
+            # Nothing the app has stops the write once it has the drive. The image writer is
+            # no tool, so the mark is handed to nothing.
+            if self._writing(stoppable=False) is None:
                 raise _StoppedBeforeTheDrive
 
         try:
@@ -2857,11 +2872,12 @@ class FlashEngine:
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
-                if flash_probe and not self._writing():
+                mark = self._writing() if flash_probe else None
+                if flash_probe and mark is None:
                     raise RuntimeError("Detection probe was cancelled before its write started.")
                 # The default retry rereads a missed report without reflashing.
-                result = _detect_cyd(port, flash_probe=flash_probe, read_secs=read_secs,
-                                     progress=progress)
+                result = _detect_cyd(port, flash_probe=flash_probe, mark=mark,
+                                     read_secs=read_secs, progress=progress)
             except Exception:
                 # Polling clients need ERROR when a probe raises, even if cleanup succeeds.
                 with self._lock:
@@ -2982,9 +2998,10 @@ class FlashEngine:
 
         try:
             tool_process.check_port()
-            result = flash_core.stream_result(flash_core._run_stream(flash_core.esptool_argv(
-                "--chip", board.chip, "--port", port, "--baud", str(baud),
-                "read_flash", "0x0", size, path), capture, result=True), said)
+            result = flash_core.stream_result(flash_core._run_stream(tool_process.Command(
+                flash_core.esptool_argv("--chip", board.chip, "--port", port, "--baud",
+                                        str(baud), "read_flash", "0x0", size, path),
+                tool_process.Touch.READS_BOARD), capture, result=True), said)
             code = result.code
             got = os.path.getsize(path) if os.path.isfile(path) else 0
             if code is tool_process.NOT_STARTED:
@@ -3105,12 +3122,13 @@ class FlashEngine:
 
         if held := self._left_on_the_port():
             return refused(held, chip=board.chip)
-        if not self._writing():
+        mark = self._writing()
+        if mark is None:
             return refused(_cancelled("restore"), chip=board.chip, stopped=STOPPED_CANCELLED)
-        result = flash_core.stream_result(flash_core._run_stream(flash_core.esptool_argv(
-            "--chip", board.chip, "--port", port, "--baud", str(baud),
-            "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy), capture,
-            result=True), said)
+        result = flash_core.stream_result(flash_core._run_stream(tool_process.Command(
+            flash_core.esptool_argv("--chip", board.chip, "--port", port, "--baud", str(baud),
+                                    "write_flash", "-z", *flash_core.AS_IT_IS, "0x0", copy),
+            mark), capture, result=True), said)
         code = result.code
         if code is tool_process.NOT_STARTED:
             return refused(_not_started("esptool", "restore"), chip=board.chip)
@@ -3173,12 +3191,13 @@ class FlashEngine:
             if progress:
                 progress(0, held)
             return EraseOutcome(False, message=held, chip=chip)
-        if not self._writing():
+        mark = self._writing()
+        if mark is None:
             message = _cancelled("erase")
             if progress:
                 progress(0, message)
             return EraseOutcome(False, message=message, chip=chip, stopped=STOPPED_CANCELLED)
-        result = flash_core.stream_result(flash_core.erase(port, chip, capture), said)
+        result = flash_core.stream_result(flash_core.erase(port, chip, capture, mark), said)
         code = result.code
         if code is tool_process.NOT_STARTED:
             message = _not_started("esptool", "erase")
@@ -3304,9 +3323,9 @@ class FlashEngine:
                 return refused(_file_past_the_end(name, size, app_at, board.flash_mb), chip=chip)
             outcome = self._flash_with_size_warning(
                 image, heard, progress,
-                run or (lambda capture: custom.flash_local(
+                run or (lambda capture, mark: custom.flash_local(
                     port, chip, path, capture, app_offset=hex(app_at), baud=baud,
-                    support=files_at or None)),
+                    support=files_at or None, mark=mark)),
                 flash_mb=board.flash_mb, chip=chip)
             if outcome.wrote and not outcome.ok and not outcome.message:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
@@ -3327,11 +3346,11 @@ class FlashEngine:
                 image = (image._replace(header_is_set_in_the_write=False)
                          if at == 0 else None)
 
-            def as_it_is(capture: Callable[[str], None]) -> int:
+            def as_it_is(capture: Callable[[str], None], mark: tool_process.WriteMark) -> int:
                 on_line(f"[file] {name} is written as it is, from {hex(at)} on")
-                return flash_core._run_stream(flash_core.esptool_argv(
+                return flash_core._run_stream(tool_process.Command(flash_core.esptool_argv(
                     "--chip", chip, "--port", port, "--baud", str(baud),
-                    "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), capture)
+                    "write_flash", "-z", *flash_core.AS_IT_IS, hex(at), path), mark), capture)
 
             return write(image, {}, at, as_it_is)
         if what.kind in (firmware_file.WHOLE, firmware_file.ESP8266_IMAGE):
@@ -3470,10 +3489,10 @@ class FlashEngine:
                         dir=str(Path(output_path).parent),
                     )
                     os.close(stage_fd)
-                    argv = flash_core.esptool_argv(
+                    argv = tool_process.Command(flash_core.esptool_argv(
                         "--chip", chip, "--port", port, "--baud", str(baud),
                         "read_flash", "0x0", size, stage,
-                    )
+                    ), tool_process.Touch.READS_BOARD)
                     result = flash_core.stream_result(
                         flash_core._run_stream(argv, capture, result=True), said)
                     rc = result.code
@@ -3568,9 +3587,9 @@ class FlashEngine:
             on_line(s)
 
         try:
-            result = flash_core.stream_result(flash_core._run_stream(
+            result = flash_core.stream_result(flash_core._run_stream(tool_process.Command(
                 flash_core.esptool_argv("--chip", chip, "--port", port, "flash_id"),
-                cap, result=True), lines)
+                tool_process.Touch.READS_BOARD), cap, result=True), lines)
             if not result.seen_gone:
                 return None
         except Exception as exc:  # noqa: BLE001 — detection is best-effort; fall back to 4 MB

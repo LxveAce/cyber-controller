@@ -50,6 +50,7 @@ from enum import Enum
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src.core import downloads, kept_files, profile_loader, releases, tool_process
+from src.core.tool_process import Command, Touch, WriteMark
 
 LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
 RAW_BRANCHES = ("master", "main")
@@ -469,7 +470,8 @@ def esptool_argv(*args: str) -> List[str]:
 
 def esptool_available() -> bool:
     try:
-        result = tool_process.capture(esptool_argv("version"), whole=20)
+        result = tool_process.capture(Command(esptool_argv("version"), Touch.COMPUTER),
+                                      whole=20)
         return result.code == 0 and result.seen_gone
     except Exception:
         return False
@@ -659,9 +661,9 @@ def stream_result(value: int | StreamResult, lines=()) -> StreamResult:
     return StreamResult(value, not unseen)
 
 
-def _run_stream(argv: List[str], on_line: Line, *, result: bool = False) -> int | StreamResult:
+def _run_stream(argv: Command, on_line: Line, *, result: bool = False) -> int | StreamResult:
     """Stream lines from ``tool_process.run`` and return the code. With *result*, also
-    report whether the process tree was seen gone.
+    report whether the process tree was seen gone. What the tool touches rides on *argv*.
 
     If *on_line* raises, end the tree to release the port and return -1 or propagate a
     BaseException. Startup failures return ``tool_process.NOT_STARTED`` (127). Silence
@@ -817,7 +819,7 @@ def _detect_chip(port: str, on_line: Line) -> Optional[str]:
     """Return an esptool chip id or None for any profile. Discard output from a run the
     app ended.
     """
-    argv = esptool_argv("--port", port, "chip_id")
+    argv = Command(esptool_argv("--port", port, "chip_id"), Touch.READS_BOARD)
     out_lines: List[str] = []
 
     def cap(s: str):
@@ -922,7 +924,7 @@ def read_board(port: str, on_line: Line) -> Board:
     A reading the app ended is no reading, whatever esptool said before: ``ENDED``, with what
     the app said, or ``CANCELLED`` for work that was cancelled.
     """
-    argv = esptool_argv("--port", port, "flash_id")
+    argv = Command(esptool_argv("--port", port, "flash_id"), Touch.READS_BOARD)
     said: List[str] = []
 
     def cap(s: str):
@@ -1406,8 +1408,9 @@ def cache_dir() -> str:
     return downloads.folder()
 
 
-def erase(port: str, chip: str, on_line: Line) -> int:
-    return _run_stream(esptool_argv("--chip", chip, "--port", port, "erase_flash"), on_line)
+def erase(port: str, chip: str, on_line: Line, mark: WriteMark) -> int:
+    return _run_stream(
+        Command(esptool_argv("--chip", chip, "--port", port, "erase_flash"), mark), on_line)
 
 
 def read_partition_table(port: str, chip: str, on_line: Line, folder: str) -> Optional[bytes]:
@@ -1417,9 +1420,9 @@ def read_partition_table(port: str, chip: str, on_line: Line, folder: str) -> Op
 
     The file's name has no ending, so it is never the name of a kept firmware file."""
     path = os.path.join(folder, "the-boards-partition-table")
-    run = stream_result(_run_stream(esptool_argv(
+    run = stream_result(_run_stream(Command(esptool_argv(
         "--chip", chip, "--port", port, "read_flash", hex(_PARTITION_TABLE_AT),
-        hex(_PARTITION_TABLE_BYTES), path), on_line, result=True))
+        hex(_PARTITION_TABLE_BYTES), path), Touch.READS_BOARD), on_line, result=True))
     if run.code != 0 or not run.seen_gone or not os.path.isfile(path):
         return None
     with open(path, "rb") as file:
@@ -1481,10 +1484,12 @@ class FirmwareProfile:
                      support: Optional[Dict[str, str]] = None,
                      app_offset: Optional[str] = None,
                      flash_freq: Optional[str] = None,
-                     extra_args: Optional[List[str]] = None) -> int:
+                     extra_args: Optional[List[str]] = None, *,
+                     mark: WriteMark) -> int:
         """App mode writes only the application. Full mode writes the ``support``
         offset-to-path map first for a blank board. Merged images need no support files.
-        Append the profile's ``extra_args`` to esptool's write_flash arguments.
+        Append the profile's ``extra_args`` to esptool's write_flash arguments. *mark* is the
+        mark of the write, from the work that holds the board.
         """
         files: List[str] = []
         if mode == "full":
@@ -1504,9 +1509,10 @@ class FirmwareProfile:
         if extra_args:
             # A profile must not be able to override the engine's --flash_size detect safeguard.
             extra += strip_reserved_extra_args(list(extra_args), on_line)
-        argv = esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
-                            "--before", "default_reset", "--after", "hard_reset",
-                            "write_flash", "-z", "--flash_size", "detect", *extra, *files)
+        argv = Command(esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
+                                    "--before", "default_reset", "--after", "hard_reset",
+                                    "write_flash", "-z", "--flash_size", "detect", *extra,
+                                    *files), mark)
         return _run_stream(argv, on_line)
 
 
@@ -1626,11 +1632,12 @@ class Esp32DivProfile(FirmwareProfile):
                      support: Optional[Dict[str, str]] = None,
                      app_offset: Optional[str] = None,
                      flash_freq: Optional[str] = None,
-                     extra_args: Optional[List[str]] = None) -> int:
+                     extra_args: Optional[List[str]] = None, *,
+                     mark: WriteMark) -> int:
         freq = flash_freq or _DIV_FLASH_FREQ.get(chip)
         return super().flash_assets(port, chip, app_path, on_line, mode=mode, baud=baud,
                                     support=support, app_offset=app_offset, flash_freq=freq,
-                                    extra_args=extra_args)
+                                    extra_args=extra_args, mark=mark)
 
 
 def _fetch_div_file(rel_path: str, dest: str, on_line: Line) -> str:
@@ -1766,14 +1773,14 @@ class CustomLocalProfile(FirmwareProfile):
                     app_offset: str = "0x0", baud: int = 921600,
                     support: Optional[Dict[str, str]] = None,
                     flash_freq: Optional[str] = None,
-                    extra_args: Optional[List[str]] = None) -> int:
+                    extra_args: Optional[List[str]] = None, *, mark: WriteMark) -> int:
         """Flash local file(s). `support` (offset->path) is optional for a full flash; the
         app image goes at `app_offset` (0x0 for a merged blob, 0x10000 for app-only).
         `extra_args` are extra esptool write_flash options (forwarded to flash_assets)."""
         mode = "full" if support else "app"
         return self.flash_assets(port, chip, app_path, on_line, mode=mode, baud=baud,
                                  support=support, app_offset=app_offset, flash_freq=flash_freq,
-                                 extra_args=extra_args)
+                                 extra_args=extra_args, mark=mark)
 
 
 # GhostESP-Revival/GhostESP uses board names in release assets. Map those names to chip families
@@ -2437,7 +2444,7 @@ class CytNgProfile(FirmwareProfile):
 _MOMENTUM_API = "https://api.github.com/repos/Next-Flip/Momentum-Firmware/releases/latest"
 
 
-def _qflipper_install(app_path: str, on_line: Line) -> int:
+def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
     """Install a downloaded .tgz or .dfu with qFlipper-cli for Momentum, Unleashed and
     generic profiles. ``CC_QFLIPPER_AUTOFETCH`` allows on-demand provisioning. The GUI
     lacks ``--install`` and would open without flashing.
@@ -2446,7 +2453,7 @@ def _qflipper_install(app_path: str, on_line: Line) -> int:
     allow = os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes")
     return qflipper_tool.flash_bundle(
         app_path, on_line, allow_provision=allow,
-        runner=lambda argv, heard: _run_stream(argv, heard, result=True))
+        runner=lambda argv, heard: _run_stream(Command(argv, mark), heard, result=True))
 
 
 class MomentumProfile(FirmwareProfile):
@@ -2492,9 +2499,10 @@ class MomentumProfile(FirmwareProfile):
                      support: Optional[Dict[str, str]] = None,
                      app_offset: Optional[str] = None,
                      flash_freq: Optional[str] = None,
-                     extra_args: Optional[List[str]] = None) -> int:
+                     extra_args: Optional[List[str]] = None, *,
+                     mark: WriteMark) -> int:
         # extra_args are esptool-only; the qFlipper CLI installs the DFU and ignores them.
-        return _qflipper_install(app_path, on_line)
+        return _qflipper_install(app_path, on_line, mark)
 
 
 # DarkFlippers/unleashed-firmware uses the same qFlipper update format.
@@ -2544,10 +2552,11 @@ class UnleashedProfile(FirmwareProfile):
                      support: Optional[Dict[str, str]] = None,
                      app_offset: Optional[str] = None,
                      flash_freq: Optional[str] = None,
-                     extra_args: Optional[List[str]] = None) -> int:
+                     extra_args: Optional[List[str]] = None, *,
+                     mark: WriteMark) -> int:
         momentum = MomentumProfile()
         return momentum.flash_assets(port, chip, app_path, on_line, mode, baud, support,
-                                     app_offset, flash_freq, extra_args)
+                                     app_offset, flash_freq, extra_args, mark=mark)
 
 
 # dj1ch/minigotchi-V3 ships merged images per board for classic ESP32 and ESP32-S3.
@@ -3157,21 +3166,22 @@ class GenericProfile(FirmwareProfile):
                      support: Optional[Dict[str, str]] = None,
                      app_offset: Optional[str] = None,
                      flash_freq: Optional[str] = None,
-                     extra_args: Optional[List[str]] = None) -> int:
+                     extra_args: Optional[List[str]] = None, *,
+                     mark: WriteMark) -> int:
         # qFlipper-backed firmwares (momentum/unleashed) never use esptool.
         if self.backend == "qflipper":
-            return self._flash_qflipper(app_path, on_line)
+            return self._flash_qflipper(app_path, on_line, mark)
         # ESP32-DIV uses 80m on S3 and 40m on classic ESP32.
         freq = flash_freq
         if freq is None:
             freq = (self.cfg.get("flash_freq_by_chip") or {}).get(chip)
         return super().flash_assets(port, chip, app_path, on_line, mode=mode, baud=baud,
                                     support=support, app_offset=app_offset, flash_freq=freq,
-                                    extra_args=extra_args)
+                                    extra_args=extra_args, mark=mark)
 
-    def _flash_qflipper(self, app_path: str, on_line: Line) -> int:
+    def _flash_qflipper(self, app_path: str, on_line: Line, mark: WriteMark) -> int:
         """Use the same qFlipper-cli installer as Momentum and Unleashed."""
-        return _qflipper_install(app_path, on_line)
+        return _qflipper_install(app_path, on_line, mark)
 
     def flash_local(self, *args, **kwargs):
         """Delegate custom files to CustomLocalProfile."""
@@ -3363,13 +3373,13 @@ def detect_chip(port: str, on_line: Line) -> Optional[str]:
 
 def flash(port: str, chip: str, app_path: str, on_line: Line,
           mode: str = "app", baud: int = 921600,
-          support: Optional[Dict[str, str]] = None) -> int:
+          support: Optional[Dict[str, str]] = None, *, mark: WriteMark) -> int:
     """Marauder app mode updates just the application at 0x10000. Full mode needs
     ``support`` to write the bootloader, partitions and boot_app0 as well for a blank
     board.
     """
     return _MARAUDER.flash_assets(port, chip, app_path, on_line,
-                                  mode=mode, baud=baud, support=support)
+                                  mode=mode, baud=baud, support=support, mark=mark)
 
 
 def _safe_bundle_join(bundle_dir: str, name: str) -> str:
@@ -3495,7 +3505,8 @@ STAGED_BUNDLE_FOLDER = "suicide_stage_"
 
 
 def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
-                  baud: int = 921600, profile: Optional["FirmwareProfile"] = None) -> int:
+                  baud: int = 921600, profile: Optional["FirmwareProfile"] = None, *,
+                  mark: WriteMark) -> int:
     """Flash a pre-provisioned Suicide-Marauder bundle in ONE esptool write_flash.
 
     Reads bundle.json, validates every listed .bin name is a safe in-bundle basename and exists
@@ -3515,9 +3526,10 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
     A path-traversal-unsafe manifest file name raises ValueError (esptool is never invoked); a
     sha256 mismatch / missing-required-sha256 aborts with rc 2 before any esptool call.
 
-    `profile` defaults to the marauder profile (supports_suicide=True) for back-compat, so the
-    existing call `flash_suicide(port, chip, bundle_dir, on_line, baud=baud)` keeps working and
-    stays on the strict path.
+    `profile` defaults to the marauder profile (supports_suicide=True) for back-compat, so a
+    call `flash_suicide(port, chip, bundle_dir, on_line, baud=baud, mark=mark)` stays on the
+    strict path. *mark* is the mark of the write, from the work that holds the board: nothing
+    calls this today, and whatever calls it has to have one.
 
     This NEVER burns eFuses and does NO T2/secure-boot provisioning — the Suicide-Marauder host
     provisioner does that; here we only flash an already-provisioned bundle. Returns the rc.
@@ -3610,9 +3622,10 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
             files += [f"0x{off:x}", path]
 
         # Keep size detection consistent with flash() to avoid boot loops on smaller boards.
-        argv = esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
-                            "--before", "default_reset", "--after", "hard_reset",
-                            "write_flash", "-z", "--flash_size", "detect", *files)
+        argv = Command(esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
+                                    "--before", "default_reset", "--after", "hard_reset",
+                                    "write_flash", "-z", "--flash_size", "detect", *files),
+                       mark)
         return _run_stream(argv, on_line)
     finally:
         try:

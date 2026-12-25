@@ -41,7 +41,8 @@ def test_legacy_rtl_paths_use_tree_outcome(monkeypatch, tmp_path, operation, cod
         image = tmp_path / "image.bin"
         image.write_bytes(b"stand-in image")
         answer = rtl.write_flash("PORT-OF-A-TEST", str(image),
-                                 on_line=lines.append, tool=program)
+                                 on_line=lines.append, tool=program,
+                                 mark=tool_process._write_mark("a write of the test", lambda: True))
 
     expected = flash_core.tool_ended(code, program, seen_gone=gone, whole=600,
                                      writes_board=operation == "write")

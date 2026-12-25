@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import cyd_detect
+from src.core import cyd_detect, tool_process
 from src.core.backends import adb_backend, rtl8720_backend
 
 ANSWERS = {"NOT_STARTED", "SILENT", "CANCELLED", "TIMED_OUT"}
@@ -45,6 +45,6 @@ def test_probe_signal_exit_is_not_a_runner_decision(monkeypatch, code):
     monkeypatch.setattr(cyd_detect.tool_process, "run", lambda argv, on_line, **kw: code)
     monkeypatch.setattr(cyd_detect, "esptool_argv", lambda *args: ["inert-tool"])
     with pytest.raises(RuntimeError) as error:
-        cyd_detect._flash_probe("PORT-OF-A-TEST")
+        cyd_detect._flash_probe("PORT-OF-A-TEST", tool_process._write_mark("a write of the test", lambda: True))
     assert "timed out" not in str(error.value)
     assert "cancelled" not in str(error.value)

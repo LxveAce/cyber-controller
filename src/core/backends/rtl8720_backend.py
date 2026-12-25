@@ -43,7 +43,7 @@ import time
 from typing import Callable, List, NamedTuple, Optional
 
 from src.core import flash_core, tool_process
-from src.core.tool_process import CommandEcho
+from src.core.tool_process import Command, CommandEcho, Touch, WriteMark
 
 Line = Callable[[str], None]
 
@@ -241,8 +241,9 @@ class RunResult(NamedTuple):
     limit: int
 
 
-def _run_stream(argv: List[str], on_line: Line, timeout: int) -> RunResult:
-    """Run rtltool in an owned tree and report its lines and result."""
+def _run_stream(argv: Command, on_line: Line, timeout: int) -> RunResult:
+    """Run rtltool in an owned tree and report its lines and result. What the tool touches
+    rides on *argv*."""
     held = False
 
     def capture(line: str) -> None:
@@ -324,11 +325,11 @@ def read_flash(port: str, out: str, size: str = DEFAULT_SIZE,
             f"(flash base 0x{FLASH_BASE:08X}) -> {out}")
     on_line(f"[rtl8720] {download_mode_help()}")
 
-    argv = _tool_argv(
+    argv = Command(_tool_argv(
         resolved,
         *_common_args(port, baud, loader),
         "rf", FLASH_BASE_OFFSET, size, out,
-    )
+    ), Touch.READS_BOARD)
     tee = _Tee(on_line)
     run = _run_stream(argv, tee, timeout)
     outcome = flash_core.tool_ended(run.code, resolved, seen_gone=run.seen_gone,
@@ -346,8 +347,9 @@ def write_flash(port: str, image: str, offset: str = FLASH_BASE_OFFSET,
                 baud: int = DEFAULT_BAUD, on_line: Optional[Line] = None,
                 tool: Optional[str] = None,
                 flash_loader: Optional[str] = None,
-                timeout: int = 600) -> int:
+                timeout: int = 600, *, mark: WriteMark) -> int:
     """Write *image* to flash via ``rtltool.py wf <offset> <image>``. Returns rc (0 = ok).
+    *mark* is the mark of the write, from the work that holds the board.
 
     *offset* defaults to ``0x0`` (== FLASH_BASE, the start of flash) — a full merged BW16
     image is written there. Raises :class:`RtlToolNotFound` if the tool is missing and
@@ -371,11 +373,11 @@ def write_flash(port: str, image: str, offset: str = FLASH_BASE_OFFSET,
             f"(flash base 0x{FLASH_BASE:08X}) @ {baud} baud")
     on_line(f"[rtl8720] {download_mode_help()}")
 
-    argv = _tool_argv(
+    argv = Command(_tool_argv(
         resolved,
         *_common_args(port, baud, loader),
         "wf", offset, image,
-    )
+    ), mark)
     tee = _Tee(on_line)
     run = _run_stream(argv, tee, timeout)
     outcome = flash_core.tool_ended(run.code, resolved, seen_gone=run.seen_gone,
@@ -407,7 +409,8 @@ def flash(port: str, image: str, on_line: Optional[Line] = None,
           backup_dir: Optional[str] = None, size: str = DEFAULT_SIZE,
           baud: int = DEFAULT_BAUD, *, skip_backup: bool = False,
           offset: str = FLASH_BASE_OFFSET, tool: Optional[str] = None,
-          flash_loader: Optional[str] = None, timeout: int = 600) -> int:
+          flash_loader: Optional[str] = None, timeout: int = 600,
+          mark: WriteMark) -> int:
     """Safely flash a BW16 / RTL8720DN: **dump the existing flash first, then write**.
 
     This is the documented anti-brick procedure. Because the AmebaD mask-ROM loader makes the
@@ -422,7 +425,8 @@ def flash(port: str, image: str, on_line: Optional[Line] = None,
 
     Returns 0 on success, non-zero on failure. Raises :class:`RtlToolNotFound` if the tool is
     missing and :class:`FileNotFoundError` if *image* does not exist. *skip_backup=True* skips
-    step 2 (only when you already hold a known-good dump).
+    step 2 (only when you already hold a known-good dump). *mark* is the mark of the write
+    in step 3, from the work that holds the board; the dump reads and needs none.
     """
     on_line = on_line or (lambda _s: None)
 
@@ -456,7 +460,7 @@ def flash(port: str, image: str, on_line: Optional[Line] = None,
 
     on_line("[rtl8720] writing new firmware image...")
     rc = write_flash(port, image, offset=offset, baud=baud, on_line=on_line,
-                     tool=resolved, flash_loader=flash_loader, timeout=timeout)
+                     tool=resolved, flash_loader=flash_loader, timeout=timeout, mark=mark)
     if rc == 0:
         on_line("[rtl8720] flash complete.")
     else:
@@ -540,7 +544,8 @@ def ambd_install_guidance() -> str:
 
 def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
                auto: bool = True, verbose: int = 1,
-               on_line: Optional[Line] = None, timeout: int = 300) -> RunResult:
+               on_line: Optional[Line] = None, timeout: int = 300, *,
+               mark: WriteMark) -> RunResult:
     """Flash a BW16 via Realtek's AmebaD ImageTool from a 3-file *bundle_dir*.
 
     *bundle_dir* must contain the three :data:`AMBD_BUNDLE_FILES` plus the SRAM loader
@@ -553,7 +558,8 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     ImageTool is genuinely absent — nothing configured and nothing discovered. A *configured* path
     (an explicit ``tool=`` or ``CYBERC_AMEBAD_TOOL``) that does not exist raises a plain
     :class:`FileNotFoundError` naming that path, and an incomplete bundle/loader also raises
-    :class:`FileNotFoundError` (so we never start a destructive op on a bad bundle).
+    :class:`FileNotFoundError` (so we never start a destructive op on a bad bundle). *mark* is
+    the mark of the write, from the work that holds the board.
     """
     on_line = on_line or (lambda _s: None)
     resolved = find_ambd_tool(tool)
@@ -597,7 +603,8 @@ def flash_ambd(port: str, bundle_dir: str, tool: Optional[str] = None,
     else:
         on_line("[rtl8720/ambd] manual mode: hold BOOT, tap RESET during the 5s countdown.")
 
-    argv = [resolved, bundle_dir, port, f"--auto={1 if auto else 0}", f"--verbose={verbose}"]
+    argv = Command([resolved, bundle_dir, port, f"--auto={1 if auto else 0}",
+                    f"--verbose={verbose}"], mark)
     tee = _Tee(on_line)
     result = _run_stream(argv, tee, timeout)
     rc = result.code

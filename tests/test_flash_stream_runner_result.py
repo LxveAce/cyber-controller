@@ -74,9 +74,9 @@ def test_esptool_write_path_uses_tree_result(monkeypatch, gone):
     with fake_tree(monkeypatch, gone=gone):
         outcome = engine._flash_with_size_warning(
             None, lines.append, None,
-            lambda capture: flash_core._run_stream(
+            lambda capture, mark: flash_core._run_stream(tool_process.Command(
                 flash_core.esptool_argv("--chip", "esp32", "--port", "PORT-OF-A-TEST",
-                                        "write_flash", "0x0", "file.bin"), capture),
+                                        "write_flash", "0x0", "file.bin"), mark), capture),
             flash_mb=None, chip="esp32")
 
     assert outcome.ok is gone
@@ -92,7 +92,8 @@ def test_injected_qflipper_install_uses_tree_result(monkeypatch, gone):
         cli="cli-stand-in", gui="gui-window-stand-in", source="PATH"))
     lines = []
     with fake_tree(monkeypatch, gone=gone):
-        code = flash_core._qflipper_install("firmware.dfu", lines.append)
+        code = flash_core._qflipper_install("firmware.dfu", lines.append,
+                                            tool_process._write_mark("a write of the test", lambda: True))
 
     assert (code == 0) is gone
     if not gone:

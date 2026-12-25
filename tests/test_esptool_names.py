@@ -9,6 +9,7 @@ import conftest
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
+tool_process = pytest.importorskip("src.core.tool_process")
 PORT = "PORT-OF-A-TEST"
 WRITE = ("--chip", "esp32", "--port", PORT, "--baud", "921600", "--before", "default_reset",
          "--after", "hard_reset", "write_flash", "-z", "--flash_size", "detect", "--erase-all",
@@ -149,7 +150,7 @@ def ran(monkeypatch):
 def test_the_reading_of_a_board_asks_esptool_5_by_its_name(esptool_5, ran):
     assert flash_core.read_board(PORT, lambda line: None) == flash_core.Board("esp32s3", 8)
     assert flash_core.detect_chip(PORT, lambda line: None) == "esp32s3"
-    flash_core.erase(PORT, "esp32s3", lambda line: None)
+    flash_core.erase(PORT, "esp32s3", lambda line: None, tool_process._write_mark("a write of the test", lambda: True))
 
     assert ran == [["--port", PORT, "flash-id"], ["--port", PORT, "chip-id"],
                    ["--chip", "esp32s3", "--port", PORT, "erase-flash"]]

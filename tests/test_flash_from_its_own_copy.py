@@ -23,7 +23,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, flash_core, flash_engine
+from src.core import downloads, flash_core, flash_engine, tool_process
 from src.core.flash_engine import FirmwareProfile, FlashEngine, FlashOutcome
 from tests.esp_image_vectors import (
     MIB,
@@ -1407,7 +1407,8 @@ def a_dead_mans_switch_bundle(monkeypatch, tmp_path) -> tuple:
     monkeypatch.setattr(flash_core, "_run_stream",
                         lambda argv, on_line, **_kwargs: started.append(list(argv)) or 0)
     return (lambda: flash_core.flash_suicide("PORT-OF-A-TEST", "esp32", str(bundle),
-                                             lambda line: None),
+                                             lambda line: None,
+                                             mark=tool_process._write_mark("a write of the test", lambda: True)),
             lambda: started[0][-1], flash_core.__name__)
 
 

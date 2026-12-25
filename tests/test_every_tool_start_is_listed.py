@@ -1,8 +1,10 @@
-"""STARTS classifies tool launches by function. Mark writes and erases before launch so an
-unconfirmed close or cancellation cannot interrupt them. Source order alone cannot prove a
-mark runs or its refusal is honored. test_a_write_is_marked_when_its_tool_starts.py checks
-both at runtime. Dynamic getattr lookups and calls through renamed callbacks can escape
-this check.
+"""STARTS classifies tool launches by function, for the files whose starts do not yet say what
+they touch. Dynamic getattr lookups and calls through renamed callbacks can escape it.
+
+A file in STATED is read another way: each of its starts is handed a ``tool_process.Command``,
+which says what the tool touches. A board write can only say so with the mark of its write,
+and a writer cannot be called without one, so these files need no row. The reading below
+checks only that the start is given a Command; it does not judge what the Command says.
 """
 from __future__ import annotations
 
@@ -12,20 +14,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from src.core import flash_badges, flash_core
+from src.core import flash_badges, flash_core, tool_process
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 
 ROOT = Path(__file__).resolve().parent.parent
 
-#: The app's own runner of a tool. Its callers are listed in their turn.
-RUNNER = "RUNNER"
 #: It reads a board, a tool's version or this computer, and writes to no board.
 READS = "READS"
 #: It makes files or asks for settings on this computer, and writes to no board.
 ON_THIS_COMPUTER = "ON_THIS_COMPUTER"
-#: It writes or erases a board, and the board work that runs it marks it first. Each has its
-#: row in ``tests/test_a_write_is_marked_when_its_tool_starts.py``.
-WRITES = "WRITES"
 #: It runs with no board work, so no mark can exist for it: a close neither lists it nor
 #: waits for it.
 NO_BOARD_WORK = "NO_BOARD_WORK"
@@ -35,22 +32,16 @@ NO_BOARD_WORK = "NO_BOARD_WORK"
 #: reserve it before it calls the way to the start. Each has its witness, which runs it, in
 #: ``tests/test_a_flipper_or_orbic_write_holds_the_close.py``.
 RESERVED = "RESERVED"
-#: It writes a board, and nothing of the app reaches it today: no other file names it. The
-#: qFlipper write of a core profile is reached by no name but by a firmware's profile, and
-#: ``firmwares_that_reach_the_qflipper_write`` holds that way shut.
+#: It writes a board, and nothing of the app reaches it today: no other file names it.
 NOT_CALLED = "NOT_CALLED"
-KINDS = (RUNNER, READS, ON_THIS_COMPUTER, WRITES, NO_BOARD_WORK, RESERVED, NOT_CALLED)
+KINDS = (READS, ON_THIS_COMPUTER, NO_BOARD_WORK, RESERVED, NOT_CALLED)
 
-#: The engine's marks: the look at a stop and the mark in one step, and the end of a flash that
-#: was asked to stop, which makes that mark.
-MARKS = ("_writing", "_cancelled_at_the_write")
 #: The reservation of work that must finish, in the web app's requests.
 RESERVES = ("work.reserve",)
 
 #: What a start that nobody has listed is asked.
 QUESTION = ("Does this tool write or erase a board? If it does, the board work that runs it "
-            "has to mark it first (_cancelled_at_the_write or _writing). Add it to STARTS "
-            "with its kind.")
+            "has to mark it first. Add it to STARTS with its kind.")
 
 #: The runners, by the module that has them, and the names other modules call them by.
 RUNNERS = {
@@ -60,6 +51,15 @@ RUNNERS = {
 }
 #: The names of the runners of each module.
 NAMES_OF = dict(RUNNERS.values())
+
+#: The files each of whose starts is handed a ``Command``. They have no rows in STARTS.
+STATED = frozenset({
+    "src/core/backends/rtl8720_backend.py",
+    "src/core/cyd_detect.py",
+    "src/core/flash_core.py",
+    "src/core/flash_engine.py",
+    "src/core/tool_process.py",
+})
 
 
 class Mark(NamedTuple):
@@ -81,12 +81,7 @@ class Start(NamedTuple):
     marks: tuple = ()
 
 
-ENGINE = "src/core/flash_engine.py"
 WEB = "src/ui/web/app.py"
-#: The mark of every esptool write but a restore's and an erase's: each such write is the *run*
-#: handed to ``_flash_with_size_warning``.
-BEFORE_AN_ESPTOOL_WRITE = Mark(ENGINE, "FlashEngine._flash_with_size_warning",
-                               "_cancelled_at_the_write", "run")
 
 STARTS = {
     "src/core/backends/adb_backend.py": {
@@ -99,82 +94,17 @@ STARTS = {
             (Mark(WEB, "create_app.api_rayhunter_install", "work.reserve",
                   "adb_backend.install_orbic_network"),)),
     },
-    "src/core/backends/rtl8720_backend.py": {
-        "_run_stream": Start(RUNNER, {"tool_process.run": 1},
-                             "The runner of the Realtek tools."),
-        "read_flash": Start(READS, {"_run_stream": 1},
-                            "rtltool reads the board's flash into a file."),
-        "write_flash": Start(NOT_CALLED, {"_run_stream": 1},
-                             "rtltool's write, reached only by this file's old flash, which "
-                             "nothing calls."),
-        "flash_ambd": Start(WRITES, {"_run_stream": 1},
-                            "The AmebaD ImageTool writes the board, as a write that cannot be "
-                            "cut.", (Mark(ENGINE, "FlashEngine._flash_rtl8720",
-                                          "_cancelled_at_the_write", "rtl.flash_ambd"),)),
-    },
     "src/core/crack_pipeline.py": {
         "_probe_version": Start(READS, {"tool_process.capture": 1},
                                 "A crack tool's version."),
         "_run_tool": Start(ON_THIS_COMPUTER, {"tool_process.capture": 1},
                            "A crack tool reads a capture and writes its result files."),
     },
-    "src/core/cyd_detect.py": {
-        "_flash_probe": Start(WRITES, {"tool_process.run": 1},
-                              "esptool writes the CYD probe to the board.",
-                              (Mark(ENGINE, "FlashEngine.detect_cyd", "_writing",
-                                    "_detect_cyd"),)),
-    },
     "src/core/defender.py": {
         "_ps": Start(READS, {"tool_process.capture": 1},
                      "PowerShell reads Defender's settings."),
         "exe_runs": Start(READS, {"tool_process.capture": 1},
                           "A tool's help, to see that it runs."),
-    },
-    "src/core/flash_core.py": {
-        "esptool_available": Start(READS, {"tool_process.capture": 1}, "esptool's version."),
-        "_run_stream": Start(RUNNER, {"tool_process.run": 1},
-                             "The runner of esptool and of the other flash tools."),
-        "_detect_chip": Start(READS, {"_run_stream": 1}, "esptool reads the chip."),
-        "read_board": Start(READS, {"_run_stream": 1},
-                            "esptool reads the chip and the size of its flash."),
-        "erase": Start(WRITES, {"_run_stream": 1}, "esptool erases the whole flash.",
-                       (Mark(ENGINE, "FlashEngine._erase_the_board", "_writing",
-                             "flash_core.erase"),)),
-        "read_partition_table": Start(READS, {"_run_stream": 1},
-                                      "esptool reads the partition table into a file."),
-        "FirmwareProfile.flash_assets": Start(WRITES, {"_run_stream": 1},
-                                              "esptool writes a firmware of the list.",
-                                              (BEFORE_AN_ESPTOOL_WRITE,)),
-        "_qflipper_install": Start(NOT_CALLED, {"_run_stream": 1},
-                                   "qFlipper writes a Flipper as a core profile's flash_assets, "
-                                   "and the engine hands every Flipper firmware to _tool_writes "
-                                   "and none to esptool's flash."),
-        "flash_suicide": Start(NOT_CALLED, {"_run_stream": 1},
-                               "esptool writes a Suicide Marauder bundle, and nothing calls "
-                               "it."),
-    },
-    "src/core/flash_engine.py": {
-        "FlashEngine._tool_writes": Start(
-            WRITES, {"flash_core._run_stream": 1},
-            "qFlipper, dfu-util, cc2538-bsl, hackrf_spiflash or nrfutil writes the board.",
-            (Mark(ENGINE, "FlashEngine._tool_writes", "_cancelled_at_the_write",
-                  "flash_core._run_stream"),)),
-        "FlashEngine._nrf_dfu_pkg_from_hex": Start(
-            ON_THIS_COMPUTER, {"flash_core._run_stream": 1},
-            "nrfutil makes a package of a hex file on this computer."),
-        "FlashEngine._backup_into_the_store": Start(
-            READS, {"flash_core._run_stream": 1}, "esptool reads the flash into the store."),
-        "FlashEngine._restore_from_the_store": Start(
-            WRITES, {"flash_core._run_stream": 1}, "esptool writes a backup back.",
-            (Mark(ENGINE, "FlashEngine._restore_from_the_store", "_writing",
-                  "flash_core._run_stream"),)),
-        "FlashEngine._flash_a_file.as_it_is": Start(
-            WRITES, {"flash_core._run_stream": 1},
-            "esptool writes a file of the person's own as it is.", (BEFORE_AN_ESPTOOL_WRITE,)),
-        "FlashEngine.backup": Start(READS, {"flash_core._run_stream": 1},
-                                    "esptool reads the flash into a file."),
-        "FlashEngine._detect_flash_size": Start(READS, {"flash_core._run_stream": 1},
-                                                "esptool reads the size of the flash."),
     },
     "src/core/flash_inventory.py": {
         "_version": Start(READS, {"tool_process.run": 1}, "A flash tool's version."),
@@ -236,9 +166,6 @@ STARTS = {
     "src/core/suicide_setup.py": {
         "_nvs_generator_interface_error": Start(READS, {"tool_process.capture": 1},
                                                 "The NVS generator's help."),
-    },
-    "src/core/tool_process.py": {
-        "<module>": Start(RUNNER, {"OwnedTree": 1}, "The tree the runner builds."),
     },
     "src/core/uploads/connectivity.py": {
         "_read": Start(READS, {"tool_process.capture": 1},
@@ -348,7 +275,7 @@ def imported_by_their_own_names(file: str, source: str) -> list[str]:
 
 
 def mark_comes_first(source: str, place: str, mark: str, reaches: str,
-                     does: str = "marks") -> str:
+                     does: str = "reserves") -> str:
     """Check source order within one function. Nested functions execute separately, and a
     conditional mark can appear first without running.
     """
@@ -366,8 +293,7 @@ def mark_comes_first(source: str, place: str, mark: str, reaches: str,
             walk(child)
 
     walk(node)
-    marked = [at for at, name in calls
-              if name == (mark if mark in RESERVES else f"self.{mark}")]
+    marked = [at for at, name in calls if name == mark]
     reached = [at for at, name in calls if name == reaches]
     if not reached:
         return f"{place} no longer calls {reaches}"
@@ -391,6 +317,78 @@ def _names_used(source: str) -> set[str]:
     return names
 
 
+def _is_a_command(node) -> bool:
+    return isinstance(node, ast.Call) and (_dotted(node.func) or "").rsplit(".", 1)[-1] \
+        == "Command"
+
+
+def _given_a_command(node: ast.Call, function) -> bool:
+    """Whether the start *node* is handed a ``Command``: built in the call, held by a name the
+    function bound to one it built, or a parameter of the function annotated as one."""
+    given = node.args[0] if node.args else next(
+        (word.value for word in node.keywords if word.arg in ("argv", "command")), None)
+    if given is None:
+        return False
+    if _is_a_command(given):
+        return True
+    if not isinstance(given, ast.Name) or function is None:
+        return False
+    arguments = function.args
+    for parameter in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
+        if parameter.arg == given.id:
+            return (parameter.annotation is not None
+                    and (_dotted(parameter.annotation) or "").rsplit(".", 1)[-1] == "Command")
+    bound = [node.value for node in ast.walk(function)
+             if isinstance(node, ast.Assign)
+             and any(isinstance(target, ast.Name) and target.id == given.id
+                     for target in node.targets)]
+    return bool(bound) and all(_is_a_command(value) for value in bound)
+
+
+@lru_cache(maxsize=None)
+def not_given_a_command(file: str, source: str) -> list[str]:
+    """Each start of *file* that is not handed a ``Command``, and each runner of another
+    module that *file* hands on as a value, which cannot be read."""
+    tree = _parsed(source)
+    own = RUNNERS.get(file, ("", ()))[1]
+    called_as = {name: module for module, names in RUNNERS.values()
+                 for name in _module_names(tree, module)}
+    wrong = []
+
+    def runner(node) -> str | None:
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in own:
+            return node.id
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            module = called_as.get(node.value.id)
+            if module and node.attr in NAMES_OF[module]:
+                return f"{node.value.id}.{node.attr}"
+        return None
+
+    def walk(node, place: str, function):
+        for child in ast.iter_child_nodes(node):
+            inside, around = place, function
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inside = child.name if place == "<module>" else f"{place}.{child.name}"
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                around = child
+            if isinstance(child, ast.Call) and (name := runner(child.func)):
+                if not _given_a_command(child, around):
+                    wrong.append(f"{file}, in {inside}, line {child.lineno}: {name} is not "
+                                 "handed a Command. Build one with what the tool touches: a "
+                                 "Touch, or the mark of the board write it is.")
+                walk(child.func, inside, around)
+                for argument in (*child.args, *child.keywords):
+                    walk(argument, inside, around)
+                continue
+            if (name := runner(child)) and name not in own:
+                wrong.append(f"{file}, in {inside}, line {child.lineno}: {name} is handed on "
+                             "as a value, so what its start is given cannot be read. Call it.")
+            walk(child, inside, around)
+
+    walk(tree, "<module>", None)
+    return wrong
+
+
 def sources_under(root: Path) -> dict[str, str]:
     """Every ``.py`` under ``root/src``, by its path from *root*."""
     return {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
@@ -402,9 +400,11 @@ def what_is_wrong(sources: dict[str, str], listed: dict) -> list[str]:
     found = {}
     wrong = []
     for file, source in sources.items():
-        if in_file := starts_in_source(file, source):
-            found[file] = in_file
         wrong += imported_by_their_own_names(file, source)
+        if file in STATED:
+            wrong += not_given_a_command(file, source)
+        elif in_file := starts_in_source(file, source):
+            found[file] = in_file
     for file in sorted(set(found) | set(listed)):
         here, said = found.get(file, {}), listed.get(file, {})
         for place in sorted(set(here) | set(said)):
@@ -419,25 +419,22 @@ def what_is_wrong(sources: dict[str, str], listed: dict) -> list[str]:
             elif calls != said[place].calls:
                 wrong.append(f"{file}, in {place}: the source has {calls} where STARTS says "
                              f"{said[place].calls}. {QUESTION}")
+    for file in sorted(STATED & set(listed)):
+        wrong.append(f"{file} is in STATED, and STARTS still lists it. Take its rows out.")
     for file, places in sorted(listed.items()):
         for place, entry in sorted(places.items()):
-            if entry.kind == WRITES and not entry.marks:
-                wrong.append(f"{file}, in {place}: a write that names no mark.")
             if entry.kind == RESERVED and not entry.marks:
                 wrong.append(f"{file}, in {place}: a reserved start that names no place that "
                              "reserves it.")
-            if entry.kind not in (WRITES, RESERVED) and entry.marks:
-                wrong.append(f"{file}, in {place}: only a write or a reserved start has marks.")
-            marks, does = (RESERVES, "reserves") if entry.kind == RESERVED else (MARKS, "marks")
+            if entry.kind != RESERVED and entry.marks:
+                wrong.append(f"{file}, in {place}: only a reserved start has marks.")
             for mark in entry.marks:
-                if mark.mark not in marks:
-                    wrong.append(f"{file}, in {place}: {mark.mark} is none of the marks {marks}.")
+                if mark.mark not in RESERVES:
+                    wrong.append(f"{file}, in {place}: {mark.mark} is none of the "
+                                 f"reservations {RESERVES}.")
                 elif why := mark_comes_first(sources.get(mark.file, ""), mark.place, mark.mark,
-                                             mark.reaches, does):
+                                             mark.reaches):
                     wrong.append(
-                        f"{file}, in {place}, writes a board, and {mark.file}: {why}. "
-                        "Unmarked, a close or a cancel cuts the write in its middle."
-                        if entry.kind == WRITES else
                         f"{file}, in {place}, is reserved, and {mark.file}: {why}. Unreserved, "
                         "the close says nothing runs while it does.")
             if entry.kind == NOT_CALLED:
@@ -580,8 +577,8 @@ def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper
         package.write_bytes(b"\x1f\x8b" + bytes(64))
         return str(package)
 
-    def qflipper_install(app_path, on_line):
-        written.append(Path(app_path).name)
+    def qflipper_install(app_path, on_line, mark):
+        written.append((Path(app_path).name, type(mark)))
         return 0
 
     monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: flash_core.Board(
@@ -594,15 +591,7 @@ def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper
 
     assert firmwares_that_reach_the_qflipper_write([path]) == [path.name]
     FlashEngine().flash_outcome("PORT-OF-A-TEST", FirmwareProfile.from_file(path))
-    assert written == ["flipper-z-f7-update.tgz"]
-
-
-def test_the_end_of_a_flash_that_was_asked_to_stop_makes_the_mark():
-    place = _places(_parsed((ROOT / ENGINE).read_text(encoding="utf-8")))[
-        "FlashEngine._cancelled_at_the_write"]
-
-    assert "self._writing" in {_dotted(node.func) for node in ast.walk(place)
-                               if isinstance(node, ast.Call)}
+    assert written == [("flipper-z-f7-update.tgz", tool_process.WriteMark)]
 
 
 def test_the_reading_finds_each_start_by_its_place():
@@ -670,75 +659,37 @@ def _wrong_in_a_copy(file: str, change) -> list[str]:
     return what_is_wrong(sources, STARTS)
 
 
+DEFENDER = "src/core/defender.py"
+
+
 def test_a_new_start_in_a_function_the_list_does_not_hold_fails():
-    wrong = _wrong_in_a_copy("src/core/cyd_detect.py", lambda source: source + (
+    wrong = _wrong_in_a_copy(DEFENDER, lambda source: source + (
         "\n\ndef a_new_tool(port):\n"
         "    return tool_process.run(['a-tool', port], print, echo='', name='a-tool',"
         " silence=1)\n"))
 
     assert wrong == [
-        "src/core/cyd_detect.py, in a_new_tool: {'tool_process.run': 1}. " + QUESTION
-        + ' Under "src/core/cyd_detect.py" add\n'
+        f"{DEFENDER}, in a_new_tool: {{'tool_process.run': 1}}. " + QUESTION
+        + f' Under "{DEFENDER}" add\n'
         '    "a_new_tool": Start(<' + ", ".join(KINDS) + ">, {'tool_process.run': 1}, "
         '"<what it does, in one sentence>", <its marks, for a write>),']
 
 
 def test_a_second_start_in_a_function_the_list_holds_with_one_fails():
-    wrong = _wrong_in_a_copy("src/core/flash_core.py", lambda source: source.replace(
-        "def erase(port: str, chip: str, on_line: Line) -> int:\n",
-        "def erase(port: str, chip: str, on_line: Line) -> int:\n"
-        "    _run_stream(['esptool', 'version'], on_line)\n"))
+    wrong = _wrong_in_a_copy(DEFENDER, lambda source: source.replace(
+        "    try:\n        r = tool_process.capture(\n",
+        "    try:\n        tool_process.capture(['powershell'], whole=1)\n"
+        "        r = tool_process.capture(\n"))
 
-    assert len(wrong) == 1 and "in erase: the source has {'_run_stream': 2}" in wrong[0]
+    assert len(wrong) == 1 and "in _ps: the source has {'tool_process.capture': 2}" in wrong[0]
 
 
 def test_an_entry_whose_start_is_gone_fails():
-    wrong = _wrong_in_a_copy("src/core/flash_core.py", lambda source: source.replace(
-        "def flash_suicide(", "def flash_a_suicide_bundle("))
+    wrong = _wrong_in_a_copy(DEFENDER, lambda source: source.replace(
+        "def exe_runs(", "def a_tool_runs("))
 
-    assert ("src/core/flash_core.py, in flash_suicide: listed in STARTS, and the source has no "
-            "start there now. Take the entry out of STARTS.") in wrong
-
-
-def test_a_write_whose_mark_is_taken_out_fails():
-    wrong = _wrong_in_a_copy(ENGINE, lambda source: source.replace(
-        "        if not self._writing():\n"
-        "            message = _cancelled(\"erase\")\n",
-        "        if False:\n"
-        "            message = _cancelled(\"erase\")\n"))
-
-    assert wrong == [
-        "src/core/flash_core.py, in erase, writes a board, and src/core/flash_engine.py: "
-        "FlashEngine._erase_the_board no longer marks the work with _writing before it calls "
-        "flash_core.erase. Unmarked, a close or a cancel cuts the write in its middle."]
-
-
-def test_a_write_marked_after_its_start_fails():
-    wrong = _wrong_in_a_copy(ENGINE, lambda source: source.replace(
-        "        if held := self._left_on_the_port():\n"
-        "            if progress:\n"
-        "                progress(0, held)\n"
-        "            return EraseOutcome(False, message=held, chip=chip)\n",
-        "        if held := self._left_on_the_port():\n"
-        "            if progress:\n"
-        "                progress(0, held)\n"
-        "            return EraseOutcome(False, message=held, chip=chip)\n"
-        "        flash_core.erase(port, chip, capture)\n"))
-
-    assert wrong == [
-        "src/core/flash_core.py, in erase, writes a board, and src/core/flash_engine.py: "
-        "FlashEngine._erase_the_board calls flash_core.erase before it marks the work with "
-        "_writing. Unmarked, a close or a cancel cuts the write in its middle."]
-
-
-def test_a_write_whose_way_to_its_start_is_gone_fails():
-    wrong = _wrong_in_a_copy(ENGINE, lambda source: source.replace(
-        "rtl.flash_ambd(port, bundle_dir", "rtl.flash_bundle(port, bundle_dir"))
-
-    assert wrong == [
-        "src/core/backends/rtl8720_backend.py, in flash_ambd, writes a board, and "
-        "src/core/flash_engine.py: FlashEngine._flash_rtl8720 no longer calls rtl.flash_ambd. "
-        "Unmarked, a close or a cancel cuts the write in its middle."]
+    assert (f"{DEFENDER}, in exe_runs: listed in STARTS, and the source has no start there "
+            "now. Take the entry out of STARTS.") in wrong
 
 
 def _with_entry(file: str, place: str, **changed) -> dict:
@@ -789,25 +740,75 @@ def test_a_reservation_taken_out_of_its_request_fails():
 
 
 def test_a_write_nothing_called_that_another_file_now_names_fails():
-    wrong = _wrong_in_a_copy(ENGINE, lambda source: source + (
-        "\n\ndef suicide(port, chip, folder, on_line):\n"
-        "    return flash_core.flash_suicide(port, chip, folder, on_line)\n"))
+    wrong = _wrong_in_a_copy(DEFENDER, lambda source: source + (
+        "\n\ndef flipper(path, on_line):\n"
+        "    return qflipper_tool._default_runner([path], on_line)\n"))
 
     assert wrong == [
-        "src/core/flash_core.py, in flash_suicide: a write that nothing called, and "
-        "src/core/flash_engine.py names flash_suicide now. Name the function that marks the "
+        "src/core/qflipper_tool.py, in _default_runner: a write that nothing called, and "
+        f"{DEFENDER} names _default_runner now. Name the function that marks the "
         "work before it, and make the entry a write."]
 
 
-def test_a_mark_inside_a_function_defined_in_the_place_is_not_its_mark():
+def test_a_reservation_inside_a_function_defined_in_the_place_is_not_its_reservation():
     source = (
-        "class E:\n"
-        "    def w(self):\n"
-        "        def later():\n"
-        "            self._writing()\n"
-        "        flash_core.erase('p', 'c', print)\n"
-        "        later()\n"
+        "def w(work):\n"
+        "    def later():\n"
+        "        work.reserve('x', must_finish=True)\n"
+        "    flash_core._run_stream(['a-tool'], print)\n"
+        "    later()\n"
     )
 
-    assert mark_comes_first(source, "E.w", "_writing", "flash_core.erase") == (
-        "E.w no longer marks the work with _writing before it calls flash_core.erase")
+    assert mark_comes_first(source, "w", "work.reserve", "flash_core._run_stream") == (
+        "w no longer reserves the work with work.reserve before it calls "
+        "flash_core._run_stream")
+
+
+def test_the_files_whose_starts_are_stated_are_not_in_the_list():
+    assert not STATED & set(STARTS)
+    assert all((ROOT / file).is_file() for file in STATED)
+
+
+def test_a_start_of_a_stated_file_handed_a_plain_list_fails():
+    before = ('    return _run_stream(\n'
+              '        Command(esptool_argv("--chip", chip, "--port", port, "erase_flash"), mark),'
+              ' on_line)\n')
+    wrong = _wrong_in_a_copy("src/core/flash_core.py", lambda source: source.replace(
+        before, '    return _run_stream(esptool_argv("--chip", chip, "--port", port, '
+        '"erase_flash"), on_line)\n'))
+
+    assert len(wrong) == 1
+    assert wrong[0].startswith("src/core/flash_core.py, in erase, line ")
+    assert wrong[0].endswith(": _run_stream is not handed a Command. Build one with what the "
+                             "tool touches: a Touch, or the mark of the board write it is.")
+
+
+def test_the_reading_of_a_stated_file_follows_a_command_where_it_is_held():
+    source = (
+        "from src.core import tool_process\n"
+        "from src.core.tool_process import Command, Touch\n"
+        "def built(port):\n"
+        "    return tool_process.run(Command(['a', port], Touch.COMPUTER), print, echo='',"
+        " name='a', silence=1)\n"
+        "def bound(port):\n"
+        "    argv = Command(['a', port], Touch.READS_BOARD)\n"
+        "    return tool_process.capture(argv, whole=1)\n"
+        "def handed(argv: Command, heard):\n"
+        "    return tool_process.run(argv, heard, echo='', name='a', silence=1)\n"
+        "def unsaid(argv, heard):\n"
+        "    return tool_process.run(argv, heard, echo='', name='a', silence=1)\n"
+        "def rebound(port):\n"
+        "    argv = Command(['a', port], Touch.COMPUTER)\n"
+        "    argv = argv[1:]\n"
+        "    return tool_process.capture(argv, whole=1)\n"
+        "def in_a_lambda(mark):\n"
+        "    return lambda argv, heard: tool_process.run(argv, heard, echo='', name='a',"
+        " silence=1)\n"
+        "def handed_on(runner=tool_process.OwnedTree):\n"
+        "    return runner\n"
+    )
+
+    places = [line.split(",")[1].split(" in ")[1]
+              for line in not_given_a_command("src/core/a.py", source)]
+
+    assert places == ["unsaid", "rebound", "in_a_lambda", "handed_on"]

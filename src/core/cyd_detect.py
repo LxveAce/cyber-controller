@@ -13,10 +13,12 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from typing import Optional
 
 from src.core import tool_process
 from src.core.flash_core import esptool_argv
 from src.core.resources import resource_path
+from src.core.tool_process import Command, WriteMark
 
 PROBE_BIN = resource_path("src", "config", "probes", "cyd_probe.bin")
 
@@ -112,15 +114,17 @@ def parse_report(raw: str) -> CydResult:
     )
 
 
-def _flash_probe(port: str, baud: int = 460800, timeout: float = 120.0) -> None:
-    """Flash the bundled probe image at 0x0. This writes a board and may change its firmware."""
+def _flash_probe(port: str, mark: WriteMark, baud: int = 460800,
+                 timeout: float = 120.0) -> None:
+    """Flash the bundled probe image at 0x0. This writes a board and may change its firmware.
+    *mark* is the mark of that write, from the work that holds the board."""
     if not PROBE_BIN.is_file():
         raise RuntimeError(f"probe firmware missing: {PROBE_BIN.name}")
-    argv = esptool_argv(
+    argv = Command(esptool_argv(
         "--chip", "esp32", "--port", port, "--baud", str(baud),
         "--before", "default_reset", "--after", "hard_reset",
         "write_flash", "0x0", str(PROBE_BIN),
-    )
+    ), mark)
     lines = []
     held = False
 
@@ -190,6 +194,7 @@ def detect_cyd(
     port: str,
     *,
     flash_probe: bool = True,
+    mark: Optional[WriteMark] = None,
     read_secs: float = 6.0,
     read_retries: int = 2,
     progress=None,
@@ -199,7 +204,8 @@ def detect_cyd(
     ``progress`` is an optional ``callable(str)`` for UI status lines. With ``flash_probe=True`` this
     OVERWRITES the board's firmware with the probe (callers should warn + re-flash real firmware after);
     ``flash_probe=False`` is the **non-destructive** path — just re-read a board that already has the
-    probe, never touching its flash.
+    probe, never touching its flash. The probe's write needs *mark*, from the work that holds the
+    board; without one it is refused before esptool starts.
 
     A single read can miss the report (we connected late, the reset pulse raced setup(), the board hadn't
     reprinted yet) — which is indistinguishable from a blank board. So when the first read comes back
@@ -209,7 +215,7 @@ def detect_cyd(
     if flash_probe:
         if progress:
             progress("Flashing detection probe…")
-        _flash_probe(port)
+        _flash_probe(port, mark)
     if progress:
         progress("Reading panel identity…")
     result = parse_report(_read_report(port, read_secs))

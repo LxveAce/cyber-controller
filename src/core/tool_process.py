@@ -17,7 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 #: How long esptool may print nothing before the app ends it, in seconds. esptool gives up
 #: by itself on a step after 240 s at most (``MAX_TIMEOUT`` in its ``loader.py``, in 4.7.0
@@ -111,6 +111,106 @@ class TargetChanged(Exception):
 
 class PortChanged(TargetChanged):
     """The next tool would open a different device."""
+
+
+class Touch(enum.Enum):
+    """What a tool touches when it writes no board."""
+
+    #: Files, the network or this computer's own radios. No board.
+    COMPUTER = "computer"
+    #: It talks to a board and writes nothing to it. A read can still restart a board.
+    READS_BOARD = "reads board"
+
+
+#: Held only in this module, so that a mark comes from ``_write_mark``.
+_KEY = object()
+
+
+class StaleMark(RuntimeError):
+    """A start was handed a mark whose work has ended, or that a tool's start has spent. No
+    process was created."""
+
+
+class WriteMark:
+    """The record that a board write is about to start, made by the owner of the work the
+    write belongs to in one step with noting that the work is now writing. The app's close and
+    a person's cancel read that note.
+
+    A mark is good for the start of one tool while its work runs. The start that creates the
+    process spends it, so a second tool asks the owner again, which is also a fresh look at
+    whether the work was asked to stop.
+
+    Only ``_write_mark`` makes one: the constructor refuses a caller that does not hold this
+    module's private key. That is a convention with a first-run failure behind it. A module
+    that reaches for the key can make a mark; one that does not fails the first time the line
+    runs.
+    """
+
+    __slots__ = ("label", "_live", "_spent", "_lock")
+
+    def __init__(self, key: object, label: str, live: Callable[[], bool]) -> None:
+        if key is not _KEY:
+            raise TypeError("A write mark is made by the owner of the work, with _write_mark.")
+        #: What the work is, for the words of a refusal: "erase on COM5".
+        self.label = label
+        self._live = live
+        self._spent = False
+        self._lock = threading.Lock()
+
+    def __repr__(self) -> str:
+        return f"WriteMark({self.label!r})"
+
+    def _why_not(self) -> str:
+        """Why the mark can start nothing, or "" when it can start one tool."""
+        if self._spent:
+            return (f"The mark for the {self.label} was spent by the tool it was made for, so "
+                    "no other tool was started.")
+        if not self._live():
+            return f"The {self.label} has ended, so the app started no tool for it."
+        return ""
+
+    def _spend(self) -> None:
+        with self._lock:
+            if why := self._why_not():
+                raise StaleMark(why)
+            self._spent = True
+
+
+def _write_mark(label: str, live: Callable[[], bool]) -> WriteMark:
+    """Make a mark for the work *label*. *live* says whether that work is still running."""
+    return WriteMark(_KEY, label, live)
+
+
+class Command(list):
+    """An argv and what running it touches. It is a list, so everything that reads an argv
+    reads it unchanged. A slice or a sum of one is a plain list again, so a command rebuilt
+    from pieces has to be stated again.
+
+    Raises:
+        TypeError: *touches* is neither a ``Touch`` nor a ``WriteMark``.
+    """
+
+    __slots__ = ("touches",)
+
+    def __init__(self, argv: Iterable[str], touches: Touch | WriteMark) -> None:
+        if not isinstance(touches, (Touch, WriteMark)):
+            raise TypeError("A tool start states what it touches: a Touch, or the mark of the "
+                            f"board write it is, not {touches!r}.")
+        super().__init__(argv)
+        self.touches = touches
+
+
+def _mark_of(command) -> Optional[WriteMark]:
+    touches = getattr(command, "touches", None) if isinstance(command, Command) else None
+    return touches if isinstance(touches, WriteMark) else None
+
+
+def _refuse_a_stale_mark(command) -> None:
+    """Raise ``StaleMark`` for a command whose mark can start nothing. A plain list states
+    nothing yet, and is started as before."""
+    mark = _mark_of(command)
+    if mark is not None and (why := mark._why_not()):
+        raise StaleMark(why)
 
 
 def check_port() -> None:
@@ -265,9 +365,12 @@ class OwnedTree:
     after the read or stop to release the job and pipes.
     """
 
-    def __init__(self, argv, env, *, split: bool = False) -> None:
+    def __init__(self, command: Command, env, *, split: bool = False) -> None:
+        mark = _mark_of(command)
+        if mark is not None:
+            mark._spend()
         flags = 0x4 if os.name == "nt" else 0  # CREATE_SUSPENDED
-        self.process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE if split else subprocess.STDOUT,
                                         bufsize=0, env=env,
                                         start_new_session=True, creationflags=flags)
@@ -468,17 +571,20 @@ class CaptureResult:
     seen_gone: bool
 
 
-def capture(argv, *, whole: Optional[float], handle: Optional[CaptureHandle] = None,
+def capture(command: Command, *, whole: Optional[float],
+            handle: Optional[CaptureHandle] = None,
             on_line: Optional[Callable[[str, bool], None]] = None) -> CaptureResult:
     """Capture both output streams while owning the tool's whole process tree.
 
     *on_line* receives each line and whether it came from stderr. A cancelled handle starts
     no next tool. A callback failure ends the tree before the exception reaches the caller.
+    A command whose mark can start nothing raises ``StaleMark`` before anything else.
     """
+    _refuse_a_stale_mark(command)
     if stop_asked() or handle is not None and handle.is_cancelled():
         return CaptureResult(CANCELLED, "", "", True)
     try:
-        tree = _Tree(argv, None, split=True)
+        tree = _Tree(command, None, split=True)
     except OSError:
         return CaptureResult(NOT_STARTED, "", "", True)
 
@@ -506,20 +612,20 @@ def capture(argv, *, whole: Optional[float], handle: Optional[CaptureHandle] = N
                          "".join(stdout), "".join(stderr), gone)
 
 
-def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: float,
-        env=None, whole: Optional[float] = None) -> int:
-    """Run the tool *argv*, say *echo* and then each line the tool prints to *on_line*, and
+def run(command: Command, on_line: Callable[[str], None], *, echo: str, name: str,
+        silence: float, env=None, whole: Optional[float] = None) -> int:
+    """Run the tool *command*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
 
     The echo is a ``CommandEcho`` string, so a reader can show it without taking it for a
     line printed by the tool.
 
-    In every line said, each absolute path of *argv* shows as the name of what it names: the
+    In every line said, each absolute path of *command* shows as the name of what it names: the
     lines go to a page and to a log a person can export.
 
     A tool that prints nothing for *silence* seconds is ended with everything it started, and
     the run answers ``SILENT`` after the line of ``ended_silent``, which calls the tool *name*,
-    a path of *argv* as its name. *whole* also ends a tool after that many seconds even when
+    a path of *command* as its name. *whole* also ends a tool after that many seconds even when
     it keeps printing, and answers ``TIMED_OUT``.
     What a tool printed before the app ended it is said before that line, to its last line.
 
@@ -534,8 +640,13 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     A tool that could not be started, whatever the system's reason, answers ``NOT_STARTED``
     after a line with that reason. An interrupt that comes before the app holds the tool ends
     the tool, and is raised on.
+
+    A command whose mark is for work that has ended, or was spent by another start, raises
+    ``StaleMark`` first: nothing is said and no process exists. A plain list is started as
+    before.
     """
-    names = _as_names(argv)
+    _refuse_a_stale_mark(command)
+    names = _as_names(command)
 
     def say(line: str) -> None:
         kind = type(line) if isinstance(line, (CommandEcho, RunnerNotice)) else str
@@ -552,7 +663,7 @@ def run(argv, on_line: Callable[[str], None], *, echo: str, name: str, silence: 
     if stop_asked():
         return not_started_cancelled(say, name)
     try:
-        tree = _Tree(argv, env)
+        tree = _Tree(command, env)
     except OSError as exc:
         say(RunnerNotice(f"[error] {exc}"))
         return NOT_STARTED

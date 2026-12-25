@@ -19,6 +19,7 @@ def test_only_named_legacy_callers_use_private_runner_attributes():
     assert private == {
         ("core/flash_core.py", "_how_long"),
         ("core/flash_engine.py", "_on_the_port"),
+        ("core/flash_engine.py", "_write_mark"),
     }
 
 

@@ -8,7 +8,8 @@ def test_probe_write_refuses_unconfirmed_cancel_and_close(monkeypatch):
     engine = FlashEngine()
     seen = []
 
-    def probe(port):
+    def probe(port, mark):
+        seen.append(isinstance(mark, tool_process.WriteMark))
         seen.append(engine.cancel(port))
         engine.cancel_all()
         seen.append(tool_process.stop_asked())
@@ -16,4 +17,4 @@ def test_probe_write_refuses_unconfirmed_cancel_and_close(monkeypatch):
     monkeypatch.setattr(cyd_detect, "_flash_probe", probe)
     monkeypatch.setattr(cyd_detect, "_read_report", lambda port, secs: "")
     engine.detect_cyd("PORT-OF-A-TEST", read_secs=0)
-    assert seen == [NOT_MEANT, False]
+    assert seen == [True, NOT_MEANT, False]

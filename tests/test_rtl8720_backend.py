@@ -12,6 +12,11 @@ import pytest
 rtl = pytest.importorskip("src.core.backends.rtl8720_backend")
 
 
+def a_mark():
+    """The mark of a write, as the work that holds the board gives it."""
+    return rtl.tool_process._write_mark("a write of the test", lambda: True)
+
+
 def test_run_stream_uses_the_owned_runner(monkeypatch):
     seen = []
 
@@ -271,7 +276,7 @@ def test_write_flash_builds_wf_argv(monkeypatch, tmp_path):
     log = _Collector()
 
     rc = rtl.write_flash("COM9", image, baud=rtl.DEFAULT_BAUD, on_line=log,
-                         tool="/fake/rtltool.py")
+                         tool="/fake/rtltool.py", mark=a_mark())
 
     assert rc == 0
     argv = fp.last_argv
@@ -288,7 +293,7 @@ def test_write_flash_exe_tool_invoked_directly(monkeypatch, tmp_path):
                         lambda tool_path=None, explicit=None: None)
     fp = _install_fake_popen(monkeypatch, out_lines=["ok"], returncode=0)
     image = _make_image(tmp_path)
-    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/bin/rtltool")
+    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/bin/rtltool", mark=a_mark())
     assert fp.last_argv[0] == "/bin/rtltool"
     assert rtl.sys.executable not in fp.last_argv
 
@@ -301,7 +306,7 @@ def test_write_flash_adds_flash_loader_flag(monkeypatch, tmp_path):
                         lambda tool_path=None, explicit=None: stub)
     fp = _install_fake_popen(monkeypatch, out_lines=["ok"], returncode=0)
     image = _make_image(tmp_path)
-    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/fake/rtltool.py")
+    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/fake/rtltool.py", mark=a_mark())
     argv = fp.last_argv
     assert "--flash-loader" in argv
     assert argv[argv.index("--flash-loader") + 1] == stub
@@ -311,7 +316,7 @@ def test_write_flash_no_flash_loader_flag_when_absent(monkeypatch, tmp_path):
     _force_tool(monkeypatch)
     fp = _install_fake_popen(monkeypatch, out_lines=["ok"], returncode=0)
     image = _make_image(tmp_path)
-    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/fake/rtltool.py")
+    rtl.write_flash("COM1", image, on_line=_Collector(), tool="/fake/rtltool.py", mark=a_mark())
     assert "--flash-loader" not in fp.last_argv
 
 
@@ -325,14 +330,14 @@ def test_write_flash_missing_image_raises_before_tool(monkeypatch):
     monkeypatch.setattr(rtl.tool_process, "run", _boom)
     with pytest.raises(FileNotFoundError):
         rtl.write_flash("COM1", "/no/such/image.bin", on_line=_Collector(),
-                        tool="/fake/rtltool.py")
+                        tool="/fake/rtltool.py", mark=a_mark())
 
 
 def test_write_flash_missing_tool_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "find_rtltool", lambda explicit=None: None)
     image = _make_image(tmp_path)
     with pytest.raises(rtl.RtlToolNotFound):
-        rtl.write_flash("COM1", image, on_line=_Collector())
+        rtl.write_flash("COM1", image, on_line=_Collector(), mark=a_mark())
 
 
 def test_write_flash_unprotect_warning_surfaced(monkeypatch, tmp_path):
@@ -342,7 +347,7 @@ def test_write_flash_unprotect_warning_surfaced(monkeypatch, tmp_path):
                         out_lines=["flash unprotect failed", "done"], returncode=0)
     image = _make_image(tmp_path)
     log = _Collector()
-    rtl.write_flash("COM1", image, on_line=log, tool="/fake/rtltool.py")
+    rtl.write_flash("COM1", image, on_line=log, tool="/fake/rtltool.py", mark=a_mark())
     assert "unprotect" in log.text.lower()
 
 
@@ -355,7 +360,7 @@ def test_write_flash_success_unprotect_chatter_not_warned(monkeypatch, tmp_path)
                         returncode=0)
     image = _make_image(tmp_path)
     log = _Collector()
-    rc = rtl.write_flash("COM1", image, on_line=log, tool="/fake/rtltool.py")
+    rc = rtl.write_flash("COM1", image, on_line=log, tool="/fake/rtltool.py", mark=a_mark())
     assert rc == 0
     assert "may have been skipped" not in log.text.lower()
 
@@ -387,7 +392,7 @@ def test_flash_dumps_before_write(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "write_flash", fake_write)
 
     rc = rtl.flash("COM1", image, on_line=_Collector(),
-                   backup_dir=str(tmp_path / "bk"), tool="/fake/rtltool.py")
+                   backup_dir=str(tmp_path / "bk"), tool="/fake/rtltool.py", mark=a_mark())
     assert rc == 0
     assert order == ["read", "write"], "dump must happen before the write"
 
@@ -406,7 +411,7 @@ def test_flash_writes_a_real_backup_file(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "write_flash", lambda *a, **k: 0)
 
     rtl.flash("COM1", image, on_line=_Collector(), backup_dir=str(backup_dir),
-              tool="/fake/rtltool.py")
+              tool="/fake/rtltool.py", mark=a_mark())
     dumps = list(backup_dir.glob("rtl8720_backup_*.bin"))
     assert len(dumps) == 1
     assert dumps[0].stat().st_size == 2048
@@ -428,7 +433,7 @@ def test_flash_aborts_when_backup_fails(monkeypatch, tmp_path):
 
     log = _Collector()
     rc = rtl.flash("COM1", image, on_line=log, backup_dir=str(tmp_path / "bk"),
-                   tool="/fake/rtltool.py")
+                   tool="/fake/rtltool.py", mark=a_mark())
     assert rc != 0
     assert wrote["called"] is False, "must not write when the backup failed"
     assert "refusing to write" in log.text.lower()
@@ -453,7 +458,7 @@ def test_flash_aborts_when_backup_empty(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "write_flash", fake_write)
 
     rc = rtl.flash("COM1", image, on_line=_Collector(), backup_dir=str(tmp_path / "bk"),
-                   tool="/fake/rtltool.py")
+                   tool="/fake/rtltool.py", mark=a_mark())
     assert rc != 0
     assert wrote["called"] is False
 
@@ -476,7 +481,7 @@ def test_flash_skip_backup_does_not_dump(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "write_flash", fake_write)
 
     rc = rtl.flash("COM1", image, on_line=_Collector(), skip_backup=True,
-                   tool="/fake/rtltool.py")
+                   tool="/fake/rtltool.py", mark=a_mark())
     assert rc == 0
     assert read_called["n"] == 0, "skip_backup must skip the dump"
     assert write_called["n"] == 1
@@ -485,14 +490,15 @@ def test_flash_skip_backup_does_not_dump(monkeypatch, tmp_path):
 def test_flash_missing_image_raises(monkeypatch):
     _force_tool(monkeypatch)
     with pytest.raises(FileNotFoundError):
-        rtl.flash("COM1", "/no/such.bin", on_line=_Collector(), tool="/fake/rtltool.py")
+        rtl.flash("COM1", "/no/such.bin", on_line=_Collector(), tool="/fake/rtltool.py",
+                  mark=a_mark())
 
 
 def test_flash_missing_tool_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "find_rtltool", lambda explicit=None: None)
     image = _make_image(tmp_path)
     with pytest.raises(rtl.RtlToolNotFound):
-        rtl.flash("COM1", image, on_line=_Collector())
+        rtl.flash("COM1", image, on_line=_Collector(), mark=a_mark())
 
 
 def test_flash_propagates_write_failure(monkeypatch, tmp_path):
@@ -508,7 +514,7 @@ def test_flash_propagates_write_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(rtl, "write_flash", lambda *a, **k: 5)  # write fails
 
     rc = rtl.flash("COM1", image, on_line=_Collector(), backup_dir=str(tmp_path / "bk"),
-                   tool="/fake/rtltool.py")
+                   tool="/fake/rtltool.py", mark=a_mark())
     assert rc == 5
 
 
@@ -564,7 +570,7 @@ def test_ambd_tool_available_false(monkeypatch):
 def test_flash_ambd_missing_tool_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(rtl, "find_ambd_tool", lambda explicit=None: None)
     with pytest.raises(rtl.RtlToolNotFound):
-        rtl.flash_ambd("COM8", _make_bundle(tmp_path))
+        rtl.flash_ambd("COM8", _make_bundle(tmp_path), mark=a_mark())
 
 
 def test_flash_ambd_incomplete_bundle_raises(tmp_path, monkeypatch):
@@ -573,7 +579,7 @@ def test_flash_ambd_incomplete_bundle_raises(tmp_path, monkeypatch):
     empty = tmp_path / "empty"
     empty.mkdir()
     with pytest.raises(FileNotFoundError):
-        rtl.flash_ambd("COM8", str(empty))
+        rtl.flash_ambd("COM8", str(empty), mark=a_mark())
 
 
 def test_flash_ambd_success_argv_and_detection(tmp_path, monkeypatch):
@@ -586,7 +592,7 @@ def test_flash_ambd_success_argv_and_detection(tmp_path, monkeypatch):
     ], returncode=0)
     bundle = _make_bundle(tmp_path)
     out = _Collector()
-    rc = rtl.flash_ambd("COM8", bundle, on_line=out)
+    rc = rtl.flash_ambd("COM8", bundle, on_line=out, mark=a_mark())
     assert rc.code == 0
     argv = fp.last_argv
     assert argv[0] == tool and argv[1] == bundle and argv[2] == "COM8"
@@ -606,7 +612,7 @@ def test_flash_ambd_does_not_verify_a_tree_not_seen_gone(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rtl.tool_process, "run", run)
     log = _Collector()
-    rc = rtl.flash_ambd("PORT-OF-A-TEST", _make_bundle(tmp_path), on_line=log)
+    rc = rtl.flash_ambd("PORT-OF-A-TEST", _make_bundle(tmp_path), on_line=log, mark=a_mark())
     assert rc.code == 0 and not rc.seen_gone
     assert "flash complete" not in log.text.lower()
 
@@ -618,7 +624,7 @@ def test_flash_ambd_failure_detected_from_output(tmp_path, monkeypatch):
     _install_fake_popen(monkeypatch,
                         out_lines=["enter download flash mode.", "** sync timeout.", "failed."],
                         returncode=0)
-    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector())
+    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector(), mark=a_mark())
     assert rc.code != 0
 
 
@@ -626,7 +632,7 @@ def test_flash_ambd_auto_false_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(rtl, "find_ambd_tool",
                         lambda explicit=None: "/fake/upload_image_tool_linux")
     fp = _install_fake_popen(monkeypatch, out_lines=["done."], returncode=0)
-    rtl.flash_ambd("COM8", _make_bundle(tmp_path), auto=False, on_line=_Collector())
+    rtl.flash_ambd("COM8", _make_bundle(tmp_path), auto=False, on_line=_Collector(), mark=a_mark())
     assert "--auto=0" in fp.last_argv
 
 
@@ -639,7 +645,7 @@ def test_flash_ambd_success_with_sync_chatter_is_not_a_failure(tmp_path, monkeyp
         "app has been sent successfully.", "verifying km0 km4 and app blocks....ok.", "done.",
     ], returncode=0)
     out = _Collector()
-    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=out)
+    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=out, mark=a_mark())
     assert rc.code == 0
     assert not any("no ROM-loader sync" in l for l in out.lines)
 
@@ -654,7 +660,7 @@ def test_flash_ambd_missing_tool_raises_precise_ambd_type(tmp_path, monkeypatch)
     # Callers that catch RtlToolNotFound must still handle a missing ImageTool.
     monkeypatch.setattr(rtl, "find_ambd_tool", lambda explicit=None: None)
     with pytest.raises(rtl.AmbdToolNotFound):
-        rtl.flash_ambd("COM8", _make_bundle(tmp_path))
+        rtl.flash_ambd("COM8", _make_bundle(tmp_path), mark=a_mark())
     assert issubclass(rtl.AmbdToolNotFound, rtl.RtlToolNotFound)
 
 
@@ -663,7 +669,7 @@ def test_flash_ambd_done_plus_real_failure_is_still_failure(tmp_path, monkeypatc
     monkeypatch.setattr(rtl, "find_ambd_tool",
                         lambda explicit=None: "/fake/upload_image_tool_linux")
     _install_fake_popen(monkeypatch, out_lines=["km0 done.", "sync timed out"], returncode=0)
-    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector())
+    rc = rtl.flash_ambd("COM8", _make_bundle(tmp_path), on_line=_Collector(), mark=a_mark())
     assert rc.code != 0
 
 
@@ -677,7 +683,7 @@ def test_a_bundle_name_cannot_stand_in_for_imagetools_completion(monkeypatch):
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
     assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle-done.",
-                          on_line=lambda _line: None).code != 0
+                          on_line=lambda _line: None, mark=a_mark()).code != 0
 
 
 def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
@@ -689,7 +695,8 @@ def test_a_partial_imagetool_step_is_not_bundle_completion(monkeypatch):
         return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None,
+                          mark=a_mark()).code != 0
 
 
 def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
@@ -701,7 +708,8 @@ def test_imagetool_done_without_bundle_checksum_does_not_complete(monkeypatch):
         return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None,
+                          mark=a_mark()).code != 0
 
 
 def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
@@ -714,7 +722,8 @@ def test_imagetool_echo_cannot_supply_the_bundle_checksum(monkeypatch):
         return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None,
+                          mark=a_mark()).code != 0
 
 
 def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypatch):
@@ -727,7 +736,8 @@ def test_imagetool_checksum_with_only_a_partial_done_does_not_complete(monkeypat
         return rtl.RunResult(0, True, _timeout)
 
     monkeypatch.setattr(rtl, "_run_stream", tool)
-    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None).code != 0
+    assert rtl.flash_ambd("PORT-OF-A-TEST", "bundle", on_line=lambda _line: None,
+                          mark=a_mark()).code != 0
 
 
 def test_flash_ambd_bad_explicit_tool_path_is_precise_not_generic(tmp_path):
@@ -737,7 +747,7 @@ def test_flash_ambd_bad_explicit_tool_path_is_precise_not_generic(tmp_path):
     bad = str(tmp_path / "upload_image_tool_typo.exe")
     assert not os.path.isfile(bad)
     with pytest.raises(FileNotFoundError) as ei:
-        rtl.flash_ambd("COM8", bundle, tool=bad)
+        rtl.flash_ambd("COM8", bundle, tool=bad, mark=a_mark())
     assert bad in str(ei.value)
     assert not isinstance(ei.value, rtl.AmbdToolNotFound)
 
@@ -749,7 +759,7 @@ def test_flash_ambd_bad_env_tool_path_is_precise_not_generic(tmp_path, monkeypat
     monkeypatch.setattr(rtl, "_realtek_tool_dirs", lambda: [])
     monkeypatch.setattr(rtl.shutil, "which", lambda name: None)
     with pytest.raises(FileNotFoundError) as ei:
-        rtl.flash_ambd("COM8", bundle)
+        rtl.flash_ambd("COM8", bundle, mark=a_mark())
     assert bad in str(ei.value)
     assert not isinstance(ei.value, rtl.AmbdToolNotFound)
 
@@ -759,4 +769,4 @@ def test_flash_ambd_genuinely_absent_tool_still_raises_ambd_not_found(tmp_path, 
     monkeypatch.setattr(rtl, "_realtek_tool_dirs", lambda: [])
     monkeypatch.setattr(rtl.shutil, "which", lambda name: None)
     with pytest.raises(rtl.AmbdToolNotFound):
-        rtl.flash_ambd("COM8", _make_bundle(tmp_path))
+        rtl.flash_ambd("COM8", _make_bundle(tmp_path), mark=a_mark())

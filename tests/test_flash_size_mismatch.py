@@ -4,7 +4,7 @@ declares 16 MB at 0x1000 even when esptool detects 4 MB.
 """
 import pytest
 
-from src.core import flash_core
+from src.core import flash_core, tool_process
 
 
 def _merged(size_code: int, *, at_zero: bool = False) -> bytes:
@@ -80,7 +80,7 @@ def test_engine_fails_a_flash_that_will_not_boot():
     lines: list[str] = []
     progress: list[tuple[int, str]] = []
 
-    def run(capture):
+    def run(capture, mark):
         capture("Detected flash size: 4MB")  # what esptool prints mid-write
         return 0
 
@@ -99,7 +99,7 @@ def test_engine_clean_complete_when_sizes_match():
     eng = FlashEngine()
     progress: list[tuple[int, str]] = []
 
-    def run(capture):
+    def run(capture, mark):
         capture("Detected flash size: 16MB")
         return 0
 
@@ -113,7 +113,7 @@ def test_engine_no_warning_when_declared_unknown():
     eng = FlashEngine()
     progress: list[tuple[int, str]] = []
 
-    def run(capture):
+    def run(capture, mark):
         capture("Detected flash size: 4MB")
         return 0
 
@@ -126,7 +126,7 @@ def test_engine_reports_failure_when_flash_fails():
     eng = FlashEngine()
     progress: list[tuple[int, str]] = []
     ret = eng._flash_with_size_warning(CLASSIC_16MB, lambda ln: None,
-                                       lambda p, m: progress.append((p, m)), lambda capture: 2)
+                                       lambda p, m: progress.append((p, m)), lambda capture, mark: 2)
     assert ret.ok is False
     assert progress[-1] == (0, "Flash failed")
 
@@ -232,7 +232,7 @@ def test_a_bad_special_record_stops_before_the_write_even_without_a_board_size()
     seen = []
     outcome = FlashEngine()._flash_with_size_warning(
         flash_core.read_merged_image(bytes(image), "esp32s3"), seen.append, None,
-        lambda capture: pytest.fail("write started"))
+        lambda capture, mark: pytest.fail("write started"))
 
     assert outcome.ok is False and outcome.wrote is False
     assert "partition table" in outcome.message
@@ -416,7 +416,8 @@ def test_flash_assets_argv_keeps_detect_and_drops_extra_flash_size(tmp_path, mon
     monkeypatch.setattr(flash_core, "_run_stream", fake_run)
     custom = flash_core.get_profile("custom")
     rc = custom.flash_assets("COM_X", "esp32", str(app), lambda ln: None, mode="app", baud=115200,
-                             extra_args=["--flash_size", "16MB", "--flash_mode", "dio"])
+                             extra_args=["--flash_size", "16MB", "--flash_mode", "dio"],
+                             mark=tool_process._write_mark("a write of the test", lambda: True))
     assert rc == 0
     argv = captured["argv"]
     assert argv.count("--flash_size") == 1                    # only the engine's one survives

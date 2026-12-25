@@ -29,7 +29,7 @@ class _Custom:
         self.code, self.writes = code, []
 
     def flash_local(self, port, chip, app_path, on_line, app_offset="0x0", baud=921600,
-                    support=None, flash_freq=None, extra_args=None):
+                    support=None, flash_freq=None, extra_args=None, *, mark):
         self.writes.append(extra_args)
         return self.code
 

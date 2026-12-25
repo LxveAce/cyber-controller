@@ -645,7 +645,7 @@ def test_close_waits_for_an_erase_that_has_begun(desktop, monkeypatch):
     an_esp32_with_4_mb(monkeypatch)
     erasing, release, asked = threading.Event(), threading.Event(), []
 
-    def erase(port, chip, on_line):
+    def erase(port, chip, on_line, mark):
         erasing.set()
         release.wait()
         asked.append(tool_process.stop_asked())

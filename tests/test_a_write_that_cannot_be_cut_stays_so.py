@@ -15,8 +15,8 @@ def test_a_later_mark_does_not_make_a_write_that_cannot_be_cut_stoppable():
     engine = FlashEngine()
 
     with engine._port_guard(PORT, "flash", WORK):
-        assert engine._writing(False) is True
-        assert engine._writing(True) is True
+        assert isinstance(engine._writing(False), tool_process.WriteMark)
+        assert isinstance(engine._writing(True), tool_process.WriteMark)
         assert engine.cancel(PORT, WORK, meant=True) == "cannot stop"
         engine.cancel_all()
         assert tool_process.stop_asked() is False

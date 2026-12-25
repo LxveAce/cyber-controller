@@ -958,10 +958,11 @@ def test_erase_checks_usb_at_each_tool(when):
             if when == "tool echo" and isinstance(line, tool_process.CommandEcho):
                 change()
 
-        def erase(port, chip, capture):
+        def erase(port, chip, capture, mark):
             if when == "before echo":
                 change()
-            return tool_process.run(["fake"], echo, echo="fake", name="fake", silence=1)
+            return tool_process.run(tool_process.Command(["fake"], mark), echo, echo="fake",
+                                    name="fake", silence=1)
 
         def tool(*args):
             calls.append(visible[0].serial_number)

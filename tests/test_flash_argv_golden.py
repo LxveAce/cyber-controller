@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 flash_core = pytest.importorskip("src.core.flash_core")
+tool_process = pytest.importorskip("src.core.tool_process")
 
 GOLDEN = Path(__file__).parent / "golden" / "flash_argv_golden.json"
 CHIPS = ["esp32", "esp32s2", "esp32s3", "esp32c3", "esp32c6", "esp32c5", "esp8266"]
@@ -48,7 +49,8 @@ def _capture_argv(prof, chip: str, mode: str, support) -> dict:
 
     flash_core._run_stream = _fake  # type: ignore[assignment]
     try:
-        prof.flash_assets(_PORT, chip, _APP, _noop, mode=mode, baud=_BAUD, support=support)
+        prof.flash_assets(_PORT, chip, _APP, _noop, mode=mode, baud=_BAUD, support=support,
+                          mark=tool_process._write_mark("a write of the test", lambda: True))
     except Exception as exc:  # record, never crash the snapshot
         return {"error": f"{type(exc).__name__}: {exc}"}
     finally:
