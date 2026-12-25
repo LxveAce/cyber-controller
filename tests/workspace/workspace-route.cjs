@@ -7,13 +7,17 @@ function status() {
     jobs: {...reading([]), complete: true}, alerts: reading([]), log: reading([])};
 }
 
-// These offline peers serve only their panel endpoints. The shared lamp still reads on boot.
-module.exports = function workspaceRoute(target, origin, handle, {socket = false} = {}) {
+// These offline peers serve only their panel endpoints. The shell also reads status and acknowledges results.
+module.exports = function workspaceRoute(target, origin, handle, {socket = false, seen = false} = {}) {
   return target.route("**/*", route => {
     const request = route.request();
     if (request.method() === "GET") {
       if (!socket && request.url() === origin + "/static/vendor/socket.io.min.js") return route.abort();
       if (request.url() === origin + "/api/work/status") return route.fulfill({json: status()});
+    }
+    if (!seen && request.method() === "POST" && request.url() === origin + "/api/work/outcomes/seen") {
+      const {requestIds} = request.postDataJSON();
+      return route.fulfill({json: {seen: [...new Set(requestIds)]}});
     }
     return handle(route);
   });
