@@ -208,7 +208,7 @@ def test_a_network_name_with_signed_links_stays_data_and_keeps_report_fields(end
                         needs_confirm=lambda _port, _command: False)
     router.add_rule(RoutingRule(name="safe-only", target_type=TargetType.AP,
                                 ssid_pattern="safe", device_port="INERT",
-                                command_template="observe", cooldown=0.0))
+                                command_template="observe", cooldown=30.0))
     safe = "AP: safe BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42"
     signed = "https://example.invalid/fw?sig=airsecret\\nstatus=failed"
     suspect = f"AP: nearby{end}{signed} BSSID: AA:BB:CC:DD:EE:FF Ch: 6 RSSI: -42"

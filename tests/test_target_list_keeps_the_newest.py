@@ -106,7 +106,7 @@ def test_a_held_target_is_updated_at_the_limit_and_nothing_goes(full):
 
     held = pool.get(_ap(0).key)
     assert (held.rssi, held.ssid) == (-30, "LabNet")
-    assert heard.topics() == ["target.updated"]
+    assert heard.topics() == ["target.updated", "target.seen_again"]
     assert pool.count == LIMIT
 
 

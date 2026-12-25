@@ -48,8 +48,9 @@ def test_the_encryption_a_c5_prints_reaches_the_target_list_and_the_router_fires
         pool.bus.subscribe(topic, lambda topic, _payload: seen.append(topic))
     sent: list[tuple[str, str]] = []
     router = AutoRouter(pool.bus, lambda port, command: sent.append((port, command)))
+    # A rule is tested on every line that adds to the target; its cooldown keeps it to one fire.
     router.add_rule(RoutingRule(name="each", device_port="COM9", command_template="scansta",
-                                cooldown=0.0))
+                                cooldown=30.0))
     conn = _Conn("COM4")
     TargetIngestor(pool).attach(conn, GhostESPProtocol())
     for line in board(f"[0] SSID: Home,\n     BSSID: {BSSID},\n     RSSI: -40,\n"

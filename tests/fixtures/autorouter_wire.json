@@ -26,11 +26,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -171,11 +166,6 @@
 },
 "danger-armed|ap-lab|typed|says-why": {
 "refused": [
-{
-"port": "COMX",
-"reason": "no link to the board",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "no link to the board",
@@ -381,11 +371,6 @@
 "port": "COMX",
 "reason": "no link to the board",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "no link to the board",
-"rule": "r"
 }
 ],
 "sent": [
@@ -444,11 +429,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -468,11 +448,6 @@
 },
 "danger-unarmed|ap-lab|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -500,11 +475,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -524,11 +494,6 @@
 },
 "danger-unarmed|ap-name-is-a-command|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -556,11 +521,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -580,11 +540,6 @@
 },
 "danger-unarmed|ap-weak|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -612,11 +567,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -640,11 +590,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -664,11 +609,6 @@
 },
 "danger-unarmed|subghz|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -911,11 +851,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -935,11 +870,6 @@
 },
 "floor-45|ap-name-is-a-command|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -1252,11 +1182,6 @@
 "port": "COMX",
 "reason": "no link to the board",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "no link to the board",
-"rule": "r"
 }
 ],
 "sent": [
@@ -1431,11 +1356,6 @@
 },
 "name-only-armed|ap-name-is-a-command|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the target's name reads as a dangerous command",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the target's name reads as a dangerous command",
@@ -1671,11 +1591,6 @@
 "port": "COMX",
 "reason": "the target's name reads as a dangerous command",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the target's name reads as a dangerous command",
-"rule": "r"
 }
 ],
 "sent": []
@@ -1829,11 +1744,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -1853,11 +1763,6 @@
 },
 "nfc-name|ap-lab|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -1885,11 +1790,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -1909,11 +1809,6 @@
 },
 "nfc-name|ap-name-is-a-command|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the target's name reads as a dangerous command",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the target's name reads as a dangerous command",
@@ -1941,11 +1836,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -1965,11 +1855,6 @@
 },
 "nfc-name|ap-weak|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -1997,11 +1882,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -2025,11 +1905,6 @@
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
 "rule": "r"
-},
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
 }
 ],
 "sent": []
@@ -2049,11 +1924,6 @@
 },
 "nfc-name|subghz|typed|ok": {
 "refused": [
-{
-"port": "COMX",
-"reason": "the command is dangerous and the rule was not armed for it",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "the command is dangerous and the rule was not armed for it",
@@ -2142,11 +2012,6 @@
 },
 "no-placeholder|ap-lab|typed|says-why": {
 "refused": [
-{
-"port": "COMX",
-"reason": "no link to the board",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "no link to the board",
@@ -2348,11 +2213,6 @@
 },
 "no-placeholder|nfc|typed|says-why": {
 "refused": [
-{
-"port": "COMX",
-"reason": "no link to the board",
-"rule": "r"
-},
 {
 "port": "COMX",
 "reason": "no link to the board",
