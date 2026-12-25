@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -5,6 +7,7 @@ import pytest
 from tests.workspace.test_dispatch import factory, sign_in
 
 PATH = "/api/work/status"
+ACTIVITY_LOG = Path(__file__).resolve().parents[2] / "src/ui/web/static/activity_log.js"
 
 
 def test_status_uses_workspace_access_and_only_replies_to_the_requester():
@@ -156,6 +159,15 @@ def test_job_sources_log_and_alerts_fail_independently():
     assert flash.must_finish and flash.stop is None and flash.kind == "flash"
     assert partners.stop.id == "partners.stop" and partners.stop.request == {}
     assert "private" not in str(status)
+
+
+def test_a_stop_receipt_names_the_apps_work_as_the_activity_log_does():
+    from src.ui.web.workspace.kit.status import JOB_LABELS
+
+    table = ACTIVITY_LOG.read_text(encoding="utf-8").split("const APP_WORK = new Map([", 1)[1]
+    logged = dict(re.findall(r'\["(\w+)", "([^"]+)"\]', table.split(";", 1)[0]))
+    assert "macro" in logged and "uploads" in logged
+    assert {name: JOB_LABELS.get(name) for name in logged} == logged
 
 
 def test_only_exact_stop_requests_and_no_private_work_labels():

@@ -288,9 +288,7 @@ test('STOP ALL says what of the app it asked to stop, and what it could not tell
 });
 
 test('the receipts and the activity log name the app\'s work alike', () => {
-  const frame = require('../src/ui/web/workspace/kit/frame.js');
   const activity = require('../src/ui/web/static/activity_log.js');
   const names = map => JSON.stringify([...map]);
   assert.equal(names(stop.APP_WORK), names(activity.APP_WORK));
-  assert.equal(names(frame.APP_WORK), names(activity.APP_WORK));
 });

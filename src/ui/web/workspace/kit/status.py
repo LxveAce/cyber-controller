@@ -177,7 +177,7 @@ def _alerts(watch):
 
 JOB_LABELS = {
     "macro": "the macro being played", "drive": "the Drive session",
-    "boards": "the boards' feed to Drive", "sdr": "SDR decoder", "listen": "Listen",
+    "boards": "the boards' feed to Drive", "sdr": "the SDR jobs", "listen": "Listen",
     "aircraft": "the aircraft receiver", "capture_library": "the aircraft recording",
     "lora": "LoRa listening", "lora_sender": "the LoRa message being sent",
     "hostradio": "this computer's radios", "host_ble": "this computer's Bluetooth LE scan",
