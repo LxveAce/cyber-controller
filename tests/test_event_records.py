@@ -609,7 +609,8 @@ def test_the_other_first_records_give_their_old_names_and_keys():
         "ap_found", "ble_found", "alpr_found", "nfc_found")
     assert listed.data == {"run": 1, "index": 4, "ssid": "Net", "name_incomplete": False,
                            "said_bssid": "aa:bb", "channel": 6}
-    assert device.data == {"mac": "AA:BB:CC:DD:EE:FF", "type": "random", "label": "",
+    assert device.data == {"mac": "AA:BB:CC:DD:EE:FF", "type": "random",
+                           "name_incomplete": False, "label": "", "label_incomplete": False,
                            "rssi": -55, "company": 76, "appr": 64, "kind": "airtag",
                            "tracker": True}
     assert camera.data == {"mac": "AA:BB:CC:DD:EE:FF", "ssid": "Flock-1",
@@ -623,7 +624,22 @@ def test_only_the_stated_flags_have_a_default():
                 for field in dataclasses.fields(kind) if field.default is not dataclasses.MISSING}
 
     assert defaults == {("ApSeen", "name_incomplete"): False, ("ApSeen", "rogue"): False,
-                        ("ApListed", "name_incomplete"): False, ("BleSeen", "tracker"): False}
+                        ("ApListed", "name_incomplete"): False,
+                        ("BleSeen", "name_incomplete"): False,
+                        ("BleSeen", "label_incomplete"): False, ("BleSeen", "tracker"): False}
+
+
+def test_a_bluetooth_device_says_when_its_name_or_its_label_is_not_whole():
+    whole = BleSeen(**GOOD[BleSeen])
+    short = BleSeen(**{**GOOD[BleSeen], "name": "n" * 64, "name_incomplete": True,
+                       "label": "l" * 64, "label_incomplete": True})
+
+    assert (whole.name_incomplete, whole.label_incomplete) == (False, False)
+    assert (short.data["name_incomplete"], short.data["label_incomplete"]) == (True, True)
+    with pytest.raises(TypeError, match=r"^BleSeen\.name_incomplete "):
+        build(BleSeen, name_incomplete=1)
+    with pytest.raises(TypeError, match=r"^BleSeen\.label_incomplete "):
+        build(BleSeen, label_incomplete=None)
 
 
 def _star(module) -> set[str]:

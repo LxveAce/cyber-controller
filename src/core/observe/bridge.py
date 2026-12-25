@@ -26,24 +26,33 @@ from src.protocols.events import (
 __all__ = ["OldView", "typed"]
 
 
-def _text(value: object, most: int) -> str | None:
-    """*value* cut to *most* characters when it is text, else None. A reader may hand on a
-    subclass of ``str``, and a record keeps the plain text of it."""
-    return str.__str__(value)[:most] if isinstance(value, str) else None
+# The most characters a record keeps of a name, of a word and of anything else a board said.
+_NAME, _WORD, _SAID = 64, 32, 65_536
+# No number a board gives for how a network is secured comes near it.
+_MOST = 999_999_999
 
 
 def _name(value: object) -> tuple[str | None, bool]:
     """A name as far as a record keeps one, and whether that is short of the name given. Two
-    names that differ only past that length would else arrive as one whole name."""
-    kept = _text(value, 64)
-    return kept, kept is not None and len(value) > 64
+    names that differ only past that length would else arrive as one whole name. A reader
+    may hand on a subclass of ``str``, and a record keeps the plain text of it."""
+    if not isinstance(value, str):
+        return None, False
+    return str.__str__(value)[:_NAME], len(value) > _NAME
 
 
 def _word(value: object) -> str:
-    """*value* when it is printable text of at most 32 characters, else empty."""
-    if isinstance(value, str) and len(value) <= 32 and value.isprintable():
+    """*value* when it is printable text of at most 32 characters, else empty. The start of a
+    longer one would read as another word."""
+    if isinstance(value, str) and len(value) <= _WORD and value.isprintable():
         return str.__str__(value)
     return ""
+
+
+def _said(value: object) -> str:
+    """Text a board gave in its own words, whole, or empty when it is no text or more than a
+    record keeps."""
+    return str.__str__(value) if isinstance(value, str) and len(value) <= _SAID else ""
 
 
 def _given(data: dict, *keys: str) -> object:
@@ -71,12 +80,13 @@ def _channel(data: dict) -> int | None:
 
 
 def _auth(data: dict) -> str:
-    """The board's word for how a network is secured, under the first old key that gives one."""
+    """The board's word for how a network is secured, under the first old key that gives one.
+    Text longer than a record keeps is no word, and the next key is asked."""
     for key in ("encryption", "enc", "auth"):
         value = data.get(key)
-        if isinstance(value, str) and value.strip():
-            return str.__str__(value)
-        if type(value) is int and value:
+        if isinstance(value, str) and value.strip() and _said(value):
+            return _said(value)
+        if type(value) is int and value and -_MOST <= value <= _MOST:
             return str(value)
     return ""
 
@@ -114,18 +124,14 @@ def _access_point(name: str, data: dict) -> ApSeen | ApListed | None:
     incomplete = cut or bool(data.get("name_incomplete"))
     channel, rssi = _channel(data), rssi_of(data.get("rssi"))
     if address is not None:
-        band = data.get("band")
-        return ApSeen(address=address, name=said,
-                      name_incomplete=incomplete, channel=channel, rssi=rssi, auth=_auth(data),
-                      band=str.__str__(band) if isinstance(band, str) else "",
+        return ApSeen(address=address, name=said, name_incomplete=incomplete, channel=channel,
+                      rssi=rssi, auth=_auth(data), band=_said(data.get("band")),
                       rogue=name == "rogue_ap", run=run, number=number)
     # With no address, the run and the place are all that tell one listed row from another.
     if name == "rogue_ap" or run is None:
         return None
-    return ApListed(run=run, number=number, name=said or "",
-                    name_incomplete=incomplete,
-                    said_address=_text(data.get("said_bssid"), 32) or "", channel=channel,
-                    rssi=rssi)
+    return ApListed(run=run, number=number, name=said or "", name_incomplete=incomplete,
+                    said_address=_word(data.get("said_bssid")), channel=channel, rssi=rssi)
 
 
 def _station(name: str, data: dict) -> ClientSeen | None:
@@ -144,9 +150,13 @@ def _bluetooth(name: str, data: dict) -> BleSeen | None:
         return None
     appearance = number_of(data.get("appr"))
     kind = data.get("kind")
+    said, said_cut = _name(data.get("name"))
+    label, label_cut = _name(data.get("label"))
     return BleSeen(address=address,
                    address_type=_word(data.get("address_type")) or _word(data.get("type")),
-                   name=_text(data.get("name"), 64), label=_text(data.get("label"), 64) or "",
+                   name=said, name_incomplete=said_cut or bool(data.get("name_incomplete")),
+                   label=label or "",
+                   label_incomplete=label_cut or bool(data.get("label_incomplete")),
                    rssi=rssi_of(data.get("rssi")), company=_company(data),
                    appearance=appearance if appearance is not None and appearance <= 65535
                    else None,
@@ -190,9 +200,10 @@ def typed(name: str, data: object, report_run: int | None = None) -> Event | Non
 
     It reads ``ap_found``, ``rogue_ap``, ``client_found``, ``ble_found`` and
     ``ble_observation``, and gives None for any other name and for *data* that is no dict.
-    Every value is copied out of the dict and a key no record names is left behind. A value a
-    field refuses is None in the record where the field allows that, and makes the whole
-    record None where it does not.
+    Every value is copied out of the dict and a key no record names is left behind. A value is
+    carried whole or given as unknown: None, empty or false, as its field has it. Only a name
+    or a label longer than a record keeps is cut, and its record says so. A row with no
+    usable identity is None.
 
     Args:
         report_run: The run of the board's list a listed ``ble_observation`` was read in.
@@ -208,11 +219,7 @@ def typed(name: str, data: object, report_run: int | None = None) -> Event | Non
     read = _READERS.get(name)
     if read is None or not isinstance(data, dict):
         return None
-    try:
-        return read(name, data)
-    except ValueError:
-        # Text longer than its field takes, in a field that cannot be left out.
-        return None
+    return read(name, data)
 
 
 class OldView:

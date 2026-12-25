@@ -460,13 +460,17 @@ class BleSeen(Sighting):
     OLD = "ble_found"
     # The old readers of an address type and of a maker's number read these two keys
     # (core/target_ingest.py, core/ble_analyzer.py, core/ble_fact_projection.py).
-    OLD_KEYS = {"address": "mac", "address_type": "type", "name": "name", "label": "label",
-                "rssi": "rssi", "company": "company", "appearance": "appr", "seen_as": "kind",
-                "tracker": "tracker"}
+    OLD_KEYS = {"address": "mac", "address_type": "type", "name": "name",
+                "name_incomplete": "name_incomplete", "label": "label",
+                "label_incomplete": "label_incomplete", "rssi": "rssi", "company": "company",
+                "appearance": "appr", "seen_as": "kind", "tracker": "tracker"}
     address: Mac
     address_type: _Word
     name: _Name | None
+    #: The name or the label is as much of a longer one as a record keeps.
+    name_incomplete: bool = False
     label: _Name
+    label_incomplete: bool = False
     rssi: _Rssi | None
     #: The Bluetooth SIG number of the maker.
     company: _Sixteen | None

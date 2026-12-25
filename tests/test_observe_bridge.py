@@ -163,15 +163,34 @@ def test_a_bluetooth_device_is_read_field_by_field():
     made = typed("ble_found", given)
 
     assert type(made) is BleSeen
-    assert fields(made) == dict(address=AP, address_type="random", name="Tag", label="L",
+    assert fields(made) == dict(address=AP, address_type="random", name="Tag",
+                                name_incomplete=False, label="L", label_incomplete=False,
                                 rssi=-61, company=76, appearance=512, seen_as="airtag",
                                 tracker=True)
 
 
 def test_a_bluetooth_device_with_little_said_has_none_where_nothing_was_given():
     assert fields(typed("ble_found", {"addr": "AABBCCDDEEFF"})) == dict(
-        address=AP, address_type="", name=None, label="", rssi=None, company=None,
-        appearance=None, seen_as="", tracker=False)
+        address=AP, address_type="", name=None, name_incomplete=False, label="",
+        label_incomplete=False, rssi=None, company=None, appearance=None, seen_as="",
+        tracker=False)
+
+
+def test_a_bluetooth_name_or_label_cut_to_its_bound_is_marked_incomplete():
+    one, other = "n" * 64 + " left", "n" * 64 + " right"
+
+    by_name = [typed("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "name": text})
+               for text in (one, other)]
+    by_label = [typed("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "label": text})
+                for text in (one, other)]
+
+    assert [made.name for made in by_name] == ["n" * 64, "n" * 64]
+    assert [made.name_incomplete for made in by_name] == [True, True], (
+        "two names that differ past the bound arrived as one whole name")
+    assert [made.label_incomplete for made in by_name] == [False, False]
+    assert [made.label for made in by_label] == ["n" * 64, "n" * 64]
+    assert [made.label_incomplete for made in by_label] == [True, True]
+    assert [made.name_incomplete for made in by_label] == [False, False]
 
 
 @pytest.mark.parametrize("given, field, expected", [
@@ -183,9 +202,15 @@ def test_a_bluetooth_device_with_little_said_has_none_where_nothing_was_given():
     ({"type": "two\nlines"}, "address_type", ""),
     ({"type": 1}, "address_type", ""),
     ({"name": "n" * 70}, "name", "n" * 64),
+    ({"name": "n" * 64}, "name_incomplete", False),
+    ({"name": "n", "name_incomplete": True}, "name_incomplete", True),
+    ({"name_incomplete": 1}, "name_incomplete", True),
     ({"name": ""}, "name", ""),
     ({"name": 5}, "name", None),
+    ({"name": 5}, "name_incomplete", False),
     ({"label": "l" * 70}, "label", "l" * 64),
+    ({"label": "l" * 64}, "label_incomplete", False),
+    ({"label": "l", "label_incomplete": True}, "label_incomplete", True),
     ({"label": None}, "label", ""),
     ({"company": 76}, "company", 76),
     ({"company": "76"}, "company", 76),
@@ -248,9 +273,32 @@ def test_each_access_point_field_is_read_by_its_rule(given, field, expected):
     assert getattr(made, field) == expected and type(getattr(made, field)) is type(expected)
 
 
-def test_a_value_a_field_cannot_leave_out_and_refuses_makes_no_record():
-    assert typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "auth": "x" * 65537}) is None
-    assert typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "band": "x" * 65537}) is None
+@pytest.mark.parametrize("given, field, expected", [
+    ({"auth": "x" * 65537}, "auth", ""),
+    ({"auth": "x" * 65536}, "auth", "x" * 65536),
+    ({"encryption": "x" * 65537, "enc": "WPA2"}, "auth", "WPA2"),
+    ({"encryption": 10 ** 5000}, "auth", ""),
+    ({"encryption": 10 ** 5000, "auth": "WEP"}, "auth", "WEP"),
+    ({"encryption": -3}, "auth", "-3"),
+    ({"band": "x" * 65537}, "band", ""),
+    ({"band": "x" * 65536}, "band", "x" * 65536),
+], ids=["auth over", "auth at its bound", "the next key's word", "a number past any word",
+        "a word behind such a number", "a negative number", "band over", "band at its bound"])
+def test_a_word_longer_than_its_field_is_unknown_and_the_record_is_kept(given, field, expected):
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", **given})
+
+    assert type(made) is ApSeen and made.name == "Home", "the sighting went with its word"
+    assert getattr(made, field) == expected
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"), ("a" * 32, "a" * 32), ("a" * 33, ""),
+    ("two\nrows", ""), (17, ""),
+], ids=["an address", "at its bound", "over its bound", "not printable", "no text"])
+def test_text_where_an_address_goes_is_kept_whole_or_not_at_all(said, expected):
+    made = typed("ap_found", {"index": 1, "run": 1, "said_bssid": said})
+
+    assert type(made) is ApListed and made.said_address == expected
 
 
 def test_what_typed_gives_holds_nothing_of_the_dict_it_read():
@@ -285,10 +333,12 @@ def test_any_other_name_gives_nothing(name):
     assert typed(name, {"bssid": "aa:bb:cc:dd:ee:ff", "mac": "aa:bb:cc:dd:ee:ff"}) is None
 
 
-JUNK = [None, True, False, 0, -1, 2 ** 70, 1.5, float("nan"), float("inf"), "", "  ", "x" * 70000,
-        b"\xff", [], [1], {}, {"a": 1}, (), object(), "aa:bb:cc:dd:ee:ff", "٣", "\x00"]
+JUNK = [None, True, False, 0, -1, 2 ** 70, 10 ** 5000, 1.5, float("nan"), float("inf"), "", "  ",
+        "x" * 70000, b"\xff", [], [1], {}, {"a": 1}, (), object(), "aa:bb:cc:dd:ee:ff", "٣",
+        "\x00"]
 KEYS = ["bssid", "ssid", "channel", "ch", "rssi", "encryption", "enc", "auth", "band", "run",
-        "index", "name_incomplete", "said_bssid", "client_mac", "mac", "ap_mac", "ap", "addr",
+        "index", "name_incomplete", "label_incomplete", "said_bssid", "client_mac", "mac",
+        "ap_mac", "ap", "addr",
         "address", "address_type", "type", "name", "label", "mfgr_id", "company", "appr", "kind",
         "tracker", "format", "reported_index", "label_truncated", "addressable"]
 
@@ -326,6 +376,9 @@ def records():
                 appearance=None, seen_as=""),
         BleSeen(address=AP, address_type="public", name="", label="", rssi=0, company=0,
                 appearance=0, seen_as=""),
+        BleSeen(address=AP, address_type="", name="n" * 64, name_incomplete=True,
+                label="l" * 64, label_incomplete=True, rssi=None, company=None,
+                appearance=None, seen_as=""),
         BleReport(label="Watch", rssi=-60, form=ReportForm.LIVE, run=None, number=None,
                   label_truncated=False),
         BleReport(label="x" * 256, rssi=127, form=ReportForm.LIST, run=8, number=0,
