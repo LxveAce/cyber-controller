@@ -1,0 +1,32 @@
+{
+  "root": ".cyber-controller",
+  "places": [
+    {"name": "captures", "kind": "dir", "under": "captures", "variable": "CC_CAPTURES_DIR"},
+    {"name": "recon", "kind": "dir", "under": "recon", "variable": "CC_RECON_DIR"},
+    {"name": "drive", "kind": "dir", "under": "drive", "variable": "CC_DRIVE_DIR"},
+    {"name": "sdr", "kind": "dir", "under": "sdr", "variable": "CC_SDR_DIR"},
+    {"name": "aircraft", "kind": "dir", "under": "aircraft", "variable": "CC_AIRCRAFT_DIR"},
+    {"name": "alerts", "kind": "dir", "under": "alerts", "variable": "CC_ALERTS_DIR"},
+    {"name": "uploads", "kind": "dir", "under": "uploads", "variable": "CC_UPLOADS_DIR"},
+    {"name": "qm-import", "kind": "dir", "under": "qm-import", "variable": "CC_QM_IMPORT_DIR"},
+    {"name": "tools", "kind": "dir", "under": "tools", "variable": "CC_TOOLS_DIR"},
+    {"name": "qflipper", "kind": "dir", "under": "tools/qflipper", "variable": "CC_QFLIPPER_DIR"},
+    {"name": "wordlists", "kind": "dir", "under": "wordlists", "variable": "CC_WORDLIST_DIR"},
+    {"name": "tile-cache", "kind": "dir", "under": "map-tiles", "variable": "CC_MAP_TILE_DIR"},
+    {"name": "vault", "kind": "dir", "under": "", "variable": "CC_VAULT_DIR"},
+    {"name": "firmware-vault", "kind": "dir", "under": "firmware_vault", "variable": ""},
+    {"name": "macros", "kind": "dir", "under": "macros", "variable": ""},
+    {"name": "secure", "kind": "dir", "under": "secure", "variable": ""},
+    {"name": "logs", "kind": "dir", "under": "logs", "variable": ""},
+    {"name": "os-writes", "kind": "dir", "under": "os-writes", "variable": ""},
+    {"name": "os-images", "kind": "dir", "under": "os-images", "variable": ""},
+    {"name": "gate", "kind": "file", "under": "access_gate.json", "variable": "CC_GATE_CONFIG"},
+    {"name": "settings", "kind": "file", "under": "settings.json", "variable": ""},
+    {"name": "audit-trail", "kind": "file", "under": "audit-trail.jsonl", "variable": ""},
+    {"name": "web-secret", "kind": "file", "under": "web_secret.key", "variable": ""},
+    {"name": "web-auth", "kind": "file", "under": "web_auth.json", "variable": ""},
+    {"name": "ruview-starts", "kind": "file", "under": "ruview-starts.json", "variable": ""}
+  ],
+  "kept": ["backups", "downloads", "firmware-files", "flock", "map-exports", "map-tiles", "rayhunter-downloads", "releases", "trails"],
+  "caches": ["sd_images", "os_work", "tails_images", "os_*"]
+}
