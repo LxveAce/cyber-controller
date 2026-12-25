@@ -816,6 +816,11 @@
       else if (stop) log.withdraw(stop);
     });
 
+    // The session tabs can be pressed before compose wires them; compose opens the list pressed.
+    let pressed;
+    listen(doc, "click", event => {
+      pressed = event.target.closest?.("#session-tabs [role=tab]")?.dataset.list ?? pressed;
+    });
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
     if (snapshot.receiptKey && doc.defaultView) {
@@ -834,7 +839,7 @@
       });
     }
     return { update, setDevices, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
-      compose: options => compose(doc, options, adapters.fetch),
+      compose: options => compose(doc, {...options, pressed}, adapters.fetch),
       destroy() {
         life.abort();
         clearTimeout(expiry);
@@ -875,7 +880,7 @@
   }
 
   // The served frame: the stage tree, the session list and the toolbar bound to the open page.
-  function compose(doc, { catalog, route, router, trigger, symbol, files = [], disconnected = [], readOnlyTables = [] }, fetch) {
+  function compose(doc, { catalog, route, router, trigger, symbol, files = [], disconnected = [], readOnlyTables = [], pressed }, fetch) {
     const get = id => doc.getElementById(id);
     const life = new AbortController();
     const current = stageOf(catalog, route.slug);
@@ -1061,7 +1066,7 @@
       narrow();
     }
     drawFiles(files);
-    choose(route.refs?.file ? "files" : "devices");
+    choose(pressed || (route.refs?.file ? "files" : "devices"));
 
     function update(next) {
       snapshot = next;

@@ -125,6 +125,29 @@ test("Targets reads the current pool on each visit and reports a refused read", 
   assert.doesNotMatch(await list.innerText(), /2 targets/);
 });
 
+test("A session list chosen while the page starts stays chosen", async t => {
+  const app = await workspace(t);
+  if (!app) return;
+  const {page} = app;
+  let reached, release;
+  const asked = new Promise(resolve => { reached = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(origin + "/api/work/commands", async route => {
+    reached();
+    await held;
+    await route.fallback();
+  });
+  await page.goto(inventory, {waitUntil: "domcontentloaded"});
+  await asked;
+  const files = page.locator("[data-list=files]");
+  await files.click();
+  release();
+  await page.locator("#file-list .ws-empty").waitFor({state: "attached"});
+  assert.equal(await files.getAttribute("aria-selected"), "true");
+  assert.equal(await page.locator("#file-list").isVisible(), true);
+  assert.equal(await page.locator("#device-list").isVisible(), false);
+});
+
 for (const change of ["viewer", "renew"]) {
   test("Files and tabs recheck access after " + change, async t => {
     const app = await workspace(t);
@@ -150,6 +173,8 @@ for (const change of ["viewer", "renew"]) {
     await send({[change]: true});
     await page.reload();
     await page.locator("[data-list=files]").click();
+    // Storage is pruned when the shell starts, so it is read only after the list is drawn.
+    await page.locator("#file-list").getByText("No files opened in this session.").waitFor();
     assert.equal(await page.locator("#file-list a").count(), 0);
     assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem("workspace.files")), /operator-private/);
     assert.doesNotMatch(await tabs.textContent(), /operator-private/);
