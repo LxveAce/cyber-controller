@@ -1,14 +1,32 @@
 """Sightings and individual frame events from field sources."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import blake2s
 
 from . import codec
 from .codec import (
-    Record, boolean, checked, choice, epoch, hexbytes, identifier, integer,
-    latitude, longitude, mac, mapping, nonnegative, note, number, optional,
-    rssi, scalar, structure, text,
+    Record,
+    boolean,
+    checked,
+    choice,
+    epoch,
+    hexbytes,
+    identifier,
+    integer,
+    latitude,
+    longitude,
+    mac,
+    mapping,
+    nonnegative,
+    note,
+    number,
+    optional,
+    rssi,
+    scalar,
+    structure,
+    text,
 )
+from .security import SecurityLabel
 from .source import SourceRef
 
 
@@ -61,6 +79,51 @@ class Observation(Record):
             raise ValueError("incomplete position")
         if self.lat is None and (self.alt_m is not None or self.accuracy_m is not None):
             raise ValueError("unplaced observation has altitude or accuracy")
+
+    @property
+    def security(self) -> SecurityLabel:
+        return SecurityLabel.of(self.auth)
+
+    @classmethod
+    def wifi(
+        cls, *, address: str, name: str, security: SecurityLabel, channel: int | None,
+        frequency_mhz: int | None, band: str, rssi: int | None, heard_at: float,
+        received_at: float, source: SourceRef, name_hex: str | None = None,
+        auth_raw: dict | None = None, rssi_estimated: bool = False, flags: int | None = None,
+        lat: float | None = None, lon: float | None = None, alt_m: float | None = None,
+        accuracy_m: float | None = None,
+    ) -> "Observation":
+        return cls(
+            kind="wifi", address=address, address_type="", name=name, name_hex=name_hex,
+            auth=security.text, auth_raw=auth_raw, channel=channel, frequency_mhz=frequency_mhz,
+            band=band, rssi=rssi, rssi_estimated=rssi_estimated, flags=flags, mfgr_id=None,
+            rcois="", heard_at=heard_at, received_at=received_at, lat=lat, lon=lon,
+            alt_m=alt_m, accuracy_m=accuracy_m, source=source, session_id=None, seq=None,
+        )
+
+    @classmethod
+    def ble(
+        cls, *, address: str | None, address_type: str, name: str, rssi: int | None,
+        heard_at: float, received_at: float, source: SourceRef, auth: str = "",
+        name_hex: str | None = None, mfgr_id: int | None = None, flags: int | None = None,
+        lat: float | None = None, lon: float | None = None, alt_m: float | None = None,
+        accuracy_m: float | None = None,
+    ) -> "Observation":
+        return cls(
+            kind="ble", address=address, address_type=address_type, name=name, name_hex=name_hex,
+            auth=auth, auth_raw=None, channel=None, frequency_mhz=None, band="", rssi=rssi,
+            rssi_estimated=False, flags=flags, mfgr_id=mfgr_id, rcois="", heard_at=heard_at,
+            received_at=received_at, lat=lat, lon=lon, alt_m=alt_m, accuracy_m=accuracy_m,
+            source=source, session_id=None, seq=None,
+        )
+
+    def placed(
+        self, *, lat: float, lon: float, alt_m: float | None, accuracy_m: float | None,
+    ) -> "Observation":
+        return replace(self, lat=lat, lon=lon, alt_m=alt_m, accuracy_m=accuracy_m)
+
+    def kept_as(self, *, session_id: str, seq: int) -> "Observation":
+        return replace(self, session_id=session_id, seq=seq)
 
     @property
     def key(self) -> str:

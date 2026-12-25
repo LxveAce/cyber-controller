@@ -41,9 +41,9 @@ class SourceRef(Record):
         "import", "sdr", "aircraft", "lora", "dragon",
     ))
     id: str = checked(identifier)
-    via: str = checked(text)
-    hops: int | None = checked(optional(integer))
-    air: bool = checked(boolean)
+    via: str = checked(text, default="")
+    hops: int | None = checked(optional(integer), default=None)
+    air: bool = checked(boolean, default=False)
 
 
 @dataclass(frozen=True)
