@@ -1,6 +1,7 @@
 import asyncio
 import socket
 import struct
+import threading
 
 import pytest
 
@@ -63,6 +64,23 @@ def test_port_that_resets_after_accepting_is_open(loop, hint, when):
     asyncio.run(check(), loop_factory=loop)
 
 
+def test_refused_loopback_port_is_closed_and_its_host_up(monkeypatch):
+    # A refused connect on Windows takes about two seconds, so the fast profile is given a
+    # six-second timeout here to let the refusal arrive with room to spare.
+    parallel, rate, _timeout, retries = engine._PROFILES["fast"]
+    monkeypatch.setitem(engine._PROFILES, "fast", (parallel, rate, 6.0, retries))
+
+    async def check():
+        result = await _scan(Options(ports=(_unbound_tcp_port(),), discover=False, icmp=False,
+                                     profile="fast"))
+        host = result.hosts[0]
+        assert (host.ports[0].state, host.ports[0].reason) == ("closed", "connection-refused")
+        assert host.status == "up"
+        assert (result.hosts_up, result.hosts_down) == (1, 0)
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("discover", [True, False])
 def test_host_whose_ports_all_refuse_is_up(monkeypatch, discover):
     from src.core.recon.model import Port
@@ -97,34 +115,57 @@ def test_host_with_no_reply_after_discovery_is_down(monkeypatch):
 
     async def check():
         result = await _scan(Options(ports=(1,), discover=True, icmp=False, profile="fast"))
-        assert result.hosts[0].status == "down"
+        host = result.hosts[0]
+        assert host.status == "down"
+        assert host.reason == "no response, seems down"
         assert (result.hosts_up, result.hosts_down) == (0, 1)
+        assert any("seem down" in note and "silent" in note for note in result.warnings)
 
     asyncio.run(check())
 
 
 def test_udp_top_twenty_runs_with_generic_probe():
     async def check():
+        # A plain socket, because the Windows asyncio datagram endpoint drops empty datagrams.
+        answering = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        answering.bind(("127.0.0.1", 0))
+        answering.settimeout(5)
+        answering_port = answering.getsockname()[1]
+
+        def answer():
+            try:
+                _data, sender = answering.recvfrom(4096)
+                answering.sendto(b"here", sender)
+            except OSError:
+                pass
+
+        responder = threading.Thread(target=answer, daemon=True)
+        responder.start()
         silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         silent.bind(("127.0.0.1", 0))
         silent_port = silent.getsockname()[1]
         closed_port = _unbound_udp_port()
         try:
-            ports = parse_ports("top:20", "udp") + (silent_port, closed_port)
+            ports = parse_ports("top:20", "udp") + (silent_port, closed_port, answering_port)
             result = await _scan(Options(ports=(), udp_ports=ports, discover=False, icmp=False,
                                          profile="fast"))
             silent.settimeout(1)
             received = silent.recv(4096)
         finally:
             silent.close()
+            responder.join(5)
+            answering.close()
         assert result.state == "done"
         found = {port.port: port for port in result.hosts[0].ports}
         assert set(found) == set(ports)
         assert found[silent_port].state == "open|filtered"
         assert found[closed_port].state == "closed"
+        assert found[answering_port].state == "open"
+        assert found[answering_port].service is None
         for port in (silent_port, closed_port):
             probe = [s for s in found[port].scripts if s.id == "netscan-udp-probe"]
             assert probe and probe[0].data["probe"] == "empty"
+            assert found[port].service is None
         assert received == b""
         dns = [s for s in found[53].scripts if s.id == "netscan-udp-probe"]
         assert dns[0].data["probe"] == "dns"

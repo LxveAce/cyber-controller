@@ -26,6 +26,8 @@ from .timing import _PROFILES, AdaptiveTimeout, Control, Progress, _Rate, previe
 
 # A port in one of these states answered, which proves its host is up.
 _ANSWERED = {"open", "closed"}
+# Silence does not prove a host is down: a host behind a filter is silent too.
+_SILENT_REASON = "no response, seems down"
 
 
 class _NeighbourTable:
@@ -202,10 +204,11 @@ async def scan(
         if answered is not None and not learned:
             learned.append(f"{answered.protocol}-{answered.reason}:{answered.port}")
         if learned:
-            host.status = "up"
+            host.status, host.reason = "up", ",".join(dict.fromkeys(learned))
+        elif options.discover:
+            host.status, host.reason = "down", _SILENT_REASON
         else:
-            host.status = "down" if options.discover else "unknown"
-        host.reason = ",".join(dict.fromkeys(learned)) or "no-response"
+            host.status, host.reason = "unknown", "no-response"
         host.ended_at = int(time.time())
         emit("host", address, detail=host.status)
         if on_host:
@@ -268,6 +271,11 @@ async def scan(
         result.hosts_total = len(result.hosts)
         result.hosts_up = sum(host.status == "up" for host in result.hosts)
         result.hosts_down = sum(host.status == "down" for host in result.hosts)
+        if result.hosts_down:
+            result.warnings.append(
+                f"{result.hosts_down} host(s) gave no response and seem down; "
+                "a host behind a firewall is silent too."
+            )
         record = {
             "kind": "netscan",
             "scope": asdict(scope),

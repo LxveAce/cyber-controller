@@ -51,6 +51,8 @@ HTTP_PORTS = frozenset((
     8123, 8161, 8200, 8443, 8500, 8530, 8531, 8888, 9000, 9090, 9200, 15672, 28017
 ))  # fmt: skip
 PRINTER_PORTS = range(9100, 9108)
+# Silence does not prove a host is down: a host behind a filter is silent too.
+SILENT_REASON = "no response, seems down"
 _DNS_SLOTS = threading.BoundedSemaphore(4)
 _MAX_CERTIFICATE_NAMES = 100
 _MAX_CERTIFICATE_NAME_LENGTH = 253
@@ -498,7 +500,7 @@ def run_scan(
                 answered = next((port for port in discovered if port.state == "open"), None)
                 answered = answered or next((p for p in discovered if p.state == "closed"), None)
                 host.status = "up" if answered else "down"
-                host.reason = answered.reason if answered else "no-response"
+                host.reason = answered.reason if answered else SILENT_REASON
             if host.status == "up":
                 ports = await scan_ports(address, options.ports, options.services)
                 if len(ports) != len(options.ports):
@@ -535,7 +537,10 @@ def run_scan(
                         host.hostnames.append(Hostname(name=name, type="PTR"))
             host.ended_at = int(now())
             result.hosts.append(host)
-            on_output(f"{address} is {host.status} ({host.reason}).")
+            if host.status == "down":
+                on_output(f"{address} seems down (no response).")
+            else:
+                on_output(f"{address} is {host.status} ({host.reason}).")
             on_host(host)
             if targets.count:
                 on_progress(min(99, len(result.hosts) * 100 // targets.count))
@@ -596,5 +601,13 @@ def run_scan(
     result.hosts_total = len(result.hosts)
     if result.state == "done":
         on_progress(100)
-    on_output(f"Scan {result.state}: {result.hosts_up} up, {result.hosts_down} down.")
+    if result.hosts_down:
+        result.warnings.append(
+            f"{result.hosts_down} host(s) gave no response and seem down; "
+            "a host behind a firewall is silent too."
+        )
+    on_output(
+        f"Scan {result.state}: {result.hosts_up} up, "
+        f"{result.hosts_down} seem down (no response)."
+    )
     return result

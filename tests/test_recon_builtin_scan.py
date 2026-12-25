@@ -304,11 +304,13 @@ def test_closed_port_summary(engine):
     ("failure", "status", "reason"),
     [
         (ConnectionRefusedError(), "up", "conn-refused"),
-        (TimeoutError(), "down", "no-response"),
+        (TimeoutError(), "down", "no response, seems down"),
     ],
 )
 def test_discovery_outcomes(engine, failure, status, reason):
     from src.core.recon.targets import parse_targets
+
+    lines = []
 
     async def connection(host, port):
         raise failure
@@ -316,7 +318,7 @@ def test_discovery_outcomes(engine, failure, status, reason):
     result = engine.run_scan(
         parse_targets("127.0.0.1"),
         engine.BuiltinOptions(ports=(20000,), services=False, names=False),
-        on_output=lambda line: None,
+        on_output=lines.append,
         on_host=lambda host: None,
         on_progress=lambda value: None,
         should_cancel=lambda: False,
@@ -326,6 +328,9 @@ def test_discovery_outcomes(engine, failure, status, reason):
     assert (result.hosts[0].status, result.hosts[0].reason) == (status, reason)
     if status == "down":
         assert not result.hosts[0].ports
+        assert "127.0.0.1 seems down (no response)." in lines
+        assert "Scan done: 0 up, 1 seem down (no response)." in lines
+        assert any("seem down" in note and "silent" in note for note in result.warnings)
 
 
 def test_cancel_retains_finished_hosts_and_stops_connecting(engine):
