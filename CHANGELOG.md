@@ -13,15 +13,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Scanner node sightings are placed only at a GPS fix from the last five seconds, like every other source.
 - A field subscriber that fails is logged with its cause, and the drive status names it and the type of its error.
 - Quarantining a saved drive part says that its rows stay in the drive's records and exports until the whole drive is deleted.
-- The network scanner reports a port as open when its service resets or closes the connection after accepting it, and counts a host that refuses connections as up and a host that gives no answer as down.
 - The network scanner reports a port as open when its service resets or closes the connection after accepting it, and counts a host that refuses connections as up. A host that gives no answer is counted as down and shown as seeming down, since a filtered host is silent too.
 - UDP scans accept any port, so `--udp top:20` and lists such as `snmp` work. Ports without a known request get an empty datagram, and each result says which probe produced it.
 - A host scanned for the first time gets its hardware address, and MySQL on port 3306 is named.
 - The built-in scan sends its HTTP request only to web ports, so a network printer on 9100 no longer prints it. The scan request's `probe_every_port` option still sends it to every silent open port, and the review of the scan says a printer will print it.
-## [Unreleased]
-
-### Fixed
-
 - Offline recordings keep source interfaces and snapshot lengths. Merging simple packets from different interfaces uses separate PCAPNG sections when required.
 - Packets opens complete frames before a cut record and shows the offset where reading stopped.
 - The map rejects cut captures so a partial list of places cannot appear complete.
@@ -31,6 +26,16 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Field services explain startup failures without showing exception details and retry on the first request after 30 seconds.
 - Saving notification preferences keeps other changes made in Alert audio, and vice versa.
 - The analyzer file pickers now reject the same reserved Windows names.
+- Writing an OS image to a card refuses the disk the computer runs from. Before the first byte it lists the cards again and checks the chosen card's size and identity, then checks the drive it opened: its size on Linux and macOS, its disk identity on Windows. It refuses a card whose volumes are still mounted.
+- Downloaded OS images are kept in a private folder inside the app's own folder, not in the shared temporary folder. An image kept from an earlier write is checked against its recorded hash before it is used again.
+- On Linux and macOS the older software tab no longer writes through `sudo dd` with none of these checks. Writing a card there needs the app to run with administrator rights, and the refusal says so.
+- The safety lamp reads the safety state when a page opens and after every command that is more than a read. A reading older than 30 seconds, or one overtaken by a newer change, shows NOT SURE with the reason instead of an old all-clear.
+- A workspace command that fails says that it failed and gives a reference to its log entry, in words different from an interrupted one.
+- When the access state cannot be read, stop commands still go through and every other command is refused with that reason. The page no longer treats the person as a viewer without saying why.
+- Calculator works in the workspace.
+- A workspace page that holds only previews no longer shows sample data as if it were the app's own. History, Incidents, Sensing, Followers, Graph, Survey, Recovery, Targets and Rules open the existing page for the same subject, and Missions says it is not built in this version.
+- A saved layout that cannot be read is reported on the page once, with the cause in the log.
+- A receiver stop that could not be confirmed when leaving a page is reported on the next page.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
