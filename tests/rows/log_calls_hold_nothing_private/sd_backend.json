@@ -3,6 +3,6 @@
     "table": "ALLOWED",
     "file": "src/core/backends/sd_backend.py",
     "call": "log.warning(\"unreadable stamp %s, unpacking again: %s\", path, exc)",
-    "why": "A file of the app's own, beside an unpacked image in its private image folder. The home folder in its path holds the person's user name, which a report takes out (diagnostics.redact). The error names a position in the stamp, not what it holds."
+    "why": "A file of the app's own, beside an unpacked image in its private image folder, whose path the same job already prints to its own lines. The home folder in the path holds the person's user name, which stays in the raw log and which a report takes out (diagnostics.redact). The error is a JSON or ASCII decode error: it names a position in the stamp and, for ASCII, the one byte that would not decode."
   }
 ]
