@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 
+from src.core import tool_process
 from src.core.backends import adb_backend as a
 
 
@@ -20,6 +21,11 @@ def test_find_installer(tmp_path):
     assert found and found.endswith("installer.exe")
 
 
+def a_mark_for_an_install():
+    """A mark for an install of a test, whose work runs for as long as the test does."""
+    return tool_process._write_mark("an install of the test", lambda: True)
+
+
 def test_install_orbic_network_argv_and_password_masked(monkeypatch):
     monkeypatch.setattr(a, "find_installer", lambda *args, **kw: "C:/tools/installer.exe")
     captured = {}
@@ -30,7 +36,8 @@ def test_install_orbic_network_argv_and_password_masked(monkeypatch):
         return 0
 
     lines = []
-    rc = a.install_orbic_network("s3cr3t-pw", lines.append, admin_ip="192.168.1.1",
+    rc = a.install_orbic_network("s3cr3t-pw", lines.append, mark=a_mark_for_an_install(),
+                                 admin_ip="192.168.1.1",
                                  runner=fake_runner).code
     assert rc == 0
     argv = captured["argv"]
@@ -42,7 +49,8 @@ def test_install_orbic_network_argv_and_password_masked(monkeypatch):
 def test_install_orbic_network_no_installer_fails(monkeypatch):
     monkeypatch.setattr(a, "find_installer", lambda *args, **kw: None)
     lines = []
-    rc = a.install_orbic_network("pw", lines.append, allow_provision=False).code
+    rc = a.install_orbic_network("pw", lines.append, mark=a_mark_for_an_install(),
+                                 allow_provision=False).code
     assert rc == 1
     assert any("not available" in ln for ln in lines)
 
@@ -50,7 +58,8 @@ def test_install_orbic_network_no_installer_fails(monkeypatch):
 def test_install_orbic_network_nonzero_exit_is_failure(monkeypatch):
     monkeypatch.setattr(a, "find_installer", lambda *args, **kw: "installer.exe")
     lines = []
-    rc = a.install_orbic_network("pw", lines.append, runner=lambda argv, on_line: 2).code
+    rc = a.install_orbic_network("pw", lines.append, mark=a_mark_for_an_install(),
+                                 runner=lambda argv, on_line: 2).code
     assert rc == 2
     assert any("ended with an error (exit 2)" in ln for ln in lines)
 

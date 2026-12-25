@@ -1208,6 +1208,11 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     assert PASSWORD not in str(body)
 
 
+def a_mark_for_an_install():
+    """A mark for an install of a test, whose work runs for as long as the test does."""
+    return tool_process._write_mark("an install of the test", lambda: True)
+
+
 def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypatch):
     """Silence can't rule out a login or changes to files on the device."""
     from src.core.backends import adb_backend
@@ -1221,6 +1226,7 @@ def test_an_install_the_app_ended_is_not_said_to_have_installed_nothing(monkeypa
     lines: list = []
 
     assert adb_backend.install_orbic_network(PASSWORD, lines.append,
+                                             mark=a_mark_for_an_install(),
                                              runner=runner).code == -1
     assert lines[1:] == [
         "[ended] installer printed nothing for 10 minutes, so the app ended it.",
@@ -1235,6 +1241,7 @@ def test_an_installer_that_ended_with_minus_one_by_itself_was_not_ended_by_the_a
     lines: list = []
 
     assert adb_backend.install_orbic_network(PASSWORD, lines.append,
+                                             mark=a_mark_for_an_install(),
                                              runner=lambda argv, on_line: -1).code == -1
     assert lines == [f"[error] {flash_core.tool_ended(-1, 'installer').message}"]
 
@@ -1245,9 +1252,9 @@ def test_an_installer_that_ends_by_itself_answers_as_before(code, tmp_path):
     from src.core.backends import adb_backend
 
     lines: list = []
-    answer = adb_backend._default_installer_runner(
+    answer = adb_backend._default_installer_runner(tool_process.Command(
         [sys.executable, "-c", f"print('done'); raise SystemExit({code})", "--admin-password",
-         PASSWORD], lines.append)
+         PASSWORD], a_mark_for_an_install()), lines.append)
 
     assert answer == code and lines[1:] == ["done"]
     assert PASSWORD not in str(lines)
@@ -1292,8 +1299,9 @@ def test_the_installer_is_named_by_its_name(tmp_path):
     from src.core.backends import adb_backend
 
     lines: list = []
-    adb_backend._default_installer_runner(
-        [sys.executable, "-c", "print('done')", "--admin-password", PASSWORD], lines.append)
+    adb_backend._default_installer_runner(tool_process.Command(
+        [sys.executable, "-c", "print('done')", "--admin-password", PASSWORD],
+        a_mark_for_an_install()), lines.append)
 
     assert lines == [f"$ {PYTHON} -c print('done') --admin-password ***", "done"]
 
@@ -1311,6 +1319,7 @@ def test_an_installer_that_could_not_be_started_answers_as_before(tmp_path):
 
     lines: list = []
 
-    assert adb_backend._default_installer_runner(
-        [str(tmp_path / "no-installer.exe"), "--admin-password", PASSWORD], lines.append) == 1
+    assert adb_backend._default_installer_runner(tool_process.Command(
+        [str(tmp_path / "no-installer.exe"), "--admin-password", PASSWORD],
+        a_mark_for_an_install()), lines.append) == 1
     assert lines[1].startswith("[error] ") and PASSWORD not in str(lines)

@@ -19,24 +19,10 @@ from src.core import flash_core, qflipper_tool, tool_process
 from src.core.backends import adb_backend
 from src.ui.web import server_lifecycle
 from src.ui.web.server_lifecycle import CloseWork
-from tests.test_a_write_is_marked_when_its_tool_starts import (
-    RUNNER_AT,
-    off_the_ways,
-    place_of,
-    port_named,
-    runner_of,
-    the_way_here,
-)
-from tests.test_every_tool_start_is_listed import (
-    RESERVED,
-    ROOT,
-    STARTS,
-    callers_wrong,
-    references,
-    sources_under,
-    what_is_wrong,
-)
+from tests.test_a_write_is_marked_when_its_tool_starts import RUNNER_AT, place_of, port_named
 from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
+
+ROOT = Path(__file__).resolve().parent.parent
 
 CLI = "C:/tools/qFlipper-cli.exe"
 FLIPPER = "the Flipper over USB"
@@ -323,7 +309,7 @@ def test_a_rayhunter_install_is_named_by_the_close_and_held_until_it_ends(
     rig.start()
     seen = []
 
-    def installs(password, on_line, *, admin_ip, admin_username):
+    def installs(password, on_line, *, mark, admin_ip, admin_username):
         seen.append(rig.app.extensions["cc_close_hold"].request())
         return adb_backend.Installed(0, True)
 
@@ -366,7 +352,7 @@ def test_a_rayhunter_install_that_raises_is_let_go(rig, monkeypatch):  # noqa: F
     rig.start()
     rig.app.testing = False
 
-    def raises(password, on_line, *, admin_ip, admin_username):
+    def raises(password, on_line, *, mark, admin_ip, admin_username):
         raise RuntimeError("the stand-in of the installer broke")
 
     monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
@@ -384,7 +370,7 @@ def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp
     not."""
     tool, second = Tool(here, monkeypatch), []
 
-    def installs(password, on_line, *, admin_ip, admin_username):
+    def installs(password, on_line, *, mark, admin_ip, admin_username):
         second.append(apart(lambda: control(here, "wipe", tmp_path)))
         return adb_backend.Installed(0, True)
 
@@ -398,42 +384,20 @@ def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp
     assert tool.argvs == [qflipper_tool.build_wipe_argv(CLI)]
 
 
-def test_the_two_starts_are_listed_as_reserved():
-    assert STARTS["src/core/backends/adb_backend.py"]["_default_installer_runner"].kind \
-        == RESERVED
-    assert STARTS["src/ui/web/app.py"]["create_app.api_qflipper_control"].kind == RESERVED
-    assert what_is_wrong(sources_under(ROOT), STARTS) == []
-
-
 ADB = "src/core/backends/adb_backend.py"
 WEB = "src/ui/web/app.py"
-#: Expected callers by file, function and count. Passing a function as a value counts as a call.
-#: The qFlipper route starts its own tool. The Rayhunter route calls the installer, which
-#: supplies a default runner.
-CALLED_FROM = {
-    (WEB, "create_app.api_qflipper_control"): {},
-    (ADB, "_default_installer_runner"): {(ADB, "install_orbic_network"): 1},
-    (ADB, "install_orbic_network"): {(WEB, "create_app.api_rayhunter_install"): 1},
-}
 #: The Orbic's address a person names, which is not the installer's own.
 ADDRESS = "192.168.8.1"
 
 
-def test_every_place_that_calls_the_two_writes_is_pinned():
-    assert callers_wrong(sources_under(ROOT), CALLED_FROM) == []
-
-
 def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypatch):  # noqa: F811
-    """Follow the requested Orbic address through each caller to the fake installer and
-    its reservation.
-    """
+    """Follow the requested Orbic address to the fake installer and its reservation."""
     rig.start()
     seen = []
 
     def run(argv, on_line, **how):
         seen.append((argv[argv.index("--admin-ip") + 1],
-                     rig.app.extensions["cc_close_hold"].request().work,
-                     the_way_here(sys._getframe(1))))
+                     rig.app.extensions["cc_close_hold"].request().work))
         return 0
 
     monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
@@ -445,12 +409,9 @@ def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypa
                       {"admin_password": "a-password-of-a-test", "admin_ip": ADDRESS})
 
     assert answer.status_code == 200
-    (told, work, way), = seen
+    (told, work), = seen
     assert told == ADDRESS
     assert [item.target for item in work] == [f"the Orbic at {ADDRESS}"]
-    sources = sources_under(ROOT)
-    assert off_the_ways([ref for function in CALLED_FROM
-                         for ref in references(sources, *function)], [way]) == []
 
 
 @pytest.mark.parametrize("op", ["update", "restore", "erase", "wipe"])
@@ -496,12 +457,18 @@ def a_rayhunter_install(web, monkeypatch, tmp_path):
     return (lambda: install(web)), (("Rayhunter install", "the Orbic at 192.168.1.1"),)
 
 
-#: Each reserved start needs a request and the work that closing the app should report.
+#: Each start the web app makes itself, with a request and the work that closing the app should
+#: report.
 WITNESSES = {
     (WEB, "create_app.api_qflipper_control"): {
         f"a qFlipper {op}": a_qflipper_op(op)
         for op in ("update", "restore", "erase", "wipe", "backup")},
     (ADB, "_default_installer_runner"): {"a Rayhunter install": a_rayhunter_install},
+}
+#: The runner each place starts its tool with, as RUNNER_AT names it.
+STARTED_WITH = {
+    (WEB, "create_app.api_qflipper_control"): "flash_core._run_stream",
+    (ADB, "_default_installer_runner"): "tool_process.run",
 }
 EACH_WITNESS = [(file, place, way) for (file, place), ways in WITNESSES.items() for way in ways]
 
@@ -511,13 +478,16 @@ def test_every_qflipper_op_has_its_witness():
         f"a qFlipper {op}" for op in qflipper_tool.CONTROL_OPS)
 
 
-def test_every_reserved_start_has_its_witness():
-    reserved = sorted((file, place) for file, places in STARTS.items()
-                      for place, entry in places.items() if entry.kind == RESERVED)
+def noting_marks(monkeypatch) -> list:
+    """Each mark made while the test runs."""
+    made, make = [], tool_process._write_mark
 
-    assert [f"{file}, in {place}: a reserved start with no witness"
-            for file, place in reserved if (file, place) not in WITNESSES] == []
-    assert sorted(WITNESSES) == reserved
+    def noted(label, live):
+        made.append(make(label, live))
+        return made[-1]
+
+    monkeypatch.setattr(tool_process, "_write_mark", noted)
+    return made
 
 
 @pytest.mark.parametrize("file, place, way", EACH_WITNESS,
@@ -525,12 +495,15 @@ def test_every_reserved_start_has_its_witness():
 def test_a_reserved_start_is_held_while_its_tool_runs(
         rig, monkeypatch, tmp_path, file, place, way):  # noqa: F811
     """Check at tool startup so a late reservation cannot hide an unprotected start. A
-    repeat request must fail without starting the tool again.
+    repeat request must fail without starting the tool again. A write is handed the very mark
+    the tracker made with its reservation, live while the tool runs and dead once the request
+    has answered; a backup reads the Flipper and says so, with no mark.
     """
     rig.start()
     ask, named = WITNESSES[(file, place)][way](rig, monkeypatch, tmp_path)
-    module, name, ended = RUNNER_AT[runner_of(file, place)]
-    before, witnessed, inside = getattr(module, name), [], []
+    module, name, ended = RUNNER_AT[STARTED_WITH[(file, place)]]
+    before, witnessed, inside, handed = getattr(module, name), [], [], []
+    made = noting_marks(monkeypatch)
 
     def tool(*args, **kwargs):
         caller = sys._getframe(1)
@@ -539,6 +512,11 @@ def test_a_reserved_start_is_held_while_its_tool_runs(
             return before(*args, **kwargs)
         inside.append(True)
         if len(inside) == 1:
+            command = args[0]
+            touches = getattr(command, "touches", None)
+            handed.append((type(command), touches,
+                           isinstance(touches, tool_process.WriteMark)
+                           and touches._why_not() == ""))
             decision = rig.app.extensions["cc_close_hold"].request()
             apart(ask)
             witnessed.append(Witnessed(decision.may_close,
@@ -554,3 +532,17 @@ def test_a_reserved_start_is_held_while_its_tool_runs(
     assert witnessed == [Witnessed(False, named, False)]
     assert answer.status_code == 200
     assert nothing_reserved(rig)
+    if way == "a qFlipper backup":
+        assert made == []
+        assert handed == [(tool_process.Command, tool_process.Touch.READS_BOARD, False)]
+        return
+    # A second qFlipper request is refused at the Flipper's hold, before it reserves; a second
+    # install reserves, and is refused by the installer's own hold before it starts.
+    assert len(made) == (2 if way == "a Rayhunter install" else 1)
+    assert handed == [(tool_process.Command, made[0], True)]
+    monkeypatch.setattr(tool_process.subprocess, "Popen", lambda *a, **k: pytest.fail(
+        "a process was created"))
+    for mark in made:
+        with pytest.raises(tool_process.StaleMark):
+            tool_process.run(tool_process.Command(["a-tool"], mark), print, echo="$ a-tool",
+                             name="a-tool", silence=1)

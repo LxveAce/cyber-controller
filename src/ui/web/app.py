@@ -1612,12 +1612,17 @@ def create_app(
                     held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
                 except qflipper_tool.FlipperBusy as busy:
                     return jsonify({"error": str(busy)}), 409
-                held.callback(work.reserve(
-                    f"qFlipper {op}", must_finish=True,
-                    kind="erase" if op == "erase" else f"qFlipper {op}",
-                    target=_FLIPPER_OVER_USB))
-            run = flash_core.stream_result(flash_core._run_stream(argv, capture, result=True),
-                                           said)
+                kind = "erase" if op == "erase" else f"qFlipper {op}"
+                if writes:
+                    release, touches = work.reserve_write(f"qFlipper {op}", kind=kind,
+                                                          target=_FLIPPER_OVER_USB)
+                else:
+                    release = work.reserve(f"qFlipper {op}", must_finish=True, kind=kind,
+                                           target=_FLIPPER_OVER_USB)
+                    touches = tool_process.Touch.READS_BOARD
+                held.callback(release)
+            run = flash_core.stream_result(flash_core._run_stream(
+                tool_process.Command(argv, touches), capture, result=True), said)
         outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
                                         writes_board=writes)
         if not outcome.ok:
@@ -1678,11 +1683,11 @@ def create_app(
         with _start_lock:
             if _closing.is_set():
                 return _closing_answer()
-            release = work.reserve("Rayhunter install", must_finish=True,
-                                   kind="Rayhunter install", target=f"the Orbic at {admin_ip}")
+            release, mark = work.reserve_write("Rayhunter install", kind="Rayhunter install",
+                                               target=f"the Orbic at {admin_ip}")
         try:
             installed = adb_backend.install_orbic_network(
-                pw, lambda ln: log_lines.append(str(ln)), admin_ip=admin_ip,
+                pw, lambda ln: log_lines.append(str(ln)), mark=mark, admin_ip=admin_ip,
                 admin_username=admin_user)
         finally:
             release()

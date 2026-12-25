@@ -1110,7 +1110,7 @@ def _atomic_promote(staging: str, dest: str) -> None:
         shutil.rmtree(backup, ignore_errors=True)
 
 
-def _default_installer_runner(argv: List[str], on_line: Line, *,
+def _default_installer_runner(argv: tool_process.Command, on_line: Line, *,
                               result: bool = False) -> int | flash_core.StreamResult:
     """Stream the installer's output; the argv is logged with the admin password masked.
 
@@ -1134,12 +1134,17 @@ def _default_installer_runner(argv: List[str], on_line: Line, *,
 
 
 @_one_install_at_a_time(Installed(1, False))
-def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str = "192.168.1.1",
-                          admin_username: str = "admin", reset_config: bool = False,
-                          allow_provision: bool = True,
-                          runner: Optional[Callable[[List[str], Line], int]] = None) -> Installed:
+def install_orbic_network(admin_password: str, on_line: Line, *, mark: tool_process.WriteMark,
+                          admin_ip: str = "192.168.1.1", admin_username: str = "admin",
+                          reset_config: bool = False, allow_provision: bool = True,
+                          runner: Optional[Callable[[tool_process.Command, Line], int]] = None,
+                          ) -> Installed:
     """Install rayhunter on the Orbic RC400L via the official NETWORK installer. Its code is 0 on
     success, and it says whether the Orbic was written.
+
+    *mark* is the mark of this write, made by the owner of the work with its note that a board
+    is being written; the installer is started with it. A refusal before the start leaves it
+    unspent.
 
     Provisions the installer first if it is not present (allow_provision). The admin password is passed
     to the installer but never echoed (the log line masks it). Never reports success on a no-op: a
@@ -1159,13 +1164,14 @@ def install_orbic_network(admin_password: str, on_line: Line, *, admin_ip: str =
             "--admin-password", admin_password]
     if reset_config:
         argv.append("--reset-config")
+    command = tool_process.Command(argv, mark)
     said: list[str] = []
 
     def capture(line: str) -> None:
         said.append(line)
         on_line(line)
 
-    raw = (run(argv, capture, result=True) if runner is None else run(argv, capture))
+    raw = (run(command, capture, result=True) if runner is None else run(command, capture))
     ended = flash_core.stream_result(raw, said)
     outcome = flash_core.tool_ended(ended.code, inst, seen_gone=ended.seen_gone)
     if not outcome.ok:

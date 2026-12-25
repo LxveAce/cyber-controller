@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from src.core import tool_process
 from src.core.lifecycle import ScopeClosedError, dispatch_owned
 
 log = logging.getLogger(__name__)
@@ -322,18 +323,40 @@ class WorkTracker:
     """
 
     def __init__(self) -> None:
-        self._condition = threading.Condition()
+        # Reentrant, so that reserve_write can make its mark in the same hold as the note.
+        self._condition = threading.Condition(threading.RLock())
         self._active: list[TrackedWork] = []
         self._closing = False
 
     def reserve(self, label: str = _UNNAMED_WORK, *,
                 must_finish: bool = False, kind: str = "work",
                 target: str = "", relation: str = "on") -> Callable[[], None]:
-        entry = TrackedWork(label, must_finish, kind, target or label, relation)
+        """Note work the close waits for, and give the call that lets it go. Work that must
+        finish and writes no board, such as a backup, is reserved here with ``must_finish``."""
+        release, _live = self._reserve(
+            TrackedWork(label, must_finish, kind, target or label, relation))
+        return release
+
+    def reserve_write(self, label: str, *, kind: str, target: str,
+                      relation: str = "on") -> tuple[Callable[[], None], tool_process.WriteMark]:
+        """Note a board write that must finish, and make the mark its tool is started with.
+
+        The close reads this note, so the mark is made with it under one hold of the lock: a
+        close cannot land between them. The mark is live until the release is called, and is
+        good for the start of one tool.
+
+        Raises:
+            ScopeClosedError: the app is closing; no mark is made.
+        """
+        entry = TrackedWork(label, True, kind, target or label, relation)
         with self._condition:
-            if self._closing:
-                raise ScopeClosedError("web runtime is closing")
-            self._active.append(entry)
+            release, live = self._reserve(entry)
+            return release, tool_process._write_mark(
+                f"{entry.kind} {entry.relation} {entry.target}", live)
+
+    def _reserve(self, entry: TrackedWork) -> tuple[Callable[[], None], Callable[[], bool]]:
+        """Note *entry*, and give the call that lets it go and the call that says it has not
+        been let go of yet."""
         released = False
 
         def release() -> None:
@@ -344,7 +367,11 @@ class WorkTracker:
                     self._active.remove(entry)
                     self._condition.notify_all()
 
-        return release
+        with self._condition:
+            if self._closing:
+                raise ScopeClosedError("web runtime is closing")
+            self._active.append(entry)
+        return release, lambda: not released
 
     def snapshot(self) -> tuple[TrackedWork, ...]:
         with self._condition:

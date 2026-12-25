@@ -28,8 +28,6 @@ from tests.test_an_image_written_to_a_drive_is_marked_as_writing import (
     write_an_image,
 )
 from tests.test_every_tool_start_is_listed import (
-    RUNNERS,
-    STARTS,
     Reference,
     callers_wrong,
     named_as,
@@ -369,10 +367,7 @@ TOLD_BY = {
 def runner_of(file: str, place: str) -> str:
     if (file, place) in COPIES:
         return DONE_BY[(file, place)]
-    if (file, place) in ROWS:
-        return ROWS[(file, place)].runner
-    (name,) = STARTS[file][place].calls
-    return name if "." in name else f"{RUNNERS[file][0]}.{name}"
+    return ROWS[(file, place)].runner
 
 
 def place_of(code) -> str:

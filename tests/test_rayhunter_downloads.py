@@ -20,7 +20,7 @@ from pathlib import Path
 import conftest
 import pytest
 
-from src.core import downloads, flash_core, releases
+from src.core import downloads, flash_core, releases, tool_process
 from src.core.backends import adb_backend
 from tests.github_stand_in import ITS_OWN, Answer, GitHub, asset, refusal_sent_at
 
@@ -119,6 +119,11 @@ def no_wait_for_a_hold(monkeypatch):
     monkeypatch.setattr(adb_backend, "_INSTALL_HOLD", NoWaiting(adb_backend._INSTALL_HOLD))
 
 
+def a_mark_for_an_install():
+    """A mark for an install of a test, whose work runs for as long as the test does."""
+    return tool_process._write_mark("an install of the test", lambda: True)
+
+
 class Orbic:
     """Use a private tools folder for the simulated Windows install."""
 
@@ -139,6 +144,7 @@ class Orbic:
 
     def install(self) -> int:
         return adb_backend.install_orbic_network("a password", self.said.append,
+                                                mark=a_mark_for_an_install(),
                                                 runner=self.run).code
 
 
@@ -731,6 +737,7 @@ def test_a_delete_of_the_archive_while_it_is_unpacked_is_refused_and_the_install
 
     if install == "the network install":
         assert adb_backend.install_orbic_network("a password", on_line,
+                                                 mark=a_mark_for_an_install(),
                                                  runner=orbic.run).code == 0
     else:
         assert adb_backend.install_rayhunter(on_line) == 0
@@ -790,6 +797,7 @@ def test_a_second_install_while_the_first_fetches_the_archive_ends_at_once(
         asked = list(orbic.github.asked)
         if second == "the network install":
             ended = adb_backend.install_orbic_network("a password", said.append,
+                                                      mark=a_mark_for_an_install(),
                                                       runner=orbic.run).code
         else:
             ended = adb_backend.install_rayhunter(said.append)
@@ -827,7 +835,7 @@ class Installer:
 def installs(installer):
     return {
         "the network install": lambda on_line: adb_backend.install_orbic_network(
-            "a password", on_line, runner=installer).code,
+            "a password", on_line, mark=a_mark_for_an_install(), runner=installer).code,
         "the older install": lambda on_line: adb_backend.install_rayhunter(on_line),
     }
 
