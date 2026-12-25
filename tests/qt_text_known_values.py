@@ -521,7 +521,7 @@ KNOWN = [
      "f'This will ERASE EVERYTHING on:\\n\\n    {name}\\n\\nand write {e.name} {self._resolved.ver"
      "sion}.\\n\\nContinue?'", BOARD),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash',
-     "f'Flashing {e.name} {self._resolved.version} -> {device} …'", BOARD),
+     "f'Flashing {e.name} {self._resolved.version} -> {target.device} …'", BOARD),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_check', 'self._on_resolved', REPLY),
     ('src/ui/qt/software_tab.py', 'SoftwareTab._on_flash', 'self._on_progress', TOOL),
     # src/ui/qt/suicide_dialog.py
