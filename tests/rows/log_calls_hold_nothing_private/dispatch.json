@@ -2,7 +2,7 @@
   {
     "table": "ALLOWED",
     "file": "src/ui/web/workspace/kit/dispatch.py",
-    "call": "logging.getLogger(__name__).error(\"Workspace command %s failed [%s]\\n%s\", call.command[\"id\"], reference, trace)",
-    "why": "Identify a failed check or handler by the installed registry ID and the random reference the person is shown. The trace is formatted first, then cleared of the request's own text values, the account name and the home folder before any log sink sees it."
+    "call": "logging.getLogger(__name__).error(\"Workspace command %s failed [%s]\\n%s\", call.command[\"id\"], reference, _where(error))",
+    "why": "Identify a failed check or handler by the installed registry ID, the reference the person is shown, and where it failed: each exception's class with the code file's folder and name, the line and the function. No message, no request value and no folder above the code file is written."
   }
 ]

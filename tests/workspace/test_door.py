@@ -244,7 +244,13 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert post(post().json["decision"]).status_code == 503
         handler.assert_not_called()
         field.starting = lambda: nullcontext(True)
-        handler.side_effect = RuntimeError("read failed for USB-A password=private")
+        def fail(_call):
+            try:
+                int("Home WiFi 5G")
+            except ValueError as error:
+                raise RuntimeError("read failed for USB-A password=private") from error
+
+        handler.side_effect = fail
         with caplog.at_level(logging.ERROR):
             failed = post(post().json["decision"])
         assert failed.status_code == 503
@@ -252,9 +258,12 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert failed.json["reference"] in failed.json["error"]
         assert failed.json["reference"] in caplog.text
         assert not failed.json.get("interrupted") and b"read failed" not in failed.data
-        assert "Traceback" in caplog.text and "read failed" in caplog.text
-        assert "USB-A" not in caplog.text
-        assert "RuntimeError" in caplog.text and "private" not in caplog.text
+        logged = caplog.text
+        assert logged.index("RuntimeError") < logged.index("ValueError")
+        assert logged.count("  workspace/test_door.py:") == 2 and logged.count(" in fail\n") == 2
+        assert str(Path.home()) not in logged and str(Path(__file__).parent) not in logged
+        for held in ("read failed", "USB-A", "private", "Home WiFi", "invalid literal"):
+            assert held not in logged
         actions = {entry.args[0] for entry in field.audit.call_args_list}
         assert {"workspace_review", "workspace_accepted", "workspace_refused",
                 "workspace_started", "workspace_failed"} <= actions

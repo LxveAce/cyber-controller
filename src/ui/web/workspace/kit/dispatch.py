@@ -14,7 +14,6 @@ from typing import Callable
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
-from src.core import redaction
 from src.ui.web.gate_api import made_here
 
 from . import persistence, query
@@ -151,15 +150,27 @@ def redact(value, withheld):
     return value
 
 
+def _where(error):
+    """Where *error* and each exception it came from were raised: class, file, line, function.
+
+    A file is named by its folder and name alone, so no folder of the person's is written."""
+    parts = []
+    while error is not None and len(parts) < 8:
+        frames = "".join(
+            f"  {'/'.join(Path(frame.f_code.co_filename).parts[-2:])}:{line}"
+            f" in {frame.f_code.co_name}\n"
+            for frame, line in traceback.walk_tb(error.__traceback__))
+        parts.append(f"{type(error).__name__}\n{frames}")
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return "raised while handling\n".join(parts)
+
+
 def _failure(call, error):
     reference = secrets.token_hex(4)
-    # An exception may echo inputs. Scrub the formatted trace before any log sink sees it.
-    inputs = tuple(value for value in call.request.values() if isinstance(value, str) and value)
-    # Supply local values directly because Known.here() can start a subprocess on Windows.
-    known = redaction.Known(secrets=inputs, user_names=(call.user,), homes=(str(Path.home()),))
-    trace = redaction.redact("".join(traceback.format_exception(error)), known).text
+    # A message can echo what a board, a file or the air supplied, as a failed number
+    # conversion does. The log says where the command failed and never what the message held.
     logging.getLogger(__name__).error("Workspace command %s failed [%s]\n%s",
-                                      call.command["id"], reference, trace)
+                                      call.command["id"], reference, _where(error))
     return f"Command failed. Reference {reference}.", reference
 
 
