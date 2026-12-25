@@ -521,3 +521,19 @@ def test_running_entries_are_exactly_the_acts_being_served():
         "held-act-raise": ("unknown", envelope.UNKNOWN),
         "held-act-exit": ("unknown", envelope.UNKNOWN), "held-act-clock": ("done", None),
         "held-act-withhold": ("refused", envelope.WITHHELD)}
+
+
+def test_a_request_made_while_another_is_served_has_its_own_id_and_extras(app):
+    def refusal():
+        reply = app.response_class(json.dumps({"refused": True, "error": "No."}), status=400,
+                                   mimetype="application/json")
+        said = json.loads(envelope.after_invoke(reply).get_data())
+        return said["requestId"], said["code"]
+
+    with app.test_request_context("/api/work/invoke", method="POST"):
+        outer = envelope.request_id()
+        envelope.attach({"code": "conflict"})
+        with app.test_request_context("/api/work/invoke", method="POST"):
+            inner, code = refusal()
+        assert inner != outer and code == "invalid"
+        assert refusal() == (outer, "conflict")

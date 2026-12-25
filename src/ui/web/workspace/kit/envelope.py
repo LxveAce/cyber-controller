@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from flask import abort, current_app, g, jsonify, request, session
+from flask import abort, current_app, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
 from . import failure_text
@@ -62,22 +62,30 @@ CODE_OF_STATUS = {400: "invalid", 401: "denied", 403: "denied", 404: "missing", 
                   410: "closed", 413: "invalid", 429: "rate", 503: "unavailable"}
 
 
+def _own() -> dict:
+    """What this module keeps for one request. It is held on the request: `flask.g` belongs
+    to the application context, which a request made while another is being served shares,
+    so one request's id and extras would answer for both."""
+    return request.environ.setdefault("cc.workspace", {})
+
+
 def attach(extras: dict) -> None:
-    """Keep the adapter's extras for this request in `flask.g` until the hook runs."""
-    g.setdefault("workspace_extras", {}).update(
+    """Keep the adapter's extras for this request until the hook runs."""
+    _own().setdefault("extras", {}).update(
         {key: value for key, value in extras.items() if value is not None})
 
 
 def request_id() -> str:
     """This request's id, made when the header gave none."""
-    if "workspace_request" not in g:
+    own = _own()
+    if "id" not in own:
         sent = request.headers.get(REQUEST_HEADER, "")
-        g.workspace_request = sent if REQUEST_ID.fullmatch(sent) else secrets.token_urlsafe(12)
-    return g.workspace_request
+        own["id"] = sent if REQUEST_ID.fullmatch(sent) else secrets.token_urlsafe(12)
+    return own["id"]
 
 
 def before_invoke() -> None:
-    """Read REQUEST_HEADER into `flask.g`. A missing or malformed one is replaced, never
+    """Read REQUEST_HEADER for this request. A missing or malformed one is replaced, never
     refused."""
     if request.endpoint == INVOKE:
         request_id()
@@ -92,7 +100,7 @@ def after_invoke(response):
     body = response.get_json(silent=True)
     if not isinstance(body, dict):
         return response
-    extras = g.get("workspace_extras", {})
+    extras = _own().get("extras", {})
     body["requestId"] = request_id()
     if response.status_code == 200 and "result" in body:
         body.update({key: extras[key] for key in ("type", "again", "expires") if key in extras})
