@@ -1,3 +1,4 @@
+import json
 from itertools import count
 from types import SimpleNamespace
 
@@ -353,21 +354,27 @@ def test_an_act_that_leaves_by_system_exit_is_unknown():
     assert act(wrapped, "ace", "leaving-act-1").description == DUPLICATE
 
 
+CLOCK_TEXT = "words the clock was given"
+
+
 class ClockStopped(Exception):
     pass
 
 
-def failing_finish(fails=lambda: True):
+def failing_finish(fails=lambda: True, at_start=False):
     """A clock that answers when an act starts and, where *fails* says so, raises when it
-    ends. A start and an end are told apart by a mark on the request."""
+    ends; with *at_start* it raises when the act starts. A start and an end are told apart
+    by a mark on the request."""
     from flask import g
 
     def clock():
         if "clock_started" not in g:
             g.clock_started = True
+            if at_start:
+                raise ClockStopped(CLOCK_TEXT)
             return 1.0
         if fails():
-            raise ClockStopped()
+            raise ClockStopped(CLOCK_TEXT)
         return 2.0
     return clock
 
@@ -377,24 +384,65 @@ def states_of(outcomes, user="ace"):
         return [entry.state for entry in outcomes._entries.values() if entry.user == user]
 
 
-def test_a_finish_that_fails_still_ends_the_entry_and_the_failure_reaches_the_caller():
+def record_lines(caplog):
+    return [entry for entry in caplog.records if entry.name == envelope.__name__]
+
+
+def test_a_clock_that_fails_at_finish_changes_nothing_the_caller_gets(caplog):
     outcomes = envelope.Outcomes(failing_finish())
-    returns = outcomes.recording(lambda call: {}, commands.lane_of)
+    returns = outcomes.recording(lambda call: {"ok": True}, commands.lane_of)
 
     def raises(call):
         raise RuntimeError("the act's own failure")
 
-    assert isinstance(act(returns, "ace", "finish-fails-1"), ClockStopped)
+    assert act(returns, "ace", "finish-fails-1") == {"ok": True}
     error = act(outcomes.recording(raises, commands.lane_of), "ace", "finish-fails-2")
     assert isinstance(error, RuntimeError) and str(error) == "the act's own failure"
     entries = {entry.request_id: entry for entry in outcomes.unseen("ace")}
     assert {key: (entry.state, entry.reason) for key, entry in entries.items()} == {
-        "finish-fails-1": ("unknown", envelope.UNKNOWN),
-        "finish-fails-2": ("unknown", envelope.UNKNOWN)}
+        "finish-fails-1": ("done", None), "finish-fails-2": ("unknown", envelope.UNKNOWN)}
     assert all(entry.finished == entry.started for entry in entries.values())
     assert outcomes._running == set()
+    lines = record_lines(caplog)
+    assert len(lines) == 2
+    for line in lines:
+        text = line.getMessage()
+        assert "Exception" in text and "test_outcomes:" in text
+        assert CLOCK_TEXT not in text and "ClockStopped" not in text
     # Ended, the entry is kept, so its id is still taken.
     assert act(returns, "ace", "finish-fails-1").description == DUPLICATE
+
+
+def test_a_withhold_that_fails_on_a_refusal_keeps_the_refusal(caplog):
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    raw = "Refused with the request's own words"
+
+    def refuse(call):
+        raise Conflict(raw)
+
+    def withhold(value, invocation):
+        raise ValueError(value)
+
+    refuse.withhold = withhold
+    error = act(outcomes.recording(refuse, commands.lane_of), "ace", "refused-act-1")
+    assert isinstance(error, Conflict) and error.description == raw
+    (entry,) = outcomes.unseen("ace")
+    assert (entry.state, entry.reason) == ("refused", envelope.WITHHELD)
+    (line,) = record_lines(caplog)
+    assert raw not in line.getMessage() and raw not in json.dumps(entry.wire())
+    assert "ValueError" in line.getMessage() and "test_outcomes:" in line.getMessage()
+
+
+def test_a_failure_while_reserving_leaves_nothing_running_and_the_id_free():
+    clock = failing_finish(at_start=True)
+    outcomes = envelope.Outcomes(clock)
+    ran = []
+    wrapped = outcomes.recording(lambda call: ran.append(call) or {}, commands.lane_of)
+    error = act(wrapped, "ace", "reserving-act-1")
+    assert isinstance(error, ClockStopped) and ran == []
+    assert outcomes._running == set() and states_of(outcomes) == []
+    outcomes._now = lambda: 1.0
+    assert act(wrapped, "ace", "reserving-act-1") == {} and len(ran) == 1
 
 
 @pytest.mark.parametrize("documents, bound", [
@@ -409,19 +457,10 @@ def test_finishes_that_fail_keep_both_bounds_and_leave_nothing_running(
     outcomes = envelope.Outcomes(failing_finish())
     wrapped = outcomes.recording(lambda call: {}, commands.lane_of)
     for index in range(limit + 6):
-        assert isinstance(act(wrapped, "ace", f"failing-{index:04d}", documents(index)),
-                          ClockStopped)
+        assert act(wrapped, "ace", f"failing-{index:04d}", documents(index)) == {}
         states = states_of(outcomes)
         assert len(states) <= limit and "running" not in states
     assert outcomes.dropped("ace") == 6 and outcomes._running == set()
-
-
-def test_a_handler_that_returned_is_not_done_when_its_finish_failed():
-    outcomes = envelope.Outcomes(failing_finish())
-    error = act(outcomes.recording(lambda call: {"ok": True}, commands.lane_of), "ace",
-                "returned-act-1")
-    assert isinstance(error, ClockStopped)
-    assert states_of(outcomes) == ["unknown"]
 
 
 def test_running_entries_are_exactly_the_acts_being_served():
@@ -429,18 +468,26 @@ def test_running_entries_are_exactly_the_acts_being_served():
 
     from flask import request
 
-    outcomes = envelope.Outcomes(failing_finish(
-        lambda: request.headers[envelope.REQUEST_HEADER].endswith("finish")))
+    def named():
+        return request.headers[envelope.REQUEST_HEADER].split("-")[-1]
+
+    outcomes = envelope.Outcomes(failing_finish(lambda: named() == "clock"))
     release, started = threading.Event(), threading.Semaphore(0)
     ways = {"return": lambda: {}, "refuse": lambda: (_ for _ in ()).throw(Conflict("No.")),
             "raise": lambda: 1 / 0, "exit": lambda: (_ for _ in ()).throw(SystemExit(1)),
-            "finish": lambda: {}}
+            "clock": lambda: {}, "withhold": lambda: (_ for _ in ()).throw(Conflict("No."))}
 
     def held(call):
         started.release()
         assert release.wait(30)
-        return ways[request.headers[envelope.REQUEST_HEADER].split("-")[-1]]()
+        return ways[named()]()
 
+    def withhold(value, invocation):
+        if named() == "withhold":
+            raise ValueError(value)
+        return value
+
+    held.withhold = withhold
     wrapped = outcomes.recording(held, commands.lane_of)
 
     def run(name):
@@ -459,6 +506,9 @@ def test_running_entries_are_exactly_the_acts_being_served():
     for thread in threads:
         thread.join(30)
     assert "running" not in states_of(outcomes) and outcomes._running == set()
-    assert {entry.request_id: entry.state for entry in outcomes.unseen("ace")} == {
-        "held-act-return": "done", "held-act-refuse": "refused", "held-act-raise": "unknown",
-        "held-act-exit": "unknown", "held-act-finish": "unknown"}
+    assert {entry.request_id: (entry.state, entry.reason)
+            for entry in outcomes.unseen("ace")} == {
+        "held-act-return": ("done", None), "held-act-refuse": ("refused", "No."),
+        "held-act-raise": ("unknown", envelope.UNKNOWN),
+        "held-act-exit": ("unknown", envelope.UNKNOWN), "held-act-clock": ("done", None),
+        "held-act-withhold": ("refused", envelope.WITHHELD)}

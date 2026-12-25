@@ -231,7 +231,7 @@ class Failed(Exception):
     already withheld. The core answers 503 for it as for any other."""
 
 
-WITHHELD = "[withheld]"
+WITHHELD = envelope.WITHHELD
 # A value this long is withheld wherever it stands. A shorter one ("y", "ls", "AT" typed to a
 # board) is withheld only as a whole token, since inside a longer word its letters are the
 # word's own. A Secret this short is refused before anything runs.

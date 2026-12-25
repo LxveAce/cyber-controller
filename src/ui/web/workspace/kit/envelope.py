@@ -6,11 +6,12 @@ hook on the blueprint, so the core's own lines stay as they are.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import threading
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -127,6 +128,7 @@ class Entry:
 PER_DOCUMENT = 64
 PER_USER = 256
 UNKNOWN = "The command may have run. Check its result before trying again."
+WITHHELD = "[withheld]"
 # The attributes the core reads from a bound callable.
 CARRIED = ("classify", "subjects", "review", "classification_error")
 
@@ -143,7 +145,9 @@ class Outcomes:
     full, the oldest seen entry goes first. If none is seen, the oldest unseen one goes and
     `dropped` for that user rises by one, so the loss is counted and can be shown. A running
     entry is never taken and does not count. There is one for each request being served and
-    none besides: the wrapper's one exit ends any entry still running as unknown.
+    none besides: `act` reserves inside its protected block and its one exit ends the entry
+    whatever failed. An exception injected into a thread between two instructions is outside
+    what a Python function can guarantee.
 
     A request id names one act: while its act runs, and while its entry is kept, the same
     user's id is refused.
@@ -167,9 +171,31 @@ class Outcomes:
         refused with its description, anything else is unknown."""
         return _Recorded(self, handler, lane_of)
 
+    @contextmanager
+    def act(self, invocation, lane: str, withhold: Callable[[str], str] | None = None):
+        """The one lifecycle of a recorded act; its body is the handler. The id is reserved
+        and the entry made inside it, and a reused id is refused there. However the body
+        leaves, `_close` ends the entry once: done on a return, refused with the reason
+        *withhold* gives on an HTTPException, unknown on anything else."""
+        key = entry = None
+        state, reason = "unknown", UNKNOWN
+        try:
+            key, entry = self._start(invocation, lane)
+            try:
+                yield
+            except HTTPException as error:
+                state, reason = "refused", error.description
+                raise
+            else:
+                state, reason = "done", None
+        finally:
+            if entry is not None:
+                self._close(key, entry, state, reason,
+                            withhold if state == "refused" and reason is not None else None)
+
     def _start(self, invocation, lane) -> tuple[tuple[str, str], Entry]:
         """Reserve the id and make its entry, or refuse an id this user has running or kept:
-        nothing is replaced and nothing runs twice. `_stop` gives the id back."""
+        nothing is replaced and nothing runs twice. `_close` gives the id back."""
         key = (invocation.user, request_id())
         entry = Entry(key[1], invocation.user, invocation.document_id,
                       invocation.command["id"], invocation.command["label"], lane, "running",
@@ -182,23 +208,27 @@ class Outcomes:
             self._entries[key] = entry
         return key, entry
 
-    def _finish(self, entry, state, reason) -> None:
-        """End *entry*. The bound counts ended entries, so room is made here, while this
-        entry is still running and cannot be taken."""
-        finished = self._now()
-        with self._lock:
-            self._end(entry, state, finished, reason)
-
-    def _stop(self, key, entry) -> None:
-        """The wrapper's one exit. It gives the id back and ends the entry as unknown if
-        nothing ended it on the way out, so no entry outlives its request. Its finish time
-        is then its start time: the clock may be what failed, and the act ended no earlier."""
-        with self._lock:
-            self._running.discard(key)
-            if entry.state == "running":
-                self._end(entry, "unknown", entry.started, UNKNOWN)
+    def _close(self, key, entry, state, reason, withhold) -> None:
+        """End *entry* as *state* and give its id back. The state is known from how the act
+        left; only the time and a refusal's withheld reason can fail. Each is read on its
+        own, and a failure is logged by where it happened and gives a fallback: the start
+        time, since the act ended no earlier, and the withheld marker, never the raw reason.
+        Ending under the lock comes last and cannot fail, so no entry outlives its request."""
+        finished = entry.started
+        kept = WITHHELD if withhold is not None else reason
+        try:
+            finished = _guarded("clock", self._now, finished)
+            if withhold is not None:
+                kept = _guarded("withhold", lambda: withhold(reason), kept)
+        finally:
+            with self._lock:
+                self._running.discard(key)
+                if entry.state == "running":
+                    self._end(entry, state, finished, kept)
 
     def _end(self, entry, state, finished, reason) -> None:
+        """Under the lock. The bound counts ended entries, so room is made while this entry
+        is still running and cannot be taken."""
         self._make_room(entry.user, entry.document_id)
         entry.state, entry.finished, entry.reason = state, finished, reason
 
@@ -264,28 +294,24 @@ class _Recorded:
         lane = self._lane_of(invocation.command)
         if lane == "read":
             return self._handler(invocation)
-        outcomes = self._outcomes
-        key, entry = outcomes._start(invocation, lane)
-        try:
-            result = self._handler(invocation)
-        except HTTPException as error:
-            # A declared command's reason may hold its request's text: it leaves withheld.
-            withhold = getattr(self._handler, "__dict__", {}).get("withhold")
-            reason = error.description
-            # The act's own refusal is what the caller hears; the exit ends a failed finish.
-            with suppress(Exception):
-                outcomes._finish(entry, "refused",
-                                 withhold(reason, invocation) if withhold else reason)
-            raise
-        except BaseException:
-            with suppress(Exception):
-                outcomes._finish(entry, "unknown", UNKNOWN)
-            raise
-        else:
-            outcomes._finish(entry, "done", None)
-            return result
-        finally:
-            outcomes._stop(key, entry)
+        # A declared command's reason may hold its request's text: it is kept withheld.
+        withhold = getattr(self._handler, "__dict__", {}).get("withhold")
+        with self._outcomes.act(invocation, lane, withhold and (
+                lambda reason: withhold(reason, invocation))):
+            return self._handler(invocation)
+
+
+def _guarded(where: str, read: Callable[[], Any], fallback: Any) -> Any:
+    """*read*, or *fallback* with one log line saying where it failed and never what the
+    error said."""
+    try:
+        return read()
+    except Exception as error:
+        # The core's module imports this one, so its failure form is reached at call time.
+        from .dispatch import _where
+        logging.getLogger(__name__).error("Workspace outcome record: %s failed\n%s", where,
+                                          _where(error))
+        return fallback
 
 
 def wrap_all(bound: dict[str, Callable], outcomes: Outcomes, lane_of: Any) -> dict[str, Callable]:
