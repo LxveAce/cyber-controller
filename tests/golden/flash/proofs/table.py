@@ -1,0 +1,357 @@
+"""Read version-specific evidence for the lines a flash program can print."""
+
+import ast
+import json
+import re
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from pathlib import Path, PureWindowsPath
+
+ROOT = Path(__file__).resolve().parents[1]
+_PROJECT = ROOT.parents[2]
+_PROCESS = (
+    "src/core/tool_process.py:_pass_on",
+    "src/core/tool_process.py:_as_names",
+    "src/core/tool_process.py:run",
+)
+_STREAM = _PROCESS + (
+    "src/core/flash_core.py:_tool_environment",
+    "src/core/flash_core.py:_plain",
+    "src/core/flash_core.py:_run_stream",
+)
+WRAPPERS: Mapping[str, tuple[str, ...]] = {
+    "esptool": _STREAM + (
+        "src/core/flash_core.py:_in_the_names_of_5",
+        "src/core/flash_core.py:esptool_argv",
+        "src/app.py:main",
+        "src/app.py:_run_bundled_esptool",
+        "src/core/cyd_detect.py:_flash_probe",
+    ),
+    "realtek": _PROCESS + ("src/core/backends/rtl8720_backend.py:_run_stream",),
+    "qflipper": _STREAM,
+    "dfuutil": _STREAM,
+    "ccbsl": _STREAM,
+    "hackrf": _STREAM,
+    "nrfutil": _STREAM,
+    "adafruit-nrfutil": _STREAM,
+}
+
+
+class BadTable(ValueError):
+    """Names the file, version, line and reason for refusing the evidence."""
+
+
+@dataclass(frozen=True)
+class SourceAt:
+    excerpt: str
+    fixed: str
+    reading: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Line:
+    pattern: str
+    example: str
+    on: tuple[str, ...]
+    said: tuple[str, ...] = ()
+    source: SourceAt | None = None
+
+
+@dataclass(frozen=True)
+class Version:
+    commands: tuple[str, ...]
+    wrappers: Mapping[str, str]
+    before: tuple[Line, ...]
+    writing: tuple[Line, ...]
+    stopped_before: tuple[Line, ...]
+
+
+@dataclass(frozen=True)
+class Table:
+    tool: str
+    versions: Mapping[str, Version]
+
+
+@dataclass(frozen=True)
+class Recording:
+    shape: int
+    tool: str
+    version: str
+    platform: str
+    made_by: str
+    argv: tuple[str, ...]
+    board: str
+    end: int | str
+    gone: bool
+    shows: str
+    lines: tuple[str, ...]
+
+
+class _Object(dict):
+    # Keep duplicates until the enclosing version and line are known.
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        counts = Counter(key for key, _ in pairs)
+        self.duplicates = [key for key, count in counts.items() if count > 1]
+
+
+def _read(path, where):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_Object)
+    except (OSError, ValueError) as error:
+        raise BadTable(f"{where} rule 11 cannot read JSON: {error}") from error
+
+
+def _object(value, where, required=None, optional=(), missing_rule=11):
+    if not isinstance(value, _Object):
+        raise BadTable(f"{where} rule 11 expected an object")
+    if value.duplicates:
+        raise BadTable(f"{where} rule 11 repeated keys {sorted(value.duplicates)}")
+    if required is not None:
+        extra = value.keys() - set(required) - set(optional)
+        missing = set(required) - value.keys()
+        if extra:
+            raise BadTable(f"{where} rule 11 unknown keys {sorted(extra)}")
+        if missing:
+            raise BadTable(f"{where} rule {missing_rule} missing keys {sorted(missing)}")
+    return value
+
+
+def _shape(data, where):
+    if type(data["shape"]) is not int or data["shape"] != 1:
+        raise BadTable(f"{where} rule 11 expected shape 1")
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _strings(values, where):
+    if not isinstance(values, list) or not all(map(_text, values)):
+        raise BadTable(f"{where} rule 11 expected a list of nonempty strings")
+    return tuple(values)
+
+
+def _exact(number, where):
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", number):
+        raise BadTable(f"{where} rule 1 expected an exact version")
+
+
+def _safe_name(name):
+    return (name not in ("", ".", "..") and not re.search(r"[/\\:\x00]", name)
+            and not PureWindowsPath(name).is_reserved())
+
+
+def _under(root, parts, where):
+    path = root
+    for part in parts:
+        if not _safe_name(part):
+            raise BadTable(f"{where} rule 3 invalid path component {part!r}")
+        path = path / part
+        if path.is_symlink() or path.is_junction():
+            raise BadTable(f"{where} rule 3 linked path {path}")
+    return path
+
+
+def _evidence(root, ref, folder, tool, number, where):
+    parts = ref.split("/")
+    if parts[:-1] != [folder, tool, number] or not parts[-1].endswith(".json"):
+        raise BadTable(f"{where} rule 3 invalid {folder} path {ref!r}")
+    return _under(root, parts, f"{where} {ref}")
+
+
+def _excerpt(path, tool, number, where):
+    where = f"{where} {path}"
+    data = _object(_read(path, where), where, (
+        "shape", "tool", "version", "repository", "tag", "commit", "path", "first", "last",
+        "sha256", "prints",
+    ), missing_rule=5)
+    _shape(data, where)
+    if data["tool"] != tool or data["version"] != number:
+        raise BadTable(f"{where} rule 5 excerpt belongs to another tool or version")
+    for key in ("repository", "tag", "path", "commit", "sha256", "prints"):
+        if not _text(data[key]):
+            raise BadTable(f"{where} rule 5 expected nonempty {key}")
+    for key, size in (("commit", 40), ("sha256", 64)):
+        if not re.fullmatch(rf"[0-9a-fA-F]{{{size}}}", data[key]):
+            raise BadTable(f"{where} rule 5 expected {size} hex digits in {key}")
+    first, last = data["first"], data["last"]
+    if type(first) is not int or type(last) is not int or not 1 <= first <= last:
+        raise BadTable(f"{where} rule 5 invalid first or last line")
+    prints = data["prints"]
+    if prints.splitlines() != [prints]:
+        raise BadTable(f"{where} rule 5 prints must be one line")
+    return prints
+
+
+def _recording(path, tool, number, where):
+    where = f"{where} {path}"
+    data = _object(_read(path, where), where, {field.name for field in fields(Recording)})
+    _shape(data, where)
+    if data["tool"] != tool or data["version"] != number:
+        raise BadTable(f"{where} rule 4 recording belongs to another tool or version")
+    for key in ("platform", "made_by", "board"):
+        if not _text(data[key]):
+            raise BadTable(f"{where} rule 11 expected nonempty {key}")
+    if type(data["end"]) is not int and not _text(data["end"]):
+        raise BadTable(f"{where} rule 11 expected an exit code or reason")
+    if type(data["gone"]) is not bool or data["shows"] not in ("not begun", "begun", "not told"):
+        raise BadTable(f"{where} rule 11 invalid gone or shows")
+    lines = data["lines"]
+    if not isinstance(lines, list) or not all(isinstance(s, str) for s in lines):
+        raise BadTable(f"{where} rule 11 expected recorded lines")
+    return Recording(**(data | {"argv": _strings(data["argv"], where), "lines": tuple(lines)}))
+
+
+def _function_exists(name):
+    file, _, function = name.partition(":")
+    if not (file.startswith("src/") and file.endswith(".py") and function.isidentifier()):
+        return False
+    try:
+        path = _under(_PROJECT, file.split("/"), name)
+    except BadTable:
+        return False
+    if not path.is_file():
+        return False
+    module = ast.parse(path.read_bytes(), filename=file)
+    return any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+               for node in module.body)
+
+
+def _line(data, commands, root, tool, number, where):
+    _object(data, where, ("pattern", "example", "on"), ("said", "source"))
+    pattern, example = data["pattern"], data["example"]
+    on = _strings(data["on"], where)
+    if not on or set(on) - set(commands):
+        raise BadTable(f"{where} rule 11 expected commands of this version in on")
+    if not isinstance(pattern, str) or not isinstance(example, str):
+        raise BadTable(f"{where} rule 11 expected a pattern and example as strings")
+    said = _strings(data.get("said", []), where)
+    if not said and "source" not in data:
+        raise BadTable(f"{where} rule 2 no recording or source")
+    for ref in said:
+        path = _evidence(root, ref, "said", tool, number, where)
+        recording = _recording(path, tool, number, where)
+        if example not in recording.lines:
+            raise BadTable(f"{where} rule 4 example absent from {ref}")
+    source = None
+    if "source" in data:
+        item = _object(data["source"], where, ("excerpt", "fixed", "reading"))
+        ref, fixed = item["excerpt"], item["fixed"]
+        if not isinstance(ref, str):
+            raise BadTable(f"{where} rule 3 expected an excerpt path")
+        path = _evidence(root, ref, "sources", tool, number, where)
+        prints = _excerpt(path, tool, number, where)
+        if not _text(fixed) or fixed not in prints or fixed not in example:
+            raise BadTable(f"{where} rule 6 fixed text must occur in {ref} and example")
+        reading = _object(item["reading"], where)
+        for command in commands:
+            if not _text(reading.get(command)):
+                raise BadTable(f"{where} rule 7 no reading for {command}")
+        if reading.keys() - set(commands):
+            raise BadTable(f"{where} rule 11 unknown command in reading")
+        source = SourceAt(ref, fixed, dict(reading))
+    return Line(pattern, example, on, said, source)
+
+
+def _check_patterns(lines, where):
+    for group, rows in lines.items():
+        others = [line.example for key in lines if key != group for line in lines[key]]
+        for index, line in enumerate(rows):
+            at = f"{where} {group}[{index}]"
+            try:
+                matches = re.compile(line.pattern).fullmatch
+            except (re.error, OverflowError) as error:
+                raise BadTable(f"{at} rule 9 invalid pattern: {error}") from error
+            if not matches(line.example) or matches("") or any(map(matches, others)):
+                raise BadTable(f"{at} rule 9 ambiguous or unmatched pattern {line.pattern!r}")
+
+
+def _version(data, root, tool, number, required, where):
+    groups = ("before", "writing", "stopped_before")
+    _object(data, where, ("commands", "wrappers", *groups))
+    commands = _strings(data["commands"], where)
+    if not commands:
+        raise BadTable(f"{where} rule 11 expected commands")
+    wrappers = _object(data["wrappers"], where)
+    lines = {}
+    for group in groups:
+        if not isinstance(data[group], list):
+            raise BadTable(f"{where} rule 11 expected a list for {group}")
+        lines[group] = tuple(
+            _line(row, commands, root, tool, number, f"{where} {group}[{index}]")
+            for index, row in enumerate(data[group])
+        )
+
+    missing = set(required) - wrappers.keys()
+    if missing and any(line.source for rows in lines.values() for line in rows):
+        raise BadTable(f"{where} wrappers rule 8 unread wrappers {sorted(missing)}")
+    for name, description in wrappers.items():
+        if not _text(description) or not _function_exists(name):
+            raise BadTable(f"{where} wrappers rule 8 missing function or reading for {name}")
+
+    _check_patterns(lines, where)
+    uncovered = set(commands) - {cmd for line in lines["writing"] for cmd in line.on}
+    if uncovered:
+        raise BadTable(f"{where} commands rule 10 no writing line for {sorted(uncovered)}")
+
+    folder = _under(root, ("said", tool, number), where)
+    for path in sorted(folder.glob("*.json")):
+        _under(folder, (path.name,), where)
+        run = _recording(path, tool, number, where)
+        observed = any(re.fullmatch(line.pattern, text)
+                       for line in lines["writing"] for text in run.lines)
+        if run.shows != "not told" and observed != (run.shows == "begun"):
+            raise BadTable(f"{where} writing rule 13 contradicts {path} ({run.shows})")
+    return Version(commands, dict(wrappers), **lines)
+
+
+def load(path: Path, *, root: Path = ROOT, wrappers=WRAPPERS) -> Table:
+    where = f"{path} version unknown line table"
+    _under(path.parent, (path.name,), where)
+    data = _read(path, where)
+    versions = data.get("versions") if isinstance(data, dict) else None
+    if isinstance(versions, dict):
+        where = f"{path} version {list(versions)} line table"
+    _object(data, where, ("shape", "tool", "versions"))
+    _shape(data, where)
+    tool = data["tool"]
+    if not _text(tool) or tool not in wrappers or path.name != f"{tool}.json":
+        raise BadTable(f"{where} rule 12 unknown tool or mismatched filename for {tool!r}")
+    result = {}
+    for number, value in _object(versions, where).items():
+        at = f"{path} version {number!r} line"
+        _exact(number, f"{at} versions")
+        result[number] = _version(value, root, tool, number, wrappers[tool], at)
+    return Table(tool, result)
+
+
+def _evidence_files(root, folder):
+    base = _under(root, (folder,), f"{root / folder} version unknown line folder")
+    for program in sorted(base.glob("*")):
+        _under(base, (program.name,), f"{program} version unknown line folder")
+        for directory in sorted(program.glob("*")):
+            number = directory.name
+            where = f"{directory} version {number!r} line evidence"
+            _under(program, (number,), where)
+            for path in sorted(directory.glob("*.json")):
+                _exact(number, where)
+                _under(directory, (path.name,), where)
+                yield path, program.name, number, where
+
+
+def tables(root: Path = ROOT) -> dict[str, Table]:
+    result = {}
+    folder = _under(root, ("proofs",), f"{root / 'proofs'} version unknown line folder")
+    for path in sorted(folder.glob("*.json")):
+        table = load(path, root=root)
+        result[table.tool] = table
+    # Even an excerpt no pattern cites yet must contain no program text.
+    for evidence in _evidence_files(root, "sources"):
+        _excerpt(*evidence)
+    return result
+
+
+def recordings(root: Path = ROOT) -> list[Recording]:
+    return [_recording(*evidence) for evidence in _evidence_files(root, "said")]
