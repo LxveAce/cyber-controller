@@ -13,7 +13,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
 
 import pytest
@@ -38,6 +38,7 @@ from src.core import (  # noqa: E402
     wordlist_manager,
 )
 from src.core.backends import adb_backend, sd_backend  # noqa: E402
+from src.core.storage import paths  # noqa: E402
 from src.security import (  # noqa: E402
     audit_trail,
     physical_key,
@@ -215,3 +216,104 @@ def test_every_door_answers_what_the_record_says(tmp_path, monkeypatch, names):
     # New tiles are kept only in the app's own folder of tiles.
     assert map_tiles.web_cache_available() is ("CC_MAP_TILE_DIR" not in chosen)
     assert all(os.environ[name] == str(path) for name, path in chosen.items())
+
+
+def test_the_owner_lists_what_the_record_lists():
+    assert paths.ROOT_NAME == ROOT_NAME
+    assert [place._asdict() for place in paths.PLACES] == RECORD["places"]
+    assert list(paths.KEPT) == RECORD["kept"]
+    assert list(paths.CACHES) == RECORD["caches"]
+
+
+def asked_of_the_owner(door: Door) -> Path:
+    if door.place in PLACES:
+        path = getattr(paths, PLACES[door.place]["kind"])(door.place)
+    elif door.place in RECORD["kept"]:
+        path = paths.kept(door.place)
+    elif door.place:
+        path = paths.cache_root(own_home=lambda _uid: str(TEST_HOME)) / door.place
+    else:
+        path = paths.root()
+    return (path.with_name(door.beside) if door.beside else path) / door.tail
+
+
+@pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
+def test_the_owner_answers_what_every_door_answers(tmp_path, monkeypatch, names):
+    ask_from(monkeypatch)
+    chosen = choose(monkeypatch, tmp_path, names)
+    assert answers(TEST_HOME / ROOT_NAME, chosen) == {}
+
+    differ = {name: (door.ask(), asked_of_the_owner(door)) for name, door in DOORS.items()
+              if str(door.ask()) != str(asked_of_the_owner(door))}
+    assert differ == {}
+
+
+HOMES = {"windows": PureWindowsPath("C:/Users/kit"), "linux": PurePosixPath("/home/kit"),
+         "macos": PurePosixPath("/Users/kit")}
+
+
+def spelled(kind: type[PurePath], *parts: str) -> str:
+    """A path as text, in the way of *kind*, put together without its help."""
+    return ("\\" if kind is PureWindowsPath else "/").join(parts)
+
+
+@pytest.mark.parametrize("moved_root", [False, True], ids=["home", "CC_DATA_DIR"])
+@pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
+@pytest.mark.parametrize("home", HOMES.values(), ids=HOMES)
+def test_each_system_has_its_places_where_the_record_says(home, names, moved_root):
+    kind = type(home)
+    drive = "D:" if kind is PureWindowsPath else ""
+    environ = {name: spelled(kind, drive, "moved", VARIABLES[name]) for name in names}
+    root = spelled(kind, str(home), ROOT_NAME)
+    if moved_root:
+        root = environ["CC_DATA_DIR"] = spelled(kind, drive, "data", "kit")
+
+    found = paths.resolve(environ, home)
+
+    def is_at(path: PurePath, text: str) -> bool:
+        return type(path) is kind and str(path) == text
+
+    assert is_at(found.root, root)
+    for name, row in PLACES.items():
+        expected = environ.get(row["variable"]) or spelled(
+            kind, root, *filter(None, row["under"].split("/")))
+        assert is_at(getattr(found, row["kind"])(name), expected), name
+    for name in RECORD["kept"]:
+        assert is_at(found.kept(name), spelled(kind, root, name)), name
+
+
+@pytest.mark.parametrize("moved_root", [False, True], ids=["home", "CC_DATA_DIR"])
+@pytest.mark.parametrize("euid", [501, 0], ids=["a person", "root"])
+@pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
+def test_each_system_keeps_its_images_where_it_did(tmp_path, monkeypatch, system, euid, moved_root):
+    person, roots_own = tmp_path / "linked-person", tmp_path / "linked-root"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(person))
+    data = person / ROOT_NAME
+    if moved_root:
+        data = tmp_path / "linked-data" / "linked-kit"
+        monkeypatch.setenv("CC_DATA_DIR", str(data))
+    asked = []
+    monkeypatch.setattr(os.path, "realpath", lambda path: str(path).replace("linked-", "real-"))
+
+    found = paths.cache_root(system=system, euid=euid,
+                             own_home=lambda uid: asked.append(uid) or str(roots_own))
+
+    if system == "Windows":
+        expected = data
+    elif euid == 0:
+        expected = tmp_path / "real-root" / ROOT_NAME
+    elif moved_root:
+        # The folder's own name is left as it is: the private check has to see a link there.
+        expected = tmp_path / "real-data" / "linked-kit"
+    else:
+        expected = tmp_path / "real-person" / ROOT_NAME
+    assert found == expected
+    assert asked == ([0] if euid == 0 and system != "Windows" else [])
+
+
+def test_the_owner_names_a_place_it_does_not_have():
+    found = paths.resolve({}, HOMES["linux"])
+    for ask, name in ((found.dir, "no-such-place"), (found.dir, "gate"), (found.file, "tools")):
+        with pytest.raises(KeyError, match=name):
+            ask(name)
