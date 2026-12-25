@@ -3,7 +3,7 @@ from io import BytesIO
 import pytest
 
 from src.core.toolkit.block_file import BlockFile, Interface, Packet, Section
-from src.core.toolkit.capture_flow import CaptureFlow, CaptureSource, block_frames
+from src.core.toolkit.capture_flow import CaptureFlow, CaptureSource, block_frames, classic_frames
 from src.core.toolkit.classic_file import ClassicFile, ClassicHeader, ClassicRecord
 from src.core.toolkit.packet_session import PacketSession
 
@@ -11,6 +11,35 @@ from src.core.toolkit.packet_session import PacketSession
 def blocks(count):
     packets = [Packet(i.to_bytes(2), 2, 1 - i % 2, i) for i in range(count)]
     return BlockFile([Section(blocks=[Interface(1, 512), Interface(101, 2048), *packets])])
+
+
+@pytest.mark.parametrize("reader", [classic_frames, block_frames])
+def test_reader_returns_damage_with_complete_frames(reader):
+    if reader is classic_frames:
+        stream = BytesIO()
+        ClassicFile.write(stream, ClassicHeader("little", "us", 512, 1),
+                          [ClassicRecord(0, b"aa", 2, 1)])
+        data = stream.getvalue()
+    else:
+        data = blocks(1).to_bytes()
+    result = reader(BytesIO(data + b"x"))
+    assert len(tuple(result.frames)) == 1
+    assert result.damage == [f"truncated record at offset {len(data)}"]
+    with pytest.raises(ValueError, match="truncated record"):
+        tuple(reader(BytesIO(data + b"x")))
+
+
+def test_simple_packets_from_two_sources_keep_their_interfaces():
+    flow = CaptureFlow(1024, 10)
+    for source, link in [("a", 1), ("b", 101)]:
+        packet = Packet(source.encode(), 1, 0, None, simple=True)
+        data = BlockFile([Section(blocks=[Interface(link, 512), packet])]).to_bytes()
+        flow.add_block(source, BytesIO(data))
+    flow.run()
+    saved = BlockFile.from_bytes(flow.encode_block())
+    assert [(p.data, p.interface.link_type, p.interface_id, p.timestamp_ticks)
+            for section in saved.sections for p in section.packets] == [
+                (b"a", 1, 0, None), (b"b", 101, 0, None)]
 
 
 def test_offline_save_preserves_interface_numbers_and_clocks(tmp_path):

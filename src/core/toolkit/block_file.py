@@ -6,7 +6,7 @@ import io
 import struct
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import BinaryIO, Callable
+from typing import BinaryIO
 
 SECTION = 0x0A0D0D0A
 INTERFACE = 1
@@ -174,6 +174,7 @@ def _block(kind: int, body: bytes, endian: str, max_block_size: int) -> bytes:
 @dataclass
 class BlockFile:
     sections: list[Section] = field(default_factory=list)
+    damage: str | None = None
 
     @classmethod
     def from_bytes(cls, data: bytes, *, max_block_size: int = DEFAULT_MAX_BLOCK) -> BlockFile:
@@ -181,7 +182,7 @@ class BlockFile:
 
     @classmethod
     def read(cls, stream: BinaryIO, *, max_block_size: int = DEFAULT_MAX_BLOCK,
-             on_damage: Callable[[str], None] | None = None) -> BlockFile:
+             recover: bool = False) -> BlockFile:
         if max_block_size < 28:
             raise ValueError("maximum block size is too small")
         result = cls()
@@ -191,9 +192,9 @@ class BlockFile:
         interfaces: list[Interface] = []
 
         def truncated(message: str) -> BlockFile:
-            if on_damage is None or current is None:
+            if not recover or current is None:
                 raise BlockFileError(message)
-            on_damage(f"truncated record at offset {offset}")
+            result.damage = f"truncated record at offset {offset}"
             return result
 
         while header := stream.read(8):

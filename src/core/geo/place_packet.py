@@ -165,6 +165,7 @@ def _frame_position(packet: Packet, crs: str) -> Position:
 
 def _records(data: bytes, capture: str, crs: str):
     if not data.startswith(b"\x0a\x0d\x0d\x0a"):
+        # Strict iteration rejects a cut snapshot, including any places already read.
         for frame in classic_frames(BytesIO(data)):
             position = _ppi(frame.captured, crs) if frame.link_type == _PPI else None
             yield (PacketLocator.from_frame(capture, frame), position or _MISSING,

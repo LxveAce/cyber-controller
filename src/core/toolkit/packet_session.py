@@ -121,11 +121,11 @@ class PacketSession:
             else:
                 kind = f"unknown magic {magic.hex()}" if magic else "empty file"
                 raise ValueError(f"Cannot open capture: {kind}")
-            damage = []
-            frames = tuple(read(stream, on_damage=damage.append))
+            result = read(stream)
+            frames = tuple(result.frames)
         session = cls.from_frames(source, index_path, frames, filters=filters, colours=colours)
-        if damage:
-            session.stop_reason = damage[0]
+        if result.damage:
+            session.stop_reason = result.damage[0]
         return session
 
     def _ensure_open(self) -> None:

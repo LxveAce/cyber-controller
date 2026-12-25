@@ -92,13 +92,13 @@ class Capture:
     def build(cls, data):
         stream = BytesIO(data)
         drops = []
-        damage = []
         block = data.startswith(SECTION.to_bytes(4))
         if block:
-            records = block_frames(stream, on_loss=drops.append, on_damage=damage.append)
+            records = block_frames(stream, on_loss=drops.append)
         else:
-            records = classic_frames(stream, on_damage=damage.append)
-        frames = tuple(islice(records, MAX_ROWS + 1))
+            records = classic_frames(stream)
+        frames = tuple(islice(records.frames, MAX_ROWS + 1))
+        damage = records.damage
         if len(frames) > MAX_ROWS:
             raise ValueError("Too many frames")
         if damage:

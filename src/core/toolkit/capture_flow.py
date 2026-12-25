@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import heapq
 import io
-import logging
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -14,8 +13,6 @@ from typing import BinaryIO, Callable, Iterable, Iterator
 from .block_file import BlockFile, Interface, Option, Packet, Section
 from .classic_file import ClassicFile, ClassicHeader, ClassicRecord, IncompleteRecord
 from .frame_model import FramePacket
-
-_warn = logging.getLogger(__name__).warning
 
 
 class CaptureFlowError(ValueError):
@@ -49,8 +46,28 @@ class CaptureSource:
         self.reported_loss += count
 
 
-def classic_frames(stream: BinaryIO, *, on_damage: Callable[[str], None] = _warn
-                   ) -> Iterator[FramePacket]:
+@dataclass(slots=True)
+class FrameRead(Iterator[FramePacket]):
+    """Iterate strictly, or consume frames and inspect damage at the end."""
+
+    frames: Iterator[FramePacket]
+    damage: list[str]
+
+    def __next__(self) -> FramePacket:
+        try:
+            return next(self.frames)
+        except StopIteration:
+            if self.damage:
+                raise IncompleteRecord(self.damage[0]) from None
+            raise
+
+
+def classic_frames(stream: BinaryIO) -> FrameRead:
+    damage = []
+    return FrameRead(_classic_records(stream, damage), damage)
+
+
+def _classic_records(stream: BinaryIO, damage: list[str]) -> Iterator[FramePacket]:
     reader = ClassicFile(stream)
     scale = Fraction(1, 1_000_000 if reader.header.precision == "us" else 1_000_000_000)
     unit = 1000 if reader.header.precision == "us" else 1
@@ -62,13 +79,21 @@ def classic_frames(stream: BinaryIO, *, on_damage: Callable[[str], None] = _warn
                               scale, record.link_type, record.original_length, record.data,
                               interfaces)
     except IncompleteRecord:
-        on_damage(f"truncated record at offset {reader.record_offset}")
+        damage.append(f"truncated record at offset {reader.record_offset}")
 
 
-def block_frames(stream: BinaryIO, *, on_loss: Callable[[int], None] | None = None,
-                 on_damage: Callable[[str], None] = _warn) -> Iterator[FramePacket]:
+def block_frames(stream: BinaryIO, *, on_loss: Callable[[int], None] | None = None) -> FrameRead:
+    damage = []
+    return FrameRead(_block_records(stream, damage, on_loss), damage)
+
+
+def _block_records(stream: BinaryIO, damage: list[str],
+                   on_loss: Callable[[int], None] | None) -> Iterator[FramePacket]:
     ordinal = 0
-    for section_id, section in enumerate(BlockFile.read(stream, on_damage=on_damage).sections):
+    capture = BlockFile.read(stream, recover=True)
+    if capture.damage:
+        damage.append(capture.damage)
+    for section_id, section in enumerate(capture.sections):
         interfaces = tuple(section.interfaces)
         for record in section.packets:
             if record.drop_count is not None and on_loss is not None:
@@ -116,15 +141,15 @@ class CaptureFlow:
         self.sources[source.source_id] = source
 
     def add_classic(self, source_id: str, stream: BinaryIO) -> CaptureSource:
-        source = CaptureSource(source_id, ())
-        source.frames = classic_frames(stream, on_damage=source.damage.append)
+        result = classic_frames(stream)
+        source = CaptureSource(source_id, result.frames, damage=result.damage)
         self.add_source(source)
         return source
 
     def add_block(self, source_id: str, stream: BinaryIO) -> CaptureSource:
         source = CaptureSource(source_id, ())
-        source.frames = block_frames(stream, on_loss=source.report_loss,
-                                     on_damage=source.damage.append)
+        result = block_frames(stream, on_loss=source.report_loss)
+        source.frames, source.damage = result.frames, result.damage
         self.add_source(source)
         return source
 
@@ -207,8 +232,25 @@ class CaptureFlow:
         return output.getvalue()
 
     def encode_block(self) -> bytes:
+        # Each simple packet implicitly uses interface zero in its section.
+        sections = []
+        start = 0
+        first = None
+        for index, item in enumerate(self.frames):
+            if item.frame.timestamp_ticks is not None:
+                continue
+            key = item.source_id, item.frame.section, item.frame.interface
+            if first is not None and first != key:
+                sections.append(self._section(self.frames[start:index], first))
+                start = index
+            first = key
+        sections.append(self._section(self.frames[start:], first))
+        return BlockFile(sections).to_bytes()
+
+    @staticmethod
+    def _section(frames: list[CapturedFrame], first: tuple[str, int, int] | None) -> Section:
         interfaces: dict[tuple[str, int, int], Interface] = {}
-        for item in self.frames:
+        for item in frames:
             frame = item.frame
             key = item.source_id, frame.section, frame.interface
             if key in interfaces:
@@ -222,17 +264,13 @@ class CaptureFlow:
             else:
                 interfaces[key] = Interface(frame.link_type, 0, _resolution(frame.timestamp_scale))
 
-        # Simple packets can refer only to the first interface in a section.
         ordered = list(interfaces)
-        for item in self.frames:
-            if item.frame.timestamp_ticks is None:
-                key = item.source_id, item.frame.section, item.frame.interface
-                ordered.remove(key)
-                ordered.insert(0, key)
-                break
+        if first is not None:
+            ordered.remove(first)
+            ordered.insert(0, first)
         ids = {key: i for i, key in enumerate(ordered)}
         section = Section(blocks=[interfaces[key] for key in ordered])
-        for item in self.frames:
+        for item in frames:
             frame = item.frame
             key = item.source_id, frame.section, frame.interface
             interface = interfaces[key]
@@ -246,7 +284,7 @@ class CaptureFlow:
                 ticks = int(exact)
             section.blocks.append(Packet(frame.captured, frame.original_length, ids[key],
                                          ticks, simple=ticks is None))
-        return BlockFile([section]).to_bytes()
+        return section
 
 
 def _resolution(scale: Fraction | None) -> tuple[Option, ...]:

@@ -53,6 +53,13 @@ def classic(payload, link=192):
     return header + pack(">IIII", 98, 500000, len(payload), len(payload)) + payload
 
 
+def test_cut_classic_cannot_supply_a_complete_place_snapshot():
+    data = classic(ppi(tag(0x06, LAT, LON)))
+    assert len(read(data)) == 1
+    with pytest.raises(ValueError, match=f"truncated record at offset {len(data)}"):
+        read(data + b"x")
+
+
 def ppi(fields, *, flags=0):
     return pack("<BBHI", 0, flags, 8 + len(fields), 105) + fields + b"payload"
 
