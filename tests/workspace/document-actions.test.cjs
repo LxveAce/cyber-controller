@@ -224,7 +224,7 @@ test("an operator sees missing support instead of an access warning on disconnec
   const page = await workspace(t, "limited");
   if (!page) return;
   const messages = {};
-  for (const path of ["devices/protection", "scan/aircraft", "scan/targets?pane=actions", "operate/survey"]) {
+  for (const path of ["devices/protection", "scan/aircraft"]) {
     await page.goto("/work/" + path);
     await page.locator("body[data-component=mounted]").waitFor();
     const text = await page.locator("#document").innerText();
@@ -232,6 +232,13 @@ test("an operator sees missing support instead of an access warning on disconnec
   }
   for (const [path, message] of Object.entries(messages)) {
     assert.match(message || "", /not connected|No installed handler/i, path + " " + JSON.stringify(messages));
+  }
+  // A page with nothing but previews opens the older view its entry names, with no warning of its own.
+  await page.route("**/reform?workspace=legacy", route =>
+    route.fulfill({contentType: "text/html", body: "<title>Existing pages</title>"}));
+  for (const [path, anchor] of [["scan/targets?pane=actions", "hunt"], ["operate/survey", "scanners"]]) {
+    await page.goto("/work/" + path);
+    await page.waitForURL("**/reform?workspace=legacy#" + anchor);
   }
 });
 
