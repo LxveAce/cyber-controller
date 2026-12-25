@@ -237,7 +237,7 @@ test("an operator sees missing support instead of an access warning on disconnec
   // and the workspace never mounts: the loop above would wait for a page that does not come.
   await page.route("**/reform?workspace=legacy", route =>
     route.fulfill({contentType: "text/html", body: "<title>Existing pages</title>"}));
-  for (const [path, anchor] of [["scan/targets", "hunt"], ["operate/survey", "scanners"]]) {
+  for (const [path, anchor] of [["scan/targets", "subtab-hunt-targets"], ["operate/survey", "subtab-scanners-plan"]]) {
     await page.goto("/work/" + path);
     await page.waitForURL("**/reform?workspace=legacy#" + anchor);
   }

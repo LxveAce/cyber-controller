@@ -63,6 +63,29 @@ window.CCPalette = (function () {
     return true;
   }
 
+  function openAddress() {
+    const hash = location.hash;
+    const status = document.getElementById("subtab-status");
+    status.hidden = true;
+    const id = hash.slice(1);
+    if (!id.startsWith("subtab-")) {
+      return id !== layout.view && showPage(id, {}, false);
+    }
+    for (const group of groups) {
+      const button = group.buttons.find(item => item.id === id);
+      if (!button) continue;
+      if (showPage(group.view, tabsFor(group, button), false)) return true;
+      const parent = group.parent ? {[group.view]: group.parent} : {};
+      if (!showPage(group.view, parent, false)) return false;
+      // Navigation writes the view hash. Keep the requested tab until Pro can open it.
+      history.replaceState(history.state, "", hash);
+      status.textContent = button.textContent.trim() + " is a Pro tab. Switch to Pro to open it.";
+      status.hidden = false;
+      return true;
+    }
+    return false;
+  }
+
   function connectPopup(child) {
     if (!layout || child.opener !== window || !pages.some(item => child.name === "cc_" + item.dataset.view)) return;
     children.set(child.name, child);
@@ -137,21 +160,20 @@ window.CCPalette = (function () {
         const button = findTab(group, stored?.tabs?.[group.name]) || group.buttons.find(b => b.classList.contains("on"));
         layout.tabs[group.name] = button.dataset.sub;
       }
-      if (location.hash.startsWith("#subtab-")) {
-        const id = location.hash.slice(1);
-        for (const group of groups) {
-          const button = group.buttons.find(item => item.id === id);
-          if (!button) continue;
-          if (showPage(group.view, tabsFor(group, button), false)) return;
-          if (showPage(group.view, {}, false)) {
-            const status = document.getElementById("subtab-status");
-            status.textContent = button.textContent.trim() + " is a Pro tab. Switch to Pro to open it.";
-            status.hidden = false;
-            return;
-          }
-          break;
-        }
+      window.addEventListener("hashchange", openAddress);
+      document.getElementById("depth").addEventListener("click", event => {
+        if (event.target.closest("button")?.dataset.depth === "pro") openAddress();
+      });
+      const notice = document.getElementById("first-run");
+      if (!notice.hidden) {
+        const observer = new MutationObserver(() => {
+          if (!notice.hidden) return;
+          observer.disconnect();
+          openAddress();
+        });
+        observer.observe(notice, {attributes: true, attributeFilter: ["hidden"]});
       }
+      if (openAddress()) return;
       if (!location.hash && stored && stored.view !== current) {
         const visible = pages.some(item => item.dataset.view === stored.view && !item.hidden);
         if (visible && showPage(stored.view, {}, false)) return;

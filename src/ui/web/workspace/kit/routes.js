@@ -293,8 +293,15 @@
         else if (anchors.has(dock)) fallback = legacy + dock;
         else {
           const anchor = older || page.legacy;
+          let pageTab;
+          if (older && older === page.legacy && anchors.get(older) !== slug) {
+            const choices = [...subtabs].filter(([, target]) => target === slug);
+            // Prefer the view's own bar to a nested alternative such as Pool.
+            pageTab = (choices.find(([key]) => key.startsWith(older + "-")) || choices[0])?.[0];
+          }
           let address;
-          if (anchor === manifest.restricted) address = anchor;
+          if (pageTab) address = legacy + "subtab-" + pageTab;
+          else if (anchor === manifest.restricted) address = anchor;
           else if (aliases.has(anchor)) address = anchor + "?workspace=legacy";
           else if (anchors.has(anchor)) address = legacy + anchor;
           else unavailable();
@@ -794,7 +801,7 @@
         return;
       }
     }
-    const {fallback, unbuilt} = router.resolve(route.href, win.history.state?.subtab);
+    const {fallback, unbuilt} = legacyPages[route.slug] ? router.resolve(route.href) : {};
     if (fallback) {
       win.location.replace(fallback);
       return;

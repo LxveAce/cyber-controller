@@ -16,6 +16,7 @@ function startup(storedView, hash = "", {simple, modal, tabs = {}} = {}) {
   const storage = new Map();
   if (storedView) storage.set("cc.layout", JSON.stringify({ view: storedView, tabs }));
   const window = {
+    addEventListener() {},
     localStorage: {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),
@@ -23,13 +24,13 @@ function startup(storedView, hash = "", {simple, modal, tabs = {}} = {}) {
   };
   let ready;
   const document = {
-    getElementById: id => id === "subtab-status" ? status : { addEventListener() {} },
+    getElementById: id => id === "subtab-status" ? status : { hidden: true, addEventListener() {} },
     querySelector: () => modal,
     addEventListener(type, fn) {
       if (type === "DOMContentLoaded") ready = fn;
     },
   };
-  vm.runInNewContext(source, { window, document, location: { hash } });
+  vm.runInNewContext(source, { window, document, location: { hash }, history: {replaceState() {}} });
   function group(view, name, values, parent) {
     const bar = {
       dataset: {tabs: name},
@@ -67,11 +68,11 @@ test("a nested tab opens its parent first", () => {
   assert.deepEqual(result.clicks, ["device-dash", "xcomm-rules"]);
 });
 
-test("a hidden tab keeps the existing selection and explains how to open it", () => {
+test("a hidden tab opens its parent and explains how to open it", () => {
   const result = startup("map", "#subtab-xcomm-rules", {simple: true});
   assert.deepEqual(result.visits, ["device"]);
-  assert.deepEqual(result.clicks, []);
-  assert.equal(result.tabs.device, "fw");
+  assert.deepEqual(result.clicks, ["device-dash"]);
+  assert.equal(result.tabs.device, "dash");
   assert.equal(result.tabs.xcomm, "pool");
   assert.equal(result.status.hidden, false);
   assert.equal(result.status.textContent, "Rules is a Pro tab. Switch to Pro to open it.");

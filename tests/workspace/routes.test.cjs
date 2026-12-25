@@ -160,14 +160,16 @@ for (const [path, view, ...keys] of previewPages) {
       }
     });
   }
-  test(path + " without a tab opens " + view, () => {
-    assert.equal(preview.resolve("/work/" + path).fallback, legacy + view);
+  const destination = keys.length && view !== "ruview" ? "subtab-" + keys[0] : view;
+  test(path + " without a tab opens " + destination, () => {
+    assert.equal(preview.resolve("/work/" + path).fallback, legacy + destination);
   });
 }
 
 test("a saved tab for this page survives the handoff", () => {
   assert.equal(preview.resolve("/work/scan/targets", "hunt-targets").fallback, legacy + "subtab-hunt-targets");
-  assert.equal(preview.resolve("/work/scan/targets", "hunt-tail").fallback, legacy + "hunt");
+  assert.equal(preview.resolve("/work/scan/targets", "xcomm-pool").fallback, legacy + "subtab-xcomm-pool");
+  assert.equal(preview.resolve("/work/scan/targets", "hunt-tail").fallback, legacy + "subtab-hunt-targets");
 });
 
 for (const [path, pane] of [["scan/targets", "actions"], ["analyze/recovery", "records"]]) {

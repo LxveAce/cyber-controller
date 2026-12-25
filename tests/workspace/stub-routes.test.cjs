@@ -45,11 +45,14 @@ test("the older view opens the requested tab or explains what is missing", async
     assert.ok((await saved).ok());
   }
 
-  await page.goto("/reform?workspace=legacy");
-  if (await page.locator("#first-run").isVisible()) {
+  await t.test("the first visit opens the addressed tab after acceptance", async () => {
+    await page.goto("/#subtab-hunt-targets");
+    await page.locator("#first-run").waitFor();
+    assert.equal(await page.locator("#subpanel-hunt-targets").isVisible(), false);
     await page.locator("#first-run-accept").click();
     await page.locator("#first-run").waitFor({state: "hidden"});
-  }
+    assert.ok(await page.locator("#subpanel-hunt-targets").isVisible(), "Targets is hidden after Accept");
+  });
   const original = await depth.getAttribute("data-depth");
   try {
     await setMode("pro");
@@ -68,9 +71,19 @@ test("the older view opens the requested tab or explains what is missing", async
       });
     }
 
-    for (const [path, label, view] of [
-      ["/work/scan/targets?pane=actions", "Targets", "hunt"],
-      ["/work/analyze/recovery?pane=records", "Recovery", "crack"]
+    for (const [hash, panel] of [["#subtab-hunt-graph", "#subpanel-hunt-graph"], ["#scanners", "#view-scanners"]]) {
+      await t.test("an open window follows " + hash, async () => {
+        await page.evaluate(fragment => new Promise(resolve => {
+          window.addEventListener("hashchange", () => resolve(), {once: true});
+          location.hash = fragment;
+        }), hash);
+        assert.ok(await page.locator(panel).isVisible(), panel + " is hidden after hashchange");
+      });
+    }
+
+    for (const [path, label, view, anchor] of [
+      ["/work/scan/targets?pane=actions", "Targets", "hunt", "subtab-hunt-targets"],
+      ["/work/analyze/recovery?pane=records", "Recovery", "crack", "crack"]
     ]) {
       await t.test(path + " stays open with a link to " + view, async () => {
         await page.goto(path);
@@ -84,9 +97,10 @@ test("the older view opens the requested tab or explains what is missing", async
         assert.equal(await host.locator("button, input, select, textarea, tr").count(), 0);
         assert.doesNotMatch(await host.innerText(), /Demo A|Sample clock|Clock comparison/);
         const link = host.getByRole("link", {name: "Open " + label + " in the existing pages"});
-        assert.equal(await link.getAttribute("href"), "/reform?workspace=legacy#" + view);
+        assert.equal(await link.getAttribute("href"), "/reform?workspace=legacy#" + anchor);
         await link.click();
         await page.locator("#view-" + view).waitFor();
+        if (view === "hunt") assert.ok(await page.locator("#subpanel-hunt-targets").isVisible());
       });
     }
 
@@ -104,6 +118,34 @@ test("the older view opens the requested tab or explains what is missing", async
       await page.locator("#railtab-hunt").click();
       assert.equal(await status.isVisible(), false);
     });
+    await t.test("a hidden nested tab opens its parent over saved Firmware", async () => {
+      await setMode("simple");
+      await page.locator("#railtab-device").click();
+      await page.locator("#subtab-device-fw").click();
+      assert.ok(await page.locator("#subpanel-device-fw").isVisible());
+      await page.goto("/#subtab-xcomm-rules");
+      await page.waitForURL("**/reform?workspace=legacy#*");
+      assert.ok(await page.locator("#subpanel-device-dash").isVisible(), "Dashboard is hidden");
+      assert.ok(await page.locator("#subpanel-xcomm-pool").isVisible());
+      assert.ok(await page.locator("#subtab-status").isVisible());
+    });
+
+    await t.test("choosing Pro opens the addressed tab and clears its hint", async () => {
+      await page.goto("/#subtab-xcomm-rules");
+      await page.locator("#subtab-status").waitFor();
+      await setMode("pro");
+      assert.ok(await page.locator("#subpanel-xcomm-rules").isVisible(), "Rules is hidden after Pro");
+      assert.equal(await page.locator("#subtab-status").isVisible(), false);
+    });
+
+    await t.test("a plain History link in Simple mode offers History, then opens it in Pro", async () => {
+      await setMode("simple");
+      await page.goto("/work/reports/history");
+      await page.waitForURL("**/reform?workspace=legacy#*");
+      assert.equal(await page.locator("#subtab-status").textContent(), "History is a Pro tab. Switch to Pro to open it.");
+      await setMode("pro");
+      assert.ok(await page.locator("#subpanel-xcomm-hist").isVisible());
+    });
   } finally {
     await page.goto("/reform?workspace=legacy");
     await setMode(original);
@@ -113,14 +155,25 @@ test("the older view opens the requested tab or explains what is missing", async
 test("workspace navigation replaces fixture-only pages", async t => {
   const page = await workspace(t, "shell");
   assert.ok(page);
-  await page.route("**/reform?workspace=legacy", route => route.continue());
   const existing = "/reform?workspace=legacy";
+  for (const path of [existing, "/static/**", "/api/first-run"]) {
+    await page.route(path, route => route.continue());
+  }
+  await page.goto(existing);
+  if (await page.locator("#first-run").isVisible()) {
+    await page.locator("#first-run-accept").click();
+    await page.locator("#first-run").waitFor({state: "hidden"});
+  }
   const views = [
-    ["Graph", "analyze/graph", "hunt", "graph"],
-    ["Survey", "operate/survey", "scanners", "plan"],
+    ["Graph", "analyze/graph", "hunt", "hunt-graph"],
+    ["Followers", "analyze/followers", "hunt", "hunt-tail"],
+    ["Survey", "operate/survey", "scanners", "scanners-plan"],
     ["Recovery", "analyze/recovery", "crack"],
-    ["Targets", "scan/targets", "hunt"],
-    ["Rules", "operate/rules", "device"],
+    ["Targets", "scan/targets", "hunt", "hunt-targets"],
+    ["Rules", "operate/rules", "device", "xcomm-rules"],
+    ["History", "reports/history", "device", "xcomm-hist"],
+    ["Incidents", "reports/incidents", "hunt", "hunt-incidents"],
+    ["Sensing", "scan/sensing", "ruview"],
   ];
   const unbuilt = [
     ["Missions", "operate/missions"],
@@ -130,7 +183,11 @@ test("workspace navigation replaces fixture-only pages", async t => {
       await page.goto("/work/" + path);
       await page.waitForURL("**" + existing + "#" + anchor, {timeout: 15000});
       assert.equal(await page.locator(".navitem[data-view=" + anchor + "]").count(), 1);
-      if (tab) assert.equal(await page.locator("#subtab-" + anchor + "-" + tab).count(), 1);
+      assert.ok(await page.locator("#view-" + anchor).isVisible());
+      if (tab) {
+        assert.equal(await page.locator("#subtab-" + tab).count(), 1);
+        assert.ok(await page.locator("#subpanel-" + tab).isVisible(), tab + " panel is hidden");
+      }
     });
   }
   await t.test("Macros keeps its workspace route while it owns Start Macro", async () => {
@@ -153,7 +210,8 @@ test("workspace navigation replaces fixture-only pages", async t => {
   await t.test("the navigation links use the same destinations", async () => {
     await page.goto("/work/operate/calculator");
     const links = page.locator("#navigation a");
-    for (const [name, , anchor] of views) {
+    for (const [name, , view, tab] of views) {
+      const anchor = tab ? "subtab-" + tab : view;
       assert.equal(await links.filter({hasText: name}).getAttribute("href"), existing + "#" + anchor);
     }
     for (const [name, path] of unbuilt) {

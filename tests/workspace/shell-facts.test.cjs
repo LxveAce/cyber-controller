@@ -217,7 +217,7 @@ test("served workspace", async t => {
   await t.test("History opens its legacy view while it has only fixture commands", async () => {
     await page.route("**/reform?workspace=legacy", route => route.continue());
     await page.goto("/work/reports/history");
-    await page.waitForURL("**/reform?workspace=legacy#device", {timeout: 15000});
+    await page.waitForURL("**/reform?workspace=legacy#subtab-xcomm-hist", {timeout: 15000});
     assert.equal(await page.locator("#subtab-xcomm-hist").textContent(), "History");
   });
 });
