@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import ipaddress
 import json
 from typing import Any, Callable, Dict, List, Optional
 
@@ -38,6 +39,31 @@ DEFAULT_MAX_EVENTS = 20_000                  # retained events cap
 
 #: The normalized report version this adapter understands (tagged v0.12.0 `REPORT_VERSION`).
 SUPPORTED_REPORT_VERSION = 2
+
+#: Where the Orbic can be: a private network, or a link-local one. Python's is_private also
+#: takes documentation and reserved blocks, so the networks are named.
+_DEVICE_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"))
+
+
+def address_refusal(admin_ip: object) -> Optional[str]:
+    """Why *admin_ip* is not the address of a device on a local network, in words a page can
+    show, or None when it is one. The server fetches from this address and hands it to the
+    installer with the admin password, so this computer and the internet are refused."""
+    from src.core.backends import adb_backend
+    if not isinstance(admin_ip, str) or not adb_backend._valid_ipv4(admin_ip):
+        return "admin_ip must be an IPv4 address written plainly, such as 192.168.1.1"
+    address = ipaddress.IPv4Address(admin_ip)
+    if address.is_loopback:
+        return f"{admin_ip} is this computer, not the Orbic"
+    if address.is_unspecified:
+        return f"{admin_ip} is no address"
+    if address.is_multicast:
+        return f"{admin_ip} names a group of devices, not the Orbic"
+    if not any(address in net for net in _DEVICE_NETS):
+        return (f"{admin_ip} is not on a local network: the Orbic is reached at a private "
+                "address such as 192.168.1.1")
+    return None
 
 
 def parse_analysis_report(
@@ -252,7 +278,7 @@ def fetch_json(admin_ip: str, path: str, *, timeout: float = 6.0,
     non-200, oversized or malformed replies. Tests may supply getter.
     """
     from src.core.backends import adb_backend
-    if not adb_backend._valid_ipv4(admin_ip) or not adb_backend._is_local_ipv4(admin_ip):
+    if address_refusal(admin_ip) is not None:
         return None
     if path not in _ALLOWED_PATHS:
         return None
@@ -326,7 +352,7 @@ def _name_in_manifest(name: str, manifest: Dict[str, Any]) -> bool:
 def _fetch_bytes(admin_ip: str, path: str, *, timeout: float, max_bytes: int,
                  getter: Optional[Callable]) -> Optional[bytes]:
     from src.core.backends import adb_backend
-    if not adb_backend._valid_ipv4(admin_ip) or not adb_backend._is_local_ipv4(admin_ip):
+    if address_refusal(admin_ip) is not None:
         return None
     get = getter or adb_backend.requests.get
     url = "http://" + admin_ip + ":8080" + path

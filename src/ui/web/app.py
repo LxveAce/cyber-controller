@@ -1626,10 +1626,12 @@ def create_app(
         the daemon is reachable + running (via its :8080 API), and whether a subnet collision is in the
         way. rayhunter is a headless daemon — nothing shows on the Orbic's own screen; capture also needs
         a (deactivated) SIM."""
+        from src.core import rayhunter_monitor
         from src.core.backends import adb_backend
         admin_ip = request.args.get("admin_ip", "192.168.1.1")
-        if not adb_backend._valid_ipv4(admin_ip):
-            return jsonify({"error": "admin_ip must be an IPv4 address"}), 400
+        refused = rayhunter_monitor.address_refusal(admin_ip)
+        if refused:
+            return jsonify({"error": refused}), 400
         status = adb_backend.orbic_status(admin_ip)
         conflict = adb_backend.orbic_subnet_conflict(admin_ip)
         return jsonify({
@@ -1647,14 +1649,16 @@ def create_app(
         """Install rayhunter on the Orbic RC400L via the official network installer (provisioning it
         first if needed). Auth+CSRF gated; the admin password is used but never logged. This modifies
         the hotspot (installs a daemon + reboots) — the caller submitting it is the authorization."""
+        from src.core import rayhunter_monitor
         from src.core.backends import adb_backend
         data = _json_body()
         pw = str(data.get("admin_password", ""))
         if not pw:
             return jsonify({"error": "admin_password is required (the Orbic's WiFi/admin password)"}), 400
         admin_ip = str(data.get("admin_ip") or "192.168.1.1")
-        if not adb_backend._valid_ipv4(admin_ip):
-            return jsonify({"error": "admin_ip must be an IPv4 address"}), 400
+        refused = rayhunter_monitor.address_refusal(admin_ip)
+        if refused:
+            return jsonify({"error": refused}), 400
         admin_user = str(data.get("admin_username") or "admin")
         # Warn about subnet overlap because 192.168.1.1 may point to a different device.
         conflict = adb_backend.orbic_subnet_conflict(admin_ip)
@@ -1688,9 +1692,9 @@ def create_app(
         """
         from src.core import rayhunter_monitor
         admin_ip = request.args.get("admin_ip", "192.168.1.1")
-        from src.core.backends import adb_backend
-        if not adb_backend._valid_ipv4(admin_ip):
-            return jsonify({"error": "admin_ip must be an IPv4 address"}), 400
+        refused = rayhunter_monitor.address_refusal(admin_ip)
+        if refused:
+            return jsonify({"error": refused}), 400
         stats = rayhunter_monitor.fetch_json(admin_ip, "/api/system-stats")
         manifest = rayhunter_monitor.fetch_json(admin_ip, "/api/qmdl-manifest")
         analysis = rayhunter_monitor.fetch_json(admin_ip, "/api/analysis")
@@ -1700,9 +1704,9 @@ def create_app(
         """Shared: validate address, fetch the manifest, fetch+parse the named report. Returns
         (parsed, manifest, error_response_or_None)."""
         from src.core import rayhunter_monitor
-        from src.core.backends import adb_backend
-        if not adb_backend._valid_ipv4(admin_ip):
-            return None, None, (jsonify({"error": "admin_ip must be an IPv4 address"}), 400)
+        refused = rayhunter_monitor.address_refusal(admin_ip)
+        if refused:
+            return None, None, (jsonify({"error": refused}), 400)
         if not name or not rayhunter_monitor._valid_report_name(name):
             return None, None, (jsonify({"error": "invalid report name"}), 400)
         manifest = rayhunter_monitor.fetch_json(admin_ip, "/api/qmdl-manifest")
