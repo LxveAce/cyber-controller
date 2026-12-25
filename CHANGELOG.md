@@ -8,11 +8,18 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
 - Evidence, under Analyze, reviews the latest or another saved Drive recording, recent Drive notices, or recent survey notices. It shows how many alert candidates were queued over a second or dropped, how many notices were suppressed and what a recording lost, and lists a saved recording's references. A redacted export saves a fixed set of fields from each row shown as a private JSON file. Names, addresses, locations, source IDs and report text are left out.
+- The workspace's status line counts recordings, running jobs and transmissions as the app reads them. A `+` after a count means it may be higher, and "Unknown" means there is no reliable count.
+- The dock's Tasks, Log and Alerts panes show running tasks, recent log entries and current alerts, and a task that can be stopped has a Stop button. They used to say they were unavailable.
+- A command still in flight when you leave its page is noted on the next page: its result was not seen, and you are asked to check before repeating it.
+
 
 ### Changed
 
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
 - A macro step's reply check reads the last 1,024 characters of the reply and can no longer hold up the rest of the app, however its pattern is written. STOP ALL ends the pattern search at once and wins when the reply check returns, and the run ends as stopped.
+- The safety lamp, the status line and the dock follow the app's readings every five seconds. After STOP ALL, or a command that can change what the app is doing, the lamp waits for a fresh reading before it shows SAFE.
+- A second command that needs review is refused while the first still waits for its result. The message names the waiting command.
+
 
 ### Fixed
 
@@ -52,6 +59,13 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The end of a cut macro run says what is known: a step that may have reached the board is named, the steps not sent are listed, and a STOP ALL that comes during a reply check ends the run as stopped. It used to say the reply did not match.
 - Routing rules fire when a target is added or sighted again, not when the target list tidies itself. A rule refused for a target is recorded once a minute for the same reason. It used to be recorded on every report.
 - A board whose firmware is not named yet has its lines kept as they came. They used to be read as Marauder and turned into targets. A STOP ALL that had to wait for a busy port now describes the board the same way as one sent at once.
+- The safety lamp used to lose its reading after 30 seconds on a quiet page. It now reads again by itself, says why a read failed and shows NOT SURE when its reading has expired. A lost status reply is retried after five seconds without a press of Refresh.
+- A page refresh no longer closes the confirmation you are reading.
+- Reading one map view no longer cancels a different map read already in progress.
+- If the app cannot keep a note of a command whose result is still awaited, it tells you to stay on the page until the result arrives. It used to give no warning.
+- In Listen, changing the frequency or mode clears the notice acknowledgement and says why beside it. The tick used to stay set.
+- Starting, tuning and recording in Listen each need the notice acknowledged for the frequency and mode in use, also after another page retuned the receiver. Tuning and recording used to have no such check.
+- Listen commands in the menus and the command palette point to the notice when it needs acknowledging. They used to give a general message about command input.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
