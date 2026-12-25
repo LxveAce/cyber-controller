@@ -246,6 +246,34 @@ test("server age survives clock skew, renewal and a new app instance", async t =
   assert.equal(await lamp.textContent(), "SAFE");
 });
 
+test("an unanswered routine poll recovers within five seconds without a press", async t => {
+  const page = await feed(t);
+  const lamp = page.locator("#lamp");
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.polls = 0;
+    window.responding = false;
+    window.fetch = (url, options) => {
+      if (url !== "/api/work/status") return fetch(url, options);
+      ++polls;
+      if (!responding) return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      });
+      const at = Date.now() / 1000;
+      return Promise.resolve(Response.json({instance: "a", at, revision: 3,
+        safety: {at, good_for: 30, value: {armed_rules: ["current"]}}}));
+    };
+    pushStatus(2, {armed: false, sure: true});
+  });
+  await page.clock.runFor(31000);
+  assert.equal(await lamp.textContent(), "NOT SURE");
+  await page.evaluate(() => { window.responding = true; });
+  await page.clock.runFor(5000);
+  assert.equal(await lamp.textContent(), "ARMED");
+  assert.equal(await page.evaluate(() => polls), 7);
+});
+
 test("a connected socket retries a failed or unanswered refresh every five seconds", async t => {
   const page = await feed(t);
   const lamp = page.locator("#lamp");

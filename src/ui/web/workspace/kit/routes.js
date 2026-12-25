@@ -667,20 +667,15 @@
   }
 
   function statusFeed(win, live, headers, signal, show, failed) {
+    const pollInterval = 5000;
     let last, pending, timer, request;
     let again = false;
     let waiting = false;
 
     function schedule() {
       win.clearTimeout(timer);
-      const delay = !waiting && live.connected() ? (last?.safety?.good_for || 30) * 500 : 5000;
-      timer = win.setTimeout(() => {
-        if (waiting && pending && !win.document.hidden) {
-          again = true;
-          request.abort();
-        }
-        tick();
-      }, delay);
+      const delay = !waiting && live.connected() ? (last?.safety?.good_for || 30) * 500 : pollInterval;
+      timer = win.setTimeout(tick, delay);
     }
 
     function receive(next) {
@@ -707,6 +702,11 @@
         again = false;
         const before = last;
         request = new AbortController();
+        // Socket traffic can postpone the next poll but cannot extend an outstanding read.
+        const timeout = win.setTimeout(() => {
+          again = true;
+          request.abort();
+        }, pollInterval);
         try {
           const response = await win.fetch("/api/work/status",
             {credentials: "same-origin", cache: "no-store", headers, signal: request.signal});
@@ -719,8 +719,10 @@
           if (!signal.aborted && !again && last === before) {
             failed?.("Status read failed (" + error.message + ").");
           }
+        } finally {
+          win.clearTimeout(timeout);
         }
-      } while (again && !signal.aborted);
+      } while (again && !signal.aborted && !win.document.hidden);
       pending = null;
     }
 
