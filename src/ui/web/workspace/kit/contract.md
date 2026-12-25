@@ -99,6 +99,16 @@ It resolves to `{state, result}`: `done` with the service result, `refused`
 when the command did not run, or `unknown` when it may have run and no
 readable reply came back. Say "not sent" only for `refused`. The kit keeps
 the reply of every command that may have run, whatever is pressed meanwhile.
+
+A command goes one of three ways, decided by `CCTickets.laneOf` in
+`kit/tickets.js`. A READ that sends nothing to a board is a read: a newer
+read of the same command from the same panel replaces it, and so do an edit,
+a new revision and the panel's unmount. Reads never close a review, so a
+panel may keep refreshing while a person reads one, and needs no check for
+an open dialog. A stop is sent at once and ends any review not yet
+confirmed. Everything else is an act. A page has one reviewed act at a time,
+from its first request until its outcome: a second one is refused with
+"Still waiting for" and the first one's label, and is not sent later.
 Discard stale work on update and release listeners on unmount. Existing file
 views are read-only. Test through a signed-in client with CSRF, a current
 command snapshot, two different inputs and an expired revision.

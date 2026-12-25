@@ -27,6 +27,7 @@ KIT_METADATA = {
     "tokens": "breakpoints density layout narrow spacing symbols themes type",
     "frame": "menus receipts stubs toolbar",
     "registry": "",
+    "tickets": "",
     "query": (
         "authentication comparisons contract corpus csrfHeader field id ip limits method "
         "numberUnit ordered path precedence predicates request response sort timestamp "

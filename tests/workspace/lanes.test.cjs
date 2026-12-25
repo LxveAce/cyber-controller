@@ -1,0 +1,260 @@
+"use strict";
+
+// Reads, reviews and stops on one page, through the app's own registry, dispatch and fetch.
+// lanes_shell.py binds four benign commands on the Wi-Fi page and two panels that send them.
+// A reply is held back here, after the server has run the command and before the page sees it.
+
+const assert = require("node:assert/strict");
+const {spawn} = require("node:child_process");
+const {once} = require("node:events");
+const {readFileSync} = require("node:fs");
+const {join} = require("node:path");
+const {createInterface} = require("node:readline");
+const test = require("node:test");
+
+const origin = "https://workspace.invalid";
+const panelsScript = readFileSync(join(__dirname, "lanes-panels.js"), "utf8");
+let browser, child, lines, exit, chain = Promise.resolve();
+
+test.before(async () => {
+  const {chromium} = require("playwright-core");
+  browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  child = spawn("py", ["-3.12", "-m", "tests.workspace.lanes_shell"], {
+    windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
+  });
+  exit = once(child, "exit");
+  lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
+});
+
+test.after(async () => {
+  await browser?.close();
+  child?.stdin.end();
+  if (child) assert.equal((await exit)[0], 0);
+});
+
+// The fixture answers one request at a time, in the order they were written.
+function serve(message) {
+  const reply = chain.then(async () => {
+    child.stdin.write(JSON.stringify(message) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done, "Flask client closed");
+    return JSON.parse(line.value);
+  });
+  chain = reply.catch(() => {});
+  return reply;
+}
+
+async function open(t) {
+  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1120, height: 800}});
+  t.after(() => page.close());
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
+  const errors = [];
+  const sent = [];
+  const log = [];
+  const holds = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.reviews = [];
+    const show = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () {
+      window.reviews.push(this.querySelector("h2")?.textContent);
+      return show.call(this);
+    };
+  });
+  await require("./workspace-route.cjs")(page, origin, async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/work/assets/pages/scan/wifi/lanes-panels.js") {
+      return route.fulfill({contentType: "text/javascript", body: panelsScript});
+    }
+    const body = request.postData();
+    const event = url.pathname === "/api/work/invoke" ? JSON.parse(body) : null;
+    const confirm = !!request.headers()["x-workspace-decision"];
+    if (event?.id.startsWith("lanes.")) {
+      sent.push({id: event.id, confirm});
+      log.push("sent " + event.id + (confirm ? " confirmed" : ""));
+    }
+    const reply = await serve({method: request.method(), path: url.pathname + url.search,
+      headers: request.headers(), body});
+    const index = event ? holds.findIndex(item => item.match(event, confirm)) : -1;
+    if (index >= 0) {
+      const held = holds.splice(index, 1)[0];
+      held.reached(reply);
+      const how = await held.released;
+      log.push("released " + event.id);
+      if (how === "abort") return route.abort();
+    }
+    return route.fulfill({status: reply.status, contentType: reply.contentType, body: reply.body});
+  });
+  await page.goto(origin + "/work/scan/wifi");
+  await page.waitForFunction(() => window.workspace && window.lanesPanels?.["lanes-b"]);
+
+  function hold(match) {
+    let reached, release;
+    const arrived = new Promise(resolve => { reached = resolve; });
+    const released = new Promise(resolve => { release = resolve; });
+    holds.push({match, reached, released});
+    return {arrived, release: (how = "fulfill") => release(how)};
+  }
+  const attempt = (panel, id) => page.evaluate(([panel, id]) =>
+    window.lanesPanels[panel].attempt(id).then(outcome => outcome.state), [panel, id]);
+  const review = page.locator("dialog[open]").filter({hasText: "Mark sample"});
+  const status = page.locator("#command-announcement");
+  const reviews = () => page.evaluate(() => window.reviews.filter(name => name === "Mark sample").length);
+  return {page, sent, log, errors, hold, attempt, review, status, reviews};
+}
+
+const challenge = (event, confirm) => event.id === "lanes.mark" && !confirm;
+const confirmation = (event, confirm) => event.id === "lanes.mark" && confirm;
+const marks = sent => sent.filter(item => item.id === "lanes.mark").map(item => item.confirm);
+
+async function commit(view) {
+  const held = view.hold(confirmation);
+  const outcome = view.attempt("lanes-a", "lanes.mark");
+  await view.review.waitFor();
+  await view.review.getByRole("button", {name: "Confirm", exact: true}).click();
+  await held.arrived;
+  return {held, outcome};
+}
+
+test("a poll while the review is asked for or open leaves the review valid", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const held = view.hold(challenge);
+  const outcome = view.attempt("lanes-a", "lanes.mark");
+  await held.arrived;
+  assert.equal(await view.attempt("lanes-b", "lanes.read"), "done");
+  held.release();
+  const first = await Promise.race([outcome.then(state => "outcome " + state),
+    view.review.waitFor().then(() => "review open")]);
+  assert.equal(first, "review open");
+  assert.equal(await view.attempt("lanes-b", "lanes.read"), "done");
+  assert.equal(await view.attempt("lanes-a", "lanes.count"), "done");
+  await view.review.getByRole("button", {name: "Confirm", exact: true}).click();
+  assert.equal(await outcome, "done");
+  assert.deepEqual(marks(view.sent), [false, true]);
+  assert.deepEqual(view.errors, []);
+});
+
+test("an edit ends a review whose challenge is still on its way, and its dialog never opens", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const held = view.hold(challenge);
+  const outcome = view.attempt("lanes-a", "lanes.mark");
+  await held.arrived;
+  await view.page.evaluate(() => window.lanesPanels["lanes-b"].emit("cancelConfirmation"));
+  held.release();
+  assert.equal(await outcome, "refused");
+  assert.equal(await view.reviews(), 0);
+  assert.deepEqual(marks(view.sent), [false]);
+});
+
+test("a new display revision closes an open review and nothing is sent", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const outcome = view.attempt("lanes-a", "lanes.mark");
+  await view.review.waitFor();
+  assert.equal(await view.page.evaluate(() => {
+    const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+    return window.workspace.update({documentId: boot.documentId, revision: boot.revision + 1});
+  }), true);
+  assert.equal(await outcome, "refused");
+  await view.review.waitFor({state: "detached"});
+  assert.deepEqual(marks(view.sent), [false]);
+});
+
+test("a stop closes an open review and is sent at once", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const outcome = view.attempt("lanes-a", "lanes.mark");
+  await view.review.waitFor();
+  assert.equal(await view.attempt("lanes-b", "lanes.halt"), "done");
+  assert.equal(await outcome, "refused");
+  await view.review.waitFor({state: "detached"});
+  assert.deepEqual(marks(view.sent), [false]);
+});
+
+test("a newer read replaces only the same panel's read of the same command", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const first = view.hold(event => event.id === "lanes.read");
+  const replaced = view.attempt("lanes-a", "lanes.read");
+  await first.arrived;
+  assert.equal(await view.attempt("lanes-a", "lanes.read"), "done");
+  const other = view.hold(event => event.id === "lanes.read");
+  const otherPanel = view.attempt("lanes-b", "lanes.read");
+  await other.arrived;
+  assert.equal(await view.attempt("lanes-a", "lanes.count"), "done");
+  other.release();
+  assert.equal(await otherPanel, "done");
+  first.release();
+  assert.equal(await replaced, "refused");
+});
+
+test("an outcome that arrives after an edit and a stop is still shown", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const {held, outcome} = await commit(view);
+  await view.page.evaluate(() => window.lanesPanels["lanes-b"].emit("cancelConfirmation"));
+  assert.equal(await view.attempt("lanes-b", "lanes.halt"), "done");
+  held.release();
+  assert.equal(await outcome, "done");
+  assert.match(await view.page.locator("#work-raw").textContent(), /"id": "lanes.mark"/);
+});
+
+test("an outcome lost after the review was confirmed is shown as unknown", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const {held, outcome} = await commit(view);
+  await view.page.evaluate(() => window.lanesPanels["lanes-b"].emit("cancelConfirmation"));
+  held.release("abort");
+  assert.equal(await outcome, "unknown");
+  assert.equal(await view.status.textContent(),
+    "Interrupted. State unknown. Check the log before trying again.");
+});
+
+test("a second reviewed command while the first is committed is refused and not sent", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const {held, outcome} = await commit(view);
+  assert.equal(await view.attempt("lanes-b", "lanes.mark"), "refused");
+  assert.equal(await view.status.textContent(), "Still waiting for Mark sample.");
+  assert.deepEqual(marks(view.sent), [false, true]);
+  held.release();
+  assert.equal(await outcome, "done");
+});
+
+test("a stop pressed while a reviewed command is committed reaches the server first", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const {held, outcome} = await commit(view);
+  assert.equal(await view.attempt("lanes-b", "lanes.halt"), "done");
+  held.release();
+  assert.equal(await outcome, "done");
+  assert.ok(view.log.indexOf("sent lanes.halt") < view.log.indexOf("released lanes.mark"),
+    view.log.join("\n"));
+});
+
+test("a panel, the menu, the palette and a shortcut each still send their command", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const {page, sent} = view;
+  const arrived = async (id, count) => {
+    for (let tries = 0; sent.filter(item => item.id === id).length < count; tries++) {
+      assert.ok(tries < 100, "no " + id + " request");
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  };
+  const button = page.getByRole("button", {name: "Read sample in lanes-a"});
+  await button.click();
+  await page.waitForFunction(() => document.querySelector("[data-outcome]")?.dataset.outcome.startsWith("done:"));
+
+  await page.locator("#menus").getByRole("menuitem", {name: "Tools", exact: true}).click();
+  await page.getByRole("menu").getByText("Lanes", {exact: true}).click();
+  await page.getByRole("menu").getByText("Read sample", {exact: true}).click();
+  await arrived("lanes.read", 2);
+
+  await page.locator("body").press("Control+K");
+  const palette = page.getByRole("combobox", {name: "Find a page or command"});
+  await palette.fill("Count samples");
+  await palette.press("Enter");
+  await arrived("lanes.count", 1);
+
+  await page.locator("body").press("Control+G");
+  await arrived("lanes.count", 2);
+  assert.deepEqual(sent.map(item => item.id), ["lanes.read", "lanes.read", "lanes.count", "lanes.count"]);
+  assert.deepEqual(view.errors, []);
+});

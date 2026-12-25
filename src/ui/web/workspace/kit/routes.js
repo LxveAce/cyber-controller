@@ -149,17 +149,23 @@
     };
   }
 
+  // A shell's invoke, mapped to the means of sending as one of its panels.
+  const panelSenders = new WeakMap();
+
   function mountPanels(component, root, context, module, dock) {
     const host = dock || !component ? root : root.ownerDocument.createElement("div");
     if (host !== root) root.append(host);
     const page = component ? mountComponent(component, host, context) : null;
-    const initial = Object.freeze({...context});
-    const panels = module.panels.map(({name, title}) => {
-      const key = module.slug + "/" + name;
+    const lanes = panelSenders.get(context.invoke);
+    const keys = module.panels.map(({name}) => module.slug + "/" + name);
+    const senders = keys.map(key => lanes?.sender(key));
+    const own = (snapshot, index) => Object.freeze({...snapshot, ...senders[index]});
+    const panels = module.panels.map(({name, title}, index) => {
       const region = dock && (component || !name.startsWith("wire-")) ? dock.addExtension(module.slug + "--" + name, title)
         : inlineSection(root, title);
-      return mountExtension(region, extensions.get(key), initial);
+      return mountExtension(region, extensions.get(keys[index]), own(context, index));
     });
+    const initial = Object.freeze({...context});
     let revision = context.revision;
     let closed = false;
     return {
@@ -169,14 +175,14 @@
             !Number.isSafeInteger(next.revision) || next.revision <= revision) return false;
         revision = next.revision;
         const result = page?.update(next);
-        const snapshot = Object.freeze({...next});
-        for (const panel of panels) panel.update(snapshot);
+        panels.forEach((panel, index) => panel.update(own(next, index)));
         return result;
       },
       destroy() {
         if (closed) return;
         closed = true;
         for (const panel of panels) panel.unmount();
+        for (const key of keys) lanes?.retire(key);
         page?.destroy();
         if (host !== root) host.remove();
       }
@@ -722,8 +728,12 @@
       if (/^console\.send(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Console.";
       if (/^terminal\.line(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
     }
-    let serial = 0;
     let pending;
+    const reads = win.CCTickets.createReads();
+    // Only the act that is asking or reviewing can be ended, and the open dialog is its own.
+    const gate = win.CCTickets.createGate({ended: () => pending?.close()});
+    // The panel each command was sent from. The event's own shape is fixed by the registry.
+    const askedBy = new WeakMap();
     let palette;
     let dock;
     let detacher;
@@ -772,7 +782,7 @@
     doc.addEventListener("visibilitychange", () => {
       if (doc.visibilityState === "hidden") closeMap();
     }, {signal});
-    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit, requestWithdrawal,
+    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
     function drawBoards({boards: listed, board}) {
@@ -823,7 +833,8 @@
         revision: snapshot.revision + 1,
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
-      ++serial;
+      reads.retireAll();
+      gate.advance("document");
       allowedFiles.clear();
       for (const ref of state.openFiles || []) allowedFiles.add(fileHref(ref));
       composed.files(restoreFiles());
@@ -833,12 +844,12 @@
     }
 
     async function requestWithdrawal(data) {
-      const ticket = ++serial;
-      pending?.close();
+      gate.advance("act");
+      const ticket = reads.take("shell", "withdraw");
       const refused = {status: 0, body: {error: "Withdrawal unavailable. Check the board and Stop results."}};
       try {
         const {registry, state} = await loadContext({"X-Workspace-Owed": "1"});
-        if (ticket !== serial || signal.aborted || state?.documentId !== snapshot.documentId ||
+        if (!reads.current(ticket) || signal.aborted || state?.documentId !== snapshot.documentId ||
             state.revision !== wireRevision || state.context !== "owed") return refused;
         const access = {...snapshot, ...state, registry, revision: snapshot.revision,
           prerequisites: state.capabilities};
@@ -862,6 +873,8 @@
     function destroy() {
       if (signal.aborted) return;
       closeMap();
+      reads.retireAll();
+      gate.advance("closed");
       life.abort();
       for (const view of resultViews.splice(0)) view.destroy();
       pending?.close();
@@ -907,16 +920,23 @@
         }
         return deliver(name.command, own);
       }
-      // STOP ALL and edits drop open reviews, reviews still being asked for, and READs. The
-      // reply of a command that may have run is still shown.
+      // A page sends this when its request changed. Its open review and the reads asked for the
+      // old request are dropped. The reply of a command that may have run is still shown.
       if (name === "cancelConfirmation") {
         closeMap();
-        ++serial;
-        pending?.close();
+        reads.retireAll();
+        gate.advance("edit");
       }
       if (name === "invoke") return deliver(event, true);
       if (name === "openDock") dock?.open(event.pane, doc.activeElement);
       if (name === "reconnect") win.location.reload();
+    }
+
+    // The frame sends cancelConfirmation only for STOP ALL and a failed page. Reads go on.
+    function frameEvent(name, detail) {
+      if (name !== "cancelConfirmation") return emit(name, detail);
+      closeMap();
+      gate.advance("stop");
     }
 
     function addressed(id, data) {
@@ -927,6 +947,21 @@
     function invoke(id, data = requests[id] || {}) {
       return deliver(addressed(id, data));
     }
+
+    // The same invoke and attempt, sent as one panel's, so a newer read replaces only that
+    // panel's read of the same command.
+    function sender(panel) {
+      const from = event => {
+        askedBy.set(event, panel);
+        return event;
+      };
+      return {
+        invoke: (id, data = requests[id] || {}) => deliver(from(addressed(id, data))),
+        attempt: (id, data = requests[id] || {}) =>
+          settle(from(addressed(id, data)), id === "preferences.bleStorage")
+      };
+    }
+    panelSenders.set(invoke, {sender, retire: panel => reads.retire(panel)});
 
     function postCommand(body, options, extra) {
       return win.fetch("/api/work/invoke", {
@@ -1101,26 +1136,10 @@
       return false;
     }
 
-    // The Preferences panels start their two reads together. Share one ticket for
-    // that turn so a later command, edit, revision or STOP ALL still cancels both.
-    let preferenceRead;
-    function commandTicket(command) {
-      if (route.slug !== "preferences" ||
-          !["preferences.discard", "preferences.bleStorage"].includes(command.id) ||
-          command.confirmation !== "none" || command.dangerClass.length !== 1 ||
-          command.dangerClass[0] !== "READ") return ++serial;
-      if (preferenceRead?.ticket === serial && preferenceRead.id !== command.id) {
-        preferenceRead = null;
-        return serial;
-      }
-      const first = preferenceRead = {id: command.id, ticket: ++serial};
-      queueMicrotask(() => { if (preferenceRead === first) preferenceRead = null; });
-      return first.ticket;
-    }
-
     async function settle(event, quiet = false, own = false, access = snapshot) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
+        gate.advance("stop");
         for (const dialog of doc.querySelectorAll("dialog[open]:not(#first-use)")) dialog.close();
         return {state: "done", result: await frame.requestStop()};
       }
@@ -1161,20 +1180,38 @@
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
       if (!canSend(command)) return REFUSED;
-      const ticket = commandTicket(command);
-      // A newer request, a changed document or STOP ALL replaces this one while it cannot
-      // have run yet.
-      const current = () => !signal.aborted && ticket === serial &&
-        snapshot.revision === event.revision;
+      const panel = askedBy.get(event) || "shell";
+      const lane = win.CCTickets.laneOf(command);
+      if (lane === "stop") gate.advance("stop");
+      const ticket = lane === "read" ? reads.take(panel, command.id) : null;
+      const act = lane === "act" ? gate.begin(command, panel) : null;
+      if (act?.refused) {
+        status.textContent = act.refused;
+        return REFUSED;
+      }
+      let outcome = UNKNOWN;
+      try {
+        outcome = await exchange(event, command, quiet, own, ticket, act);
+        return outcome;
+      } finally {
+        act?.settle(outcome);
+      }
+    }
+
+    async function exchange(event, command, quiet, own, ticket, act) {
+      // Still wanted: the page shows the display revision it was asked under, and no newer read
+      // of its panel, edit, stop or other act has ended it. Nothing ends a committed act.
+      const current = () => !signal.aborted && snapshot.revision === event.revision &&
+        (act ? act.ended === null : !ticket || reads.current(ticket));
+      // The server's document digest, which the reply of a reviewed command must match.
       const revision = wireRevision;
       const body = JSON.stringify({...event, revision});
       const send = extra => postCommand(body, {signal}, extra);
       const reviewed = command.confirmation === "required";
-      // A reviewed command cannot run before its review is confirmed, and a READ changes
-      // nothing. Any other command may run as soon as its request arrives, and so may a line
-      // typed for a board that the app reads as safe.
-      let ran = !reviewed && (!command.dangerClass.every(name => name === "READ") ||
-        command.outputs?.some(output => output.type === "serial-line"));
+      // A reviewed command cannot run before its review is confirmed, and a read changes
+      // nothing. A stop or any other act may run as soon as its request arrives.
+      const ran = () => !ticket && (!act || act.phase === "committed");
+      if (act && !reviewed) act.commit();
       const interrupted = () => {
         if (!signal.aborted && ["inventory.connect", "inventory.disconnect"].includes(command.handler)) {
           host.dispatchEvent(new win.CustomEvent("result", {detail: {
@@ -1189,21 +1226,23 @@
         response = await send();
         reply = await response.json().catch(() => ({}));
         if (reviewed && response.status === 428 && reply.decision) {
-          if (!current() || !await review(command, event.request, reply.consequences) ||
+          if (!current()) return REFUSED;
+          act.reviewing();
+          if (!await review(command, event.request, reply.consequences) ||
               !current() || !canSend(command)) return REFUSED;
-          ran = true;
+          act.commit();
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));
         }
       } catch {
-        if (ran) return interrupted();
+        if (ran()) return interrupted();
         if (current()) {
           status.textContent = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
         }
         return REFUSED;
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
-      if (!ran && !current()) return REFUSED;
+      if (!ran() && !current()) return REFUSED;
       if (!response.ok) {
         const given = typeof reply?.error === "string" && reply.error;
         if (given && reply.reference) {
@@ -1213,7 +1252,7 @@
         // A command that may have run did not only when the door refused it, marked "refused",
         // or the app asked for a sign-in or a review instead. Anything else, such as a gateway's
         // timeout with a reason of its own, is unknown.
-        if (ran && (reply?.interrupted ||
+        if (ran() && (reply?.interrupted ||
             reply?.refused !== true && ![401, 428].includes(response.status))) {
           return interrupted();
         }
@@ -1230,7 +1269,7 @@
         return REFUSED;
       }
       if (reply.documentId !== event.documentId || reply.id !== event.id ||
-          (reviewed && reply.revision !== revision)) return ran ? interrupted() : REFUSED;
+          (reviewed && reply.revision !== revision)) return ran() ? interrupted() : REFUSED;
       if (event.id === "inventory.owners" && route.slug === "inventory") {
         snapshot = {...snapshot, devices: reply.result.devices};
         drawBoards(live.state());
@@ -1593,7 +1632,7 @@
         local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
         table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
         onEvent: pageEvent, stopAll: () => invoke("stop-all", {}),
-        openTerminal: event => settle(event)};
+        openTerminal: event => settle(event), ...sender("page/" + initial.scope)};
       if (!owner) {
         notice.textContent = page.label + " has no page in this build yet.";
         pageHost.append(notice);
@@ -1609,6 +1648,7 @@
         const protocols = initial.scope === "protocols" && initial.hasTable;
         if (panelled && !protocols && !pageHost.querySelector(".cc-grid")) {
           view.destroy();
+          reads.retire("page/" + initial.scope);
           pageHost.replaceChildren();
           pageHost.dataset.view = "panels";
           return;
@@ -1647,7 +1687,8 @@
       filterInput.className = "ws-data";
       requests["context.filter"] = {expression: ""};
       filterInput.oninput = () => {
-        ++serial;
+        reads.retireAll();
+        gate.advance("edit");
         requests["context.filter"] = {expression: filterInput.value};
       };
       const apply = () => invoke("context.filter");
@@ -1836,8 +1877,8 @@
       update(next) {
         if (signal.aborted || next.documentId !== snapshot.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;
-        pending?.close();
-        ++serial;
+        reads.retireAll();
+        gate.advance("document");
         closeMap();
         wireRevision = next.revision;
         const updated = {...snapshot, ...next, safety: next.safety, readAt: next.readAt};
