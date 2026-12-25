@@ -303,7 +303,8 @@ def _windows_scan(guid, stop):
 def _capture(program, args, timeout):
     if not program:
         raise ScanError("Program unavailable")
-    result = tool_process.capture([program, *args], whole=timeout)
+    result = tool_process.capture(
+        tool_process.Command([program, *args], tool_process.Touch.COMPUTER), whole=timeout)
     if result.code is tool_process.CANCELLED:
         raise ScanError("Scan cancelled")
     if result.code is tool_process.TIMED_OUT or result.code is tool_process.SILENT:

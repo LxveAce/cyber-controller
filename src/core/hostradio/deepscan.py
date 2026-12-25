@@ -7,8 +7,8 @@ import shutil
 import socket
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import partial
 from pathlib import Path
 from threading import Event, RLock, Thread, current_thread
 
@@ -51,7 +51,8 @@ def _tshark(ctx) -> tuple[str | None, str]:
         path = local_paths.program_path(configured, "tshark")
         if path is None or not path.is_file():
             return None, "Configured TShark path is invalid"
-        probe = tool_process.capture([configured, "--version"], whole=3)
+        probe = tool_process.capture(
+            tool_process.Command([configured, "--version"], tool_process.Touch.COMPUTER), whole=3)
         if probe.code or not probe.seen_gone or not probe.stdout.startswith("TShark "):
             return None, "Configured TShark did not answer"
         return configured, ""
@@ -268,7 +269,7 @@ class _Listener:
     low_samples: int = 0
 
     claim: Claim | None = None
-    info: partial | None = None
+    info: Callable[[], tool_process.CaptureResult] | None = None
     original: recovery.Mode | None = None
     restoration: str = "idle"
     restore_reason: str = ""
@@ -384,7 +385,8 @@ class DeepScan:
         worker.stop.set()
         worker.ready.set()
         try:
-            result = capture([tshark, "-L", "-I", "-i", adapter["interface"]], whole=5)
+            result = capture(tool_process.Command([tshark, "-L", "-I", "-i", adapter["interface"]],
+                                                  tool_process.Touch.COMPUTER), whole=5)
         except (OSError, RuntimeError):
             result = None
         if result is None or not result.seen_gone:
@@ -538,14 +540,16 @@ class DeepScan:
                 return
             worker.claim = service._owners.claim(service._radio(worker.adapter), "deepscan")
             if iw:
-                worker.info = partial(tool_process.capture, [iw, "dev", name, "info"], whole=3)
+                worker.info = lambda: tool_process.capture(tool_process.Command(
+                    [iw, "dev", name, "info"], tool_process.Touch.COMPUTER), whole=3)
             worker.original = worker.mode()
             if worker.original.name != "managed":
                 worker.error = "Adapter was not in managed mode. Left it alone."
                 return
             if worker.stop.is_set():
                 return
-            worker.tree = tool_process.OwnedTree(argv, None)
+            worker.tree = tool_process.OwnedTree(
+                tool_process.Command(argv, tool_process.Touch.COMPUTER), None)
             worker.restoration = "borrowed"
             worker.ready.set()
             if iw and worker.steps:
@@ -622,8 +626,10 @@ class DeepScan:
                 elif iw:
                     command = [iw, "dev", name, "set"]
                     worker.restore(
-                        lambda value: tool_process.capture([*command, "channel", value], whole=3),
-                        lambda: tool_process.capture([*command, "type", "managed"], whole=3))
+                        lambda value: tool_process.capture(tool_process.Command(
+                            [*command, "channel", value], tool_process.Touch.COMPUTER), whole=3),
+                        lambda: tool_process.capture(tool_process.Command(
+                            [*command, "type", "managed"], tool_process.Touch.COMPUTER), whole=3))
                 else:
                     worker.restore()
                 worker.finish_check()
@@ -654,8 +660,9 @@ class DeepScan:
                     return
                 if worker.stop.is_set():
                     return
-                result = tool_process.capture([iw, "dev", name, "set", "channel",
-                                               str(mhz_to_channel(frequency))], whole=2)
+                result = tool_process.capture(tool_process.Command(
+                    [iw, "dev", name, "set", "channel", str(mhz_to_channel(frequency))],
+                    tool_process.Touch.COMPUTER), whole=2)
                 if not result.seen_gone:
                     worker.restoration = "release_unconfirmed"
                     worker.stop.set()

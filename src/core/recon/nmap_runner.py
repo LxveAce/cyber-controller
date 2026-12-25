@@ -30,7 +30,8 @@ def find_nmap(configured: str | None = None, *, which=shutil.which, environ=os.e
     selected = next((path for path in candidates if path and Path(path).is_file()), None)
     if selected is None:
         return None
-    result = tool_process.capture([selected, "--version"], whole=3)
+    result = tool_process.capture(
+        tool_process.Command([selected, "--version"], tool_process.Touch.COMPUTER), whole=3)
     match = re.search(r"\bNmap version\s+(\S+)", result.stdout + result.stderr)
     return (
         NmapInfo(selected, match.group(1)) if result.code == 0 and result.seen_gone and match
@@ -50,7 +51,7 @@ def run_scan(command, nmap, scan_dir, *, on_output, on_host, on_progress, should
         return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="cancelled", message="The Nmap scan was cancelled before it started.")
     try:
-        tree = start_tree(argv, None, split=False)
+        tree = start_tree(tool_process.Command(argv, tool_process.Touch.COMPUTER), None, split=False)
     except OSError:
         return Scan(id=Path(scan_dir).name, engine="nmap", command=recorded(command.args),
                     state="failed", message="The Nmap scan could not be started.")

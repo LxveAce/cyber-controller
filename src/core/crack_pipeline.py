@@ -102,7 +102,8 @@ def _probe_version(path: str, args: tuple[str, ...]) -> str:
     """Best-effort single-line version string. Never raises; '' if the tool won't answer."""
     try:
         with tool_process.off_the_port():
-            r = tool_process.capture([path, *args], whole=8)
+            r = tool_process.capture(
+                tool_process.Command([path, *args], tool_process.Touch.COMPUTER), whole=8)
     except Exception:  # noqa: BLE001 -- a version probe must never break detection
         return ""
     if isinstance(r.code, tool_process.Cut) or not r.seen_gone:
@@ -645,7 +646,8 @@ def _run_tool(argv: list[str], timeout: Optional[float],
     if on_proc is not None:
         on_proc(handle)
     with tool_process.off_the_port():
-        return tool_process.capture(argv, whole=timeout, handle=handle)
+        return tool_process.capture(tool_process.Command(argv, tool_process.Touch.COMPUTER),
+                                    whole=timeout, handle=handle)
 
 
 def run_hashcat(hash_file: str, wordlist: str, on_line: Line,
