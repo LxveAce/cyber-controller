@@ -34,6 +34,7 @@ def _bytes(points):
 def test_trail_coordinate_order():
     points = [(37.8, -122.4), (38.2, -121.9), (-12.3, 42.6)]
     doc = map_trails.to_geojson(points)
+    assert doc == trail_to_geojson(points)
     assert doc["features"][0]["geometry"]["coordinates"][0] == [-122.4, 37.8]
     assert map_trails.read(_bytes(points)) == points
     assert map_trails.read(json.dumps(doc, indent=2).encode()) == points
