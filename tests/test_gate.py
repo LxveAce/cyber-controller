@@ -150,7 +150,8 @@ def test_inventory_reports_orphans_and_requires_exclusion_reasons(repo, capsys):
     repo("pass", 'files = ["tests/*.t"]')
     Path("tests/a.t").touch()
     Path("tests/sub").mkdir()
-    names = ["tests/sub/orphan.t", "tests/orphan.test.cjs", "tests/sub/other.test.mjs",
+    Path("tests/sub/helper.t").touch()
+    names = ["tests/sub/orphan.spec.js", "tests/orphan.test.cjs", "tests/sub/other.test.mjs",
              "tests/test_a.py", "tests/sub/b_test.py"]
     for name in names:
         Path(name).touch()
@@ -180,6 +181,19 @@ def test_inventory_rejects_stale_flaky_entries(repo, capsys):
     Path("tests/flaky.toml").write_text(
         '[flaky."tests/gone.txt"]\nreason = "intermittent"\nsince = 2025-01-01\n')
     invalid_inventory(capsys, "tests/gone.txt")
+
+
+def test_lane_can_resolve_windows_user(repo, capsys, monkeypatch):
+    monkeypatch.setenv("USERNAME", "test-user")
+    monkeypatch.setenv("USERDOMAIN", "test-domain")
+    monkeypatch.setenv("COMPUTERNAME", "test-host")
+    repo("import getpass,os,tempfile; from pathlib import Path; "
+         "assert getpass.getuser() == 'test-user'; "
+         "assert os.environ['USERDOMAIN'] == 'test-domain'; "
+         "assert os.environ['COMPUTERNAME'] == 'test-host'; "
+         "assert Path.home() == Path(os.environ['CC_ISO_HOME']); "
+         "assert Path(tempfile.gettempdir()) == Path.home() / 'tmp'")
+    invoke(capsys)
 
 
 def test_run_drops_caller_options(repo, capsys, monkeypatch):
@@ -307,6 +321,21 @@ def test_timeout_kills_descendants(repo, capsys, monkeypatch):
     _, lane = invoke(capsys, expected=1)
     assert lane["failures"][0]["reason"] == "timeout"
     assert lane["failures"][0]["file"] == "tests/timeout.txt"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows process handles")
+def test_unsignalled_process_fails_lane(repo, capsys, monkeypatch):
+    repo("pass")
+    wait = gate_proc.wait
+
+    def unsignalled(handle, milliseconds):
+        if not milliseconds:
+            return wait(handle, 0)
+        assert milliseconds == 5000
+        return 258
+
+    monkeypatch.setattr(gate_proc, "wait", unsignalled)
+    invoke(capsys, expected=1, console=["PID ", "did not signal exit within 5 seconds"])
 
 
 def test_memory_limit(repo, capsys):

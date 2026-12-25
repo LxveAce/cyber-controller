@@ -38,7 +38,6 @@ if os.name == "nt":
     CREATE_UNICODE_ENVIRONMENT = 0x400
     SYNCHRONIZE = 0x100000
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    INFINITE = 0xffffffff
 
     def api(name, result, *args):
         fn = getattr(kernel, name)
@@ -205,8 +204,10 @@ if os.name == "nt":
                         checked(terminate(job, 1))
                         done = True
             # An empty job can still have processes whose handles are not yet signalled.
-            for handle in members.values():
-                if wait(handle, INFINITE) != 0:
+            for pid, handle in members.items():
+                if (status := wait(handle, 5000)) == 258:
+                    raise TimeoutError(f"PID {pid} did not signal exit within 5 seconds")
+                if status != 0:
                     raise c.WinError(c.get_last_error())
             code = DWORD()
             checked(get_exit(process, c.byref(code)))

@@ -30,6 +30,7 @@ def isolated_env(root, env_set=None, env_unset=()):
         "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC",
         "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROGRAMFILES",
         "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "NODE_PATH",
+        "USERNAME", "USERDOMAIN", "COMPUTERNAME",
     )
     env = {key: os.environ[key] for key in inherited if key in os.environ}
     # Lane overrides must never restore a caller's home or live settings.
@@ -120,7 +121,7 @@ class Lane:
 
 def inventory(lanes, flaky, excluded):
     # Discovery must also see tests outside every declared glob.
-    names = ("test_*.py", "*_test.py", "*.t", "*.test.*", "*.spec.*")
+    names = ("test_*.py", "*_test.py", "*.test.*", "*.spec.*")
     scripts = ("test", "test_*", "test-*", "*_test", "*-test")
     tests = set()
     for path in Path("tests").rglob("*"):
