@@ -17,7 +17,7 @@ from typing import Any, Literal, NamedTuple, Union, get_args, get_origin, get_ty
 import pytest
 from conftest import PROFILES_DIR
 
-from src.core.firmware import schema
+from src.core.firmware import backend, schema
 from src.core.firmware.schema import (
     AssetMatch,
     Board,
@@ -395,7 +395,8 @@ def test_a_value_of_another_type_is_refused_at_its_place(data):
 @every_file
 def test_a_problem_never_repeats_a_value_of_the_file(data):
     for spot in spots(Profile, data)[1:]:
-        for value in (SECRET, f"({SECRET}", f"0x{SECRET}", [SECRET], [[SECRET]], {"x": SECRET}):
+        # `re` quotes the name of a group it does not know in its own message.
+        for value in (SECRET, f"(?P={SECRET})", f"0x{SECRET}", [SECRET], [[SECRET]], {"x": SECRET}):
             exc = refusal(changed(data, spot.steps, value))
             if exc is not None:
                 told = "".join(traceback.format_exception(exc))
@@ -462,6 +463,7 @@ def test_a_wrong_value_is_refused_at_its_place(place, value):
         place, steps_to(place))
     exc = refusal(changed(FROM_A_RELEASE, steps, value))
 
+    assert exc is not None, "it was read"
     assert (exc.file, exc.key) == (FILE, place)
     assert str(exc) == f"made_up.json: {place}: {exc.problem}"
 
@@ -719,10 +721,6 @@ ROWS = MOVED | {under(old, name): under(new, name)
                 for old, new, names in SAME_NAMES + SAME_SHAPE for name in names.split()}
 
 
-#: The options of a backend that hold the firmware's own names.
-OPTIONS_WITH_NAMES = {"flash(esptool).freq_by_chip"}
-
-
 def kind_at(place: str) -> object:
     """What the annotations say stands at *place* of a file of shape 2. None: there is no such
     field. A place with no word in brackets has to be there for every kind of object."""
@@ -738,7 +736,9 @@ def kind_at(place: str) -> object:
             if hint is None:
                 return None
             inside += [kind for kind in kinds_of(hint) if kind not in (NoneType, NotFixed)]
-        kinds = [of_that_kind(inside, word)] if word else inside
+        if word:
+            inside = [backend.options_of()[word] if inside == [How] else of_that_kind(inside, word)]
+        kinds = inside
     return kinds[0]
 
 
@@ -753,9 +753,7 @@ def places_in(profile: dict) -> list[tuple[str, object]]:
                 found for item in value for found in below(item, f"{place}[]")]
         if not isinstance(value, dict):
             return []
-        new = ROWS.get(place, "")
-        if new in OPTIONS_WITH_NAMES or (
-                new and "flash(" not in new and get_origin(kind_at(new)) is Mapping):
+        if place in ROWS and get_origin(kind_at(ROWS[place])) is Mapping:
             return [found for item in value.values() for found in below(item, f"{place}.*")]
         if place in brackets:
             place = f"{place}({brackets[place]})"
@@ -784,13 +782,30 @@ def test_no_row_is_for_a_key_that_no_shipped_file_holds():
 
 
 def test_every_place_a_key_goes_to_is_a_field():
-    assert {new for new in ROWS.values() if "flash(" not in new and kind_at(new) is None} == set()
+    assert {new for new in ROWS.values() if kind_at(new) is None} == set()
 
 
 def test_a_place_that_is_no_field_is_found():
     assert kind_at("boards[].flash_chip.size") is None
     assert kind_at("source.api_url") is None
     assert kind_at("source(github_release).api_url") is str
+    assert kind_at("flash.bsl_trigger") is None
+    assert kind_at("flash(esptool).bsl_trigger") is None
+
+
+def test_the_options_of_a_backend_are_held_only_by_what_is_flashed_through_it():
+    def reached(row: str) -> str:
+        return "".join(re.findall(r"flash\((\w+)\)", row))
+
+    elsewhere = set()
+    for path, profile in shipped().items():
+        ways = [("", profile, profile["backend"])] + [
+            ("boards[]", board, board.get("backend") or profile["backend"])
+            for board in profile.get("boards", [])]
+        elsewhere |= {(path.stem, under(place, name)) for place, holder, way in ways
+                      for name in holder if reached(ROWS[under(place, name)]) not in ("", way)}
+
+    assert elsewhere == set()
 
 
 def test_every_object_that_keeps_its_shape_is_read_from_every_shipped_file():
