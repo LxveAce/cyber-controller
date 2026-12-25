@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.core import install
+from src.core import install, tool_process
 from src.core.field.sdr import Receiver
 from src.core.sdr import discovery, programs, runner, spectrum
 from src.core.sdr.audio import ListenService
@@ -62,6 +61,13 @@ class RadioProcess:
             return b"\x00\x10\x00\x08" * 240
         return POWER[self.argv[0]]
 
+    @staticmethod
+    def chunk(output):
+        try:
+            return output()
+        except BlockingIOError:
+            return None
+
     def gone(self):
         return self.terminated or (self.sent and not self.held)
 
@@ -97,7 +103,7 @@ def desktop(home):
         patch.object(discovery, "list_receivers", return_value=[RTL, HACK]),
         patch.object(discovery, "_other_rtl_user", return_value=False),
         patch.object(programs, "find", lambda name: programs.ProgramInfo(name, name, "1")),
-        patch.object(runner, "os", SimpleNamespace(path=os.path, read=lambda fd, size: fd())),
+        patch.object(tool_process, "bytes_from", RadioProcess.chunk),
         patch.object(runner, "run_program", partial(runner.run_program, start_tree=start_tree)),
         redirect_stderr(StringIO()),
         factory() as app,
