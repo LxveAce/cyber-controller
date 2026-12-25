@@ -25,7 +25,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside or the connection ends. A line printed before the stop went out is no longer taken as its answer.
 - Page and tab links open the matching tab in the existing pages, including after you accept the first-run notice or switch to Pro. Unavailable panes link to their page.
-- The workspace asks you to reload when an app update brings a newer command list than the page can read.
 - The workspace explains when it cannot read a newer command list and asks you to reload if the page was already open.
 - Deep scan records a protected network as protected. It used to save every network it heard as open.
 - Deep scan reads captures on Windows. Every reader used to stop at once with "OSError".
@@ -73,9 +72,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Live readings on Drive, Listen, Bluetooth, Hosts, Spectrum and Wi-Fi keep updating while a confirmation opened from another panel, a menu, the command palette or a key is on screen. They used to stop behind any open dialog. A panel may still hold its own reading while its own command is being confirmed.
 - A Flipper flashed through a custom profile on the esptool backend has qFlipper-cli found or fetched before the write begins. A cancel during that preparation needs no confirmation and prevents the write; if the fetch fails first, the flash reports that failure. A missing CLI, a failed fetch or a bad package is reported with nothing written. These used to be reported as a flash that may have written.
 - On Windows, the `full` and `qtweb` extras hold PyQt5 below 5.15.12 and PyQtWebEngine below 5.15.8 after a PyQt5 5.15.12 install failed at Qt application startup in testing.
-- A cancel while qFlipper-cli is being fetched for a Flipper flash is heard at the next piece of the download, and the flash ends cancelled with nothing written, on the qFlipper backend and on a custom profile's esptool backend alike. It used to wait for the whole download, and a fetch that then failed was reported as a failure. A custom profile that writes a Flipper on the esptool backend is refused with nothing written while another qFlipper run has the Flipper, and its errors name qFlipper-cli.
 - A cancel while qFlipper-cli is being fetched for a Flipper flash is heard within a quarter of a second once the server has begun to answer, even from one that keeps sending a little, and the flash ends cancelled with nothing written, on the qFlipper backend and on a custom profile's esptool backend alike. The log says every few seconds how much of qFlipper has come. A cancel used to wait for the whole download, and a fetch that then failed was reported as a failure. A Flipper package whose firmware is empty is refused before anything is written. A custom profile that writes a Flipper on the esptool backend is refused with nothing written while another qFlipper run has the Flipper, and its errors name qFlipper-cli.
-- On Windows the `full` and `qtweb` extras install PyQt5 below 5.15.12 and PyQtWebEngine below 5.15.8. With PyQt5 5.15.12 the Qt window shell and the Qt dialogs fail as they start.
+- A STOP ALL receipt and the activity log name a partner session and a live capture that were asked to stop. They used to be listed as other work in the app.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
