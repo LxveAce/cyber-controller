@@ -342,13 +342,14 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
                        headers={"X-CSRF-Token": csrf}).status_code == 200
     assert started.wait(5)
 
-    finish_close = server._finish_close
+    runtime = app.config["cc_runtime_cleanup"]
+    finish_close = runtime.close
 
     def observe_draining():
         closing.set()
         finish_close()
 
-    server._finish_close = observe_draining
+    monkeypatch.setattr(runtime, "close", observe_draining)
 
     def close():
         try:

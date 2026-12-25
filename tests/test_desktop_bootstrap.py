@@ -170,7 +170,8 @@ def test_launch_web_passes_shared_holder_to_factory_unchanged(monkeypatch):
     # here; the started-sink injection is exercised by test_ble_history_runtime_wiring).
     monkeypatch.setattr(hub_module, "CrossCommHub", lambda *_, **__: types.SimpleNamespace(
         captures=object(), router=object(), sensing=object(),
-        initialize=lambda **_k: None, fence=lambda: None, close=lambda: None))
+        initialize=lambda **_k: None, fence=lambda: None, close=lambda: None,
+        in_callback=lambda: False))
 
     def create(*_args, **kwargs):
         received.update(kwargs)

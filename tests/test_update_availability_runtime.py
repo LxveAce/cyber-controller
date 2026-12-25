@@ -73,6 +73,9 @@ class Hub:
         self.initialized = True
         self.injected_journal = journal
 
+    def in_callback(self):
+        return False
+
     def fence(self):
         self.fences += 1
 
@@ -568,7 +571,8 @@ def test_factory_failure_retains_outer_listener_and_inner_runtime(isolated, monk
     listener = InertListener()
     listener.fail_close = True
     monkeypatch.setattr(werkzeug.serving, "make_server", lambda *a, **k: listener)
-    inner = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("inner pending")))
+    inner = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("inner pending")),
+                            in_callback=lambda: False)
     carrier = DesktopCleanupError("factory incomplete", cleanup_owner=inner)
     primary = KeyboardInterrupt("factory control") if control else carrier
     if control:
@@ -621,7 +625,9 @@ def test_actual_native_server_bootstrap_retains_owner_until_join(monkeypatch):
             finally:
                 self._started.wait = original_wait
 
-    server = OwnedWebServer(lambda _port: (object(), lambda: None, lambda: None))
+    runtime = SimpleNamespace(begin_close=lambda: None, close=lambda: None,
+                              in_callback=lambda: False)
+    server = OwnedWebServer(lambda _port: (object(), runtime))
     try:
         with monkeypatch.context() as context:
             context.setattr(server_lifecycle.threading, "Thread", PendingBootstrap)
@@ -659,21 +665,22 @@ def test_real_factory_builds_one_checker_from_the_auto_check_setting(isolated, m
         settings.save_settings({"updates": {"enabled": False}})
     monkeypatch.setattr(cross_comm_hub, "CrossCommHub", Hub)
     monkeypatch.setattr(uc, "UpdateChecker", construct)
-    app, _socketio, begin, finish = webapp._build_web_runtime(
+    app, _socketio, runtime = webapp._build_web_runtime(
         DeviceManager(), FlashEngine(), EventBus(), TargetPool(), host="127.0.0.1", port=12345,
         audit=None, desktop_token=None)
     owner = app.config["cc_runtime_cleanup"]
     try:
+        assert runtime is owner
         assert len(created) == 1 and created[0]._thread is not None
         assert owner.checker is created[0]
         assert created[0].snapshot().enabled is auto_check
         assert fetch.entered.wait(2 if auto_check else 0.2) is auto_check
         assert fetch.calls == (1 if auto_check else 0)
-        begin()
+        owner.begin_close()
         assert post(app, {"schema_version": 2}).status_code == 503
     finally:
         fetch.release.set()
-        finish()
+        owner.close()
     assert owner.closed and not created[0]._thread.is_alive()
 
 
@@ -740,7 +747,7 @@ def test_web_finalizer_preserves_body_control_and_cleanup_owner(isolated, monkey
     primary = KeyboardInterrupt("serve control")
     owner = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("cleanup pending")))
     app = SimpleNamespace(config={"cc_runtime_cleanup": owner})
-    monkeypatch.setattr(webapp, "_build_web_runtime", lambda *a, **k: (app, object(), lambda: None, owner.close))
+    monkeypatch.setattr(webapp, "_build_web_runtime", lambda *a, **k: (app, object(), owner))
     # The listener is bound before the app is built, so the serve loop is where the control arrives.
     listener = SimpleNamespace(server_port=5000, service_actions=lambda: None,
                                server_close=lambda: None,
@@ -900,10 +907,10 @@ def _run_factory(monkeypatch, memory):
             return data
 
         monkeypatch.setattr(settings, "load_settings", patched_load)
-    app, _socketio, _begin, _finish = webapp._build_web_runtime(
+    app, _socketio, runtime = webapp._build_web_runtime(
         DeviceManager(), FlashEngine(), EventBus(), TargetPool(), host="127.0.0.1", port=12345,
         audit=None, desktop_token=None)
-    return app, app.config["cc_runtime_cleanup"], calls
+    return app, runtime, calls
 
 
 def test_factory_defers_hub_and_injects_one_started_memory_sink(isolated, monkeypatch):

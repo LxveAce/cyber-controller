@@ -190,6 +190,9 @@ class _Callbacks:
     def close(self, timeout=5.0):
         self.closed = True
 
+    def in_callback(self):
+        return False
+
 
 class _Hub:
     """A hub whose close() fails a given number of times before succeeding."""
@@ -200,6 +203,9 @@ class _Hub:
 
     def fence(self):
         pass
+
+    def in_callback(self):
+        return False
 
     def close(self):
         self.closes += 1

@@ -222,7 +222,8 @@ def launched(env, monkeypatch):
     given = {}
     monkeypatch.setattr(hub_module, "CrossCommHub", lambda *_, **__: SimpleNamespace(
         captures=object(), router=object(), sensing=object(),
-        initialize=lambda **_k: None, fence=lambda: None, close=lambda: None))
+        initialize=lambda **_k: None, fence=lambda: None, close=lambda: None,
+        in_callback=lambda: False))
 
     def create_app(*_args, **kwargs):
         given.update(kwargs)

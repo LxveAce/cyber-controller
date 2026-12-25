@@ -7,10 +7,13 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.core import tool_process
 from src.core.lifecycle import ScopeClosedError, dispatch_owned
+
+if TYPE_CHECKING:
+    from src.ui.web.update_runtime import WebRuntimeCleanup
 
 log = logging.getLogger(__name__)
 
@@ -413,11 +416,11 @@ class WorkTracker:
 class OwnedWebServer:
     """Bind once on loopback, retain the real port, and own the server thread and app cleanup.
 
-    ``build(port)`` returns an app, a begin-close callback and a finish-close callback. The factory
-    must clean up any partially constructed resources if it raises. No GUI or device access lives here.
+    ``build(port)`` returns an app and the runtime that owns what the app uses. The factory must
+    clean up any partially constructed resources if it raises. No GUI or device access lives here.
     """
 
-    def __init__(self, build: Callable[[int], tuple[Any, Callable[[], None], Callable[[], None]]]):
+    def __init__(self, build: Callable[[int], tuple[Any, WebRuntimeCleanup]]):
         from werkzeug.serving import make_server
 
         self._ready, self._finished = threading.Event(), threading.Event()
@@ -429,13 +432,12 @@ class OwnedWebServer:
         self._thread_done = False
         self._listener_closed = False
         self._runtime_done = False
-        self._nested_cleanup = None
+        self._runtime = self._nested_cleanup = None
         self._close_lock = threading.Lock()
-        self._begin_close = self._finish_close = lambda: None
         self._server = make_server("127.0.0.1", 0, lambda environ, start: (), threaded=True)
         self.port = self._server.server_port
         try:
-            app, self._begin_close, self._finish_close = build(self.port)
+            app, self._runtime = build(self.port)
             self._server.app = app
         except BaseException as original:
             # The factory may not return, but its runtime owner must survive alongside our socket.
@@ -493,7 +495,15 @@ class OwnedWebServer:
         return self._failure
 
     def close(self) -> None:
-        """Stop admission/listening, drain the app, and release only this runtime's resources."""
+        """Stop admission/listening, drain the app, and release only this runtime's resources.
+
+        A callback or a request the close would wait for cannot ask for it. It is refused with a
+        ``RuntimeError`` before anything has changed."""
+        runtime = self._runtime if self._nested_cleanup is None else self._nested_cleanup
+        # Asked before the lock, which a close under way holds while it waits for this very call.
+        if not self._closed and runtime is not None and runtime.in_callback():
+            raise RuntimeError("the desktop server cannot close from inside a callback or a "
+                               "request its close would wait for")
         with self._close_lock:
             if self._closed:
                 return
@@ -503,7 +513,8 @@ class OwnedWebServer:
             self._stop_requested.set()
             errors = []
             try:
-                self._begin_close()
+                if self._runtime is not None:
+                    self._runtime.begin_close()
             except BaseException as exc:
                 errors.append(exc)
             try:
@@ -532,10 +543,8 @@ class OwnedWebServer:
                     errors.append(exc)
             if not self._runtime_done:
                 try:
-                    if self._nested_cleanup is not None:
-                        self._nested_cleanup.close()
-                    else:
-                        self._finish_close()
+                    if runtime is not None:
+                        runtime.close()
                     self._runtime_done = True
                 except BaseException as exc:
                     errors.append(exc)

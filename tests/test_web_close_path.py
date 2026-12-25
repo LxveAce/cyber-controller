@@ -499,7 +499,8 @@ def closing_the_server(monkeypatch, live):
     """Return after the server sends its first stop requests so the test can inspect what close
     is waiting for."""
     asked = noted(monkeypatch, live.engine, "cancel_all")
-    begun, begin = threading.Event(), live.server._begin_close
+    runtime = live.app.config["cc_runtime_cleanup"]
+    begun, begin = threading.Event(), runtime.begin_close
 
     def begin_close():
         try:
@@ -507,7 +508,7 @@ def closing_the_server(monkeypatch, live):
         finally:
             begun.set()
 
-    monkeypatch.setattr(live.server, "_begin_close", begin_close)
+    monkeypatch.setattr(runtime, "begin_close", begin_close)
     closing = Closing(live.server)
     begun.wait(HANG)
     return closing, bool(asked)

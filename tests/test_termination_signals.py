@@ -45,7 +45,7 @@ def served(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(hub_module, "CrossCommHub", lambda *_, **__: types.SimpleNamespace(
         captures=object(), router=object(), sensing=object(),
-        initialize=lambda **_k: None, fence=lambda: None,
+        initialize=lambda **_k: None, fence=lambda: None, in_callback=lambda: False,
         close=lambda: events.append("hub closed")))
     monkeypatch.setattr(webapp, "create_app", lambda *_a, **_k: (
         types.SimpleNamespace(config={}, extensions={

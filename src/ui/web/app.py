@@ -5420,7 +5420,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     except BaseException as original:
         close_preserving_primary(owner, original)
         raise
-    return app, socketio, owner.begin_close, owner.close
+    return app, socketio, owner
 
 
 def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, *,
@@ -5431,12 +5431,12 @@ def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, 
     host = workspace_host if workspace_host in ("qtwebengine", "webview") else "browser"
 
     def build(port):
-        app, _socketio, begin_close, finish_close = _build_web_runtime(
+        app, _socketio, runtime = _build_web_runtime(
             device_manager, flash_engine, event_bus, target_pool,
             host="127.0.0.1", port=port, audit=audit, desktop_token=desktop_token,
         )
         app.extensions["cc_workspace_host"] = host
-        return app, begin_close, finish_close
+        return app, runtime
 
     return OwnedWebServer(build)
 
@@ -5474,7 +5474,7 @@ def launch_web(
         return 2
 
     def build(bound_port: int):
-        app, _socketio, _begin_close, _finish_close = _build_web_runtime(
+        app, _socketio, _runtime = _build_web_runtime(
             device_manager, flash_engine, event_bus, target_pool,
             host=host, port=bound_port, audit=audit, desktop_token=desktop_token,
         )

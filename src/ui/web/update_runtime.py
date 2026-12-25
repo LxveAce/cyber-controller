@@ -75,7 +75,14 @@ class WebRuntimeCleanup:
         self.app_finish = app.extensions["cc_finish_close"]
         app.config["cc_runtime_cleanup"] = self
 
+    def in_callback(self):
+        """Whether the calling thread is inside a callback or a request that a close would wait
+        for, of the app's own or of the hub's."""
+        return self.callbacks.in_callback() or self.hub.in_callback()
+
     def begin_close(self):
+        """Stop admitting work. This waits for nothing, so it never asks ``in_callback``: the
+        desktop close hold calls the app's own part of it from inside a request on purpose."""
         errors = []
         with self._fence_lock:
             if self.closed:
@@ -107,6 +114,13 @@ class WebRuntimeCleanup:
             raise_cleanup_failure(self, errors, "web runtime fencing did not complete")
 
     def close(self):
+        """Close everything this runtime owns, and keep what is unfinished for a retry. A callback
+        or a request the close would wait for cannot ask for it. It is refused with a
+        ``RuntimeError`` before anything has changed."""
+        # Asked before the lock, which a close under way holds while it waits for this very call.
+        if not self.closed and self.in_callback():
+            raise RuntimeError("the web runtime cannot close from inside a callback or a request "
+                               "its close would wait for")
         with self._close_lock:
             if self.closed:
                 return

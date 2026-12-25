@@ -14,10 +14,19 @@ import pytest
 
 from src.core.cross_comm import RoutingRule
 from src.core.flash_engine import FlashEngine
+from src.core.lifecycle import CallbackScope
 from src.core.observe.feed import AtClose
 from src.models.device import Device
 from src.protocols.events import BoardSaid, record
 from src.ui.web import app as webapp
+from src.ui.web import server_lifecycle
+from src.ui.web.server_lifecycle import (
+    DesktopCleanupError,
+    OwnedWebServer,
+    cleanup_owner_from,
+    close_preserving_primary,
+)
+from src.ui.web.update_runtime import WebRuntimeCleanup
 from tests.ports import identified
 from tests.test_hub_lifecycle import InertConnection, environment
 
@@ -31,11 +40,17 @@ TARGET = "02:00:00:00:00:01"
 REFUSAL = {
     "ingestor": "the ingestor cannot close from inside a callback its close would wait for",
     "hub": "the hub cannot close from inside a callback its close would wait for",
+    "runtime": "the web runtime cannot close from inside a callback or a request its close "
+               "would wait for",
+    "server": "the desktop server cannot close from inside a callback or a request its close "
+              "would wait for",
 }
 
 #: What each owner's close shuts, by the names ``Rig.shut`` gives.
 SHUT_BY = {"ingestor": {"ingestor", "feed"}}
 SHUT_BY["hub"] = SHUT_BY["ingestor"] | {"hub", "router", "correlator"}
+SHUT_BY["runtime"] = SHUT_BY["hub"] | {"app", "fence of callbacks", "fence of app", "fence of hub"}
+SHUT_BY["server"] = SHUT_BY["runtime"] | {"server"}
 
 
 @record
@@ -253,14 +268,14 @@ def a_subscriber_of_nobodys(rig, ask):
 
 #: Each way into a callback, with the owners whose close waits for it.
 WAITED_FOR = {
-    an_event_observer: ("ingestor", "hub"),
-    a_handler_on_the_readers_thread: ("ingestor", "hub"),
-    a_handler_on_a_mailboxs_thread: ("ingestor", "hub"),
-    a_word_of_the_router: ("hub",),
-    a_word_of_the_correlator: ("hub",),
-    a_word_of_the_hub: ("hub",),
-    a_callback_of_the_app: (),
-    a_request: (),
+    an_event_observer: ("ingestor", "hub", "runtime", "server"),
+    a_handler_on_the_readers_thread: ("ingestor", "hub", "runtime", "server"),
+    a_handler_on_a_mailboxs_thread: ("ingestor", "hub", "runtime", "server"),
+    a_word_of_the_router: ("hub", "runtime", "server"),
+    a_word_of_the_correlator: ("hub", "runtime", "server"),
+    a_word_of_the_hub: ("hub", "runtime", "server"),
+    a_callback_of_the_app: ("runtime", "server"),
+    a_request: ("runtime", "server"),
     a_subscriber_of_nobodys: (),
 }
 
@@ -303,10 +318,14 @@ def test_a_close_asked_for_from_inside_a_call_it_does_not_wait_for_is_done(rig, 
     rig.assert_nothing_runs(ask)
 
 
-@pytest.mark.parametrize("door", ["ingestor", "hub"])
-def test_a_finished_close_asked_for_again_from_a_call_that_outlived_it(rig, door):
-    """A mailbox that drops lets the close finish with its handler still inside a call. Neither
-    owner keeps that it has closed, so each asks again."""
+@pytest.mark.parametrize("door, answer", [
+    pytest.param("ingestor", REFUSAL["ingestor"], id="ingestor"),
+    pytest.param("hub", REFUSAL["hub"], id="hub"),
+    pytest.param("runtime", "closed", id="runtime"),
+    pytest.param("server", "closed", id="server")])
+def test_a_finished_close_asked_for_again_from_a_call_that_outlived_it(rig, door, answer):
+    """A mailbox that drops lets the close finish with its handler still inside a call. The
+    owners that know they have closed return. The two that close again are asked first."""
     inside, go_on = threading.Event(), threading.Event()
     ask = Ask(getattr(rig, door))
 
@@ -324,5 +343,90 @@ def test_a_finished_close_asked_for_again_from_a_call_that_outlived_it(rig, door
     go_on.set()
 
     assert ask.done.wait(PATIENCE)
-    assert str(ask.answer) == REFUSAL[door]
+    assert str(ask.answer) == answer
     rig.assert_nothing_runs(ask)
+
+
+@pytest.mark.parametrize("door", ["runtime", "server"])
+def test_a_callback_that_a_close_is_waiting_for_is_refused_and_does_not_hold_it_up(
+        rig, door, monkeypatch):
+    """The close under way holds its lock while it waits for the callback. A callback that
+    waited for that lock would keep both until the close gave up."""
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 1.0)
+    owner = getattr(rig, door)
+    ask = Ask(owner)
+    inside, waiting = threading.Event(), threading.Event()
+    finish = rig.runtime.app_finish
+
+    def slow(*_args):
+        inside.set()
+        assert waiting.wait(PATIENCE)
+        ask()
+
+    def finishing():
+        waiting.set()
+        finish()
+
+    rig.runtime.callbacks.register(lambda callback: rig.bus.subscribe(WORD, callback),
+                                   lambda callback: rig.bus.unsubscribe(WORD, callback), slow)
+    monkeypatch.setattr(rig.runtime, "app_finish", finishing)
+    publishing = Elsewhere(lambda: rig.bus.publish(WORD))
+    assert inside.wait(PATIENCE)
+
+    closing = Elsewhere(owner.close)
+
+    closing.finish()
+    publishing.finish()
+    assert type(ask.answer) is RuntimeError and str(ask.answer) == REFUSAL[door]
+    assert rig.shut() == SHUT_BY[door]
+
+
+class IdleHub:
+    """A hub that is inside nothing."""
+
+    def __init__(self):
+        self.closed = False
+
+    def fence(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def in_callback(self):
+        return False
+
+
+def test_a_server_whose_app_was_never_built_asks_the_runtime_that_was_left():
+    """The build failed while a callback was running, and so did the close of what it had made.
+    The server keeps that runtime, and asks it when the callback itself asks for the close."""
+    inside, go_on = threading.Event(), threading.Event()
+    runtime = WebRuntimeCleanup(CallbackScope(), IdleHub())
+    runtime.app_finish = lambda: runtime.callbacks.close(timeout=0)
+    servers = []
+
+    def running():
+        inside.set()
+        assert go_on.wait(PATIENCE)
+        servers[0].close()
+
+    callback = Elsewhere(runtime.callbacks.guard(running))
+    assert inside.wait(PATIENCE)
+
+    def build(_port):
+        failure = ValueError("the app would not build")
+        close_preserving_primary(runtime, failure)
+        raise failure
+
+    with pytest.raises(DesktopCleanupError) as caught:
+        OwnedWebServer(build)
+    servers.append(cleanup_owner_from(caught.value))
+    assert isinstance(servers[0], OwnedWebServer)
+
+    go_on.set()
+
+    with pytest.raises(RuntimeError) as refused:
+        callback.finish()
+    assert type(refused.value) is RuntimeError and str(refused.value) == REFUSAL["server"]
+    servers[0].close()
+    assert runtime.closed and runtime.hub.closed

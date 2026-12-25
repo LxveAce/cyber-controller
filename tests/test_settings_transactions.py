@@ -107,6 +107,9 @@ class _Hub:
     def close(self):
         self.closes += 1
 
+    def in_callback(self):
+        return False
+
 
 @pytest.fixture
 def updates_app(store):

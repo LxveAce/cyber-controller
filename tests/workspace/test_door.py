@@ -339,7 +339,7 @@ def test_wheel_matches_frozen_assets():
 def test_launcher_explicit_host_and_restricted_fallback():
     from src.ui.web.app import create_desktop_server
     with factory() as app, patch("src.ui.web.app._build_web_runtime",
-                                 return_value=(app, None, None, None)), patch(
+                                 return_value=(app, None, None)), patch(
         "src.ui.web.server_lifecycle.OwnedWebServer", side_effect=lambda build: build(0)
     ):
         for host in ("qtwebengine", "webview"):

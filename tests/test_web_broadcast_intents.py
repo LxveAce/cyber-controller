@@ -75,15 +75,15 @@ def a_board_on(monkeypatch, dm, port="COM7", firmware="marauder"):
 def test_the_web_runtime_leaves_a_board_that_is_flashing_out_of_an_intent(monkeypatch):
     dm, engine = DeviceManager(), FlashEngine()
     a_board_on(monkeypatch, dm)
-    app, _socketio, begin_close, finish_close = webapp._build_web_runtime(
+    app, _socketio, runtime = webapp._build_web_runtime(
         dm, engine, EventBus(), TargetPool(), host="127.0.0.1", port=5000, audit=None,
         desktop_token=None)
     try:
         with reported_flashing(engine, "COM7"):
             plan = app.config["cc_hub"].broadcast.plan(BroadcastVerb.FIND_APS)
     finally:
-        begin_close()
-        finish_close()
+        runtime.begin_close()
+        runtime.close()
 
     assert plan.concrete == []
     assert plan.skipped == [("COM7", "marauder", "busy with a flash")]
