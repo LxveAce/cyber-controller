@@ -12,7 +12,6 @@ from src.core.field import codec, files
 from . import calibration, discovery, programs, recordings, runner
 from .recordings import RATE
 
-
 _FRAME = RATE // 50 * 2
 _CAPACITY = 30 * RATE * 2
 # How long a stop of every session waits for them to end. A read from a stick pulled out

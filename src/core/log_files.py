@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import stat
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -240,13 +241,21 @@ _FAULT_MESSAGES = {
 
 def launcher_faults() -> list[dict]:
     """Times and stages only, from complete lines at the end of the app's own log."""
+    return [{"at": row["at"], "stage": row["stage"]} for row in launcher_events() or ()]
+
+
+def launcher_events() -> list[dict] | None:
+    """Only trusted message prefixes leave the log. None means it could not be read."""
     path = os.path.join(folder(), NAME)
     try:
         if diagnostics._by_name(path) or diagnostics._not_plain(os.lstat(path)):
-            return []
-        with open(path, "rb", buffering=0, opener=diagnostics._opened) as file:
+            return None
+        writer = writing()
+        with (writer.lock if writer else nullcontext()), open(
+            path, "rb", buffering=0, opener=diagnostics._opened
+        ) as file:
             if diagnostics._not_plain(os.fstat(file.fileno())):
-                return []
+                return None
             end = file.seek(0, os.SEEK_END)
             start = max(0, end - _FAULT_BYTES)
             file.seek(start)
@@ -261,13 +270,14 @@ def launcher_faults() -> list[dict]:
                 continue
             stamp, level, logger, message = match.groups()
             for stage, prefixes in _FAULT_MESSAGES.get((logger, level.rstrip()), {}).items():
-                if message.startswith(prefixes):
+                prefix = next((p for p in prefixes if message.startswith(p)), None)
+                if prefix:
                     at = datetime.fromisoformat(stamp).timestamp()
                     if at > 0:
-                        faults.append({"at": at, "stage": stage})
+                        faults.append({"at": at, "stage": stage, "error": prefix.rstrip(" (;:")})
                     break
     except (OSError, ValueError, OverflowError):
-        return []
+        return None
     return sorted(faults, key=lambda row: row["at"], reverse=True)[:_FAULT_LIMIT]
 
 

@@ -300,6 +300,10 @@ def _selection(request):
     return list(dict.fromkeys(names))
 
 
+def free_bytes(store) -> int:
+    return _storage(store.root / "sessions", None)[0]
+
+
 def _storage(folder, health):
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent

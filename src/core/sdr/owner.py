@@ -46,6 +46,12 @@ class ReceiverOwner:
                 if not claims:
                     self._claims.pop(claim.receiver_id)
 
+    def leases(self) -> dict[str, tuple[int, bool]]:
+        with self._lock:
+            return {key: (len(claims), next(iter(claims)).cancel.is_set())
+                    for key, claims in self._claims.items()
+                    if key.startswith(("rtlsdr:", "hackrf:", "other:"))}
+
     def owner_of(self, receiver_id: str) -> str | None:
         with self._lock:
             claims = self._claims.get(receiver_id)

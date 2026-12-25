@@ -143,6 +143,8 @@ class FieldContext:
     def loaded_service(self, name: str) -> object | None:
         """Observe activity without starting a service or recovering its files."""
         with self._lock:
+            if name in self._attempted and name not in self._services:
+                raise RuntimeError("Service unavailable")
             return self._services.get(name)
 
     def stop_all(self) -> None:

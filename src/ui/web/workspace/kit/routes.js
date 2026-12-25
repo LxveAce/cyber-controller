@@ -591,6 +591,7 @@
 
     return {
       state, choose, refresh, subscribe, door: lineDoor(win.document),
+      connected: () => !!socket?.connected,
       requestStatus() {
         if (!socket?.connected) return false;
         socket.emit("watch_workspace_status");
@@ -686,15 +687,17 @@
       }
     }
     async function tick() {
-      if (signal.aborted || win.document.hidden || live.requestStatus() || polling) return;
+      if (signal.aborted || win.document.hidden || live.connected() || polling) return;
       polling = true;
       try { await read(); }
       finally { polling = false; }
     }
     const off = live.on({workspace_status: receive, safety_changed: read,
-      connect: tick, disconnect: tick});
+      connect: live.requestStatus, disconnect: tick});
     const timer = win.setInterval(tick, 5000);
-    win.document.addEventListener("visibilitychange", tick, {signal});
+    win.document.addEventListener("visibilitychange", () => {
+      if (!win.document.hidden && !live.requestStatus()) tick();
+    }, {signal});
     signal.addEventListener("abort", () => { win.clearInterval(timer); off(); }, {once: true});
     tick();
     return read;

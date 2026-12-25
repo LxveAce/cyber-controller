@@ -4801,12 +4801,9 @@ def create_app(
         # Check every event so a stale socket can't act while revocation is in progress.
         return bool(session.get("authenticated")) and _session_generation_ok()
 
-    @socketio.on("watch_workspace_status")
-    def watch_workspace_status():
-        if _socket_authed():
-            status = app.extensions["cc_status_push"]()
-            if status is not None and _socket_authed():
-                emit("workspace_status", status)
+    from src.ui.web.workspace.kit import status as workspace_status
+
+    workspace_status.register_push(app, socketio, _socket_authed, _closing, callbacks)
 
     @socketio.on("connect")
     def on_ws_connect(auth=None):

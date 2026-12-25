@@ -39,12 +39,12 @@ async function feed(t, url = path) {
   await page.clock.install();
   await page.addInitScript(() => {
     const handlers = {};
-    window.io = options => ({
-      connected: false, on(event, fn) { (handlers[event] ??= []).push(fn); },
-      off() {}, emit() {}, disconnect() {}
-    });
+    window.io = options => window.testSocket = {
+      options, connected: false, on(event, fn) { (handlers[event] ??= []).push(fn); },
+      off() {}, emit(event) { this.requested = event; }, disconnect() {}
+    };
     window.eventForTest = (name, data) => {
-      for (const fn of handlers[name] || []) fn(data);
+      return Promise.all((handlers[name] || []).map(fn => fn(data)));
     };
     window.pushStatus = (revision, value, fields = {}) => {
       const at = Date.now() / 1000;
@@ -156,4 +156,35 @@ test("dock readings expire and a task stop uses the page command and receipt", a
   assert.match(await tasks.textContent(), /Unknown/);
   assert.doesNotMatch(await page.locator("#dock-tab-log-pane").textContent(), /App ready/);
   assert.equal(await tasks.locator("button").count(), 0);
+});
+
+test("a delayed poll cannot overwrite a push and polling resumes on disconnect", async t => {
+  const page = await feed(t);
+  const lamp = page.locator("#lamp");
+  await lamp.filter({hasText: "SAFE"}).waitFor();
+  const transport = await page.evaluate(async () => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => url === "/api/work/status"
+      ? new Promise(resolve => { window.releasePoll = resolve; }) : fetch(url, options);
+    const read = eventForTest("safety_changed");
+    testSocket.connected = true;
+    await eventForTest("connect");
+    pushStatus(2, {armed_rules: ["new"]});
+    releasePoll(Response.json({revision: 3, safety: {
+      at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}
+    }}));
+    await read;
+    window.fetch = fetch;
+    return [testSocket.options.transports, testSocket.options.upgrade, testSocket.requested];
+  });
+  assert.deepEqual(transport, [["polling"], false, "watch_workspace_status"]);
+  assert.equal(await lamp.textContent(), "ARMED");
+  await page.route("**/api/work/status", route => route.fulfill({json: {
+    revision: 4, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
+  }}));
+  await page.evaluate(() => {
+    testSocket.connected = false;
+    return eventForTest("disconnect");
+  });
+  assert.equal(await lamp.textContent(), "SAFE");
 });

@@ -674,7 +674,16 @@
       const device = list(devices).find(item => item.id === currentDevice);
       const link = online ? device?.link || "Link unknown" : "Disconnected";
       const time = +now();
-      const read = name => online ? current(status?.[name], time) : null;
+      let delay = 1000;
+      const read = name => {
+        const reading = status?.[name];
+        const value = online ? current(reading, time) : null;
+        if (value != null) {
+          const remaining = (reading.at + reading.good_for) * 1000 - time;
+          delay = Math.max(1, Math.min(delay, Math.ceil(remaining)));
+        }
+        return value;
+      };
       const legacy = status ? null : jobCounts(online ? snapshot.jobs : null);
       const txLabel = "TX " + (status ? total(read("transmitting")) : count(legacy.tx));
       const recording = status ? total(read("recordings")) : count(online ? snapshot.recordings : null);
@@ -690,10 +699,10 @@
       const warnings = read("warnings");
       const drive = read("drive");
       drawSummary({warnings: warnings?.length, alert: read("alerts")?.[0]?.message,
-        drive: drive && {label: drive.active ? "Drive " + drive.state : "Drive",
-          waiting: read("uploads")?.waiting?.length, storageWarning: drive.warnings?.includes("storage")}});
+        drive: {label: !drive ? "Drive unknown" : drive.active ? "Drive " + drive.state : "Drive",
+          waiting: read("uploads")?.waiting, storageWarning: drive?.warnings?.includes("storage")}});
       get("warnings").title = list(warnings).map(row => row.message).join("\n");
-      if (online) activityTimer = setTimeout(drawActivity, 1000);
+      if (online) activityTimer = setTimeout(drawActivity, delay);
     }
 
     function disabled(button, reason) {

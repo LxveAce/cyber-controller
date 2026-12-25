@@ -18,6 +18,7 @@ def test_status_uses_workspace_access_and_only_replies_to_the_requester():
         assert not peer.get_received()
         app.config["WORKSPACE_ENABLED"] = True
         assert app.test_client().get(PATH).status_code == 401
+        socket.start_background_task = Mock()
         response = client.get(PATH)
         assert response.status_code == 200 and response.cache_control.no_store
         assert "sure" in response.json["safety"]["value"]
@@ -25,6 +26,14 @@ def test_status_uses_workspace_access_and_only_replies_to_the_requester():
         event, = peer.get_received()
         assert event["name"] == "workspace_status"
         assert event["args"][0]["safety"] == response.json["safety"]
+        watch, = socket.start_background_task.call_args.args
+        app.extensions["cc_safety_state"] = lambda: {"armed_rules": ["changed"]}
+        watch(wait=Mock(side_effect=[False, True]))
+        update, = peer.get_received()
+        assert update["args"][0]["safety"]["value"]["armed_rules"] == ["changed"]
+        app.config["WORKSPACE_ENABLED"] = False
+        watch(wait=Mock(return_value=False))
+        assert not peer.get_received()
         assert not other.get_received()
         peer.disconnect()
         other.disconnect()
@@ -113,3 +122,52 @@ def test_only_exact_stop_requests_and_no_private_work_labels():
         "wifi.stop", "firmware-jobs.stop", "listen.finishAudio"]
     assert status.recordings.value.n == 2
     assert "private" not in str(status)
+
+
+def test_inventory_reads_the_same_status_and_keeps_details_local(tmp_path):
+    from tests.workspace.test_parity_home_status import desktop, read
+
+    with desktop(tmp_path) as desk:
+        app = desk.client.application
+        sources = app.extensions["cc_workspace_status"]
+        desk.owner.claim("rtlsdr:private", "test")
+        result = read(desk)
+        status = sources.last
+        assert result["freeBytes"] == status.free_bytes.value
+        assert result["receivers"][0]["leases"] == 1
+        assert result["faults"][0]["times"] == [status.faults.value[0]["at"]]
+        assert result["uploads"] == status.uploads.value
+        assert result["jobs"][0]["kind"] == status.jobs.value[0].kind
+        assert result["drive"] == {"active": status.drive.value.active}
+        response = desk.client.get(PATH)
+        assert b"private" not in response.data
+        assert {"free_bytes", "receivers", "faults"}.isdisjoint(response.json)
+        assert response.json["uploads"]["value"] == {"waiting": 0}
+        sources.work = lambda: ()
+        assert read(desk)["jobs"] == []
+
+
+def test_drive_watch_and_log_details_use_only_approved_fields():
+    from unittest.mock import patch
+
+    from src.ui.web.workspace.kit.status import Sources, _log_tail, snapshot
+
+    drive = Mock(running=lambda: True, state=lambda: {
+        "active": True, "state": "waiting", "session": {"id": "record", "started_at": 1},
+        "counts": {"stored": 10}, "position": {"age_seconds": 20},
+        "warnings": [{"code": "storage", "acknowledged": False, "text": "private"}],
+    })
+    alerts = Mock(running=lambda: False, recent_alerts=lambda: [
+        {"state": "dismissed", "label": "private"},
+        {"state": "new", "label": "Notice", "confidence": "low", "name": "private"},
+    ])
+    ring = Mock(records=lambda: ["2026-01-01 01:01:01,000 INFO src.example: private"])
+    services = {"drive": drive, "alert_watch": alerts}
+    sources = Sources(lambda: None, service=services.get, work=lambda: (), log=_log_tail)
+    with patch("src.core.diagnostics.get_ring_handler", return_value=ring):
+        status = snapshot(sources)
+    assert "private" not in str(status)
+    assert status.alerts.value[0].message == "Notice"
+    assert status.drive.value.stored == 10 and status.recordings.value.n == 1
+    assert status.log.value == ("2026-01-01 01:01:01,000 INFO src.example",)
+    assert any(row.message == "Drive storage" for row in status.warnings.value)

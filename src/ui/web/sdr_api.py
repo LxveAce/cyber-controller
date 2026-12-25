@@ -107,6 +107,19 @@ class _Operations:
         owners = {key: owner.owner_of(key) for key in ids} if owner else {}
         return {"operations": operations, "owners": owners}
 
+    def lease_summary(self, owner):
+        leases = owner.leases()
+        operations = {}
+        with self.lock:
+            for kind, claim in self.running.values():
+                operations.setdefault(claim.receiver_id, []).append(kind)
+        rows = []
+        for key in sorted(leases.keys() | operations.keys()):
+            count, stopping = leases.get(key, (0, False))
+            rows.append(dict(kind=key.partition(":")[0], leases=count, stopping=stopping,
+                             operations=operations.get(key, [])))
+        return tuple(rows)
+
     def inventory(self):
         owner = self.owner()
         devices = discovery.list_receivers()
@@ -130,6 +143,7 @@ class _Operations:
 
 def register(app, ctx):
     ops = _Operations(ctx)
+    app.extensions["cc_receiver_leases"] = ops.lease_summary
 
     def service():
         instance = ctx.service("sdr")
