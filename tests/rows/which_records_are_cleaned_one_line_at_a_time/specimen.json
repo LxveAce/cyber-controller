@@ -6,5 +6,13 @@
     "call": "Run",
     "scope": "AS_A_RUN",
     "why": "This Run is the workspace kit's handle for a started job in a command's result. It records no command line and masks nothing."
+  },
+  {
+    "table": "calls",
+    "file": "src/ui/web/workspace/handlers/specimen.py",
+    "place": "shows",
+    "call": "Run",
+    "scope": "AS_A_RUN",
+    "why": "This Run is the workspace kit's handle for a started job, shown with a fixed id. It records no command line and masks nothing."
   }
 ]
