@@ -15,6 +15,13 @@ def a_mark():
     return tool_process._write_mark("a write of the test", lambda: True)
 
 
+def a_dfu(folder) -> str:
+    """A firmware.dfu as one is taken out of its package: a file with something in it."""
+    dfu = folder / "firmware.dfu"
+    dfu.write_bytes(b"DfuSe" + bytes(64))
+    return str(dfu)
+
+
 def test_version_probe_uses_the_owned_cli_only(monkeypatch):
     calls = []
 
@@ -89,8 +96,8 @@ def test_engine_marks_qflipper_flash_as_a_write(monkeypatch, tmp_path):
     asks = []
     monkeypatch.setattr(engine, "_tool_and_file", lambda *a, **k: flash_engine._Ready(
         "cli-stand-in", str(tmp_path / "package.tgz"), "package.tgz", "flipper"))
-    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", lambda *a: str(
-        tmp_path / "firmware.dfu"))
+    dfu = a_dfu(tmp_path)
+    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", lambda *a: dfu)
     monkeypatch.setattr(qflipper_tool, "say_what_the_cli_leaves_out", lambda *a: None)
 
     def run(argv, on_line, **_kwargs):
@@ -107,7 +114,7 @@ def test_engine_marks_qflipper_flash_as_a_write(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("port", ["fake-flipper", ""])
-def test_close_and_takeover_wait_for_the_cli_tree(monkeypatch, port):
+def test_close_and_takeover_wait_for_the_cli_tree(monkeypatch, tmp_path, port):
     from src.core import flash_backends, flash_engine
     from src.core.port_arbitration import PortArbiter, PortBusy
 
@@ -122,7 +129,8 @@ def test_close_and_takeover_wait_for_the_cli_tree(monkeypatch, port):
     monkeypatch.setattr(tool_process, "_pass_on", lambda *a, **kw: (None, False))
     monkeypatch.setattr(engine, "_tool_and_file", lambda *a: flash_engine._Ready(
         "fake-cli", "package.tgz", "package.tgz", "flipper"))
-    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", lambda *a: "test.dfu")
+    dfu = a_dfu(tmp_path)
+    monkeypatch.setattr(qflipper_tool, "extract_firmware_dfu", lambda *a: dfu)
     monkeypatch.setattr(qflipper_tool, "say_what_the_cli_leaves_out", lambda *a: None)
     monkeypatch.setattr(flash_engine, "_in_a_scratch_folder",
                         lambda name, progress, work: work("fake-folder"))

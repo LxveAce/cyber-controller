@@ -2449,11 +2449,12 @@ def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
     Unleashed and generic profiles (``qflipper_tool.write_firmware``). The GUI lacks
     ``--install`` and would open without flashing.
 
-    Nothing in the app calls this; the engine writes a Flipper itself. A caller holds the
-    Flipper (``qflipper_tool.the_flipper``), has qFlipper-cli on this computer and the
-    firmware taken out of its package (``qflipper_tool.extract_firmware_dfu``), and only then
-    asks for *mark*. A package that is not taken out is refused, and qFlipper-cli is looked
-    for here and never fetched.
+    Nothing in the app calls this; the engine writes a Flipper itself. A caller does three
+    things first, in this order. It prepares: qFlipper-cli on this computer and the firmware
+    taken out of its package (``qflipper_tool.extract_firmware_dfu``) and found not empty. It
+    holds the Flipper (``qflipper_tool.the_flipper``) for as long as the write runs. Then it
+    marks the write, last, and hands *mark* here. A package that is not taken out is refused,
+    and qFlipper-cli is looked for here and never fetched.
     """
     from . import qflipper_tool
 

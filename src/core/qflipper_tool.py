@@ -495,11 +495,12 @@ def write_firmware(cli: str, dfu: str, on_line: Line, mark: tool_process.WriteMa
     """Write a Flipper: start qFlipper-cli *cli* on the Core firmware *dfu* with *mark*, the
     mark of this write, and return zero only for a write that ended well.
 
-    The caller holds the Flipper (``the_flipper``), and made *cli* and *dfu* ready before it
-    asked for *mark*: *cli* found or fetched (``find_qflipper``, ``provision_qflipper``) and
-    *dfu* taken out of its package (``extract_firmware_dfu``). This finds nothing, fetches
-    nothing, extracts nothing and removes nothing. An empty *cli*, or a file that is no
-    ``.dfu``, is refused with nothing started.
+    A caller does three things first, in this order. It prepares: *cli* found or fetched
+    (``find_qflipper``, ``provision_qflipper``) and *dfu* taken out of its package
+    (``extract_firmware_dfu``) and found not empty. It holds the Flipper (``the_flipper``) for
+    as long as the write runs. Then it marks the write, last, and hands *mark* here. This finds
+    nothing, fetches nothing, extracts nothing and removes nothing. An empty *cli*, or a file
+    that is no ``.dfu``, is refused with nothing started.
     """
     if not cli:
         on_line("[error] qFlipper-cli not found. CC can install it for you (Flipper tab → Get "

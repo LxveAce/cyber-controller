@@ -2374,11 +2374,15 @@ class FlashEngine:
                       progress: ProgressCallback | None, on_line: Callable[[str], None],
                       chip: str = "") -> "str | FlashOutcome":
         """The firmware.dfu of the Flipper *package*, taken out into *scratch*, which goes when
-        the flash ends, or the refusal that says why it could not be."""
+        the flash ends, or the refusal that says why it could not be. An empty one is refused
+        here, before the Flipper is held or the write marked, as esptool's files are."""
         try:
             dfu = qflipper_tool.extract_firmware_dfu(package, scratch)
         except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
             return self._refused(progress, _no_firmware_in(name, exc), chip=chip)
+        if _nothing_in((dfu,)):
+            return self._refused(progress, _nothing_to_write(f"The firmware.dfu in {name}"),
+                                 chip=chip)
         qflipper_tool.say_what_the_cli_leaves_out(package, on_line)
         return dfu
 

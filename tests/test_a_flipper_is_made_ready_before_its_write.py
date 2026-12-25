@@ -9,12 +9,13 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import tarfile
 import zipfile
 
 import pytest
 
-from src.core import flash_core, qflipper_tool, tool_process
-from src.core.flash_engine import STOPPED_CANCELLED
+from src.core import flash_badges, flash_core, qflipper_tool, tool_process
+from src.core.flash_engine import STOPPED_CANCELLED, FirmwareProfile, FlashEngine
 from tests.test_tool_start_states_what_it_touches import FLIPPER_ROUTES, PORT, a_flipper_flash
 
 REAL_PROVISION = qflipper_tool.provision_qflipper
@@ -272,3 +273,53 @@ def test_the_version_of_qflipper_is_asked_as_a_start_that_touches_this_computer(
     [command] = handed
     assert isinstance(command, tool_process.Command)
     assert command.touches is tool_process.Touch.COMPUTER
+
+
+@pytest.mark.parametrize("backend", FLIPPER_ROUTES)
+def test_an_empty_firmware_in_its_package_is_refused_before_the_flipper_is_held(
+        monkeypatch, tmp_path, backend):
+    cli = str(tmp_path / "qFlipper-cli.exe")
+    engine, profile, _cli = a_flipper_flash(monkeypatch, tmp_path, backend, lambda: cli)
+    package = tmp_path / "flipper-z-f7-update.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("f7-update/firmware.dfu"), io.BytesIO(b""))
+    happened = []
+
+    def held(run):
+        happened.append("held")
+        raise AssertionError("the Flipper was held")
+
+    def marked(label, live):
+        happened.append("marked")
+        raise AssertionError("the write was marked")
+
+    def popen(argv, *args, **kwargs):
+        if argv[0] == cli:
+            happened.append("started")
+        raise OSError("no process is created in this test")
+
+    monkeypatch.setattr(qflipper_tool, "the_flipper", held)
+    monkeypatch.setattr(tool_process, "_write_mark", marked)
+    monkeypatch.setattr(tool_process.subprocess, "Popen", popen)
+
+    outcome = engine.flash_outcome(PORT, profile)
+
+    assert happened == []
+    assert (outcome.ok, outcome.wrote) == (False, False)
+    assert outcome.message == (f"Nothing was written. The firmware.dfu in {package.name} is "
+                               "empty or cannot be read, so there is nothing in it to write.")
+
+
+def test_no_shipped_profile_sends_a_flipper_core_down_the_esptool_route():
+    """Every shipped profile whose core writes with qFlipper-cli is flashed by the qFlipper
+    backend. The esptool way to such a core is open only to a profile a person writes."""
+    engine, flippers = FlashEngine(), {}
+    for path in flash_badges.profiles().values():
+        profile = FirmwareProfile.from_file(path)
+        core = flash_core.PROFILES.get(profile.core_id)
+        if getattr(core, "backend", "") == "qflipper":
+            flippers[path.name] = engine._backend_for(profile)
+
+    assert flippers == {"flipper_momentum.json": "qflipper",
+                        "flipper_roguemaster.json": "qflipper",
+                        "flipper_unleashed.json": "qflipper"}
