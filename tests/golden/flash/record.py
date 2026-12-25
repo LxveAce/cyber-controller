@@ -1129,7 +1129,8 @@ def _profile(profile: str) -> dict:
     return json.loads(profile_file(profile).read_text(encoding="utf-8"))
 
 
-def _builds_now(folder: Path) -> dict[str, list[Build]]:
+def builds_now(folder: Path) -> dict[str, list[Build]]:
+    """The builds the app finds now for each profile of *folder* whose cases come by rule."""
     return {profile: builds_of(profile, listing_of(folder, listing))
             for profile, listing in _asked_in(folder).get("profiles", {}).items()}
 
@@ -1287,7 +1288,7 @@ def main(argv: list[str]) -> int:
                         help="count the cases, those of the other esptool profiles too, and "
                              "write nothing")
     asked = parser.parse_args(argv)
-    builds = _builds_now(asked.folder)
+    builds = builds_now(asked.folder)
     cases = _cases(asked.folder, builds)
     print("\n".join((*_by_dimension(cases, builds), f"{len(cases)} cases in all")))
     if asked.count:

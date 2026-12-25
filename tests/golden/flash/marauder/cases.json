@@ -9,5 +9,16 @@
   "profiles": {
     "marauder": "v1.21.1"
   },
-  "cases": []
+  "cases": [
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "backup"}},
+    {"profile": "marauder", "request": {"job": "backup"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "restore", "file": "backup.bin"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "restore", "file": "backup-of-another-chip.bin"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "erase"}},
+    {"profile": "marauder", "request": {"job": "erase"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "app.bin"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "whole-image.bin"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "raw.bin", "place": "0x210000"}},
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "app-for-another-chip.bin"}}
+  ]
 }

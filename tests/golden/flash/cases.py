@@ -112,7 +112,7 @@ OF_ANOTHER_CHIP, NOT_IN_THE_RELEASE = "a build of another chip", "no build of th
 #: Every input a flash reads, with every value it may take. The profile is none of them: a
 #: folder says which profiles it records.
 DIMENSIONS: dict[str, tuple] = {
-    "listing": ("the release", "a later tag"),
+    "listing": ("the release", "a later tag", "no listing"),
     "chip": (*CHIPS, ""),
     "flash_mb": (None, TOO_SMALL_MB, 4, 8, 16),
     "table": ("two slots", "one app", "unreadable"),
@@ -155,7 +155,8 @@ def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
     else:
         way = (PART_OF_A_NAME if any(fits(build.name, named) for build in builds)
                else NOT_IN_THE_RELEASE)
-    one = {"listing": "a later tag" if case.listing.endswith(LATER) else "the release",
+    listing = "the release" if case.listing else "no listing"
+    one = {"listing": "a later tag" if case.listing.endswith(LATER) else listing,
            **case.board._asdict(), **case.request._asdict(), "build": way,
            "platform": case.computer.platform, "network": case.computer.network}
     return {**{name: (value,) for name, value in one.items()},
