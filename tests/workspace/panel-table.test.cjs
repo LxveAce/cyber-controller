@@ -106,6 +106,69 @@ test("a part of a list from the app keeps its presses, its views and its total",
   assert.deepEqual(view.errors, []);
 });
 
+const send = (page, id, request) => page.evaluate(async ([id, request]) =>
+  (await workspace.attempt(id, request)).state, [id, request]);
+
+test("another part of a list opens at its first page, and the same part stays put", {timeout: 60000}, async t => {
+  const view = await open(t, {second: true});
+  if (!view) return;
+  const {page} = view;
+  const panel = page.locator(SECOND);
+  const result = panel.locator("[data-result='second.loose']");
+  const next = result.getByRole("button", {name: "Next", exact: true});
+  const shows = async (words, first) => {
+    await result.locator("tbody tr").first().getByText(first, {exact: true}).waitFor();
+    assert.equal(await result.locator(".ws-pager span").textContent(), words);
+  };
+  await panel.locator("[data-family='second.loose'] [data-field=start]").fill("0");
+  await press(panel, "second.loose").click();
+  await shows("1 to 50 of 60", "Row 1");
+  await next.click();
+  await shows("51 to 60 of 60", "Row 51");
+  // The rows have no id to tell the parts by. The same request again is the same part, sent by
+  // the panel or by the shell.
+  const from = view.invokes.length;
+  await press(panel, "second.loose").click();
+  await arrived(view, "second.loose", from);
+  await panel.locator("button[aria-busy]").waitFor({state: "detached"});
+  await shows("51 to 60 of 60", "Row 51");
+  assert.equal(await send(page, "second.loose", {start: 0}), "done");
+  await shows("51 to 60 of 60", "Row 51");
+  await result.locator("button[data-offer='second.loose.next']").click();
+  await shows("1 to 50 of 60", "Row 61");
+  await next.click();
+  await shows("51 to 60 of 60", "Row 111");
+  assert.equal(await send(page, "second.loose", {start: 120}), "done");
+  await shows("1 to 50 of 60", "Row 121");
+  assert.deepEqual(view.errors, []);
+});
+
+test("a list that shrank to one page opens anew when it grows", {timeout: 60000}, async t => {
+  const view = await open(t, {second: true});
+  if (!view) return;
+  const {page} = view;
+  const rows = page.locator(SECOND).locator("[data-path='second.tracks.rows']");
+  const pager = rows.locator(".ws-pager");
+  const tracks = async (count, words, current = null) => {
+    assert.equal(await send(page, "second.tracks", {current, count}), "done");
+    assert.deepEqual(await pager.locator("span").allTextContents(), words ? [words] : []);
+  };
+  await tracks(120, "1 to 50 of 120");
+  await pager.getByRole("button", {name: "Next", exact: true}).click();
+  await tracks(120, "51 to 100 of 120");
+  await tracks(40, null);
+  assert.equal(await rows.locator("tbody tr").count(), 40);
+  await tracks(120, "1 to 50 of 120");
+
+  // With a current row it opens there, though the person had turned away from it before.
+  await tracks(120, "101 to 120 of 120", 103);
+  await pager.getByRole("button", {name: "Previous", exact: true}).click();
+  await tracks(120, "51 to 100 of 120", 103);
+  await tracks(40, null);
+  await tracks(120, "101 to 120 of 120", 103);
+  assert.deepEqual(view.errors, []);
+});
+
 // Another arrangement, as a page's own script would give it.
 function arranged() {
   let held;

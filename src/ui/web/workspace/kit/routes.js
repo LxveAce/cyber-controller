@@ -1156,8 +1156,9 @@
           gate.advance("edit");
           reads.retire(panel);
         },
-        // *stamp* is called when the shell sends one of this panel's commands. What it gives
-        // comes back with the outcome, so the panel can tell what happened since the send.
+        // *stamp* is called with the id and the request when the shell sends one of this
+        // panel's commands. What it gives comes back with the outcome, so the panel can tell
+        // what happened since the send.
         onOutcome(listener, stamp = () => undefined) {
           const entry = {listener, stamp};
           listeners.add(entry);
@@ -1418,7 +1419,8 @@
     // with the server's code and field, unknown, or lost when it is no longer an answer.
     async function outcome(event, {quiet = false, own = false, access = snapshot, onResult = outcomes.shown} = {}) {
       const panel = !askedBy.get(event) && owned.get(event.id);
-      const stamps = new Map(Array.from((panel && hearing.get(panel)) || [], entry => [entry, entry.stamp()]));
+      const stamps = new Map(Array.from((panel && hearing.get(panel)) || [], entry =>
+        [entry, entry.stamp(event.id, event.request)]));
       const result = await settled(event, quiet, own, access, onResult);
       if (panel) {
         const heard = {type: "outcome", op: event.id, command: event.id,

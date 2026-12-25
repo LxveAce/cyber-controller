@@ -53,6 +53,7 @@ def pick(call, request: Asked) -> Reply[Opened]:
 @dataclass(frozen=True)
 class Which:
     current: Annotated[int, Limit(low=1, high=ROWS)] | None
+    count: Annotated[int, Limit(low=1, high=ROWS)] | None
 
 
 @dataclass(frozen=True)
@@ -70,7 +71,7 @@ class Tracks:
 
 @second.query("second.tracks", label="Tracks", menu=MENU)
 def tracks(call, request: Which) -> Tracks:
-    keys = [f"t-{number:03}" for number in range(1, ROWS + 1)]
+    keys = [f"t-{number:03}" for number in range(1, (request.count or ROWS) + 1)]
     return Tracks([
         Track(key, f"Track {number}", open_track.offer(track_id=key, label="Open"),
               pick.select(track_id=key, label="Pick", current=number == request.current))
@@ -99,6 +100,20 @@ def part(call, request: From) -> Paged[Part]:
     numbers = range(request.start + 1, request.start + 61)
     return Paged([Part(f"t-{number:03}", number, open_track.offer(track_id=f"t-{number:03}"))
                   for number in numbers], 230, part.offer(start=request.start + 60, label="More"))
+
+
+@dataclass(frozen=True)
+class Loose:
+    name: str
+    open: Offer
+
+
+@second.query("second.loose", label="Loose", menu=MENU)
+def loose(call, request: From) -> Paged[Loose]:
+    """The rows of `part` with no id of their own."""
+    numbers = range(request.start + 1, request.start + 61)
+    return Paged([Loose(f"Row {number}", open_track.offer(track_id=f"t-{number:03}"))
+                  for number in numbers], 230, loose.offer(start=request.start + 60, label="More"))
 
 
 @dataclass(frozen=True)

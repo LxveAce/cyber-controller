@@ -38,6 +38,11 @@ function parts(page, title) {
 }
 
 const confirm = page => page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true}).click();
+// What the shell does when the registry has another revision: the panel reads it again.
+const redraw = (page, revision) => page.evaluate(async revision => {
+  const {instance, context} = window.panels.second;
+  await instance.update({...context, registry: {...context.registry, revision}});
+}, revision);
 const slot = (page, id) => page.evaluate(id => window.panels.second.context.requests[id] ?? null, id);
 
 test("a result asked for before an edit is drawn as stale however late it lands", {timeout: 60000}, async t => {
@@ -93,18 +98,13 @@ test("a reply that lands after the panel was drawn again goes to the panel as it
   if (!view) return;
   const {page} = view;
   const {field, press, result} = parts(page, "Second");
-  // What the shell does when the registry has another revision: the panel reads it again.
-  const redraw = revision => page.evaluate(async revision => {
-    const {instance, context} = window.panels.second;
-    await instance.update({...context, registry: {...context.registry, revision}});
-  }, revision);
 
   let held = view.hold(entry => entry.id === "second.save" && entry.decision);
   await field("second.save", "note").fill("one");
   await press("second.save").click();
   await confirm(page);
   await held.arrived;
-  await redraw("another");
+  await redraw(page, "another");
   assert.equal(await field("second.save", "note").inputValue(), "");
   held.release();
   await result("second.save").locator("button[data-offer]").waitFor();
@@ -119,12 +119,55 @@ test("a reply that lands after the panel was drawn again goes to the panel as it
   await held.arrived;
   view.describe = description => ({...description, panels: description.panels.map(panel =>
     ({...panel, commands: panel.commands.filter(command => command.id !== "second.save")}))});
-  await redraw("without");
+  await redraw(page, "without");
   assert.equal(await press("second.save").count(), 0);
   // An error here would make the shell leave the page.
   held.release();
   await press("second.tracks").click();
   await result("second.tracks").locator("[data-path='second.tracks.rows']").waitFor();
+  assert.deepEqual(view.errors, []);
+});
+
+test("a reply is not drawn as another result than the one it was asked for as", {timeout: 60000}, async t => {
+  const view = await open(t, {second: true, init: keepPanels});
+  if (!view) return;
+  const {page, invokes} = view;
+  const {panel, field, press, result} = parts(page, "Second");
+  const changed = id => panel.locator(`p[data-family="${id}"]`)
+    .getByText("Done. This panel has changed since, so the result is not shown.", {exact: true}).waitFor();
+  // The described result with a record where one of its fields was a plain value.
+  const nested = (id, name) => description => {
+    const command = description.panels.flatMap(entry => entry.commands).find(entry => entry.id === id);
+    const at = command.result.fields.find(entry => entry.name === name);
+    at.of = {type: "record", fields: [{name: "total", of: at.of}]};
+    return description;
+  };
+
+  let held = view.hold(entry => entry.id === "second.save" && entry.decision);
+  await field("second.save", "note").fill("one");
+  await press("second.save").click();
+  await confirm(page);
+  assert.equal((await held.arrived).reply.result.show.$offer, "second.open");
+  view.describe = nested("second.save", "count");
+  await redraw(page, "changed");
+  held.release();
+  await changed("second.save");
+  assert.equal(await result("second.save").textContent(), "");
+  assert.equal(await panel.locator("button[data-offer]").count(), 0);
+
+  // The same for one the shell sent. This reply asks to be read again in a second, and is not.
+  held = view.hold(entry => entry.id === "second.pick");
+  await page.evaluate(() => { window.sent = workspace.attempt("second.pick", {trackId: "t-001"}); });
+  assert.equal((await held.arrived).reply.again, 1);
+  view.describe = nested("second.pick", "trackId");
+  await redraw(page, "changed again");
+  held.release();
+  assert.equal(await page.evaluate(async () => (await window.sent).state), "done");
+  await changed("second.pick");
+  assert.equal(await result("second.pick").textContent(), "");
+  const asked = invokes.length;
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  assert.equal(invokes.length, asked);
   assert.deepEqual(view.errors, []);
 });
 

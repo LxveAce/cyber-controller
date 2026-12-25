@@ -15,6 +15,7 @@
   const SUFFIX_GRADES = {Lab: "lab-only", Illegal: "illegal-tx"};
   const PLAIN = new Set(["string", "integer", "number", "boolean"]);
   const NO_FILE = "Choosing a file is not available here yet.";
+  const CHANGED = "Done. This panel has changed since, so the result is not shown.";
 
   const views = new Map();
   const specs = new Map();
@@ -536,7 +537,7 @@
     // however late its reply came.
     function stale(family) {
       const result = family.result;
-      const old = !!result && (result.expired || result.sentAt < (edited.get(family.id) ?? 0));
+      const old = !!result && (result.expired || result.sent.at < (edited.get(family.id) ?? 0));
       for (const node of [family.region, ...family.placed]) {
         if (old) {
           node.dataset.stale = "true";
@@ -561,7 +562,7 @@
 
     async function send(command, request, sources, op) {
       const family = familyOf(command);
-      const sentAt = tick();
+      const sent = sending(command, request);
       lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
@@ -572,21 +573,27 @@
         outcome = await context.send(command.id, request, op);
       } finally {
         button?.removeAttribute("aria-busy");
-        const now = declaredNow(command);
+        const now = declaredNow(command.id);
         if (now) mark(familyOf(now));
       }
-      took(command, outcome, sentAt);
+      took(command.id, outcome, sent);
+    }
+
+    // What a reply is judged by when it lands: when it was asked for, the result the command
+    // declared then, and the request. The request may hold a secret, so it is never drawn.
+    function sending(command, request) {
+      return {at: tick(), declared: JSON.stringify(command.result),
+        request: JSON.stringify(command.request.map(field => request?.[field.name] ?? null))};
     }
 
     // A reply can land after the panel was closed, or drawn again from a description that has
     // the command changed or no longer has it.
-    function declaredNow(command) {
-      return closed ? null : commands.get(command.id)?.command;
+    function declaredNow(id) {
+      return closed ? null : commands.get(id)?.command;
     }
 
-    // *sentAt* is the tick of the send, or 0 when it is not known: before any edit.
-    function took(sent, outcome, sentAt = 0) {
-      const command = declaredNow(sent);
+    function took(id, outcome, sent) {
+      const command = declaredNow(id);
       if (!command || !outcome) return;
       const family = familyOf(command);
       const place = family.outcome;
@@ -613,8 +620,12 @@
         place.textContent = "State unknown. Check the log before trying again.";
         return;
       }
+      if (sent?.declared !== JSON.stringify(command.result)) {
+        place.textContent = CHANGED;
+        return;
+      }
       place.textContent = "Done.";
-      const result = family.result = {value: outcome.result, command: command.id, sentAt, expired: false};
+      const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redrawAll();
       follow(outcome.result, command.result, command.id, command);
       if (typeof outcome.again === "number" && lane(command.id) === "read") poll(family, command, outcome.again);
@@ -755,6 +766,9 @@
         }
         return;
       }
+      // Only a list drawn in pages puts its entry back. One that shrank opens anew if it grows.
+      const seen = pages.get(path);
+      pages.delete(path);
       if (value === null || value === undefined) {
         const fact = add(parent, "div", null, "ws-fact");
         fact.dataset.path = path;
@@ -774,7 +788,7 @@
           return;
         }
         case "paged":
-          if (value.rows?.length) table(value.rows, type.of, path, parent, title, value);
+          if (value.rows?.length) table(value.rows, type.of, path, parent, title, seen, value);
           else emptyList(type, path, parent, title);
           if (value.next) parent.append(offerButton(value.next, path + ".next"));
           return;
@@ -784,7 +798,7 @@
             return;
           }
           if (type.of?.type === "record") {
-            table(value, type.of, path, parent, title);
+            table(value, type.of, path, parent, title, seen);
             return;
           }
           if (type.of?.type === "string") {
@@ -829,8 +843,9 @@
 
     // Rows of plain values, when there are many, are the kit grid's. It draws nothing else, so
     // rows that hold a press, a list or a drawing stay in a plain table, a page at a time.
-    // *paged* is the value when the app itself gives the list in parts.
-    function table(list, type, path, parent, title, paged = null) {
+    // *seen* is the list's entry in pages, and *paged* the value when the app itself gives the
+    // list in parts.
+    function table(list, type, path, parent, title, seen, paged = null) {
       const fields = (type?.fields || []).filter(field => field.name !== "id" && !field.of?.shown?.hidden);
       const keyed = list.every(row => row && Object.hasOwn(row, "id"));
       const box = add(parent, "div", null, "table-scroll");
@@ -889,12 +904,11 @@
         return;
       }
       // Opens on the page of the current row, and again when another row becomes the current
-      // one. Otherwise the person stays on the page they turned to, unless the app gave
-      // another part of the list.
+      // one. Otherwise the person stays on the page they turned to, unless another request
+      // gave another part of the list.
       const at = list.findIndex(row => row[selectOf(row)?.name]?.current);
       const current = at < 0 ? null : keyed ? list[at].id : at;
-      const part = paged && keyed ? list[0].id : null;
-      const seen = pages.get(path);
+      const part = paged ? familyOfPath(path)?.result?.sent.request : null;
       const kept = seen && seen.part === part && (current === null || seen.current === current);
       const last = Math.floor((list.length - 1) / GRID_ROWS) * GRID_ROWS;
       const pager = add(box, "div", null, "ws-pager");
@@ -1219,9 +1233,11 @@
     mounted.set(key, instance);
     for (const command of desc.commands) owners.set(command.id, instance);
     unhear = context.onOutcome?.(event => {
-      const command = desc.commands.find(entry => entry.id === event.command);
-      if (command) took(command, event.outcome, event.stamp);
-    }, tick) || (() => {});
+      took(event.command, event.outcome, event.stamp);
+    }, (id, request) => {
+      const command = declaredNow(id);
+      return command && sending(command, request);
+    }) || (() => {});
     unwatch = context.live?.watch?.(() => {
       for (const family of families.values()) {
         for (const made of family.inputs.values()) made.fill?.();
