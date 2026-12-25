@@ -131,11 +131,13 @@ def test_a_stop_after_a_met_check_leaves_out_the_words_about_met_checks(tmp_path
                           MacroStep(command="two")])
     done = []
 
-    def read(_timeout):
-        recorder.stop_playback()
-        return "AP"
+    def shown(index, _total, _message):
+        # Step 2 is shown once step 1's check was met, and before step 2 is sent.
+        if index == 1:
+            recorder.stop_playback()
 
-    recorder.play(macro, send_command=lambda _c: None, read_response=read,
+    recorder.play(macro, send_command=lambda _c: None, read_response=lambda _timeout: "AP",
+                  progress_callback=shown,
                   complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
 
     assert done == [(False, "Stopped at step 2/2")]

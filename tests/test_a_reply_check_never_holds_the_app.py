@@ -319,7 +319,7 @@ def test_a_stop_during_a_reply_check_ends_the_run_by_the_stop_path(tmp_path):
     assert sent == ["scanap", "stopscan"]
     [(ok, message)] = ended
     assert ok is False and message.startswith("Stopped at step 1/3")
-    assert "did not match" not in message
+    assert "did not match" not in message and " met " not in message
 
 
 @pytest.mark.parametrize("reply, when", [("nothing here", "on its last look"),
@@ -363,4 +363,4 @@ def test_a_stop_that_comes_as_a_reply_check_ends_wins_over_its_answer(tmp_path, 
     assert sent == ["scanap", "stopscan"]
     [(ok, message)] = ended
     assert ok is False and message.startswith("Stopped at step 1/3")
-    assert "did not match" not in message
+    assert "did not match" not in message and " met " not in message
