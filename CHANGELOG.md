@@ -7,6 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Evidence keeps the list visible when an export is refused. If the reply is lost after confirmation, it tells you where to check for the file.
+- Evidence shows a log reference if it cannot read a history file. If another file takes the export name, Evidence discards its temporary copy.
 - Deep scan records a protected network as protected. It used to save every network it heard as open.
 - Deep scan reads captures on Windows. Every reader used to stop at once with "OSError".
 - The evil twin alert fires for an open copy of a protected network heard by the host Wi-Fi sweep, deep scan or a scanner node, not only by a board. A network whose security is unknown is never counted as open.

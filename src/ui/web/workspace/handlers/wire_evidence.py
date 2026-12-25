@@ -23,7 +23,6 @@ from src.core.toolkit.reference_index import ReferenceEntry, ReferenceIndex
 
 from ..kit.registry import _unique_keys
 
-
 _LIMIT = 1000
 _INCIDENTS = {
     "eviltwin": "Possible network conflict",
@@ -305,12 +304,9 @@ class _Export:
 
 def bind(services):
     def history(call):
-        try:
-            result = _review(services, call)
-            result["proof"] = _proof(result) if result["shown"] else None
-            return result
-        except (OSError, ValueError, RecursionError):
-            abort(409, "Cannot read this history. Reopen Evidence.")
+        result = _review(services, call)
+        result["proof"] = _proof(result) if result["shown"] else None
+        return result
 
     def subjects(call):
         result = history(call)
@@ -342,7 +338,11 @@ def bind(services):
         stage = target.with_name(uuid4().hex + ".part")
         try:
             files.atomic_write_private(stage, plan.data)
-            files.promote(stage, target)
+            try:
+                files.promote(stage, target)
+            except FileExistsError:
+                files.remove_file(stage, reason="Discard the unpublished evidence export")
+                raise
         except FileExistsError:
             abort(409, "The destination is occupied. Review the export again.")
         return dict(kind="evidenceExport", file=target.name, folder=target.parent.name,

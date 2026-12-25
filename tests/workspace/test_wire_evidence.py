@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
@@ -372,6 +374,42 @@ def export_event(client, headers, record):
     message = event(client, record)
     view = client.post(INVOKE, headers=headers, json=message).json["result"]
     return dict(message, id=EXPORT, request={**message["request"], "proof": view["proof"]})
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError])
+def test_history_failure_has_a_scrubbed_trace_and_reference(tmp_path, caplog, error):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        message = event(client, records[0])
+        failure = error(f"Read failed for {records[0]} password=private-value")
+        with patch.object(EvidenceLog, "_size", side_effect=failure):
+            reply = client.post(INVOKE, headers=headers, json=message)
+        assert reply.status_code == 503
+        reference = reply.json["reference"]
+        assert reference in reply.json["error"] and reference in caplog.text
+        assert "Traceback" in caplog.text and error.__name__ in caplog.text and COMMAND in caplog.text
+        assert "Read failed" not in reply.text
+        for value in (records[0], "private-value"):
+            assert value not in caplog.text and value not in reply.text
+
+
+def test_export_collision_discards_only_the_staged_file(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        message = export_event(client, headers, records[0])
+        decision = client.post(INVOKE, headers=headers, json=message).json["decision"]
+        confirm = headers | {"X-Workspace-Decision": decision, "X-Workspace-Confirm": "true"}
+        promote = wire_evidence.files.promote
+
+        def occupied(stage, target):
+            target.write_bytes(b"existing")
+            promote(stage, target)
+
+        with patch.object(wire_evidence.files, "promote", side_effect=occupied):
+            reply = client.post(INVOKE, headers=confirm, json=message)
+        assert reply.status_code == 409 and "occupied" in reply.json["error"]
+        folder = tmp_path / "evidence-exports"
+        assert not list(folder.glob("*.part"))
+        target, = folder.iterdir()
+        assert target.suffix == ".json" and target.read_bytes() == b"existing"
 
 
 def test_export_refuses_linked_folder(tmp_path):
