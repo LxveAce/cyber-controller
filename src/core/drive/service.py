@@ -339,8 +339,10 @@ def _unavailable(source):
     return ""
 
 
-def _stop_input(name, source):
+def _stop_input(name, source, recorder):
     result = source.stop()
+    if result and ("lost" in result or "settling" in result):
+        recorder.count_lost(result.get("lost", 0), unsettled=result.get("settling", False))
     if result and result.get("ok") is False:
         raise RuntimeError(f"{name} did not stop.")
 
@@ -546,7 +548,7 @@ class DriveService:
                         raise ValueError(f"{name}: {result.get('reason') or 'start failed'}")
                     if result.get("session_id", session.id) != session.id:
                         raise ValueError(f"{name} is already in use.")
-                drive.inputs.callback(_stop_input, name, source)
+                drive.inputs.callback(_stop_input, name, source, recorder)
                 if name == "boards" and isinstance(recorder, _BoardRecorder):
                     recorder.started_ports = result["ports"]
             self._uploads = uploads

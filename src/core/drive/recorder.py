@@ -490,6 +490,20 @@ class DriveRecorder:
                 self._counts[key] = self._counts.get(key, 0) + increment
             self._dirty = True
 
+    def count_lost(self, rows: int, *, unsettled: bool = False) -> None:
+        integer(rows)
+        if type(unsettled) is not bool:
+            raise ValueError("Expected a boolean for unsettled.")
+        with self._lock:
+            if self._stop.is_set():
+                return
+            if rows:
+                self._counts["dropped"] += rows
+                self._dirty = True
+                self._warn("storage", "Recording queue full. Some rows are missing.", lasting=True)
+            if unsettled:
+                self._warn("storage", "Recording may be incomplete.", lasting=True)
+
     def _totals(self):
         return dict(self._counts, aircraft=self._aircraft.stats()["count"],
                     mesh=self._nodes.stats()["count"],
