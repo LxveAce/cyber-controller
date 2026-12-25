@@ -219,6 +219,6 @@ async def _udp(address: str, port: int, rate: _Rate, control: Control, timeout: 
         sock.close()
     result.state, result.reason = "open", "response"
     name = _UDP_PORTS.get(port) or _REGISTRY_NAMES.get(port, "")
-    result.service = Service(name=name, method="table")
+    result.service = Service(name=name, method="table") if name else None
     result.scripts.append(_evidence("udp-response", reply))
     return result
