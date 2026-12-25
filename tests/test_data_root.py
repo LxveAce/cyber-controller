@@ -143,6 +143,14 @@ def test_every_name_follows_a_folder_that_was_chosen_before_the_start(data_root)
     assert not data_root.exists(), "loading the app makes nothing"
 
 
+def test_a_door_under_a_name_asks_for_no_home(monkeypatch):
+    def no_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", no_home)
+    assert answers(AT_HOME, {}, doors(UNDER_A_NAME)) == {}
+
+
 def test_an_empty_value_is_not_set(monkeypatch):
     for place in paths.PLACES:
         if place.variable:

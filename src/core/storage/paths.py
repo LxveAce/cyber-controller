@@ -109,7 +109,8 @@ class AppPaths[P: PurePath]:
 def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None = None
                          ) -> AppPaths[P]:
     """The paths for *environ* and *home*, which are all this reads. Every path is of the home's
-    kind. With *root* given, ``CC_DATA_DIR`` is not read.
+    kind. With *root* given, ``CC_DATA_DIR`` is not read and nothing but the kind is taken from
+    *home*.
 
     Raises:
         RootRefused: ``CC_DATA_DIR`` is not the full path of a folder.
@@ -148,7 +149,8 @@ def _require_within(root: PurePath, within: tuple[PurePath, ...]) -> None:
 
 def current(*, root: Path | None = None) -> AppPaths[Path]:
     """The app's paths as the environment and the home are now."""
-    return resolve(os.environ, Path.home(), root=root)
+    # A path below a given root does not need the home, and the system may know none.
+    return resolve(os.environ, Path.home() if root is None else root, root=root)
 
 
 def root() -> Path:
