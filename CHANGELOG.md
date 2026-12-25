@@ -23,6 +23,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside.
 - Page and tab links open the matching tab in the existing pages, including after you accept the first-run notice or switch to Pro. Unavailable panes link to their page.
 - Deep scan records a protected network as protected. It used to save every network it heard as open.
 - Deep scan reads captures on Windows. Every reader used to stop at once with "OSError".

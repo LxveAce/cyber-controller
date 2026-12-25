@@ -10,10 +10,14 @@ the air cannot give.
 
 import time
 
-from src.core import arm_gate
-from src.core.broadcast import BroadcastEngine, BroadcastVerb
+import pytest
+
+from src.core import arm_gate, broadcast
+from src.core.broadcast import BroadcastEngine, BroadcastStatus, BroadcastVerb
+from src.core.target_ingest import TargetIngestor
 from src.protocols import flipper
 from tests.ports import PERSON
+from tests.test_broadcast import joined_to_the_end  # noqa: F401
 from tests.test_stop_all_reaches_a_flipper import FlipperBoard
 from tests.test_target_action_run import Bench
 
@@ -24,16 +28,34 @@ WORK = "rfid emulate EM4100 0102030405"
 FROM_THE_AIR = ">: ^C"
 
 
-def _flipper_with_work(monkeypatch, prints_from_air=None):
+@pytest.fixture
+def bench(monkeypatch):
     bench = Bench(monkeypatch)
+    # The hub's ingestor knows the device manager, and through it whether a Flipper's command
+    # line answered on this connection; the bench's own does not.
+    bench.ingestor = TargetIngestor(bench.pool, devices=bench.dm)
+    bench.dm.on_command_writing(bench.ingestor.note_command_writing)
+    return bench
+
+
+def _flipper_with_work(bench):
+    """A Flipper marked by hand whose command line then answered Identify on this connection,
+    which is what lets its record say that nothing printing from the air runs there."""
     board = bench.plug(PORT, "flipper", board=FlipperBoard(PORT))
     bench.dm.set_firmware(PORT, "flipper", forced=True)
+    wire = bench.dm.bind(PORT).wire
+    wire.answered_on = wire.epoch
     device = bench.dm.get_device(PORT)
     arm_gate.note_sent(device, WORK, time.monotonic())
     assert device.app_work is not None
     engine = BroadcastEngine(bench.dm, bench.bus, answer_seconds=0,
-                             prints_from_air=prints_from_air or bench.ingestor.prints_from_air)
-    return bench, board, device, engine
+                             prints_from_air=bench.ingestor.prints_from_air)
+    return board, device, engine
+
+
+def _in_a_chat(bench):
+    bench.dm.send_text(PORT, "subghz chat 433920000", origin=PERSON)
+    assert bench.ingestor.prints_from_air(PORT) is None
 
 
 def _lamp_says_not_seen_to_stop(device) -> bool:
@@ -41,8 +63,16 @@ def _lamp_says_not_seen_to_stop(device) -> bool:
     return any(row["port"] == PORT and "not seen to stop" in row["words"] for row in rows)
 
 
-def test_a_line_from_the_air_with_no_stop_asked_leaves_the_work(monkeypatch):
-    bench, board, device, engine = _flipper_with_work(monkeypatch)
+def _work_kept(device) -> None:
+    assert device.app_work is not None, (
+        "a line a device in the chat can write ended the record of what the app started")
+    assert device.app_work.last_command == WORK
+    assert device.app_work.stop_sent_time is not None
+    assert _lamp_says_not_seen_to_stop(device)
+
+
+def test_a_line_from_the_air_with_no_stop_asked_leaves_the_work(bench):
+    board, device, engine = _flipper_with_work(bench)
 
     for line in (FROM_THE_AIR, "Emulation stopped", "Exit chat", "Packets received 3"):
         board.prints(line)
@@ -52,27 +82,39 @@ def test_a_line_from_the_air_with_no_stop_asked_leaves_the_work(monkeypatch):
     assert _lamp_says_not_seen_to_stop(device)
 
 
-def test_a_line_from_the_air_after_stop_all_leaves_the_work(monkeypatch):
-    bench, board, device, engine = _flipper_with_work(monkeypatch)
-    bench.dm.send_text(PORT, "subghz chat 433920000", origin=PERSON)
-    assert bench.ingestor.prints_from_air(PORT) != ()
+def test_a_line_from_the_air_after_stop_all_leaves_the_work(bench):
+    board, device, engine = _flipper_with_work(bench)
+    _in_a_chat(bench)
     board.on_write = lambda: board.prints(FROM_THE_AIR)
 
     result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
 
     assert result.status == "sent"
     assert result.said == FROM_THE_AIR
-    assert device.app_work is not None, (
-        "a line a device in the chat can write ended the record of what the app started")
-    assert device.app_work.last_command == WORK
-    assert device.app_work.stop_sent_time is not None
-    assert _lamp_says_not_seen_to_stop(device)
+    assert flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR in result.detail
+    _work_kept(device)
 
 
-def test_the_board_s_own_answer_with_nothing_printing_from_the_air_ends_the_work(monkeypatch):
-    # The port's record says nothing that prints what other devices send runs on it, so the
-    # line is the board's own.
-    bench, board, device, engine = _flipper_with_work(monkeypatch, lambda port: ())
+def test_a_line_from_the_air_after_an_owed_stop_leaves_the_work(
+        bench, monkeypatch, joined_to_the_end):  # noqa: F811
+    board, device, engine = _flipper_with_work(bench)
+    _in_a_chat(bench)
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+        [owed] = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        assert owed.status is BroadcastStatus.OWED
+        board.on_write = lambda: board.prints(FROM_THE_AIR)
+
+    [stop] = bench.dm.owed_stops()
+    assert stop["state"] == "sent"
+    assert flipper.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR in stop["detail"]
+    _work_kept(device)
+
+
+def test_the_board_s_own_answer_with_nothing_printing_from_the_air_ends_the_work(bench):
+    board, device, engine = _flipper_with_work(bench)
+    assert bench.ingestor.prints_from_air(PORT) == ()
     board.on_write = lambda: board.prints("Emulation stopped")
 
     result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
@@ -80,6 +122,40 @@ def test_the_board_s_own_answer_with_nothing_printing_from_the_air_ends_the_work
     assert result.status == "sent"
     assert result.detail.startswith(flipper.STOP_ALL_PRINTED.format(
         port=PORT, meaning="its RFID emulation ends",
-        air=flipper.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR)[:60])
+        air=flipper.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR))
     assert device.app_work is None
     assert not _lamp_says_not_seen_to_stop(device)
+
+
+def test_the_board_s_own_answer_to_an_owed_stop_ends_the_work(
+        bench, monkeypatch, joined_to_the_end):  # noqa: F811
+    board, device, engine = _flipper_with_work(bench)
+    assert bench.ingestor.prints_from_air(PORT) == ()
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+        [owed] = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        assert owed.status is BroadcastStatus.OWED
+        board.on_write = lambda: board.prints("Emulation stopped")
+
+    [stop] = bench.dm.owed_stops()
+    assert stop["state"] == "sent"
+    assert flipper.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR in stop["detail"]
+    assert device.app_work is None
+    assert not _lamp_says_not_seen_to_stop(device)
+
+
+@pytest.mark.parametrize("started", ["subghz rx 433920000", "storage list /ext", "log"])
+def test_after_the_app_started_something_that_prints_from_the_air_an_answer_ends_nothing(
+        bench, started):
+    # A Flipper prints no line that says these started, and nothing the app writes ends them
+    # in its record, so for the rest of the connection no answer can be told from the air.
+    board, device, engine = _flipper_with_work(bench)
+    bench.dm.send_text(PORT, started, origin=PERSON)
+    assert bench.ingestor.prints_from_air(PORT) is None
+    board.on_write = lambda: board.prints(">: ^C")
+
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+
+    assert result.status == "sent"
+    _work_kept(device)

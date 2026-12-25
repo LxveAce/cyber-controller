@@ -388,17 +388,22 @@ class BroadcastEngine:
                          listened: bool, answer: list[tuple[str, str]]) -> str:
         """What a STOP ALL whose every line went says of *port*, whether it went at once or was
         owed until the port was let go. *detail* is what the send said of the line, *answer*
-        the first line the board printed that its firmware reads as an answer to a stop."""
+        the first line the board printed that its firmware reads as an answer to a stop.
+
+        The answer ends the app's record of what it started on *port* only when the port's record
+        knows that nothing printing what other devices send runs there: otherwise a device
+        nearby can write the same line, and the record stays until the person puts it aside."""
         if listened and not detail:
             if not answer:
                 return module.STOP_ALL_PRINTED_NOTHING.format(port=port, n=self._answer_seconds)
-            if self._dm.bind(port) == binding:
+            nothing_from_air = (self._prints_from_air is not None
+                                and self._prints_from_air(port) == ())
+            if nothing_from_air and self._dm.bind(port) == binding:
                 from src.core import arm_gate
                 device = self._dm.get_device(port)
                 if device is not None:
                     arm_gate.note_stop_answered(device)
-            air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR
-                   if self._prints_from_air is not None and self._prints_from_air(port) == ()
+            air = (module.NOTHING_SENT_THAT_PRINTS_FROM_THE_AIR if nothing_from_air
                    else module.NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR)
             return module.STOP_ALL_PRINTED.format(port=port, meaning=answer[0][1], air=air)
         return getattr(module, "STOP_ALL_LINE_LOW" if detail else "STOP_ALL_SENT",

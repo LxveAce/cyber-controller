@@ -82,7 +82,10 @@ def _stopping_board(monkeypatch):
     board.dtr = True
     device = bench.dm.get_device("COM1")
     device.app_work = AppWork(10.0, 10.0, 1000.0, 1000.0, "subghz tx")
-    engine = BroadcastEngine(bench.dm, bench.bus, answer_seconds=0)
+    # The port's record says nothing that prints what other devices send runs there, so the
+    # board's answer is its own.
+    engine = BroadcastEngine(bench.dm, bench.bus, answer_seconds=0,
+                             prints_from_air=lambda port: ())
     return board, device, engine
 
 
