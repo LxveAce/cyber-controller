@@ -1,10 +1,12 @@
 import json
+from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
 
 from src.core.drive import exports, store
+from src.core.field.drive import DriveWarning
 from tests.test_boards_workspace import ONE, ROOT, TWO, selection
 from tests.test_boards_workspace import field as field
 from tests.test_drive_files import survey as survey
@@ -85,6 +87,22 @@ def test_each_stream_counts_what_the_resume_could_not_read(drive, stream, senten
     assert path.read_bytes().startswith(before)
 
 
+def test_resume_keeps_the_existing_warning_before_the_unread_row_count(drive):
+    session = drive.store.load(drive.id)
+    warning = DriveWarning("storage", "Recording may be incomplete.", session.started_at,
+                           acknowledged=False, lasting=True)
+    drive.store.save(replace(session, warnings=(warning,)))
+    damage(drive.observations)
+
+    expected = [warning.text, SINGLE]
+    resumed = resume(drive)
+    assert [w["text"] for w in resumed["warnings"]] == expected
+    assert [w["text"] for w in drive.state()["warnings"]] == expected
+    stopped = drive.client.post(drive.path + "/stop", json={"keep": True})
+    assert stopped.status_code == 200
+    assert [w["text"] for w in stopped.json["warnings"]] == expected
+
+
 def test_a_later_resume_says_the_latest_number(drive):
     original = drive.observations.read_bytes()
     damage(drive.observations)
@@ -147,6 +165,22 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
                      + b"\n" + rest)
     with pytest.raises(ValueError, match="invalid Observation.address"):
         exports.export(*survey, "wigle", 2)
+
+
+@pytest.mark.parametrize("query", ["wigle&part=1", "aircraft"])
+def test_part_and_aircraft_exports_omit_the_unread_row_header(field, survey, query):
+    folder, session_id = survey
+    session = folder.load(session_id)
+    folder.save(replace(session, state="stopped"))
+    if query == "aircraft":
+        folder.write_snapshot(session_id, "aircraft", [dict(
+            icao="ABC123", callsign="Test", category="", first_seen=10, last_seen=10,
+            messages=1, position_valid=False, source="import",
+        )])
+
+    response = field.client.get(f"{ROOT}/{session_id}/export?format={query}")
+    assert response.status_code == 200
+    assert "X-Drive-Damaged-Rows" not in response.headers
 
 
 @pytest.mark.usefixtures("fixed_clock")
