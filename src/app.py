@@ -19,6 +19,7 @@ from urllib.parse import quote
 from src.core import log_files
 from src.core.diagnostics import LogLineFormatter, install_ring_handler, note_log_file
 from src.core.display import can_show_windows, has_display
+from src.core.storage import paths
 
 log = logging.getLogger("cyber-controller")
 
@@ -182,7 +183,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _default_log_file() -> Path:
-    return Path.home() / ".cyber-controller" / "logs" / "cyber-controller.log"
+    return Path(log_files.folder()) / log_files.NAME
 
 
 def _setup_logging(level: str, log_file: str | None = None) -> logging.Handler | None:
@@ -850,7 +851,12 @@ def main(argv: list[str] | None = None) -> int:
         return _run_bundled_esptool(_argv[1:])
 
     args = _parse_args(argv)
-    log_handler = _setup_logging(args.log_level, args.log_file or str(_default_log_file()))
+    try:
+        default_log_file = str(_default_log_file())
+    except paths.RootRefused as error:
+        _tell_user(str(error))
+        return 2
+    log_handler = _setup_logging(args.log_level, args.log_file or default_log_file)
     try:
         return _start(args, log_handler.baseFilename if log_handler else None)
     finally:

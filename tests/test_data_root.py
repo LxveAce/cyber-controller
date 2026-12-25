@@ -1,0 +1,286 @@
+"""``CC_DATA_DIR`` moves the app's data folder, and a test run is kept out of a real one.
+
+The doors are those of ``test_data_paths``. The ones in ``ASKS`` follow the variable at once. The
+ones in ``UNDER_A_NAME`` answer from a name that was filled when its module was loaded, so they
+follow it only when it is set before the app starts.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import uuid
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import conftest
+import pytest
+from conftest import TEST_HOME
+from test_data_paths import DOORS, ROOT_NAME, SETTINGS, answers, ask_from, choose
+
+from src import app
+from src.core import map_tiles
+from src.core.storage import paths
+from src.security import win_acl
+
+ROOT = Path(__file__).resolve().parents[1]
+AT_HOME = TEST_HOME / ROOT_NAME
+
+#: These ask the owner where the folder is each time they are asked.
+ASKS = {
+    "tool_installer.default_tools_dir", "adb_backend.installer_tools_dir", "adb_backend.find_adb",
+    "qflipper_tool.default_qflipper_dir", "wordlist_manager.default_wordlist_dir",
+    "map_tiles.default_cache_root", "node_provision._lock_dir", "audit_trail.default_path",
+    "log_files.folder", "app._default_log_file", "downloads.folder", "flash_core.cache_dir",
+    "adb_backend.cache_dir", "map_files_api._camera_folder",
+    "Kept(backups).folder", "Kept(downloads).folder", "Kept(firmware-files).folder",
+    "Kept(flock).folder", "Kept(map-exports).folder", "Kept(map-tiles).folder",
+    "Kept(rayhunter-downloads).folder", "Kept(releases).folder", "Kept(trails).folder",
+}
+#: So do these, but for root on Linux and macOS, whose images go to root's own home.
+IMAGES = {"private_cache_dir(sd_images)", "private_cache_dir(os_work)",
+          "private_cache_dir(tails_images)", "private_cache_dir(os_*)"}
+#: These answer from one of the names that are filled when a module is loaded.
+UNDER_A_NAME = {
+    "install.captures_dir", "install.recon_dir", "install.drive_dir", "install.sdr_dir",
+    "install.aircraft_dir", "install.alerts_dir", "install.uploads_dir", "install.qm_import_dir",
+    "install.config_dir", "install._CONFIG_DIR",
+    "vault._dir", "vault._hdr_path", "vault._data_path", "vault._DEFAULT_DIR",
+    "physical_key._config_path", "physical_key._CONFIG_DIR", "web_lockout._path",
+    "settings.SETTINGS_DIR", "settings.SETTINGS_PATH", "settings.DEFAULTS vault dir",
+    "ruview_api ledger", "firmware_vault._DEFAULT_VAULT_DIR",
+    "macro_recorder._DEFAULT_MACROS_DIR", "web_auth._CONFIG_DIR", "web_auth._SECRET_KEY_FILE",
+    "web_auth._WEB_AUTH_FILE", "secure_store._DIR", "secure_store._MACRO_DIR",
+    "secure_store.container_dir",
+}
+#: The names themselves, as a Python that has just loaded the app gives them.
+NAMES = {
+    "src.config.settings": {"SETTINGS_DIR": "", "SETTINGS_PATH": "settings.json"},
+    "src.core.install": {"_CONFIG_DIR": ""},
+    "src.security.web_auth": {"_CONFIG_DIR": "", "_SECRET_KEY_FILE": "web_secret.key",
+                              "_WEB_AUTH_FILE": "web_auth.json"},
+    "src.security.physical_key": {"_CONFIG_DIR": ""},
+    "src.security.vault": {"_DEFAULT_DIR": ""},
+    "src.security.secure_store": {"_DIR": "secure", "_MACRO_DIR": "secure/macros"},
+    "src.core.firmware_vault": {"_DEFAULT_VAULT_DIR": "firmware_vault"},
+    "src.core.macro_recorder": {"_DEFAULT_MACROS_DIR": "macros"},
+}
+
+
+def doors(names) -> dict:
+    return {name: DOORS[name] for name in names}
+
+
+def as_root() -> bool:
+    return sys.platform != "win32" and os.geteuid() == 0
+
+
+def python(*words: str, **changed: str) -> subprocess.CompletedProcess:
+    """Run a Python of its own with this test's environment and *changed* on top of it."""
+    return subprocess.run([sys.executable, *words], cwd=ROOT, env={**os.environ, **changed},
+                          capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+
+@pytest.fixture(autouse=True)
+def _nothing_of_the_machine(monkeypatch):
+    ask_from(monkeypatch)
+    # An ACL takes a program to set, and no test here is about one.
+    monkeypatch.setattr(win_acl, "secure_dir", lambda _path: None)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _the_home_is_left_as_it_was():
+    before = set(AT_HOME.rglob("*")) if AT_HOME.exists() else set()
+    yield
+    for path in sorted(set(AT_HOME.rglob("*")) - before, reverse=True):
+        path.rmdir() if path.is_dir() else path.unlink()
+
+
+@pytest.fixture
+def outside(monkeypatch) -> Path:
+    """The home, moved to a folder that lies outside the run's own and is never made."""
+    home = Path(conftest._temp_folder_of_the_run()["outer"]) / f"cc-no-home-{uuid.uuid4().hex}"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    assert Path.home() == home
+    yield home
+    assert not home.exists()
+
+
+def test_the_lists_hold_every_door_once():
+    assert ASKS | IMAGES | UNDER_A_NAME == set(DOORS)
+    assert len(ASKS) + len(IMAGES) + len(UNDER_A_NAME) == len(DOORS)
+    assert sum(len(names) for names in NAMES.values()) == 12
+
+
+@pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
+def test_the_folder_moves_and_a_places_own_variable_still_wins(
+        tmp_path, monkeypatch, data_root, names):
+    chosen = choose(monkeypatch, tmp_path, names)
+
+    assert answers(data_root, chosen, doors(ASKS)) == {}
+    assert answers(AT_HOME if as_root() else data_root, chosen, doors(IMAGES)) == {}
+    assert answers(AT_HOME, chosen, doors(UNDER_A_NAME)) == {}
+    assert map_tiles.web_cache_available() is ("CC_MAP_TILE_DIR" not in chosen)
+
+
+def test_the_fixture_gives_the_folder_the_owner_answers(data_root):
+    assert paths.root() == data_root
+    assert not data_root.exists(), "the owner makes nothing"
+
+
+def test_every_name_follows_a_folder_that_was_chosen_before_the_start(data_root):
+    code = ("import importlib, json, sys\n"
+            "print(json.dumps({module: {name: str(getattr(importlib.import_module(module), name))"
+            " for name in names} for module, names in json.loads(sys.argv[1]).items()}))")
+    done = python("-c", code, json.dumps({module: list(names) for module, names in NAMES.items()}))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {
+        module: {name: str(data_root / under) for name, under in names.items()}
+        for module, names in NAMES.items()}
+    assert not data_root.exists(), "loading the app makes nothing"
+
+
+def test_an_empty_value_is_not_set(monkeypatch):
+    for place in paths.PLACES:
+        if place.variable:
+            monkeypatch.setenv(place.variable, "")
+    monkeypatch.setenv(paths.ROOT_VARIABLE, "")
+
+    assert paths.current().moved == {}
+    assert answers(AT_HOME, {}) == {}
+    assert paths.resolve({"CC_DATA_WITHIN": os.pathsep}, Path.home()).within == ()
+
+
+@pytest.mark.parametrize("home, value", [
+    (PureWindowsPath("C:/Users/kit"), "data"), (PureWindowsPath("C:/Users/kit"), "C:\\"),
+    (PureWindowsPath("C:/Users/kit"), "C:data"), (PureWindowsPath("C:/Users/kit"), "\\data"),
+    (PureWindowsPath("C:/Users/kit"), "/"), (PureWindowsPath("C:/Users/kit"), "~\\data"),
+    (PurePosixPath("/home/kit"), "data"), (PurePosixPath("/home/kit"), "/"),
+    (PurePosixPath("/home/kit"), "~/data"), (PurePosixPath("/home/kit"), "C:\\data"),
+])
+def test_a_folder_that_is_no_full_path_or_the_top_of_a_drive_is_refused(home, value):
+    with pytest.raises(paths.RootRefused) as refused:
+        paths.resolve({"CC_DATA_DIR": value}, home)
+    assert f'CC_DATA_DIR is set to "{value}"' in str(refused.value)
+    assert "the full path of a folder" in str(refused.value)
+    # With the root given the variable is not read.
+    assert paths.resolve({"CC_DATA_DIR": value}, home, root=home).root == home
+
+
+@pytest.mark.parametrize("words", [["--gate-status"], ["--gate-status", "--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+@pytest.mark.parametrize("value", ["data", "C:\\", "/"])
+def test_a_start_with_a_refused_folder_says_so_and_ends(tmp_path, monkeypatch, capsys, value,
+                                                        words):
+    said, handlers = [], list(logging.getLogger().handlers)
+    monkeypatch.setattr(app, "_message_box", said.append)
+    monkeypatch.setattr(app, "can_show_windows", lambda: True)
+    monkeypatch.setenv("CC_DATA_DIR", value)
+    monkeypatch.chdir(tmp_path)
+    before = set(TEST_HOME.rglob("*"))
+
+    assert app.main(words) == 2
+
+    sentence, = said
+    assert sentence.startswith(f'CC_DATA_DIR is set to "{value}"')
+    assert capsys.readouterr().err.strip() == sentence
+    assert logging.getLogger().handlers == handlers
+    assert set(TEST_HOME.rglob("*")) == before and list(tmp_path.iterdir()) == []
+
+
+def test_a_refused_folder_is_told_before_the_app_is_loaded_far_enough_to_fail(monkeypatch):
+    # A module that asks for a path while ``app`` itself is loaded would end in a traceback.
+    code = ("import sys\nfrom src import app\n"
+            "app._message_box = lambda text: None\napp.can_show_windows = lambda: False\n"
+            "sys.exit(app.main(['--gate-status']))")
+    done = python("-c", code, CC_DATA_DIR="data")
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith('CC_DATA_DIR is set to "data"')
+    assert "Traceback" not in done.stderr
+
+
+def test_a_home_outside_the_run_is_refused_at_every_door(outside):
+    with pytest.raises(paths.RootOutside, match="CC_DATA_WITHIN"):
+        paths.root()
+    for name in ASKS | (set() if as_root() else IMAGES):
+        with pytest.raises(paths.RootOutside):
+            pytest.fail(f"{name} gave {DOORS[name].ask()}")
+
+
+def test_a_python_a_test_starts_is_held_to_the_run_too(outside):
+    done = python("-c", "from src.core.storage import paths; print(paths.root())")
+    assert done.returncode != 0 and done.stdout == ""
+    assert "RootOutside" in done.stderr
+
+
+def test_a_folder_a_test_names_is_held_to_the_run_and_a_places_own_is_not(monkeypatch, outside):
+    monkeypatch.setenv("CC_DATA_DIR", str(outside / "data"))
+    with pytest.raises(paths.RootOutside):
+        paths.root()
+    with pytest.raises(paths.RootOutside):
+        paths.dir("vault", root=outside)
+    monkeypatch.setenv("CC_DATA_DIR", str(AT_HOME))
+    monkeypatch.setenv("CC_TOOLS_DIR", str(outside / "tools"))
+    assert paths.dir("tools") == outside / "tools"
+
+
+def test_the_way_out_of_a_folder_does_not_pass_the_limit():
+    limit = {"CC_DATA_WITHIN": "/run/own"}
+    for inside in ("/run/own", "/run/own/data"):
+        assert str(paths.resolve({**limit, "CC_DATA_DIR": inside},
+                                 PurePosixPath("/home/kit")).root) == inside
+    for past in ("/run/own/../other", "/run/owner", "/run"):
+        with pytest.raises(paths.RootOutside):
+            paths.resolve({**limit, "CC_DATA_DIR": past}, PurePosixPath("/home/kit"))
+
+
+def test_a_run_as_root_keeps_its_images_in_the_run(monkeypatch, tmp_path, outside):
+    run = conftest._temp_folder_of_the_run()["run"]
+    for system in ("Linux", "Darwin"):
+        assert paths.cache_root(system=system, euid=0).is_relative_to(run)
+
+    monkeypatch.setattr(paths, "own_home", lambda _uid: str(outside))
+    for system in ("Linux", "Darwin"):
+        with pytest.raises(paths.RootOutside):
+            paths.cache_root(system=system, euid=0)
+
+
+def test_the_limit_is_the_folders_of_the_run():
+    folders = conftest._temp_folder_of_the_run()
+    assert folders["run"] in folders["within"]
+    assert os.environ["CC_DATA_WITHIN"] == os.pathsep.join(folders["within"])
+    assert paths.current().within == tuple(map(Path, folders["within"]))
+
+
+def test_a_run_that_is_told_where_to_work_may_keep_data_there(tmp_path):
+    # Its folder for ``tmp_path`` lies outside its own. What the shell left set goes all the same.
+    given = tmp_path / "base"
+    done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
+                  f"--basetemp={given}",
+                  "tests/test_data_root.py::test_the_fixture_gives_the_folder_the_owner_answers",
+                  "tests/test_data_root.py::test_the_limit_is_the_folders_of_the_run",
+                  CC_DATA_DIR="left-set", CC_DATA_WITHIN=str(tmp_path / "left-set"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "2 passed" in done.stdout
+
+
+def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
+    # The first test of a run that loads none of the eight modules itself.
+    written = tmp_path / "test_first.py"
+    written.write_text(
+        "import json, sys\nfrom pathlib import Path\n\n"
+        f"NAMES = json.loads({json.dumps(json.dumps({m: list(n) for m, n in NAMES.items()}))})\n\n\n"
+        "def test_first(data_root):\n"
+        "    import importlib\n"
+        "    for module, names in NAMES.items():\n"
+        "        for name in names:\n"
+        "            path = getattr(importlib.import_module(module), name)\n"
+        "            assert path.is_relative_to(Path.home()), (module, name, path)\n",
+        encoding="utf-8")
+    search = os.pathsep.join((str(ROOT), str(ROOT / "tests")))
+    done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest", "-o",
+                  "addopts=", f"--rootdir={tmp_path}", str(written), PYTHONPATH=search)
+    assert done.returncode == 0, done.stdout + done.stderr

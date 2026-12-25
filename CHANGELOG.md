@@ -11,6 +11,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The workspace's status line counts recordings, running jobs and transmissions as the app reads them. A `+` after a count means it may be higher, and "Unknown" means there is no reliable count.
 - The dock's Tasks, Log and Alerts panes show running tasks, recent log headings (time, level and source) with launcher faults, and current alerts. A task that can be stopped has a Stop button. They used to say they were unavailable.
 - A command still in flight when you leave its page is noted on the next page: its result was not seen, and you are asked to check before repeating it.
+- Set `CC_DATA_DIR` to the full path of a folder before you start the app, and it keeps all of its data there, on another drive for example. What is already kept is not moved. A folder with a variable of its own, such as `CC_TOOLS_DIR`, still lies where that one says.
 
 
 ### Changed
