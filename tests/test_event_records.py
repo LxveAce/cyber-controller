@@ -487,12 +487,40 @@ def test_of_gives_none_for_what_a_record_refuses_and_says_each_refusal_once(refu
     assert "Secret" not in caplog.text and "4242" not in caplog.text
 
 
-def test_of_gives_none_for_a_class_no_record_can_be_built_of_and_for_a_field_it_lacks(refusals):
-    assert Sighting.of("a parser") is None
-    assert ApSeen.of("a parser", **GOOD[ApSeen], colour="Secret Marker") is None
-    assert ApSeen.of("a parser") is None
+def test_of_lets_a_fault_of_its_caller_raise_as_python_raises_it(refusals):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'nmae'") as fault:
+        ApSeen.of("a_parser", **GOOD[ApSeen], nmae="Net")
+    assert type(fault.value) is TypeError
+    without = {field: value for field, value in GOOD[ApSeen].items() if field != "rssi"}
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'rssi'"):
+        ApSeen.of("a_parser", **without)
+    with pytest.raises(TypeError, match="was not made by record"):
+        Sighting.of("a_parser")
 
-    assert len(refusals()) == 3 and not any("Secret" in line for line in refusals())
+    assert refusals() == [] and events._told == set()
+
+
+def test_a_keyword_made_from_what_a_board_gave_raises_and_none_is_remembered(refusals):
+    for at in range(40):
+        with pytest.raises(TypeError) as fault:
+            ApSeen.of("a_parser", **GOOD[ApSeen], **{f"Secret Marker {at}": at})
+        assert type(fault.value) is TypeError
+
+    assert refusals() == [] and events._told == set()
+
+
+@pytest.mark.parametrize("fault", [TypeError, KeyError, AttributeError, RuntimeError])
+def test_of_lets_a_fault_inside_a_check_raise(fault, refusals):
+    @record
+    class Faulty(Sighting):
+        count: Annotated[int, Range(0, 9)]
+
+        def check(self):
+            raise fault("the check itself is wrong")
+
+    with pytest.raises(fault, match="the check itself is wrong"):
+        Faulty.of("a_parser", count=1)
+    assert refusals() == [] and events._told == set()
 
 
 def test_an_unknown_reading_is_none_and_never_a_stand_in():

@@ -139,8 +139,22 @@ class ReportForm(Enum):
     LIST = "list"
 
 
+class _Unfit(Exception):
+    """A record's own checks refused what it was to be built of. ``Event.of`` takes this, and
+    nothing else, for a row a board spoiled. Any other error is a fault in the code that
+    builds."""
+
+
+class _UnfitKind(_Unfit, TypeError):
+    """A field was given a value of another kind than its own."""
+
+
+class _UnfitBound(_Unfit, ValueError):
+    """A value is outside its field's bound, or the fields break the class's own rule."""
+
+
 #: What a value is refused with, or None when the field takes it.
-_Refusal = Callable[[object], "tuple[type[Exception], str] | None"]
+_Refusal = Callable[[object], "tuple[type[_Unfit], str] | None"]
 #: Names a field cannot take: the old view's, the method the record rule calls and the one
 #: every record is built through.
 _NOT_A_FIELD = frozenset({"data", "event_type", "raw", "OLD", "OLD_KEYS", "check", "of"})
@@ -183,7 +197,10 @@ class Event:
                 raise error(f"{kind.__name__}.{name} {why}")
         check = getattr(kind, "check", None)
         if check is not None:
-            check(self)
+            try:
+                check(self)
+            except ValueError as refused:
+                raise _UnfitBound(str(refused)) from refused
 
     @classmethod
     def of(cls, source: str, /, **fields: object) -> typing.Self | None:
@@ -194,10 +211,14 @@ class Event:
         that reads the port. A refusal is logged as an error once for each thing it can say,
         with *source*, the builder's own name for itself. It names the class, the field and
         the bound, and never the value.
+
+        Only what the record's own checks refuse costs a row. A field the class does not
+        have, one left out, a class that is no record and a fault inside a ``check()`` raise
+        as they would without this door, since the code that builds is what is wrong.
         """
         try:
             return cls(**fields)
-        except (TypeError, ValueError) as refused:
+        except _Unfit as refused:
             told = (source, str(refused))
             with _telling:
                 new = told not in _told
@@ -239,12 +260,12 @@ def _a(kind: type) -> str:
 def _exactly(kind: type, bound: Range | Length | None) -> _Refusal:
     def refusal(value: object):
         if type(value) is not kind:
-            return TypeError, f"holds {_a(type(value))} where it takes {_a(kind)}"
+            return _UnfitKind, f"holds {_a(type(value))} where it takes {_a(kind)}"
         if isinstance(bound, Range) and not bound.lo <= value <= bound.hi:
-            return ValueError, f"is outside {bound.lo} to {bound.hi}"
+            return _UnfitBound, f"is outside {bound.lo} to {bound.hi}"
         if isinstance(bound, Length) and not bound.lo <= len(value) <= bound.hi:
             # The length is left out: a refusal is logged once for each thing it can say.
-            return ValueError, f"is not {bound.lo} to {bound.hi} characters long"
+            return _UnfitBound, f"is not {bound.lo} to {bound.hi} characters long"
         return None
     return refusal
 
@@ -252,7 +273,7 @@ def _exactly(kind: type, bound: Range | Length | None) -> _Refusal:
 def _instance(kind: type) -> _Refusal:
     def refusal(value: object):
         if not isinstance(value, kind):
-            return TypeError, f"holds {_a(type(value))} where it takes {_a(kind)}"
+            return _UnfitKind, f"holds {_a(type(value))} where it takes {_a(kind)}"
         return None
     return refusal
 
@@ -260,7 +281,7 @@ def _instance(kind: type) -> _Refusal:
 def _each(items: tuple[_Refusal, ...], repeated: bool) -> _Refusal:
     def refusal(value: object):
         if type(value) is not tuple or not (repeated or len(value) == len(items)):
-            return TypeError, f"holds {_a(type(value))} where it takes a tuple of its items"
+            return _UnfitKind, f"holds {_a(type(value))} where it takes a tuple of its items"
         for at, item in enumerate(value):
             refused = items[0 if repeated else at](item)
             if refused is not None:
@@ -280,7 +301,7 @@ def _one_of(takers: tuple[_Refusal, ...], or_none: bool) -> _Refusal:
                 return None
             refusals.append(refused)
         # A value of the right type that is out of bounds says more than the wrong types do.
-        return next((refused for refused in refusals if refused[0] is ValueError), refusals[0])
+        return next((refused for refused in refusals if refused[0] is _UnfitBound), refusals[0])
     return refusal
 
 
