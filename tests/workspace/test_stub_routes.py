@@ -47,6 +47,8 @@ def test_every_older_view_a_page_names_is_one_the_router_can_open():
     anchors = set(re.findall(r'class="navitem(?: on)?" data-view="([^"]+)"',
                              template.read_text(encoding="utf-8")))
     manifest = routes.MANIFEST
-    known = (anchors & manifest["anchors"].keys()) | manifest["aliases"].keys() | {manifest["restricted"]}
+    # An alias with a placeholder, such as a port, is no address a page can be sent to.
+    concrete = {alias for alias in manifest["aliases"] if "<" not in alias}
+    known = (anchors & manifest["anchors"].keys()) | concrete | {manifest["restricted"]}
     destinations = {page.get("legacy") for _, page in routes.PAGES.values()} - {None}
     assert destinations <= known

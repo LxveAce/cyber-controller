@@ -15,6 +15,21 @@ test("an explicit destination or unbuilt state takes precedence over the manifes
   assert.equal(router.resolve("/work/operate/survey").fallback, undefined);
 });
 
+test("every older view a page names resolves to an address that can be opened", () => {
+  let checked = 0;
+  for (const stage of manifest.stages) {
+    for (const page of stage.pages) {
+      if (page.legacy == null) continue;
+      const router = createRouter(manifest, {legacyPages: {[page.slug]: page.legacy}});
+      const {fallback} = router.resolve("/work/" + stage.id + "/" + page.slug);
+      assert.equal(typeof fallback, "string", page.slug);
+      assert.doesNotMatch(fallback, /[<>]/, page.slug);
+      checked++;
+    }
+  }
+  assert.ok(checked > 40);
+});
+
 test("workspace navigation replaces fixture-only pages", async t => {
   const page = await workspace(t, "shell");
   assert.ok(page);
