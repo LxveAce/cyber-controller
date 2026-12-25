@@ -10,6 +10,7 @@ import threading
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import FrozenInstanceError
 from itertools import combinations
 
 import pytest
@@ -235,6 +236,15 @@ def test_what_the_caller_changes_later_changes_no_entry():
     assert entry.argv == ARGV and entry.files == {"app": APP}
     with pytest.raises(TypeError):
         entry.files["app"] = files["app"]
+
+
+def test_what_a_door_was_given_cannot_be_set_to_something_else():
+    entry = enter(a_pass(files={"app": APP}), Door.TOOL, PORT)
+
+    with pytest.raises(FrozenInstanceError):
+        entry.argv = (*ARGV, "--force")
+    with pytest.raises(FrozenInstanceError):
+        entry.files["app"].sha256 = "cd" * 32
 
 
 class Folder:
