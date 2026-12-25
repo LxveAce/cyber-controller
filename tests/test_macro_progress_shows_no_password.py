@@ -12,6 +12,7 @@ import pytest
 from src.core import lifecycle
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from tests import test_web_macro_api as macro_api
+from tests.support.macro_runs import NO_BOARD
 from tests.test_macro_catalog import macro
 from tests.test_web_macro_api import create, events
 
@@ -33,7 +34,7 @@ def played(tmp_path, commands, variables=None):
         variables=variables,
         progress_callback=lambda _index, _total, message: messages.append(message),
         armed=True,
-        async_=False,
+        async_=False, **NO_BOARD
     )
     return messages, sent
 

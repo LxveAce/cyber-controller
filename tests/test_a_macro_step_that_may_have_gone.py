@@ -9,9 +9,10 @@ import logging
 import pytest
 
 from src.core.device_manager import SendRefused
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroStep
 from src.core.serial_handler import nothing_written
 from tests import test_web_macro_api as macro_api
+from tests.support.macro_runs import NO_BOARD
 from tests.test_macro_catalog import macro
 from tests.test_macro_progress_shows_no_password import SECRET, finished_on_its_own_thread
 from tests.test_web_macro_api import create, events
@@ -54,7 +55,7 @@ def played(tmp_path, commands, fails_at, failure, *, kept=True):
         progress_callback=lambda _index, _total, message: messages.append(message),
         complete_callback=lambda ok, message: ended.append((ok, message)),
         armed=True,
-        async_=False,
+        async_=False, **NO_BOARD
     )
     return messages, sent, ended
 
@@ -65,7 +66,7 @@ def test_a_step_that_may_have_gone_says_so_and_stops_the_macro_there(tmp_path):
     messages, sent, ended = played(tmp_path, commands, 2, OSError("transport lost after write"))
 
     assert sent == commands[:2]
-    assert ended == [(False, JOIN_MAY_HAVE_GONE)]
+    assert ended == [(False, f"{JOIN_MAY_HAVE_GONE} {NO_STOP_KNOWN}")]
     assert [message for message in messages if SECRET in message] == []
 
 
@@ -82,7 +83,7 @@ def test_the_steps_after_one_that_may_have_gone_are_named_as_not_sent(tmp_path, 
     assert ended == [(False, (
         f"Step {fails_at} of 3 may have reached the board: {commands[fails_at - 1]}. Sending it "
         f"failed, so the app cannot tell whether the board got it. {rest}Check the board before "
-        "you play the macro again."))]
+        f"you play the macro again. {NO_STOP_KNOWN}"))]
 
 
 @pytest.mark.parametrize("failure, words", [

@@ -11,6 +11,7 @@ from src.core.macro_catalog import MacroCatalog
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep, missing_variables
 from src.core.redaction import Known, redact
 from tests import test_web_macro_api as web_api
+from tests.support.macro_runs import NO_BOARD
 from tests.test_macro_catalog import macro as macro_body
 
 _creds, rig, settings, folder, recorder, web = (
@@ -41,11 +42,11 @@ def test_recorded_hub_key_is_absent_from_step_file_progress_and_report(tmp_path,
     progress = []
     complete = []
     assert not recorder.play(macro, sent.append, progress_callback=lambda *args: progress.append(args),
-                             complete_callback=lambda *args: complete.append(args), async_=False)
+                             complete_callback=lambda *args: complete.append(args), async_=False, **NO_BOARD)
     assert sent == []
     assert KEY not in repr((progress, complete))
     assert "[removed]" not in repr(sent)
-    assert recorder.play(reopened, sent.append, variables={"SECRET_1": KEY}, async_=False)
+    assert recorder.play(reopened, sent.append, variables={"SECRET_1": KEY}, async_=False, **NO_BOARD)
     assert sent == [command]
 
     report = build_report(f"sent {command}", facts={}, logs="none", known=Known())
@@ -63,7 +64,7 @@ def test_variable_cannot_resolve_to_a_removed_secret_marker(tmp_path):
     recorder = MacroRecorder(macros_dir=tmp_path)
     macro = Macro("test", steps=[MacroStep("scan {{WORD}}")])
     assert not recorder.play(macro, sent.append, variables={"WORD": "[removed]"},
-                             complete_callback=lambda *args: complete.append(args), async_=False)
+                             complete_callback=lambda *args: complete.append(args), async_=False, **NO_BOARD)
     assert sent == []
     assert complete and complete[0][0] is False
 
@@ -86,10 +87,10 @@ def test_recorded_join_requires_a_fresh_input_before_any_step(tmp_path):
     for value in (None, "", "  "):
         assert not recorder.play(
             reopened, sent.append, variables={"SECRET_1": value},
-            complete_callback=lambda *args: complete.append(args), async_=False)
+            complete_callback=lambda *args: complete.append(args), async_=False, **NO_BOARD)
     assert sent == [] and "SECRET_1" in repr(complete)
-    assert recorder.play(reopened, sent.append, variables={"SECRET_1": "fresh"}, async_=False)
-    assert not recorder.play(reopened, sent.append, async_=False)
+    assert recorder.play(reopened, sent.append, variables={"SECRET_1": "fresh"}, async_=False, **NO_BOARD)
+    assert not recorder.play(reopened, sent.append, async_=False, **NO_BOARD)
     assert sent == ["list", "join -a 0 -p fresh"]
     assert "fresh" not in repr(reopened)
 
@@ -124,7 +125,7 @@ def test_legacy_read_warns_and_keeps_original_bytes(recorder, folder, caplog):
     assert catalog.listing()[0] == [entry]
     assert entry.variables == ("SECRET_1",)
     assert "sample-old" not in repr((loaded, entry, preview, caplog.text))
-    assert not recorder.play(loaded, pytest.fail, async_=False)
+    assert not recorder.play(loaded, pytest.fail, async_=False, **NO_BOARD)
     assert path.read_bytes() == original
     preview.pop("created_at")
     assert not catalog.update(entry.id, preview, entry.revision).warning
@@ -184,7 +185,7 @@ def test_echo_step_does_not_expose_a_fresh_input_on_failure(tmp_path, caplog):
 
     assert recorder.play(macro, refuse, variables={"SECRET_1": "fresh"},
                          progress_callback=lambda *args: messages.append(args),
-                         complete_callback=lambda *args: messages.append(args), async_=False)
+                         complete_callback=lambda *args: messages.append(args), async_=False, **NO_BOARD)
     assert messages[-1][0] is False
     assert "fresh" not in repr((messages, caplog.text))
 
@@ -201,7 +202,7 @@ def test_a_reply_check_that_quotes_the_value_uses_the_same_input(recorder, folde
     for reply in ("ok x.y", "ok xay"):
         recorder.play(loaded, lambda _: None, variables={"SECRET_1": "x.y"},
                       read_response=lambda _: reply,
-                      complete_callback=lambda ok, _: outcomes.append(ok), async_=False)
+                      complete_callback=lambda ok, _: outcomes.append(ok), async_=False, **NO_BOARD)
     assert outcomes == [True, False]
 
 
@@ -212,7 +213,7 @@ def test_a_secret_only_in_a_reply_check_is_also_an_input(recorder, folder):
     path = folder / "reply.json"
     assert b"sample-reply" not in path.read_bytes()
     assert entry.variables == ("SECRET_1",)
-    assert not recorder.play(recorder.load_macro(path), pytest.fail, async_=False)
+    assert not recorder.play(recorder.load_macro(path), pytest.fail, async_=False, **NO_BOARD)
 
 
 def test_play_route_explains_a_removed_step_without_sending_it(web, caplog):

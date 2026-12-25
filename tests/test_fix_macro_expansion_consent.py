@@ -11,6 +11,7 @@ from src.core.macro_recorder import (
     is_offensive_macro,
     resolve_macro,
 )
+from tests.support.macro_runs import NO_BOARD
 
 
 def _template(command: str = "{{ACTION}}", name: str = "Variable command") -> Macro:
@@ -24,7 +25,7 @@ def test_expanded_offensive_refused_without_arm(tmp_path):
     rec.play(
         _template(), send_command=sent.append,
         variables={"ACTION": "attack -d -t all"}, armed=False, async_=False,
-        complete_callback=lambda ok, msg: done.append((ok, msg)),
+        complete_callback=lambda ok, msg: done.append((ok, msg)), **NO_BOARD
     )
     assert sent == [], "a template that expands to an attack must NOT transmit while un-armed"
     assert done and done[0][0] is False
@@ -36,7 +37,7 @@ def test_expanded_offensive_plays_only_when_armed(tmp_path):
     sent: list[str] = []
     rec.play(
         _template(), send_command=sent.append,
-        variables={"ACTION": "attack -d -t all"}, armed=True, async_=False,
+        variables={"ACTION": "attack -d -t all"}, armed=True, async_=False, **NO_BOARD
     )
     assert sent == ["attack -d -t all"], "explicitly armed => the expanded attack is sent verbatim"
 
@@ -48,7 +49,7 @@ def test_benign_expansion_plays_unarmed(tmp_path):
     rec.play(
         _template(), send_command=sent.append,
         variables={"ACTION": "scan -t ap"}, armed=False, async_=False,
-        complete_callback=lambda ok, msg: done.append((ok, msg)),
+        complete_callback=lambda ok, msg: done.append((ok, msg)), **NO_BOARD
     )
     assert sent == ["scan -t ap"], "a benign expansion plays with no arm needed"
     assert done and done[0][0] is True
@@ -85,7 +86,7 @@ def test_post_gate_variable_mutation_cannot_change_sent_bytes(tmp_path):
         sent.append(cmd)
 
     macro = Macro(name="two step", steps=[MacroStep("{{ACTION}}"), MacroStep("{{ACTION}}")])
-    rec.play(macro, send_command=_send, variables=variables, armed=False, async_=False)
+    rec.play(macro, send_command=_send, variables=variables, armed=False, async_=False, **NO_BOARD)
     assert sent == ["scan -t ap", "scan -t ap"], (
         "both steps transmit the frozen snapshot; a mid-play dict mutation cannot inject an attack"
     )
@@ -98,7 +99,7 @@ def test_literal_offensive_macro_still_blocked_unarmed(tmp_path):
     macro = Macro(name="Deauth", steps=[MacroStep("attack -d -t all")])
     rec.play(
         macro, send_command=sent.append, armed=False, async_=False,
-        complete_callback=lambda ok, msg: done.append((ok, msg)),
+        complete_callback=lambda ok, msg: done.append((ok, msg)), **NO_BOARD
     )
     assert sent == []
     assert done and done[0][0] is False
@@ -114,7 +115,7 @@ def test_malformed_variable_value_does_not_kill_playback(tmp_path):
     rec.play(
         _template(), send_command=sent.append,
         variables={"ACTION": 1234}, armed=False, async_=False,  # type: ignore[dict-item]
-        complete_callback=lambda ok, msg: done.append((ok, msg)),
+        complete_callback=lambda ok, msg: done.append((ok, msg)), **NO_BOARD
     )
     assert sent == ["1234"], "a non-string value is coerced to str and sent, not dropped"
     assert done and done[0][0] is True
@@ -127,7 +128,7 @@ def test_unknown_placeholder_is_never_sent(tmp_path):
     # No value supplied for ACTION: the literal ``{{ACTION}}`` must not reach the device, and the
     # refusal names the placeholder so the caller can ask for it.
     rec.play(_template(), send_command=sent.append, variables={}, armed=False, async_=False,
-             complete_callback=lambda ok, msg: done.append((ok, msg)))
+             complete_callback=lambda ok, msg: done.append((ok, msg)), **NO_BOARD)
     assert sent == []
     assert done and done[0][0] is False and "ACTION" in done[0][1]
 
@@ -140,9 +141,9 @@ def test_web_style_no_variables_offensive_refused_then_armed_plays(tmp_path):
     assert offensive is True
 
     refused: list[str] = []
-    rec.play(macro, send_command=refused.append, armed=(offensive and False), async_=False)
+    rec.play(macro, send_command=refused.append, armed=(offensive and False), async_=False, **NO_BOARD)
     assert refused == [], "no consent => no send (web parity)"
 
     played: list[str] = []
-    rec.play(macro, send_command=played.append, armed=(offensive and True), async_=False)
+    rec.play(macro, send_command=played.append, armed=(offensive and True), async_=False, **NO_BOARD)
     assert played == ["attack -d -t all"], "consent => armed => the macro plays"

@@ -27,7 +27,7 @@ LAYER = {"core/serial_handler.py", "core/device_manager.py", "core/drivers/__ini
 NOT_A_BOARD = {"f", "fh", "fout", "out", "os", "tmp", "stream", "self.out", "proc.stdin"}
 
 # No launch path imports the Qt tab window. Its direct writes are unreachable.
-QT_WINDOW = {"ui/qt/device_tab.py", "ui/qt/macro_tab.py", "ui/qt/main_window.py",
+QT_WINDOW = {"ui/qt/device_tab.py", "ui/qt/main_window.py",
              "ui/qt/operate_tab.py", "ui/qt/targets_tab.py", "ui/qt/wardrive_tab.py"}
 
 # A prepared Meshtastic connection writes as soon as it opens. Nothing calls

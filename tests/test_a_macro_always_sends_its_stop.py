@@ -3,14 +3,19 @@ board's firmware reads as a stop, and a run holds its port while two boards can 
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
+import time
+from pathlib import Path
 
 import pytest
 
 from src.core.device_manager import Origin, SendRefused
 from src.core.macro_catalog import MacroInvalid
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroStep, Playback
+from tests.support.macro_runs import NO_BOARD
 from tests.test_target_action_run import Bench
+from tests.test_web_send_gate import settings  # noqa: F401
 
 
 def _saved(folder, name: str, steps: list[dict]) -> str:
@@ -27,7 +32,7 @@ def _played(recorder: MacroRecorder, macro: Macro, *, reply: str = "", **more):
     started = recorder.play(macro, sent.append, armed=True, async_=False,
                             read_response=lambda _timeout: reply,
                             complete_callback=lambda ok, message: ended.append((ok, message)),
-                            **more)
+                            **{**NO_BOARD, **more})
     return started, sent, ended
 
 
@@ -103,7 +108,7 @@ def test_a_stopped_run_still_sends_its_stop_step(tmp_path):
             recorder.stop_playback()
 
     recorder.play(macro, send, async_=False,
-                  complete_callback=lambda ok, message: ended.append((ok, message)))
+                  complete_callback=lambda ok, message: ended.append((ok, message)), **NO_BOARD)
 
     assert sent == ["scanap", "stopscan"]
     assert "Stop step 3 was sent." in ended[0][1]
@@ -119,7 +124,7 @@ def test_a_run_whose_first_step_never_went_sends_no_stop(tmp_path):
         tried.append(command)
         raise SendRefused("COM3 has no live connection. Nothing was sent.")
 
-    recorder.play(macro, send, async_=False)
+    recorder.play(macro, send, async_=False, **NO_BOARD)
 
     assert tried == ["scanap"]
 
@@ -134,6 +139,7 @@ def _board_run(bench, port: str):
     return dict(
         port=port,
         hold=lambda: bench.dm.hold(port, bound),
+        firmware="marauder",
         send_command=lambda text: bench.dm.send_text(port, text, origin=Origin.STEP,
                                                      bound=bound),
     )
@@ -210,3 +216,101 @@ def test_a_run_on_a_port_another_action_holds_sends_nothing_and_says_so(bench, t
 
     assert board.wire == []
     assert ended[0][0] is False and "COM3" in ended[0][1]
+
+
+def _ends_early(device_protocol: str, firmware: str, *stops: str):
+    macro = Macro("m", device_protocol=device_protocol, steps=[
+        MacroStep("scanap"), MacroStep("sniffbeacon", 0, "never printed"), *map(MacroStep, stops)])
+    return _played(MacroRecorder(macros_dir=Path(tempfile.mkdtemp())), macro,
+                   reply="nothing", firmware=firmware)
+
+
+def test_the_connected_board_s_firmware_picks_the_stop_and_not_the_macro_s_label():
+    _, sent, ended = _ends_early("marauder", "ghost-esp", "stopscan", "stop")
+
+    assert sent == ["scanap", "sniffbeacon", "stop"]
+    assert "Stop step 4 was sent." in ended[0][1]
+
+
+def test_an_attack_label_gives_the_stop_of_its_firmware_when_the_board_s_is_not_known():
+    _, sent, _ = _ends_early("marauder-attack", "", "stopscan")
+
+    assert sent == ["scanap", "sniffbeacon", "stopscan"]
+
+
+def test_a_board_whose_stop_line_is_not_known_ends_saying_no_stop_was_sent():
+    _, sent, ended = _ends_early("", "", "stopscan")
+
+    assert sent == ["scanap", "sniffbeacon"]
+    assert ended[0][1].endswith(NO_STOP_KNOWN)
+
+
+def test_a_failing_progress_display_does_not_end_the_run(tmp_path):
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("info"), MacroStep("stopscan")])
+
+    def progress(_index, _total, _message):
+        raise RuntimeError("the page went away")
+
+    started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro,
+                                   progress_callback=progress)
+
+    assert started and sent == ["scanap", "info", "stopscan"]
+    assert ended == [(True, "Playback complete")]
+
+
+def test_a_caller_cannot_leave_out_the_port_or_its_hold(tmp_path):
+    with pytest.raises(TypeError):
+        MacroRecorder(macros_dir=tmp_path).play(Macro("m", steps=[MacroStep("scanap")]),
+                                                lambda _line: None, async_=False)
+
+
+def test_the_web_run_holds_the_port_for_the_whole_macro(monkeypatch, settings):  # noqa: F811
+    from tests.test_web_send_gate import Rig
+
+    apps: list = []
+    rig = Rig(monkeypatch, apps)
+    conn = rig.open("COM7", firmware="marauder")
+    recorder = MacroRecorder(macros_dir=Path(tempfile.mkdtemp()))
+    recorder.save_macro(Macro("two", device_protocol="marauder",
+                              steps=[MacroStep("scanap"), MacroStep("scansta")]))
+    held: list[str] = []
+    hold = rig.dm.hold
+
+    def watched(port, bound, **kwargs):
+        held.append(port)
+        return hold(port, bound, **kwargs)
+
+    monkeypatch.setattr(rig.dm, "hold", watched)
+    rig.start(macro_recorder=recorder)
+    try:
+        assert rig.post("/api/macros/run", {"name": "two", "port": "COM7"}).status_code == 202
+        deadline = time.monotonic() + 5
+        while len(conn.wire) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        for app in apps:
+            app.extensions["cc_begin_close"]()
+        for app in apps:
+            app.extensions["cc_finish_close"]()
+
+    assert held == ["COM7"]
+    assert conn.wire == ["scanap\n", "scansta\n"]
+
+
+class _ClockBreaks(threading.Event):
+    def wait(self, timeout=None):
+        raise RuntimeError("the clock broke")
+
+
+def test_an_error_between_two_sends_still_sends_the_stop_steps(tmp_path):
+    playback = Playback(0)
+    playback.stopped = _ClockBreaks()
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("info", delay_ms=10), MacroStep("stopscan")])
+
+    started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro, playback=playback)
+
+    assert started and sent == ["scanap", "stopscan"]
+    assert ended[0][0] is False and ended[0][1].startswith("Playback error: the clock broke")
+    assert "Stop step 3 was sent." in ended[0][1]

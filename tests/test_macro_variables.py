@@ -16,6 +16,7 @@ from src.core.macro_recorder import (
     macro_danger,
     missing_variables,
 )
+from tests.support.macro_runs import NO_BOARD
 
 
 def _macro(*commands, name="plain", protocol=""):
@@ -47,7 +48,7 @@ def test_playback_with_an_unfilled_placeholder_sends_nothing(tmp_path):
     started = recorder.play(
         _macro("scanall", "select -a {{TARGET_INDEX}}", "attack -t deauth"),
         send_command=sent.append, armed=True, async_=False,
-        complete_callback=lambda ok, message: done.append((ok, message)))
+        complete_callback=lambda ok, message: done.append((ok, message)), **NO_BOARD)
 
     assert started is False
     assert sent == []
@@ -58,13 +59,13 @@ def test_playback_with_an_unfilled_placeholder_sends_nothing(tmp_path):
 def test_play_reports_whether_playback_started(tmp_path):
     recorder = MacroRecorder(macros_dir=tmp_path)
     sent = []
-    assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False) is True
+    assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False, **NO_BOARD) is True
     assert sent == ["scanall"]
 
     assert recorder.play(_macro("attack -t deauth"), send_command=sent.append,
-                         async_=False) is False
+                         async_=False, **NO_BOARD) is False
     recorder._runs[""] = MacroRun("", Playback(0))
-    assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False) is False
+    assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False, **NO_BOARD) is False
     assert sent == ["scanall"]
 
 

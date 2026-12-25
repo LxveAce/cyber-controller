@@ -9,9 +9,10 @@ import threading
 
 import pytest
 
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroStep
 from src.core.serial_handler import nothing_written
 from tests import test_web_macro_api as macro_api
+from tests.support.macro_runs import NO_BOARD
 from tests.test_a_macro_step_that_may_have_gone import JOIN_MAY_HAVE_GONE
 from tests.test_macro_catalog import macro
 from tests.test_macro_progress_shows_no_password import SECRET, finished_on_its_own_thread
@@ -66,17 +67,17 @@ class Player:
             complete_callback=complete or keep_end,
             armed=True,
             async_=False,
-            **kwargs,
+            **kwargs, **NO_BOARD
         )
 
 
 @pytest.mark.parametrize("send, end", [
     (None, (True, "Playback complete")),
-    (_stops_the_run, (False, "Stopped at step 2/2")),
+    (_stops_the_run, (False, f"Stopped at step 2/2 {NO_STOP_KNOWN}")),
     (_drops_the_link, (False, (
         "Step 1 of 2 may have reached the board: scanall. Sending it failed, so the app cannot "
         "tell whether the board got it. Step 2 was not sent. Check the board before you play "
-        "the macro again."))),
+        f"the macro again. {NO_STOP_KNOWN}"))),
 ], ids=["played through", "stopped", "a step that may have gone"])
 def test_an_end_whose_callback_fails_is_said_once_and_the_failure_is_logged_by_its_kind(
         tmp_path, caplog, send, end):
@@ -291,8 +292,7 @@ def test_a_run_whose_end_is_cut_while_it_is_shown_says_no_second_end(tmp_path):
     assert player.ends == [(True, "Playback complete")]
 
 
-def test_an_error_between_sends_still_ends_the_run_as_a_playback_error_and_goes_no_further(
-        tmp_path):
+def test_a_step_that_cannot_be_shown_is_still_sent_and_the_run_goes_on(tmp_path, caplog):
     player = Player(tmp_path)
 
     def progress(index, _total, _message):
@@ -302,6 +302,7 @@ def test_an_error_between_sends_still_ends_the_run_as_a_playback_error_and_goes_
     started = player.play(["scanall", "list -a", "stopscan"], progress_callback=progress)
 
     assert started is True
-    assert player.sent == ["scanall"]
-    assert player.ends == [(False, "Playback error: the step could not be shown")]
+    assert player.sent == ["scanall", "list -a", "stopscan"]
+    assert player.ends == [(True, "Playback complete")]
     assert not player.recorder.is_playing
+    assert [text for text in logged(caplog) if "could not be shown" in text] == []

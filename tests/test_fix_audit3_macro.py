@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from tests.support.macro_runs import NO_BOARD
 
 CHECK_MET_WORDS = (
     "Playback complete. A step's check was met by a line read from the board's port. A board "
@@ -30,7 +31,7 @@ def test_offensive_macro_refused_without_arm(tmp_path):
     sent: list[str] = []
     done: list = []
     rec.play(_offensive(), send_command=sent.append,
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert sent == [], "an un-armed offensive macro must NOT transmit any command"
     assert done and done[0][0] is False
     assert "not armed" in done[0][1].lower()
@@ -41,7 +42,7 @@ def test_offensive_macro_plays_when_armed(tmp_path):
     sent: list[str] = []
     done: list = []
     rec.play(_offensive(), send_command=sent.append, armed=True,
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert sent == ["deauth"], "an armed offensive macro plays"
     assert done and done[0][0] is True
 
@@ -49,7 +50,7 @@ def test_offensive_macro_plays_when_armed(tmp_path):
 def test_recon_macro_plays_without_arm(tmp_path):
     rec = MacroRecorder(macros_dir=tmp_path)
     sent: list[str] = []
-    rec.play(_recon(), send_command=sent.append, async_=False)
+    rec.play(_recon(), send_command=sent.append, async_=False, **NO_BOARD)
     assert sent == ["scanap"], "a non-offensive recon macro plays with no arm needed"
 
 
@@ -61,7 +62,7 @@ def test_expected_response_unverified_is_reported_not_silently_succeeded(tmp_pat
     rec = MacroRecorder(macros_dir=tmp_path)
     done: list = []
     rec.play(_macro_with_expected(), send_command=lambda _c: None,
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert done and done[0][0] is True
     assert "not response-verified" in done[0][1].lower(), \
         "with no response channel, the check must be reported as NOT verified — not a bare success"
@@ -72,7 +73,7 @@ def test_expected_response_match_passes(tmp_path):
     done: list = []
     rec.play(_macro_with_expected(), send_command=lambda _c: None,
              read_response=lambda _t: "AP: 00:11:22:33:44:55",
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert done and done[0][0] is True
     # A line a name can write meets the check, so the run goes on and says it cannot be sure.
     assert done[0][1] == CHECK_MET_WORDS
@@ -88,7 +89,7 @@ def _played(tmp_path, macro, reply=None):
 
     MacroRecorder(macros_dir=tmp_path).play(
         macro, send_command=sent.append, read_response=read if reply else None,
-        complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+        complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     return sent, asked, done
 
 
@@ -135,7 +136,7 @@ def test_a_stop_after_a_met_check_leaves_out_the_words_about_met_checks(tmp_path
         return "AP"
 
     recorder.play(macro, send_command=lambda _c: None, read_response=read,
-                  complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+                  complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
 
     assert done == [(False, "Stopped at step 2/2")]
 
@@ -154,7 +155,7 @@ def test_expected_response_mismatch_fails(tmp_path):
     done: list = []
     rec.play(_macro_with_expected(), send_command=lambda _c: None,
              read_response=lambda _t: "ERROR: not scanning",
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert done and done[0][0] is False
     assert "did not match" in done[0][1]
 

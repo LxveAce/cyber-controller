@@ -4526,6 +4526,9 @@ def create_app(
                     read_response=replies.read if replies is not None else None,
                     on_exit=_leave,
                     playback=playback,
+                    port=port,
+                    hold=lambda: device_manager.hold(port, bound),
+                    firmware=firmware,
                 )
             except Exception:
                 log.exception("macro playback failed to start on %s", port)

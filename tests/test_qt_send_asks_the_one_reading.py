@@ -1137,6 +1137,9 @@ class _MacroBoard:
     def get_connection(self, port):
         return self.conn if port == self._device.port else None
 
+    def bind(self, port):
+        return self.conn if port == self._device.port else None
+
 
 def _play(qapp, monkeypatch, tmp_path, firmware, macro, answer):
     """Play *macro* on a board of *firmware*. Gives the arm question's asker and the ``armed`` of

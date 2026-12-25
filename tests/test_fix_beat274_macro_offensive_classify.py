@@ -7,6 +7,7 @@ import pytest
 
 from src.core import safety
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep, is_offensive_macro
+from tests.support.macro_runs import NO_BOARD
 
 
 def _macro(*cmds: str, name: str = "M", protocol: str = "marauder") -> Macro:
@@ -25,7 +26,7 @@ def test_offensive_step_refuses_play_without_arm(tmp_path):
     sent: list[str] = []
     done: list = []
     rec.play(_macro("flood 2400"), send_command=sent.append,
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert sent == [], "an un-armed offensive macro must NOT transmit"
     assert done and done[0][0] is False and "not armed" in done[0][1].lower()
 
@@ -33,7 +34,7 @@ def test_offensive_step_refuses_play_without_arm(tmp_path):
 def test_offensive_step_plays_when_armed(tmp_path):
     rec = MacroRecorder(macros_dir=tmp_path)
     sent: list[str] = []
-    rec.play(_macro("flood 2400"), send_command=sent.append, armed=True, async_=False)
+    rec.play(_macro("flood 2400"), send_command=sent.append, armed=True, async_=False, **NO_BOARD)
     assert sent == ["flood 2400"], "an armed offensive macro plays after the arm prompt"
 
 

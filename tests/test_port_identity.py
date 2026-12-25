@@ -29,6 +29,7 @@ from src.models.device import Device
 from src.models.target import Target, TargetType
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
+from tests.support.macro_runs import NO_BOARD
 
 PERSON, AUTOMATIC, ON_CONNECT = Origin.PERSON, Origin.AUTOMATIC, Origin.IDENTIFY_ON_CONNECT
 
@@ -531,7 +532,7 @@ def _play(manager, board, origin):
     ended = []
     MacroRecorder().play(
         _macro(), lambda command: manager.send_text(board.port, command, origin=origin),
-        complete_callback=lambda ok, message: ended.append((ok, message)), async_=False)
+        complete_callback=lambda ok, message: ended.append((ok, message)), async_=False, **NO_BOARD)
     return ended
 
 
@@ -748,7 +749,7 @@ def test_a_macro_does_not_follow_its_port_to_a_new_connection(plug, monkeypatch)
             manager.open_connection(replacement.port)
 
     MacroRecorder().play(_macro(), step, async_=False,
-                         complete_callback=lambda ok, message: ended.append((ok, message)))
+                         complete_callback=lambda ok, message: ended.append((ok, message)), **NO_BOARD)
     assert board.wire == ["scanall"] and replacement.wire == []
     assert ended[0][0] is False and "step 2" in ended[0][1]
 

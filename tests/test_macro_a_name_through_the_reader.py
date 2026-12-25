@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from src.core.macro_recorder import CHECK_MET_NOT_SURE, Macro, MacroRecorder, MacroStep, ReplyReader
+from tests.support.macro_runs import NO_BOARD
 from tests.test_recon_a_name_through_the_reader import Board, row
 
 # The line the check waits for: the first of scanall's start line (CommandLine.cpp:985-986).
@@ -38,7 +39,7 @@ def played(monkeypatch, tmp_path, replies: list[bytes], steps=(CHECK, THEN)):
     MacroRecorder(macros_dir=tmp_path).play(
         Macro(name="Checked", device_protocol="marauder", steps=list(steps)), send_command=send,
         read_response=reader.read, complete_callback=lambda ok, msg: done.append((ok, msg)),
-        async_=False)
+        async_=False, **NO_BOARD)
     return sent, done
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -221,6 +222,15 @@ class _FakeDM:
         return _FakeConn()
 
     def get_device(self, _port):
+        return None
+
+    def bind(self, _port):
+        return _FakeConn()
+
+    def hold(self, _port, _bound):
+        return nullcontext()
+
+    def send_text(self, _port, _text, **_kwargs):
         return None
 
 

@@ -10,6 +10,7 @@ import pytest
 from src.core.host_shell import HostShellSession
 from src.core.lifecycle import dispatch_owned
 from src.core.macro_recorder import Macro, MacroRecorder, MacroRun, MacroStep, Playback
+from tests.support.macro_runs import NO_BOARD
 
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt, SystemExit])
@@ -50,12 +51,12 @@ def test_macro_finalizes_control_exit_independently_of_outcome(monkeypatch, tmp_
     kwargs = dict(send_command=send, complete_callback=lambda *a: completed.append(a),
                   on_exit=on_exit, async_=async_)
     if async_:
-        recorder.play(macro, **kwargs)
+        recorder.play(macro, **kwargs, **NO_BOARD)
         assert exited.wait(5)
         assert errors == [original]
     else:
         with pytest.raises(failure) as caught:
-            recorder.play(macro, **kwargs)
+            recorder.play(macro, **kwargs, **NO_BOARD)
         assert caught.value is original
     assert not recorder.is_playing
     assert completed == [(False, (
@@ -69,7 +70,7 @@ def test_declined_macro_finalizes_without_clearing_another_playback(tmp_path):
     recorder._runs[""] = MacroRun("", Playback(0))
     finalized = []
     recorder.play(Macro("inert"), lambda command: pytest.fail("no commands expected"),
-                  on_exit=lambda: finalized.append(True))
+                  on_exit=lambda: finalized.append(True), **NO_BOARD)
     assert recorder.is_playing and finalized == [True]
 
 
@@ -99,7 +100,7 @@ def test_macro_start_failure_finalizes_only_when_work_stops(monkeypatch, tmp_pat
     try:
         with pytest.raises(RuntimeError) as caught:
             recorder.play(Macro("inert", steps=[MacroStep("status")]), send,
-                          on_exit=lambda: finalized.append(True))
+                          on_exit=lambda: finalized.append(True), **NO_BOARD)
         assert caught.value is original
         assert recorder.is_playing is after_entry
         assert finalized == ([] if after_entry else [True])

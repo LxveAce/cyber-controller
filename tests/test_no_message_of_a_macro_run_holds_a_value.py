@@ -23,6 +23,7 @@ from src.core.macro_recorder import (
 )
 from src.core.serial_handler import nothing_written
 from tests import test_web_macro_api as macro_api
+from tests.support.macro_runs import NO_BOARD
 from tests.test_macro_catalog import macro
 from tests.test_macro_progress_shows_no_password import finished_on_its_own_thread
 from tests.test_web_macro_api import create, events
@@ -196,7 +197,7 @@ def test_a_run_played_by_the_engine_shows_no_value(tmp_path, caplog, case):
                                  for command, pattern in zip(case.commands, case.patterns)]),
         send, variables=case.variables, armed=True, async_=False, read_response=case.reply,
         progress_callback=lambda i, total, message: progress.append((i, total, message)),
-        complete_callback=lambda ok, message: done.append((ok, message)),
+        complete_callback=lambda ok, message: done.append((ok, message)), **NO_BOARD
     )
 
     assert started and sent == case.sent
@@ -302,7 +303,7 @@ def test_two_runs_one_after_the_other_share_nothing_of_their_steps(tmp_path):
     for command in ("join -a 0 -p", "scanall"):
         played.play(Macro("Review", steps=[MacroStep(command)]), sent.append,
                     armed=True, async_=False,
-                    progress_callback=lambda i, total, message: messages.append(message))
+                    progress_callback=lambda i, total, message: messages.append(message), **NO_BOARD)
     assert sent == ["join -a 0 -p", "scanall"]
     assert messages == ["Sending: join -a 0 -p", "Playback complete",
                         "Sending: scanall", "Playback complete"]

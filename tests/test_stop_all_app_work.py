@@ -17,9 +17,10 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroStep
 from src.ui.web import field_wiring
 from src.ui.web.field_wiring import FieldContext
+from tests.support.macro_runs import NO_BOARD
 from tests.test_drive_service import field  # noqa: F401
 from tests.test_lora_send import setup as lora_setup
 from tests.test_sdr_listen import STICK, radio  # noqa: F401
@@ -98,7 +99,7 @@ def macro_playing(recorder: MacroRecorder):
         done.set()
 
     macro = Macro("two lines", steps=[MacroStep("help"), MacroStep("info", delay_ms=60_000)])
-    assert recorder.play(macro, sent.append, complete_callback=complete)
+    assert recorder.play(macro, sent.append, complete_callback=complete, **NO_BOARD)
     deadline = time.monotonic() + WAIT
     while sent != ["help"]:
         assert time.monotonic() < deadline
@@ -487,47 +488,41 @@ def test_a_macro_step_is_not_sent_once_stop_all_came_while_it_was_shown():
 
     recorder.play(Macro("two", steps=[MacroStep("scanap"), MacroStep("scansta")]), sent.append,
                   progress_callback=shown, complete_callback=lambda ok, said: ends.append(said),
-                  async_=False)
+                  async_=False, **NO_BOARD)
 
-    assert sent == ["scanap"] and ends == ["Stopped at step 2/2"]
+    assert sent == ["scanap"] and ends == [f"Stopped at step 2/2 {NO_STOP_KNOWN}"]
 
 
-def test_a_macro_step_waiting_for_the_port_is_not_written_after_stop_all(
+def test_a_macro_step_shown_when_stop_all_comes_is_not_written_and_the_stop_follows_the_run(
         ws, monkeypatch, tmp_path):  # noqa: F811
     marauder = ws.board("COM7", "marauder")
     recorder = MacroRecorder(macros_dir=tmp_path)
     recorder.save_macro(Macro("two", steps=[MacroStep("scanap"), MacroStep("scansta")]))
     ws.start(macro_recorder=recorder)
-    showing, held, ended = threading.Event(), threading.Event(), []
+    ended, answers = [], []
+    request = threading.Thread(target=lambda: answers.append(stop_all(ws)))
     emit = ws.sio.emit
 
     def emitted(event, data=None, *args, **kwargs):
         if event == "macro_progress" and data["step"] == 1:
-            showing.set()
-            held.wait(WAIT)  # the port is held now: the step's line waits for it
+            # The run holds the port: STOP ALL comes while the step is shown, stops the run,
+            # and writes its line once the run lets the port go.
+            request.start()
+            deadline = time.monotonic() + WAIT
+            while not recorder.stop_asked:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
         if event == "macro_done":
             ended.append(data)
         return emit(event, data, *args, **kwargs)
     monkeypatch.setattr(ws.sio, "emit", emitted)
-    port = ws.dm.bind("COM7").wire.lock
 
     assert ws.post("/api/macros/run", {"name": "two", "port": "COM7"}).status_code == 202
-    assert showing.wait(WAIT)
-    answers = []
-    with port:
-        held.set()
-        time.sleep(0.2)
-        request = threading.Thread(target=lambda: answers.append(stop_all(ws)))
-        request.start()
-        deadline = time.monotonic() + WAIT
-        while not recorder.stop_asked:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-    request.join(WAIT)
     deadline = time.monotonic() + WAIT
-    while not ended:
+    while not ended or marauder.wire[-1:] != ["stopscan\n"]:
         assert time.monotonic() < deadline
         time.sleep(0.01)
+    request.join(WAIT)
 
     assert answers[0].get_json()["macro_stopped"] is True
     assert marauder.wire == ["scanap\n", "stopscan\n"]
@@ -583,7 +578,7 @@ def test_a_macro_stopped_as_it_is_prepared_is_not_played_by_any_caller(tmp_path,
     monkeypatch.setattr(recorder_module, "resolve_macro", resolving)
 
     started = recorder.play(Macro("one", steps=[MacroStep("scanap")]), sent.append,
-                            complete_callback=lambda ok, said: ends.append((ok, said)))
+                            complete_callback=lambda ok, said: ends.append((ok, said)), **NO_BOARD)
 
     assert started is False and sent == [] and not recorder.is_playing
     assert ends == [(False, recorder_module.STOPPED_BEFORE_START)]
@@ -595,7 +590,7 @@ def test_each_playback_keeps_its_own_stop(tmp_path):
     ended = threading.Event()
     assert recorder.play(Macro("waits", steps=[MacroStep("help"), MacroStep("info", delay_ms=60_000)]),
                          lambda _line: None, complete_callback=lambda ok, said: ended.set(),
-                         playback=first)
+                         playback=first, **NO_BOARD)
     recorder.stop_playback()
     assert ended.wait(WAIT)
     deadline = time.monotonic() + WAIT
@@ -605,7 +600,7 @@ def test_each_playback_keeps_its_own_stop(tmp_path):
 
     second, sent = recorder.admit(), []
     assert recorder.play(Macro("next", steps=[MacroStep("scanap"), MacroStep("info", delay_ms=60_000)]),
-                         sent.append, playback=second)
+                         sent.append, playback=second, **NO_BOARD)
 
     # The run that was stopped stays stopped; the one asked for later is not.
     assert first.stop_asked and not second.stop_asked

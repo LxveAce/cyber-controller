@@ -28,7 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from src.core import safety
-from src.core.device_manager import DeviceManager
+from src.core.device_manager import DeviceManager, Origin
 from src.core.macro_recorder import Macro, MacroRecorder, macro_danger, resolve_macro
 
 log = logging.getLogger(__name__)
@@ -451,9 +451,10 @@ class MacroTab(QWidget):
             QMessageBox.warning(self, "No Port", "Select a device port first.")
             return
 
-        # Get serial connection
-        conn = self._dm.get_connection(port)
-        if not conn or not conn.is_connected:
+        # The run is tied to the connection it starts on, and goes through the device manager
+        # like every other send.
+        bound = self._dm.bind(port)
+        if bound is None:
             QMessageBox.warning(
                 self, "Not Connected",
                 f"Not connected to {port}. Connect first in the Devices tab.",
@@ -500,7 +501,8 @@ class MacroTab(QWidget):
 
         self._recorder.play(
             macro=resolved,
-            send_command=conn.write,
+            send_command=lambda text: self._dm.send_text(port, text, origin=Origin.STEP,
+                                                         bound=bound),
             speed_multiplier=speed,
             # Variables are already baked into the snapshot; don't pass them again (no double sub).
             progress_callback=self._playback_signal.progress.emit,
@@ -510,6 +512,9 @@ class MacroTab(QWidget):
             # (the engine ignores it for recon).
             armed=bool(danger),
             async_=True,
+            port=port,
+            hold=lambda: self._dm.hold(port, bound),
+            firmware=dev.firmware if dev is not None else "",
         )
 
     def _confirm_offensive(self) -> bool:

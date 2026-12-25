@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+from tests.support.macro_runs import NO_BOARD
+
 
 def test_dm_to_dd_rejects_out_of_range():
     from src.core.wardrive import _dm_to_dd
@@ -68,7 +70,7 @@ def test_play_notifies_complete_on_a_bad_step_instead_of_wedging(tmp_path):
     sent: list[str] = []
     done: list = []
     rec.play(macro, send_command=sent.append,
-             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
+             complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False, **NO_BOARD)
     assert done, "completion callback must fire even on a malformed step (no silent thread death)"
     assert done[0][0] is False
     assert sent == []

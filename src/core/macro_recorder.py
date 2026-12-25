@@ -329,18 +329,37 @@ def _speed_refusal(speed: object) -> str:
     return "" if MIN_SPEED <= speed <= MAX_SPEED else SPEED_REFUSED
 
 
-def play_steps(macro: Macro, speed: float, firmware: str) -> list[PlayStep]:
-    """The steps of *macro*, its values already filled in, as a run at *speed* on a board
-    running *firmware* sends them.
+_ATTACK_SUFFIX = re.compile(r"[-_ ]attack$", re.IGNORECASE)
+
+#: Said at the end of a run that ended early after a line went, on a board whose stop line the
+#: app does not know: nothing the macro holds was sent as a stop.
+NO_STOP_KNOWN = ("The app does not know this board's stop line, so no stop step was sent. The "
+                 "board may still be running what it was sent.")
+
+
+def run_stop_lines(firmware: str, label: str) -> frozenset[str]:
+    """The lines a run on a board running *firmware* sends as its stop. With no *firmware*,
+    those of *label*, the protocol the macro was recorded on, with any attack suffix taken off
+    and its spelling resolved. Empty when neither names a board whose stop line is known."""
+    from src.core.broadcast import stop_lines
+    from src.protocols import resolve_protocol_name
+
+    if firmware:
+        return stop_lines(firmware)
+    name = _ATTACK_SUFFIX.sub("", (label or "").strip())
+    return stop_lines(name) or stop_lines(resolve_protocol_name(name) or "")
+
+
+def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlayStep]:
+    """The steps of *macro*, its values already filled in, as a run at *speed* sends them on a
+    board whose stop lines are *stops*.
 
     Raises:
         MacroInvalid: A step's expected reply is not a valid pattern, or its delay is not a
             whole number of milliseconds in range.
     """
-    from src.core.broadcast import stop_lines
     from src.core.macro_catalog import MacroInvalid
 
-    stops = stop_lines(firmware)
     steps = []
     for number, step in enumerate(macro.steps, 1):
         pattern = (step.expected_response or "").strip()
@@ -742,9 +761,9 @@ class MacroRecorder:
         async_: bool = True,
         on_exit: Callable[[], None] | None = None,
         playback: Playback | None = None,
-        port: str = "",
-        hold: Callable[[], AbstractContextManager[object]] | None = None,
-        firmware: str | None = None,
+        port: str,
+        hold: Callable[[], AbstractContextManager[object]],
+        firmware: str,
     ) -> bool:
         """Replay a macro's commands. Returns True when playback started, False when it was
         declined (a placeholder has no value, a step's expected reply is no pattern, the speed is
@@ -781,8 +800,9 @@ class MacroRecorder:
             hold: Gives the port's hold for the run (``DeviceManager.hold``), entered on the
                    run's thread before its first line and left after its last, so no other
                    writer's line lands between two steps.
-            firmware: The firmware whose STOP ALL lines are the run's stop steps. Without it the
-                   macro's recorded protocol is used.
+            firmware: The firmware of the board on *port*, whose STOP ALL lines are the run's
+                   stop steps. ``""`` when it is not known: the macro's recorded protocol is
+                   used then (see :func:`run_stop_lines`).
         """
         from src.core.lifecycle import dispatch_owned
         from src.core.macro_catalog import MacroInvalid
@@ -819,8 +839,8 @@ class MacroRecorder:
             if has_removed_step(resolved):
                 return decline(REMOVED_STEP_MESSAGE)
             try:
-                steps = play_steps(resolved, float(speed_multiplier),
-                                   resolved.device_protocol if firmware is None else firmware)
+                stops = run_stop_lines(firmware, resolved.device_protocol)
+                steps = play_steps(resolved, float(speed_multiplier), stops)
             except MacroInvalid as wrong:
                 return decline(wrong.message)
 
@@ -842,7 +862,7 @@ class MacroRecorder:
                 self._runs[port] = run
 
             def loop() -> None:
-                self._playback_loop(resolved.name, run, steps, masked, send_command,
+                self._playback_loop(resolved.name, run, steps, bool(stops), masked, send_command,
                                     progress_callback, complete_callback, read_response, hold)
 
             if async_:
@@ -953,6 +973,7 @@ class MacroRecorder:
         name: str,
         run: MacroRun,
         steps: list[PlayStep],
+        stop_known: bool,
         masked: set[int],
         send_command: Callable[[str], None],
         progress: PlaybackProgress | None,
@@ -986,15 +1007,27 @@ class MacroRecorder:
                         may_have_gone: bool = False) -> None:
             # *last* is the number of the last step tried. Its stop steps follow once anything
             # may have reached the board.
-            stops = (self._send_stops(run, steps[last:], send_command, sent)
-                     if sent or may_have_gone else "")
+            went = bool(sent) or may_have_gone
+            wound = self._send_stops(run, steps[last:], send_command, sent) if went else ""
+            stops = f"{wound} {NO_STOP_KNOWN}".strip() if went and not stop_known else wound
             if callable(message):
-                message = message("" if stops else _not_sent(last, total))
+                message = message("" if wound else _not_sent(last, total))
                 end(False, f"{message.rstrip()} {stops}" if stops else message)
             else:
                 end(False, f"{message} {stops}" if stops else message)
 
+        def show(index: int, message: str) -> None:
+            # What a page shows of a run must not end it: a failing display would leave the
+            # board without its stop.
+            if progress:
+                try:
+                    progress(index, total, message)
+                except Exception as exc:
+                    log.error("Macro playback could not show its progress: %s",
+                              type(exc).__name__)
+
         has_secrets = bool(masked)
+        tried = 0  # the number of the last step whose send was begun
         try:
             # A progress message reaches every signed-in tab, so a step is shown as the activity
             # log records the lines of a run, without a password. The board gets it whole.
@@ -1010,80 +1043,88 @@ class MacroRecorder:
                     except SendRefused as refused:
                         end(False, PORT_NOT_HELD.format(why=refused))
                         return
-                for step in steps:
-                    i = step.number - 1
-                    if stopped.is_set():
-                        log.info("Macro playback stopped at step %d/%d", i + 1, total)
-                        ended_early(i, f"Stopped at step {i + 1}/{total}")
-                        return
-
-                    if step.delay > 0 and stopped.wait(timeout=step.delay):
-                        ended_early(i, f"Stopped during delay at step {i + 1}/{total}")
-                        return
-
-                    if progress:
-                        progress(i, total, f"Sending: {shown[i]}")
-                    # Showing the step takes time, and STOP ALL may come meanwhile.
-                    if stopped.is_set():
-                        log.info("Macro playback stopped at step %d/%d", i + 1, total)
-                        ended_early(i, f"Stopped at step {i + 1}/{total}")
-                        return
-                    try:
-                        send_command(step.command)
-                    except BaseException as exc:
-                        log.error("Macro playback send error at step %d: %s", i + 1,
-                                  type(exc).__name__)
-                        from src.core.action_resolver import _not_written
-                        from src.core.device_manager import SendRefused
-
-                        if not isinstance(exc, Exception):
-                            # Ctrl+C or the app's exit cut the send: the step is told, no stop
-                            # step follows, and the cut goes on.
-                            nothing = isinstance(exc, SendRefused) or _not_written(exc)
-                            end(False, "Send error at step {}: nothing was sent.".format(i + 1)
-                                if nothing else STEP_NOT_KNOWN.format(
-                                    step=i + 1, total=total, shown=shown[i],
-                                    rest=_not_sent(i + 1, total)))
-                            raise
-                        # A sender that refused the line because playback was stopped while it
-                        # waited for the port: nothing was sent, and the run was stopped.
-                        if isinstance(exc, SendRefused) and stopped.is_set():
+                try:
+                    for step in steps:
+                        i = step.number - 1
+                        if stopped.is_set():
+                            log.info("Macro playback stopped at step %d/%d", i + 1, total)
                             ended_early(i, f"Stopped at step {i + 1}/{total}")
-                        # A refusal's words are the app's own and name a port. Any other error's
-                        # text may repeat the step, password and all.
-                        elif isinstance(exc, SendRefused) and not has_secrets:
-                            ended_early(i, f"Send error at step {i + 1}: {exc}")
-                        elif isinstance(exc, SendRefused) or _not_written(exc):
-                            ended_early(i, f"Send error at step {i + 1}: nothing was sent.")
-                        else:
-                            ended_early(i + 1, lambda rest, i=i: STEP_NOT_KNOWN.format(
-                                step=i + 1, total=total, shown=shown[i], rest=rest),
-                                may_have_gone=True)
-                        return
-                    sent.append(step.number)
+                            return
 
-                    # A mismatch fails playback. Without a reader we can only report the check
-                    # as unverified.
-                    if step.expect is not None:
-                        if read_response is not None:
-                            try:
-                                resp = read_response(step.reply_timeout) or ""
-                            except Exception as exc:
-                                log.error("Macro playback read error at step %d: %s", i + 1,
-                                          type(exc).__name__)
-                                ended_early(i + 1, REPLY_NOT_READ.format(step=i + 1, total=total))
-                                return
-                            if not step.expect.search(resp):
-                                log.info("Macro step %d response did not match", i + 1)
-                                ended_early(i + 1, REPLY_NOT_MET.format(step=i + 1, total=total))
-                                return
-                            met += 1
-                        else:
-                            unverified += 1
+                        if step.delay > 0 and stopped.wait(timeout=step.delay):
+                            ended_early(i, f"Stopped during delay at step {i + 1}/{total}")
+                            return
+
+                        show(i, f"Sending: {shown[i]}")
+                        # Showing the step takes time, and STOP ALL may come meanwhile.
+                        if stopped.is_set():
+                            log.info("Macro playback stopped at step %d/%d", i + 1, total)
+                            ended_early(i, f"Stopped at step {i + 1}/{total}")
+                            return
+                        tried = step.number
+                        try:
+                            send_command(step.command)
+                        except BaseException as exc:
+                            log.error("Macro playback send error at step %d: %s", i + 1,
+                                      type(exc).__name__)
+                            from src.core.action_resolver import _not_written
+                            from src.core.device_manager import SendRefused
+
+                            if not isinstance(exc, Exception):
+                                # Ctrl+C or the app's exit cut the send: the step is told, no stop
+                                # step follows, and the cut goes on.
+                                nothing = isinstance(exc, SendRefused) or _not_written(exc)
+                                end(False, "Send error at step {}: nothing was sent.".format(i + 1)
+                                    if nothing else STEP_NOT_KNOWN.format(
+                                        step=i + 1, total=total, shown=shown[i],
+                                        rest=_not_sent(i + 1, total)))
+                                raise
+                            # A sender that refused the line because playback was stopped while it
+                            # waited for the port: nothing was sent, and the run was stopped.
+                            if isinstance(exc, SendRefused) and stopped.is_set():
+                                ended_early(i, f"Stopped at step {i + 1}/{total}")
+                            # A refusal's words are the app's own and name a port. Any other error's
+                            # text may repeat the step, password and all.
+                            elif isinstance(exc, SendRefused) and not has_secrets:
+                                ended_early(i, f"Send error at step {i + 1}: {exc}")
+                            elif isinstance(exc, SendRefused) or _not_written(exc):
+                                ended_early(i, f"Send error at step {i + 1}: nothing was sent.")
+                            else:
+                                ended_early(i + 1, lambda rest, i=i: STEP_NOT_KNOWN.format(
+                                    step=i + 1, total=total, shown=shown[i], rest=rest),
+                                    may_have_gone=True)
+                            return
+                        sent.append(step.number)
+
+                        # A mismatch fails playback. Without a reader we can only report the check
+                        # as unverified.
+                        if step.expect is not None:
+                            if read_response is not None:
+                                try:
+                                    resp = read_response(step.reply_timeout) or ""
+                                except Exception as exc:
+                                    log.error("Macro playback read error at step %d: %s", i + 1,
+                                              type(exc).__name__)
+                                    ended_early(i + 1, REPLY_NOT_READ.format(step=i + 1, total=total))
+                                    return
+                                if not step.expect.search(resp):
+                                    log.info("Macro step %d response did not match", i + 1)
+                                    ended_early(i + 1, REPLY_NOT_MET.format(step=i + 1, total=total))
+                                    return
+                                met += 1
+                            else:
+                                unverified += 1
+                except Exception as exc:
+                    # A failure of the app's own between two sends ends the run here, and the
+                    # stop steps still go while the port is held.
+                    log.error("Macro playback failed: %s", type(exc).__name__,
+                              exc_info=not has_secrets)
+                    ended_early(tried, "Playback error: "
+                                       f"{type(exc).__name__ if has_secrets else exc}")
+                    return
 
             log.info("Macro playback complete: %s", name)
-            if progress:
-                progress(total, total, "Playback complete")
+            show(total, "Playback complete")
             if unverified:
                 end(True, f"Playback complete — {unverified} step(s) NOT "
                           "response-verified (no response channel wired)")

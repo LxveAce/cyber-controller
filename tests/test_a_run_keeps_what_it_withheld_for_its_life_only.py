@@ -15,6 +15,7 @@ from src.core import macro_recorder
 from src.core.command_secrets import Run, lines_without_secrets, without_secrets
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
 from tests import test_macro_recording as recording
+from tests.support.macro_runs import NO_BOARD
 
 # The recorder's fixtures, which pytest finds here by name.
 clock, recorder = recording.clock, recording.recorder
@@ -124,7 +125,7 @@ def test_a_macro_s_progress_is_masked_as_one_run_before_its_first_step(
     MacroRecorder(macros_dir=tmp_path).play(
         Macro("Steps", steps=[MacroStep(command) for command in commands]),
         sent.append, armed=True, async_=False,
-        progress_callback=lambda _index, _total, message: messages.append(message))
+        progress_callback=lambda _index, _total, message: messages.append(message), **NO_BOARD)
 
     assert sent == commands
     assert messages == [*progress, "Playback complete"]
