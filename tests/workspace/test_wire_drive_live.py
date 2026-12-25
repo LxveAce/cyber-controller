@@ -15,6 +15,7 @@ from src.core.drive import service
 from src.core.drive.board_feed import BoardSource
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
+from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/capture/drive"
@@ -31,7 +32,10 @@ def opened(root):
         app.config["WORKSPACE_ENABLED"] = True
         field = app.extensions["cc_field"]
         field.health = lambda: {}
-        ingestor = SimpleNamespace(add_event_observer=Mock(), remove_event_observer=Mock())
+        ingestor = BoardInput()
+        # Three callers of opened still check registration counts under the old names.
+        ingestor.add_event_observer = ingestor.feed.on = Mock(wraps=ingestor.feed.on)
+        ingestor.remove_event_observer = ingestor.feed._close = Mock(wraps=ingestor.feed._close)
         field._services.update(
             boards=BoardSource(ingestor, field.hub, field.device_manager),
             drive_store=SessionStore(root),
@@ -82,11 +86,8 @@ def start(send):
 
 
 def observe(ingestor):
-    callback, = ingestor.add_event_observer.call_args.args
-    callback(SimpleNamespace(event_type="ap_found", data={
-        "bssid": "02:00:00:00:00:01", "ssid": "password=private", "heard_at": time(),
-        "rssi": -45, "channel": 1, "frequency_mhz": 2412,
-    }), "USB-A")
+    ingestor.publish("ap_found", dict(bssid="02:00:00:00:00:01", ssid="password=private",
+                                      rssi=-45, channel=1), "USB-A", wall=time())
 
 
 def test_passive_observations_stop_save_and_report(workspace):
@@ -106,7 +107,7 @@ def test_passive_observations_stop_save_and_report(workspace):
     assert field.service("drive").state()["active"]
     saved = send("drive.finish", {"record": record})
     assert saved.json["result"]["state"] == "stopped"
-    ingestor.remove_event_observer.assert_called_once()
+    assert not ingestor.feed.handlers()
     summary = send("drive.summary", {"record": record}).json["result"]
     assert summary["overview"]["wifi"] == 1 and summary["state"] == "ok"
     assert send("drive.summary", {"record": "../unlisted"}).status_code == 404
@@ -126,7 +127,7 @@ def test_review_binds_board_preferences_and_revision(workspace):
     field.device_manager.get_device("USB-A").connected = False
     check = send("drive.preflight", {"board": "USB-A"}).json["result"]
     assert not check["ok"] and not check["boards"] and check["reason"]
-    ingestor.add_event_observer.assert_not_called()
+    ingestor.feed.on.assert_not_called()
 
 
 def test_emergency_stop_keeps_drive_local(workspace):
@@ -162,7 +163,7 @@ def test_stops_remain_available_after_access_changes(workspace, forwarded, comma
     assert stopped.status_code == 200, stopped.json
     assert not field.service("drive").state()["active"]
     assert field.service("drive_store").load(record).state == "stopped"
-    ingestor.remove_event_observer.assert_called_once()
+    assert not ingestor.feed.handlers()
     if command == "drive.halt":
         uploads.offer.assert_not_called()
 
@@ -179,7 +180,7 @@ def test_only_a_local_unfiltered_document_can_start(tmp_path):
         assert client.post(INVOKE, json=event, headers=remote).status_code == 403
         result = client.post(INVOKE, json=event, headers=headers).json["result"]
         assert not result["ok"] and "saved session" in result["reason"]
-        ingestor.add_event_observer.assert_not_called()
+        ingestor.feed.on.assert_not_called()
 
 
 if __name__ == "__main__":

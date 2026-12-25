@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.core.drive.board_feed import _observation
 from src.core.field.geo import TrackPoint
 from src.core.toolkit import fix_quality
+from tests.test_board_road import board_rows
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_drive_live import PAGE, opened
 
@@ -21,11 +21,12 @@ TRACK = ((0, 25), (10, 26), (20, 4), (60, 3), (70, None), (75, 6))
 
 def recording(store, name, times, track, *, state="stopped", loss=False):
     saved = store.create("live", name)
-    rows = []
-    for index, offset in enumerate(times):
-        obs = _observation("ap_found", dict(bssid="02:01:02:03:04:05", ssid="private-name",
-                                            heard_at=BASE + offset), f"USB-{index % 2}", saved.id)
-        rows.append(replace(obs, seq=index + 1, lat=52, lon=23, accuracy_m=1).to_json())
+    with board_rows(saved.id) as (inputs, observations):
+        for index, offset in enumerate(times):
+            data = dict(bssid="02:01:02:03:04:05", ssid="private-name")
+            inputs.publish("ap_found", data, f"USB-{index % 2}", wall=BASE + offset)
+    rows = [replace(obs, seq=i, lat=52, lon=23, accuracy_m=1).to_json()
+            for i, obs in enumerate(observations, 1)]
     if loss:
         rows.extend([dict(rows[0], session_id="another"), {"broken": True}])
     store.append(saved.id, "observations", rows)
@@ -52,7 +53,7 @@ def workspace(root):
               patch.object(fix_quality, "join_samples", wraps=fix_quality.join_samples) as joins):
             yield client, headers, field, joins, (record, other, interrupted)
             start.assert_not_called()
-            ingestor.add_event_observer.assert_not_called()
+            ingestor.feed.on.assert_not_called()
 
 
 def submit(client, headers, record, *, scope="", **changes):

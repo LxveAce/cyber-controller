@@ -584,8 +584,8 @@ def test_the_two_roads_differ_on_purpose_for_a_security_word_past_160_characters
 
     # The feed keeps the sighting, and its word is unknown.
     assert fields(inbox.records[1]) == AP_FIELDS
-    # Today's road refuses the whole row. This half changes when the road reads records.
-    assert len(hub.published) == 1 and road.status()["dropped"] == 1
+    _, (topic, row) = hub.published
+    assert (topic, row.auth, road.status()["dropped"]) == ("observation", "", 0)
 
 
 def test_one_sessions_records_are_numbered_from_one_each_one_more_than_the_last(rig):

@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 from src.core.device_manager import DeviceManager
 from src.core.drive.board_feed import build
+from src.core.observe.bridge import typed
+from src.core.observe.feed import Heard, Link
 from src.core.port_arbitration import PortArbiter
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
@@ -71,6 +73,15 @@ def desktop(ports=("USB-1", "USB-2")):
                               source=source, starts=starts, flash=flash)
     for operation in blocked:
         operation.assert_not_called()
+
+
+def invalid_reading(desk, port):
+    ingestor = desk.field.ingestor
+    event = typed("ap_found", dict(bssid="02:00:00:00:00:01", rssi=1))
+    heard = Heard(session=ingestor._ble_sessions[port][0], seq=1, port=port,
+                  firmware=ingestor.parser_for(port).protocol_name, link=Link.WIRED, at=0, wall=100)
+    ingestor.feed.publish(event, heard, "")
+    assert ingestor.feed.idle(5)
 
 
 def event_for(desk, path=HOME):
@@ -148,8 +159,7 @@ def test_only_current_authorized_input_can_reach_the_observer():
         assert result["ports"] == ["USB-1"] and result["running"]
         assert post(desk, start).status_code == 409
         desk.starts.assert_called_once_with(None, {"ports": ["USB-1"]})
-        bad = SimpleNamespace(event_type="ap_found", data={})
-        desk.field.ingestor._notify_observers(bad, "USB-1")
+        invalid_reading(desk, "USB-1")
         assert post(desk, event).json["result"]["dropped"] == desk.source.status()["dropped"] == 1
 
 
@@ -199,8 +209,7 @@ def test_other_session_loss_is_withheld_and_its_observer_stays_active():
         with patch.object(desk.source, "status", side_effect=race_after_status):
             denied = post(desk, event, id=CAPTURE, request={"device": device})
         assert denied.status_code == 409 and b"other-session" not in denied.data
-        bad = SimpleNamespace(event_type="ap_found", data={})
-        desk.field.ingestor._notify_observers(bad, "USB-2")
+        invalid_reading(desk, "USB-2")
         before = desk.source.status()
         assert before["dropped"] == 1
         report = post(desk, event).json["result"]
@@ -215,18 +224,19 @@ def test_owner_change_during_registration_retracts_only_the_new_observer():
         event = event_for(desk)
         device = post(desk, event).json["result"]["devices"][0]["id"]
         ingestor = desk.field.ingestor
-        register = ingestor.add_event_observer
-        before = list(ingestor._event_observers)
+        register = ingestor.feed.on
+        before = ingestor.feed.handlers()
 
-        def share_line(observer):
-            register(observer)
+        def share_line(*args, **kwargs):
+            listening = register(*args, **kwargs)
             assert desk.manager.add_connection_owner("USB-1", "terminal")
+            return listening
 
-        with patch.object(ingestor, "add_event_observer", side_effect=share_line):
+        with patch.object(ingestor.feed, "on", side_effect=share_line):
             denied = post(desk, event, id=CAPTURE, request={"device": device})
         assert denied.status_code == 409
         assert not desk.source.status()["running"]
-        assert ingestor._event_observers == before
+        assert ingestor.feed.handlers() == before
         assert post(desk, event).json["result"]["devices"][0]["owners"] == ["Terminal", "Web"]
 
 
@@ -274,8 +284,7 @@ def browser_request(desk, data):
     if data.get("status"):
         return dict(starts=desk.starts.call_count, output=desk.source.status())
     if data.get("loss"):
-        bad = SimpleNamespace(event_type="ap_found", data={})
-        desk.field.ingestor._notify_observers(bad, "USB-1")
+        invalid_reading(desk, "USB-1")
         return desk.source.status()
     path = data["path"]
     assert path in (HOME, COMMANDS, INVOKE, QUERY, BOARDS) or path.startswith("/work/assets/")

@@ -8,13 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from src.core.drive.board_feed import _observation
 from src.core.drive.store import SessionStore
 from src.core.field.geo import TrackPoint
 from src.core.geo.place_drive import DriveProjection
 from src.core.geo.place_record import Clock, Geometry, Handling, Links, Place, Position, Source
 from src.core.toolkit import coverage_grid, fix_quality
 from src.ui.web.workspace.handlers.wire_place_view import Selection
+from tests.test_board_road import board_rows
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_place_host import MAP, REMOTE, scope, signed_request
 from tests.workspace.test_wire_frames import offline
@@ -29,10 +29,12 @@ def generate(store, gap):
     fixes = (0, 42) if gap else times
     track = [TrackPoint(BASE + t, 10.0002 + i / 100, 15.0002, None, None, 4).to_json()
              for i, t in enumerate(fixes)]
-    rows = [_observation("ap_found", dict(bssid="02:00:00:00:00:01", ssid="private-name",
-                                          channel=6, band="2.4", heard_at=BASE + t,
-                                          rssi=-40 - i), "USB-A", saved.id).to_json()
-            for i, t in enumerate(times)]
+    with board_rows(saved.id) as (inputs, observations):
+        for i, t in enumerate(times):
+            data = dict(bssid="02:00:00:00:00:01", ssid="private-name",
+                        channel=6, band="2.4", rssi=-40 - i)
+            inputs.publish("ap_found", data, "USB-A", wall=BASE + t)
+    rows = [obs.to_json() for obs in observations]
     if gap:
         rows.insert(3, dict(rows[2], rssi=None))
         rows.extend([dict(rows[-1], withheld=True), {"invalid": True}])

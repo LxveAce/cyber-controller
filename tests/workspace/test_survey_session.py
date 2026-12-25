@@ -20,8 +20,10 @@ from src.core.drive.service import DriveService
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
 from src.core.geo.position import PositionService
+from src.core.observe.bridge import typed
+from src.core.observe.feed import Heard, Link
 from src.core.target_ingest import TargetIngestor
-from src.protocols.dragon_detector import DragonDetectorProtocol, NAME
+from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/evidence"
@@ -42,6 +44,7 @@ def opened(root):
                  "gps": {"source": "nmea:demo"}}
         field.load_settings = lambda: prefs
         field.ingestor = inputs = TargetIngestor(None)
+        inputs.feed.open(1)
         inputs._parsers["USB-A"] = SimpleNamespace(protocol_name="demo")
         field.device_manager.get_device("USB-B").firmware = NAME
         readings = {}
@@ -107,11 +110,14 @@ def support(app):
 
 
 def report(app, number, flagged=True):
-    event = SimpleNamespace(event_type="ble_found", data=dict(
+    event = typed("ble_found", dict(
         mac=f"02:00:00:00:{number // 256:02X}:{number % 256:02X}",
         address_type="random", name="Bodyworn private" if flagged else "",
-        heard_at=time(), rssi=-50))
-    app.inputs._notify_observers(event, "USB-A")
+        rssi=-50))
+    heard = Heard(session=1, seq=number + 1, port="USB-A", firmware="demo",
+                  link=Link.WIRED, at=0, wall=time())
+    app.inputs.feed.publish(event, heard, "")
+    assert app.inputs.feed.idle(5)
 
 
 def detector(app, line):

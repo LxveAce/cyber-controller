@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -22,37 +21,31 @@ from src.core.drive.board_feed import BoardSource
 from src.core.drive.recorder import latest_alerts
 from src.core.drive.store import SessionStore
 from src.core.field.alert import Alert
+from src.core.target_ingest import TargetIngestor
 from src.protocols.dragon_detector import DragonDetectorProtocol
+from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
 PAGE = "/work/settings/notifications"
 
 
-class Inputs:
+class Inputs(BoardInput):
     def __init__(self):
-        self.callbacks = []
+        super().__init__()
+        self.detectors = TargetIngestor(None)
         self.detector = DragonDetectorProtocol()
-
-    def add_event_observer(self, callback):
-        self.callbacks.append(callback)
-
-    def remove_event_observer(self, callback):
-        self.callbacks.remove(callback)
-
-    def parser_for(self, port):
-        return self.detector if port.startswith("sample-") else self
 
     def emit(self, n):
         report = self.detector.parse_line(
             f"ALERT Body cameras (axon): Example {n} / -52 dBm / Axon Bluetooth identifier")
-        sighting = SimpleNamespace(event_type="ble_found", data={
+        port = f"sample-{n}"
+        self.detectors._parsers[port] = self.detector
+        self.detectors._notify_observers(report, port)
+        self.publish("ble_found", {
             "mac": f"C2:00:00:00:00:{n:02X}", "name": "Bodyworn sample", "rssi": -50,
             "address_type": "random", "mfgr_id": 0x034D,
-        })
-        for callback in self.callbacks:
-            callback(report, f"sample-{n}")
-            callback(sighting, "USB-A")
+        }, "USB-A")
 
 
 def drain(hub):
@@ -79,7 +72,7 @@ class Recording:
         self.drive = service.build(field)
         self.watch = DriveWatch(self.hub, field.load_settings, self.store.root, store=self.store)
         self.boards = BoardSource(self.inputs, self.hub, field.device_manager)
-        self.link = DragonLink(self.inputs, None, self.hub)
+        self.link = DragonLink(self.inputs.detectors, None, self.hub)
         field._services.update(boards=self.boards, alert_watch=self.watch, drive=self.drive,
                                dragon=self.link)
         self.received = []
@@ -113,6 +106,7 @@ def opened(root, enabled=True):
         finally:
             live.drive.cancel_all()
             live.link.close()
+            live.inputs.detectors.close()
 
 
 class Desktop:
@@ -191,12 +185,10 @@ def test_incident_evidence_spans_pause_and_restore(desktop):
 
     def sightings(prefix, auth):
         for offset in (0, 0.3, 0.6):
-            event = SimpleNamespace(event_type="ap_found", data={
+            live.inputs.publish("ap_found", {
                 "ssid": "Shared example", "bssid": prefix + ":20:30:40:50:60",
-                "auth": auth, "heard_at": 100 + offset, "rssi": -40,
-            })
-            for callback in live.inputs.callbacks:
-                callback(event, "USB-A")
+                "auth": auth, "rssi": -40,
+            }, "USB-A", wall=100 + offset)
         drain(live.hub)
 
     sightings("10", "open")

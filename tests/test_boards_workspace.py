@@ -11,7 +11,7 @@ from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.ui.web import drive_api
-
+from tests.test_board_road import BoardInput
 
 ROOT = "/api/drive/sessions"
 ONE = "02:00:00:00:00:01"
@@ -27,12 +27,8 @@ def field(tmp_path, monkeypatch):
     now = [1700000000]
     clock = SimpleNamespace(time=lambda: now[0])
     monkeypatch.setattr(service, "time", clock)
-    monkeypatch.setattr(board_feed, "time", clock)
     ports = ["left", "right"]
-    observers = []
-    ingestor = SimpleNamespace(add_event_observer=observers.append,
-                               remove_event_observer=observers.remove,
-                               parser_for=lambda port: SimpleNamespace(protocol_name="test"))
+    ingestor = BoardInput()
     manager = SimpleNamespace(list_connected=lambda: [SimpleNamespace(port=p) for p in ports])
     fix = Fix(now[0], 1.25, -2.5, None, None, None, None, 3, "3d", 6, "manual", True)
     services = dict(
@@ -52,13 +48,12 @@ def field(tmp_path, monkeypatch):
     drive_api.register(app, ctx)
     client = app.test_client()
 
-    def emit(port, address=ONE, signal=-62, *, kind="ap_found", **data):
-        observer, = observers
-        observer(SimpleNamespace(event_type=kind, data=dict(
-            bssid=address, rssi=signal, ssid="Example", **data)), port)
+    def emit(port, address=ONE, signal=-62, *, kind="ap_found", firmware="test", **data):
+        row = dict(bssid=address, rssi=signal, ssid="Example", **data)
+        ingestor.publish(kind, row, port, wall=now[0], firmware=firmware)
 
     yield SimpleNamespace(client=client, services=services, ctx=ctx, ports=ports, now=now,
-                          emit=emit, observers=observers, state=lambda: client.get("/api/drive/state").json)
+                          emit=emit, ingestor=ingestor, state=lambda: client.get("/api/drive/state").json)
     services["drive"].close()
     assert not ctx.hub.callback_errors
 
@@ -94,14 +89,14 @@ def test_only_selected_board_reaches_hub_counts_and_download(field):
     path = ROOT + "/" + session["id"]
     assert [ref["id"] for ref in session["sources"]] == ["right"]
     field.emit("left", TWO)
-    field.emit("right", qm=True)
-    field.emit("right", protocol="dragon-detector")
+    field.emit("right", firmware="quartermaster-node")
+    field.emit("right", firmware="dragon-detector")
     field.emit("right")
     assert [obs.source.id for obs in seen] == ["right"]
     assert field.state()["counts"]["wifi"] == 1
     assert field.state()["boards"][0]["firsts"] == 1
     saved = client.post(path + "/stop", json={"keep": True}).json
-    assert not field.observers
+    assert not field.ingestor.feed.handlers()
     assert saved["boards"] == client.get(path).json["boards"]
     assert [row[0] for row in wigle(client, path)] == [ONE]
     assert client.post(path + "/resume?boards=1", json={}).status_code == 200
@@ -180,7 +175,7 @@ def test_reopen_interrupted_checkpoint_preserves_first_board_and_combined_export
 def test_invalid_selection_never_falls_back_to_all(field, ports):
     data = dict(sources=["boards"], boards={"ports": ports})
     assert field.client.post(ROOT, json=data).status_code == 400
-    assert not field.observers and not field.services["drive_store"].list()
+    assert not field.ingestor.feed.handlers() and not field.services["drive_store"].list()
 
 
 def test_named_selection_and_resume_require_local_request(field):
@@ -191,7 +186,7 @@ def test_named_selection_and_resume_require_local_request(field):
     field.client.post(path + "/stop", json={"keep": True})
     assert field.client.post(path + "/resume", json={}, headers=forwarded).status_code == 403
     assert field.client.post(path + "/resume?boards=1", json={}, headers=forwarded).status_code == 403
-    assert not field.observers
+    assert not field.ingestor.feed.handlers()
 
 
 @pytest.mark.parametrize("headers", [{"Forwarded": "for=example"}, {"Host": "relay.example"}])
@@ -226,4 +221,4 @@ def test_unavailable_resume_leaves_saved_results_intact(field):
     response = field.client.post(path + "/resume?boards=1", json={})
     assert response.status_code == 400 and "Start failed" in response.json["error"]
     assert field.client.get(path).json["boards"] == saved["boards"]
-    assert not field.observers
+    assert not field.ingestor.feed.handlers()

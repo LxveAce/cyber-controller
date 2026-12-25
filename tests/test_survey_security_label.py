@@ -4,7 +4,6 @@ from dataclasses import replace
 import pytest
 
 from src.core.alerts.drive_watch import DriveWatch
-from src.core.drive import board_feed
 from src.core.drive.recorder import _Representative
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
@@ -14,6 +13,7 @@ from src.core.hostradio import deepscan, wifi_sweep
 from src.core.hostradio.frame_rules import FrameRules
 from src.core.qmnode import feed
 from src.core.qmnode.wire import WifiSeen
+from tests.test_board_road import board_rows
 
 BSSID = bytes.fromhex("102233445566")
 # Version 1, CCMP group, one CCMP pairwise suite, one PSK key management suite, no capabilities.
@@ -107,8 +107,9 @@ def test_recorder_keeps_the_protected_label_after_an_unlabelled_sighting():
 
 
 def board_label(word):
-    return board_feed._observation("ap_found", {"bssid": "10:20:30:40:50:60", "ssid": "x",
-                                                "encryption": word}, "COM5", None).auth
+    with board_rows(None) as (inputs, rows):
+        inputs.publish("ap_found", dict(bssid="10:20:30:40:50:60", ssid="x", encryption=word), "COM5")
+    return rows[0].auth
 
 
 def node_label(auth):

@@ -7,7 +7,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from src.core import log_files
 from src.core.alerts.drive_watch import DriveWatch
@@ -17,6 +17,7 @@ from src.core.drive.store import SessionStore
 from src.core.sdr.owner import ReceiverOwner
 from src.core.uploads.ledger import PENDING, Ledger
 from src.core.uploads.queue import UploadQueue
+from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, factory, sign_in
 
 COMMAND = "inventory.homeStatus"
@@ -59,7 +60,7 @@ def desktop(root):
         ledger = Ledger(root / "ledger.json")
         owner = ReceiverOwner()
         drive = service.build(field)
-        feed = SimpleNamespace(add_event_observer=Mock(), remove_event_observer=Mock())
+        feed = BoardInput()
         field._services.update(
             drive_store=store, drive=drive, receiver_owner=owner,
             boards=BoardSource(feed, field.hub, field.device_manager),

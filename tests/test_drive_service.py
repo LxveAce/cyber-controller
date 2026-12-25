@@ -13,18 +13,16 @@ from src.core.field.mesh import MeshPeer
 from src.core.field.source import SourceRef
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
+from tests.test_board_road import BoardInput
 
 
 @pytest.fixture
 def field(tmp_path):
-    observers = []
-    ingestor = SimpleNamespace(add_event_observer=observers.append,
-                               remove_event_observer=observers.remove,
-                               parser_for=lambda port: SimpleNamespace(protocol_name=port))
+    ingestor = BoardInput()
     services = {"drive_store": SessionStore(tmp_path)}
     calls = []
     ctx = SimpleNamespace(
-        hub=FieldHub(), ingestor=ingestor, service=services.get, observers=observers,
+        hub=FieldHub(), ingestor=ingestor, service=services.get,
         calls=calls, services=services, health=lambda: {"disk_free_bytes": 32 * 1024**2},
         load_settings=lambda: {"drive": {"row_policy": "full"},
                                "scanners": {"country": "GB", "nodes": ["private"]}},
@@ -53,7 +51,7 @@ def test_preflight_refuses_before_creating_a_session(field):
     field.health = lambda: {"disk_free_bytes": 32 * 1024**2 - 1}
     with pytest.raises(ValueError, match="32 MiB"):
         drive.start({"sources": ["boards"]})
-    assert not field.observers and not field.service("drive_store").list()
+    assert not field.ingestor.feed.handlers() and not field.service("drive_store").list()
 
 
 def test_start_once_and_stop_in_reverse_order(field):
@@ -75,7 +73,7 @@ def test_failed_start_releases_acquired_inputs(field):
     field.service("aircraft").start = lambda *args: {"ok": False, "reason": "receiver busy"}
     with pytest.raises(ValueError, match="receiver busy"):
         field.drive.start({"sources": ["boards", "hostradio", "aircraft"]})
-    assert not field.observers and field.calls[-1] == ("hostradio", "stop")
+    assert not field.ingestor.feed.handlers() and field.calls[-1] == ("hostradio", "stop")
     assert not field.drive.state()["active"]
     assert not field.service("drive_store").open_incomplete()
 
@@ -96,38 +94,34 @@ def test_boards_record_once_across_resume(field):
     field.hub.subscribe("observation", seen.append)
     session = drive.start({"sources": ["boards"], "row_policy": "representative"})
     field.service("boards").start(session.id, {})
-    observe, = field.observers
     mac = "02:00:00:00:00:ab"
-    event = SimpleNamespace(event_type="ap_found", data={"bssid": mac, "ssid": "test"})
-    observe(event, "board")
-    observe(event, "dragon-detector")
-    observe(SimpleNamespace(event_type="ap_found", data=dict(event.data, qm=False)), "board")
+    data = {"bssid": mac, "ssid": "test"}
+    field.ingestor.publish("ap_found", data)
+    field.ingestor.publish("ap_found", data, firmware="dragon-detector")
+    field.ingestor.publish("ap_found", data, firmware="quartermaster-node")
     node = replace(seen[0], source=SourceRef("qm_node", "node", "", None, False))
     field.hub.publish("observation", node)
     rows = drive.live(0, 10)["rows"]
     assert [row["source"]["family"] for row in rows] == ["board", "qm_node"]
     assert rows[0]["address"] == mac.upper() and rows[0]["session_id"] == session.id
     saved = drive.stop(session.id, keep=True)
-    assert not field.observers and saved.parts[0].rows == 2
+    assert not field.ingestor.feed.handlers() and saved.parts[0].rows == 2
 
     resumed = drive.resume(saved.id)
     assert resumed.row_policy == "representative"
-    observe(event, "board")
-    for kind, data in (("client_found", {"client_mac": mac}), ("ble_found", {"addr": mac}),
-                       ("ble_observation", {"address": mac, "label": "tag"}),
-                       ("ble_observation", {"label": "no address", "addressable": False}),
-                       ("ble_observation", {"label": "another tag"}),
-                       ("ble_observation", {"label": ""})):
-        field.observers[0](SimpleNamespace(event_type=kind, data=data), "board")
-    assert field.service("boards").status()["dropped"] == 1
+    field.ingestor.publish("client_found", {"client_mac": mac})
+    field.ingestor.publish("ble_found", {"addr": mac})
+    for label in ("no address", "another tag"):
+        field.ingestor.publish("ble_observation", dict(label=label, addressable=False,
+                                                       format="live", rssi=-60))
+    assert field.service("boards").status()["dropped"] == 0
     page = drive.live(0, 2)
     assert [row["kind"] for row in page["rows"]] == ["wifi", "ble"]
-    tag, first, second = drive.live(page["next_cursor"], 3)["rows"]
-    assert tag["name"] == "tag" and tag["key"] == mac.upper()
+    first, second = drive.live(page["next_cursor"], 3)["rows"]
     assert first["address"] is None and first["label"] == "no address"
     assert first["key"] == seen[-2].key != second["key"]
     result = drive.stop(saved.id, keep=True)
-    assert result.counts["rows"] == 7 and len(result.parts) == 2
+    assert result.counts["rows"] == 6 and len(result.parts) == 2
     assert not field.hub.callback_errors
 
 
@@ -140,7 +134,7 @@ def test_discard_requires_matching_drive_and_explicit_confirmation(field, monkey
         drive.stop("another", keep=False, confirm_discard=True)
     with pytest.raises(ValueError, match="Confirm"):
         drive.stop(session.id, keep=False, confirm_discard="true")
-    assert field.observers
+    assert field.ingestor.feed.handlers()
     remove.assert_not_called()
     assert drive.stop(session.id, keep=False, confirm_discard=True).state == "discarded"
     remove.assert_called_once_with(session.id, confirm=True)
@@ -164,9 +158,9 @@ def test_finished_exports_and_remote_outcomes_survive_resume(field, tmp_path, mo
         status=lambda: {"usable": True},
     )
     session = field.drive.start({"sources": ["boards"]})
-    observe, = field.observers
-    observe(SimpleNamespace(event_type="ble_observation", data={"label": "private", "rssi": -60}), "board")
-    observe(SimpleNamespace(event_type="ap_found", data={"bssid": "02:00:00:00:00:AB", "rssi": -50}), "board")
+    field.ingestor.publish("ble_observation", dict(label="private", rssi=-60,
+                                                   format="live", addressable=False))
+    field.ingestor.publish("ap_found", {"bssid": "02:00:00:00:00:AB", "rssi": -50})
     times = dict(first_seen=session.started_at, last_seen=session.started_at)
     field.hub.publish("aircraft", Aircraft.from_json(dict(
         **times, icao="ABCDEF", callsign="", category="", messages=1, position_valid=False, source="external",

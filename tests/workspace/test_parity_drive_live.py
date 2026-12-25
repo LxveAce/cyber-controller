@@ -8,7 +8,6 @@ from functools import reduce
 from operator import xor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
@@ -19,6 +18,7 @@ from src.core.drive import recorder, service
 from src.core.drive.board_feed import BoardSource
 from src.core.drive.store import SessionStore
 from src.core.geo import position
+from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_drive_live import PAGE, preflight, start
 
@@ -31,7 +31,8 @@ class Replay:
         self.now = 100
         self.health = {}
         self.field = field
-        self.ingestor = SimpleNamespace(add_event_observer=Mock(), remove_event_observer=Mock())
+        self.ingestor = BoardInput()
+        self.ingestor.feed.on = Mock(wraps=self.ingestor.feed.on)
         self.tracker = gps_tracker.GpsTracker(lambda _: (), self.monotonic)
         field.gps_tracker = self.tracker
         field.health = lambda: self.health
@@ -58,11 +59,9 @@ class Replay:
         checksum = reduce(xor, map(ord, body))
         self.tracker.update(f"${body}*{checksum:02X}", "receiver")
 
-    def observe(self, kind, address):
-        callback, = self.ingestor.add_event_observer.call_args.args
-        data = dict(bssid=address, mac=address, ssid="do not display", rssi=-50,
-                    heard_at=self.time() - 0.25)
-        callback(SimpleNamespace(event_type=kind, data=data), "USB-A")
+    def observe(self, kind, address, rssi=-50):
+        data = dict(bssid=address, mac=address, ssid="do not display", rssi=rssi)
+        self.ingestor.publish(kind, data, "USB-A", wall=self.time() - 0.25)
 
     def change(self, step):
         if step == "conflicts":
@@ -109,7 +108,7 @@ class Replay:
             self.now += 16
             current._sample_position()
             self.observe("ble_found", "02:00:00:00:00:02")
-            self.observe("ap_found", "invalid")
+            self.observe("ap_found", "02:00:00:00:00:04", rssi=1)
         elif step == "end":
             self.drive.stop(record, keep=True)
             return
@@ -133,7 +132,6 @@ def offline(root):
             patch.object(gps_tracker, "time", replay),
             patch.object(position, "time", replay),
             patch.object(recorder, "time", replay),
-            patch("src.core.drive.board_feed.time", replay),
             patch("src.core.drive.store.time", replay),
             patch("src.ui.web.workspace.handlers.parity_drive_live.time", replay),
             patch.object(service, "time", replay),
@@ -186,7 +184,7 @@ def test_all_failures_before_acquisition(workspace):
             assert reason in failures
         assert replay.boards.status()["session_id"] == "busy"
         assert not replay.drive.running() and not replay.watch.running()
-        replay.ingestor.add_event_observer.assert_called_once()
+        replay.ingestor.feed.on.assert_called_once()
     finally:
         replay.boards.stop()
 
@@ -199,7 +197,7 @@ def test_rollback_and_reuse(workspace):
     decision = send("drive.begin", data).json["decision"]
     replay.watch.start(other.id)
     assert send("drive.begin", data, decision).status_code == 409
-    replay.ingestor.remove_event_observer.assert_called_once()
+    assert not replay.ingestor.feed.handlers()
     assert recent(send, "")["inputs"] == {"boards": "free", "alerts": "busy"}
     replay.watch.stop()
     replay.reopen()
@@ -207,7 +205,7 @@ def test_rollback_and_reuse(workspace):
     assert replay.drive.start({"sources": ["boards"]}).id == record
     assert not send("drive.preflight", {"board": "USB-A"}).json["result"]["ok"]
     assert send("drive.monitor", {"record": "", "cursor": 0}).json["result"]["record"] == record
-    assert replay.ingestor.add_event_observer.call_count == 2
+    assert replay.ingestor.feed.on.call_count == 2
     assert send("drive.halt").status_code == 200
     assert recent(send, "")["inputs"] == {"boards": "free", "alerts": "free"}
 
@@ -242,7 +240,7 @@ def test_receiver_clocks_loss_recovery_and_report(workspace):
     assert send("drive.summary", {"record": record}).json["result"]["rows"] == 3
     rows = replay.store.read(record, "observations", 0, 10).rows
     assert [row["lat"] is None for row in rows] == [False, True, False]
-    assert all(row["received_at"] - row["heard_at"] == 0.25 for row in rows)
+    assert all(row["received_at"] == row["heard_at"] for row in rows)
 
 
 def test_live_eviction_is_not_recording_loss(workspace):

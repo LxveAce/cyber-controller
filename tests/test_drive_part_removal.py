@@ -10,19 +10,17 @@ from src.core.field.drive import DrivePart
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.source import FileKind
+from tests.test_board_road import BoardInput
 
 FIRST, SECOND, THIRD = "10:00:00:00:00:01", "10:00:00:00:00:02", "10:00:00:00:00:03"
 
 
 @pytest.fixture
 def field(tmp_path):
-    observers = []
-    ingestor = SimpleNamespace(add_event_observer=observers.append,
-                               remove_event_observer=observers.remove,
-                               parser_for=lambda port: SimpleNamespace(protocol_name=port))
+    ingestor = BoardInput()
     services = {"drive_store": SessionStore(tmp_path)}
     ctx = SimpleNamespace(
-        hub=FieldHub(), ingestor=ingestor, service=services.get, observers=observers,
+        hub=FieldHub(), ingestor=ingestor, service=services.get,
         services=services, health=lambda: {"disk_free_bytes": 32 * 1024**2},
         load_settings=lambda: {"drive": {"row_policy": "full"}},
     )
@@ -45,8 +43,7 @@ def record(field, bssid, id=None):
         id = field.drive.start({"sources": ["boards"]}).id
     else:
         field.drive.resume(id)
-    field.observers[0](SimpleNamespace(event_type="ap_found",
-                                       data={"bssid": bssid, "ssid": "net", "rssi": -50}), "board")
+    field.ingestor.publish("ap_found", {"bssid": bssid, "ssid": "net", "rssi": -50})
     return field.drive.stop(id, keep=True)
 
 
