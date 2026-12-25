@@ -206,3 +206,21 @@ def test_unknown_label_on_the_sighting_that_completes_the_pair_still_raises(tmp_
 @pytest.mark.parametrize("text", ["-", "OPN"])
 def test_labels_no_source_is_known_to_write_for_open_stay_unknown(text):
     assert parse_security(text) is Security.UNKNOWN
+
+
+# The firmware's own words: ESP32 Marauder, esp32_marauder/WiFiScan.cpp, security_int_to_string
+# for survey lines and the access point info print.
+MARAUDER_OPEN = ["[OPEN]", "Open"]
+MARAUDER_PROTECTED = [
+    "[WEP]", "[WPA_PSK]", "[WPA2_PSK]", "[WPA_WPA2_PSK]", "[WPA2]", "[WPA3_PSK]", "[WPA3]",
+    "[WPA2_WPA3_PSK]", "[WAPI_PSK]", "WEP", "WPA", "WPA2", "WPA3", "WPA/WPA2 Mixed",
+    "WPA2 Enterprise", "WPA3 Enterprise", "WAPI",
+]
+
+
+@pytest.mark.parametrize("text", MARAUDER_OPEN + MARAUDER_PROTECTED + ["Unknown"])
+def test_marauder_words_read_as_the_firmware_means_them(text):
+    meaning = parse_security(text)
+    assert meaning.is_open == (text in MARAUDER_OPEN)
+    assert meaning.is_protected == (text in MARAUDER_PROTECTED)
+    assert meaning.known == (text != "Unknown")
