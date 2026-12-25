@@ -612,7 +612,8 @@ def browser_request(desk, socket, data):
         other.disconnect()
     elif data.get("socket") == "emit":
         if socket[0] is not None:
-            ack = socket[0].emit(data["name"], data.get("data"), callback=bool(data.get("ack")))
+            args = (data["data"],) if "data" in data else ()
+            ack = socket[0].emit(data["name"], *args, callback=bool(data.get("ack")))
             if data.get("ack"):
                 events = socket[0].get_received()
                 return {"connected": True, "ack": ack,
