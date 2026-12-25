@@ -932,6 +932,31 @@ def test_publish_takes_the_line_as_text_and_reaches_nobody_with_anything_else(fe
     assert got == [] and box.state().waiting == 0
 
 
+def test_two_sessions_inside_one_handler_are_two_calls_in_flight(feed):
+    feed.open(2)
+    inside, free = threading.Semaphore(0), threading.Event()
+
+    def handler(event, heard):
+        inside.release()
+        free.wait(PATIENCE)
+
+    said = feed.on(handler, Ready, name="said")
+    readers = [threading.Thread(target=feed.publish, args=(ready(), heard(session, 1), ""))
+               for session in (1, 2)]
+    for reader in readers:
+        reader.start()
+    try:
+        assert inside.acquire(timeout=PATIENCE) and inside.acquire(timeout=PATIENCE)
+        assert said.state().in_flight == 2
+    finally:
+        free.set()
+        for reader in readers:
+            reader.join(PATIENCE)
+
+    assert not any(reader.is_alive() for reader in readers)
+    assert counts(said) == dataclasses.asdict(state(name="said", queue=0, at_close=None))
+
+
 def test_the_slowest_call_is_kept(feed, held):
     gate = held()
     inside = []
