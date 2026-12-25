@@ -6,6 +6,8 @@ const {workspace} = require("./served.cjs");
 
 const path = "/work/settings/notifications";
 const ready = page => page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+const rawHas = (page, word) => page.waitForFunction(
+  text => document.getElementById("work-raw").textContent.includes(text), word);
 
 test("a fresh served page draws the real status response without a dialog", async t => {
   const page = await workspace(t);
@@ -138,6 +140,8 @@ test("partial counts and each reading expire without a document change", async t
 test("dock readings expire and a task stop uses the page command and receipt", async t => {
   const page = await feed(t, "/work/scan/wifi");
   const tasks = page.locator("#dock-tab-tasks-pane");
+  // The page's opening read is drawn first, so its reply cannot land on the stop's.
+  await rawHas(page, "wifiSurvey");
   await page.evaluate(() => {
     const reading = value => ({value, at: Date.now() / 1000, good_for: 10});
     pushStatus(9, {}, {
@@ -153,19 +157,83 @@ test("dock readings expire and a task stop uses the page command and receipt", a
   assert.match(await page.locator("#dock-tab-alerts-pane").textContent(), /Drive alert/);
   await page.locator("#dock-tab-tasks").click();
   const calls = [];
-  await page.route("**/api/work/invoke", route => {
+  let answer, release;
+  const waited = new Promise(resolve => { answer = resolve; });
+  const seen = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/work/invoke", async route => {
     const data = route.request().postDataJSON();
+    // The page reads its surveys again once it hears the stop, and that reply replaces the
+    // stop's in Raw. It is held until the stop's reply has been read there.
+    if (data.id === "wifi.refresh") await seen;
     if (data.id !== "wifi.stop") return route.continue();
     calls.push(data);
+    await waited;
     return route.fulfill({json: {...data, result: {kind: "wifiStop", runId: "sample"}}});
   });
   await tasks.getByRole("button", {name: /Stop/}).click();
-  await page.waitForFunction(() => document.getElementById("work-raw").textContent.includes("wifiStop"));
+  assert.match(await tasks.textContent(), /Waiting for a reply\./);
+  answer();
+  await rawHas(page, "wifiStop");
   assert.deepEqual(calls.map(row => row.request), [{runId: "sample"}]);
+  const receipt = page.locator("#document").getByText("Stop requested. Waiting for the survey to end.");
+  assert.equal(await receipt.count(), 1);
+  assert.match(await tasks.textContent(), /Stop sent\. Waiting for the task to end\./);
+  release();
+  await rawHas(page, "wifiSurvey");
+  assert.equal(await receipt.count(), 1);
+  assert.match(await tasks.textContent(), /Stop sent\. Waiting for the task to end\./);
   await page.clock.fastForward(11000);
   assert.match(await tasks.textContent(), /Unknown/);
   assert.doesNotMatch(await page.locator("#dock-tab-log-pane").textContent(), /App ready/);
   assert.equal(await tasks.locator("button").count(), 0);
+});
+
+test("a dock stop keeps what it came to after the page's next reply", async t => {
+  const page = await feed(t, "/work/scan/wifi");
+  const tasks = page.locator("#dock-tab-tasks-pane");
+  const lamp = page.locator("#lamp");
+  const announced = text => page.waitForFunction(
+    words => document.getElementById("command-announcement").textContent === words, text);
+  await rawHas(page, "wifiSurvey");
+  // After a command the feed takes no push until its own read is answered. That read gets the
+  // revision already shown, so the lamp turns SAFE again once pushes are taken.
+  await page.route("**/api/work/status", route => route.fulfill({json: {
+    instance: "a", at: Date.now() / 1000, revision: 9, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
+  }}));
+  const show = (revision, listed) => page.evaluate(([revision, listed]) => {
+    const survey = {kind: "survey", label: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}};
+    pushStatus(revision, {armed: false, sure: true},
+      {jobs: {value: listed ? [survey] : [], at: Date.now() / 1000, good_for: 30, complete: true}});
+  }, [revision, listed]);
+  await show(9, true);
+  await page.locator("#dock-tab-tasks").click();
+  const answers = [
+    route => route.fulfill({status: 409, json: {error: "Survey already ended.", refused: true}}),
+    route => route.abort()
+  ];
+  await page.route("**/api/work/invoke", route =>
+    route.request().postDataJSON().id === "wifi.stop" ? answers.shift()(route) : route.continue());
+  const refresh = page.locator("#document").getByRole("button", {name: "Refresh surveys", exact: true});
+  const outcomes = [
+    ["Refused. Survey already ended.", "Stop not sent. Survey already ended."],
+    ["Interrupted. State unknown. Check the log before trying again.",
+      "Stop outcome unknown. It may have run. Check the task before sending it again."]
+  ];
+  for (const [told, kept] of outcomes) {
+    await tasks.getByRole("button", {name: "Stop Survey"}).click();
+    await announced(told);
+    // The page's own read answers next and clears the announcement.
+    await refresh.click();
+    await announced("");
+    assert.deepEqual(await tasks.getByRole("status").allTextContents(), [kept]);
+  }
+  await lamp.filter({hasText: "SAFE"}).waitFor();
+  await show(10, true);
+  assert.deepEqual(await tasks.getByRole("status").allTextContents(), [outcomes[1][1]]);
+  await show(11, false);
+  assert.equal(await tasks.textContent(), "No tasks");
+  await show(12, true);
+  assert.equal(await tasks.textContent(), "SurveyRunningStop Survey");
 });
 
 test("a newer poll survives a push and polling resumes on disconnect", async t => {
@@ -341,7 +409,10 @@ test("only a current task with a registered enabled STOP can issue a command", a
       ({id, dangerClass: [id === "read" ? "READ" : "STOP"]}));
     const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [],
       registry: {commands, reason: id => id === "disabled" ? "Unavailable" : null},
-      invoke: (id, request) => calls.push([id, request])});
+      attempt: (id, request) => {
+        calls.push([id, request]);
+        return {state: "done"};
+      }});
     const tasks = root.querySelector("#probe-tab-tasks-pane");
     const show = revision => {
       const at = Date.now() / 1000;

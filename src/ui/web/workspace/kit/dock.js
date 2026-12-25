@@ -833,9 +833,42 @@
     let status;
     let expiry;
     let shown;
+    // What a pressed Stop came to, by its command and request, for as long as its task is
+    // listed. The page's next reply clears the shell's announcement line, so the row keeps it.
+    const stops = new Map();
+    const stopLines = new Map();
+    const stopKey = stop => JSON.stringify([stop.id, stop.request]);
+
+    function sayStop(key, text) {
+      stops.set(key, text);
+      const line = stopLines.get(key);
+      if (line) line.textContent = text;
+    }
+
+    async function pressStop(stop) {
+      const key = stopKey(stop);
+      sayStop(key, "Waiting for a reply.");
+      let outcome;
+      try {
+        outcome = await snapshot.attempt(stop.id, stop.request);
+      } catch (error) {
+        // The request may have gone before whatever failed, so the stop may have run.
+        doc.defaultView.console.error("The stop ended without an outcome.", error);
+        outcome = {state: "unknown"};
+      }
+      if (!stops.has(key)) return;
+      // The shell says why it refused a command in its announcement line.
+      const why = (doc.getElementById("command-announcement")?.textContent || "")
+        .replace(/^Refused\.\s*/, "");
+      sayStop(key, outcome.state === "done" ? "Stop sent. Waiting for the task to end."
+        : outcome.state === "refused" ? ("Stop not sent. " + why).trim()
+        : "Stop outcome unknown. It may have run. Check the task before sending it again.");
+    }
 
     function setStatus(next) {
       const changed = status?.instance !== next.instance || status.revision !== next.revision;
+      // Another run of the app never received the stops this page sent.
+      if (status?.instance !== next.instance) stops.clear();
       status = next;
       summaries(changed);
       return true;
@@ -865,6 +898,12 @@
       if (!tasks || !tasks.length) {
         add(panes.tasks, "div", tasks && status.jobs.complete ? "No tasks" : unknown("jobs"));
       } else if (!status.jobs.complete) add(panes.tasks, "div", "More tasks may be running.");
+      stopLines.clear();
+      // Only a whole current list shows that a task is gone.
+      if (tasks && status.jobs.complete) {
+        const listed = new Set(tasks.map(task => task.stop && stopKey(task.stop)));
+        for (const key of stops.keys()) if (!listed.has(key)) stops.delete(key);
+      }
       for (const task of tasks || []) {
         const row = add(panes.tasks, "div", "", "dock-line");
         add(row, "strong", task.label);
@@ -875,9 +914,15 @@
         if (command?.dangerClass.includes("STOP") && !snapshot.registry.reason(stop.id, snapshot)) {
           button(row, "Stop " + task.label, () => {
             if (tasks === doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())) {
-              snapshot.invoke(stop.id, stop.request);
+              pressStop(stop);
             }
           });
+        }
+        // A stop that was pressed keeps its line even when the command list drops its button.
+        if (stop) {
+          const line = add(row, "span", stops.get(stopKey(stop)) || "");
+          line.setAttribute("role", "status");
+          stopLines.set(stopKey(stop), line);
         }
       }
       panes.alerts.replaceChildren();
