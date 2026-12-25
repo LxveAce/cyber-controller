@@ -60,8 +60,8 @@ def test_from_dict_coerces_bad_delay_ms():
 
 
 def test_play_notifies_complete_on_a_bad_step_instead_of_wedging(tmp_path):
-    # Direct construction bypasses from_dict. A bad delay must still notify the UI when playback
-    # fails.
+    # Direct construction bypasses from_dict. A bad delay is refused before any step is sent, and
+    # the UI is told.
     from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
     rec = MacroRecorder(macros_dir=tmp_path)
     macro = Macro(name="m", steps=[MacroStep(command="a"), MacroStep(command="b", delay_ms="bad")])  # type: ignore[arg-type]
@@ -71,13 +71,13 @@ def test_play_notifies_complete_on_a_bad_step_instead_of_wedging(tmp_path):
              complete_callback=lambda ok, msg: done.append((ok, msg)), async_=False)
     assert done, "completion callback must fire even on a malformed step (no silent thread death)"
     assert done[0][0] is False
-    assert sent == ["a"]
+    assert sent == []
 
 
 def test_list_saved_macros_survives_bad_utf8_file(tmp_path):
     from src.core.macro_recorder import MacroRecorder
     rec = MacroRecorder(macros_dir=tmp_path)
-    (tmp_path / "good.json").write_text(json.dumps({"name": "good", "steps": []}), encoding="utf-8")
+    (tmp_path / "good.json").write_text(json.dumps({"name": "good", "steps": [{"command": "scanap"}]}), encoding="utf-8")
     (tmp_path / "bad.json").write_bytes(b"\xff\xfe not valid utf-8 \x80\x81")
     names = [m["name"] for m in rec.list_saved_macros()]
     assert "good" in names

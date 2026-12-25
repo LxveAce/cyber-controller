@@ -64,6 +64,16 @@ def broadcast_capability(firmware: str, verb: BroadcastVerb):
     return module, getattr(module, "BROADCAST_CAPABILITIES", {}).get(verb) if module else None
 
 
+def stop_lines(firmware: str) -> frozenset[str]:
+    """The lines STOP ALL sends a board running *firmware*, which is what the app takes for a
+    stop on that board. Empty for a firmware it does not know."""
+    _, row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL) if firmware else (None, None)
+    if row is None:
+        return frozenset()
+    pre, command = row
+    return frozenset((*pre, command))
+
+
 @dataclass(frozen=True)
 class BroadcastAction:
     """A high-level verb shown as one button; firmware-agnostic."""

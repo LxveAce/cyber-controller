@@ -25,7 +25,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import Macro, MacroRecorder, MacroRun, MacroStep, Playback
 from src.core.node_link import NodeLink
 from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
@@ -1323,7 +1323,7 @@ def test_a_dangerous_macro_runs_without_consent_when_confirmations_are_off(
 def test_a_run_that_is_declined_is_not_reported_as_started(rig, tmp_path, monkeypatch):
     conn = rig.open("COM7", firmware="marauder")
     recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("scanall"))
-    recorder._playing = True
+    recorder._runs[""] = MacroRun("", Playback(0))
 
     response = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
     assert response.status_code == 409

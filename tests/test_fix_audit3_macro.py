@@ -187,7 +187,9 @@ def test_resaving_same_macro_overwrites_in_place(tmp_path):
 
 
 def test_empty_name_is_not_a_hidden_file(tmp_path):
+    from src.core.macro_catalog import MacroInvalid
+
     rec = MacroRecorder(macros_dir=tmp_path)
-    p = rec.save_macro(_recon(name="   ", steps=[MacroStep(command="a")]))
-    assert not p.name.startswith("."), "an empty name must not become a hidden .json"
-    assert rec.list_saved_macros(), "the saved macro must be listable (recoverable)"
+    with pytest.raises(MacroInvalid):
+        rec.save_macro(_recon(name="   ", steps=[MacroStep(command="a")]))
+    assert list(tmp_path.glob("*.json")) == [], "a macro that could not be listed is not written"

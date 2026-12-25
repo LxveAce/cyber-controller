@@ -522,7 +522,9 @@ def test_a_step_whose_reply_does_not_match_stops_the_macro_there(rig, recorder, 
 
     result = finished(done)
     assert result["success"] is False and "the reply did not match" in result["message"]
-    assert conn.wire == ["scanall\n"]
+    # The macro's own stop still goes to the board, and its end says so.
+    assert conn.wire == ["scanall\n", "stopscan\n"]
+    assert "Stop step 2 was sent." in result["message"]
     assert listeners(conn) == []
 
 
@@ -535,7 +537,7 @@ def test_a_board_that_says_nothing_fails_the_check(rig, recorder, monkeypatch):
     assert rig.post("/api/macros/run", {"id": entry["id"], "port": "COM7"}).status_code == 202
 
     assert finished(done)["success"] is False
-    assert conn.wire == ["scanall\n"]
+    assert conn.wire == ["scanall\n", "stopscan\n"]
 
 
 def test_the_reply_to_one_step_is_not_read_as_the_reply_to_the_next(rig, recorder, monkeypatch):

@@ -17,7 +17,7 @@ import pytest
 import werkzeug.serving
 from webview_double import fake_webview
 
-from src.core.cross_comm import EventBus, TargetPool
+from src.core.cross_comm import SEEN_AGAIN, EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
@@ -100,7 +100,8 @@ def assert_closed(server, dm, bus, conn, *, handed_over=False):
 def test_each_return_closes_listener_and_a_replacement_ingests_only_once(monkeypatch, mode):
     dm, engine, bus, pool, conn = environment()
     observations, servers = [], []
-    bus.subscribe("*", lambda topic, data: observations.append(topic))
+    # A line seen again also says so to the rules, under SEEN_AGAIN; the list changes once.
+    bus.subscribe("*", lambda topic, data: topic != SEEN_AGAIN and observations.append(topic))
     create_server = webapp.create_desktop_server
 
     def capture_server(*args, **kwargs):

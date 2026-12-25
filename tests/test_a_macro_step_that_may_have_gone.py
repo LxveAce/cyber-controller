@@ -26,6 +26,11 @@ JOIN_MAY_HAVE_GONE = (
     "app cannot tell whether the board got it. Step 3 was not sent. Check the board before you "
     "play the macro again.")
 
+JOIN_MAY_HAVE_GONE_THEN_STOP = (
+    "Step 2 of 3 may have reached the board: join -a 0 -p [removed]. Sending it failed, so the "
+    "app cannot tell whether the board got it. Check the board before you play the macro again. "
+    "Stop step 3 was sent.")
+
 
 def played(tmp_path, commands, fails_at, failure, *, kept=True):
     """Run synchronously and fail at the one-based step *fails_at*. If *kept*, the board
@@ -115,8 +120,9 @@ def test_a_step_that_may_have_gone_through_the_workspace_says_so_and_shows_no_pa
                                             "variables": {"PASSWORD": SECRET}, "confirm": True})
 
     assert response.status_code == 202
-    assert conn.wire == ["scanall\n", f"join -a 0 -p {SECRET}\n"]
-    assert done == [{"macro": "Join", "success": False, "message": JOIN_MAY_HAVE_GONE}]
+    # The macro was recorded on a Marauder, so its stop step still goes after the doubt.
+    assert conn.wire == ["scanall\n", f"join -a 0 -p {SECRET}\n", "stopscan\n"]
+    assert done == [{"macro": "Join", "success": False, "message": JOIN_MAY_HAVE_GONE_THEN_STOP}]
     published = [*progress, *done, *(details for _action, details in web.audit.records)]
     assert [item for item in published if SECRET in json.dumps(item)] == []
     assert [record for record in caplog.records if SECRET in record.getMessage()] == []

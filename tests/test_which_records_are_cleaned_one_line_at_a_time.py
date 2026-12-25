@@ -50,7 +50,7 @@ ONE_LINE_AT_A_TIME = {
         "a password",
     ("src/core/action_resolver.py", "_log_sent", "without_secrets"):
         "it logs one send as it goes",
-    ("src/core/cross_comm.py", "AutoRouter._on_target", "without_secrets"):
+    ("src/core/cross_comm.py", "AutoRouter._try_rule", "without_secrets"):
         "a rule fires one command for one target",
     ("src/core/diagnostics.py", "first_word", "without_secrets"):
         "it gives the first word of one send for a log line",

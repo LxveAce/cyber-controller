@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
@@ -54,10 +57,13 @@ class Playback:
     def __init__(self, admitted_at: int) -> None:
         self.admitted_at = admitted_at
         self.stopped = threading.Event()
+        # Set while a run that ended early sends its stop steps: a stop step after a stop is
+        # what the stop asked for, so a sender's check lets it go.
+        self.sending_stops = False
 
     @property
     def stop_asked(self) -> bool:
-        return self.stopped.is_set()
+        return self.stopped.is_set() and not self.sending_stops
 
 
 def _builtin_macros_dir() -> Path:
@@ -267,6 +273,109 @@ RUN_INTERRUPTED = ("The macro was interrupted. Steps sent: {sent} of {total}. {r
                    "board before you play the macro again.")
 
 
+#: The playback speeds a run takes, as a multiple of the recorded timing.
+MIN_SPEED, MAX_SPEED = 0.25, 10.0
+SPEED_REFUSED = (f"Choose a playback speed from {MIN_SPEED:g} to {MAX_SPEED:g} times. "
+                 "Nothing was sent.")
+#: How a run ends that could not take its port from another action.
+PORT_NOT_HELD = "The macro did not start: {why}"
+
+
+class RunState(Enum):
+    """Where one port's run is. A port with no run is idle."""
+    PLAYING = "playing"
+    #: Asked to stop, or ended early and sending its stop steps.
+    STOPPING = "stopping"
+    ENDED = "ended"
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """How a run ended: whether it ran to its end, what it said, and by one-based number the
+    steps whose send returned and those never tried."""
+    ok: bool
+    message: str
+    sent: tuple[int, ...]
+    not_sent: tuple[int, ...]
+
+
+@dataclass
+class MacroRun:
+    """One macro's run on one port."""
+    port: str
+    playback: Playback
+    state: RunState = RunState.PLAYING
+    outcome: RunOutcome | None = None
+
+
+@dataclass(frozen=True)
+class PlayStep:
+    """One step as a run sends it, made from the macro before its first line goes."""
+    number: int
+    command: str
+    #: Seconds to wait before sending, at the run's speed.
+    delay: float
+    expect: re.Pattern[str] | None
+    #: Seconds to wait for the reply that *expect* checks.
+    reply_timeout: float
+    #: The board's firmware sends this line for STOP ALL, so a run that ends early sends it.
+    stop: bool
+
+
+def _speed_refusal(speed: object) -> str:
+    """Why *speed* is no playback speed, or ``""``."""
+    if type(speed) not in (int, float) or not math.isfinite(speed):
+        return SPEED_REFUSED
+    return "" if MIN_SPEED <= speed <= MAX_SPEED else SPEED_REFUSED
+
+
+def play_steps(macro: Macro, speed: float, firmware: str) -> list[PlayStep]:
+    """The steps of *macro*, its values already filled in, as a run at *speed* on a board
+    running *firmware* sends them.
+
+    Raises:
+        MacroInvalid: A step's expected reply is not a valid pattern, or its delay is not a
+            whole number of milliseconds in range.
+    """
+    from src.core.broadcast import stop_lines
+    from src.core.macro_catalog import MacroInvalid
+
+    stops = stop_lines(firmware)
+    steps = []
+    for number, step in enumerate(macro.steps, 1):
+        pattern = (step.expected_response or "").strip()
+        try:
+            expect = re.compile(pattern) if pattern else None
+        except re.error:
+            # The pattern can hold a password, so the words name the step and not the pattern.
+            raise MacroInvalid(
+                f"steps[{number - 1}].expected_response",
+                f"Step {number} of {len(macro.steps)}: the reply it expects is not a valid "
+                "pattern once its values are filled in. Nothing was sent.") from None
+        if type(step.delay_ms) is not int or not 0 <= step.delay_ms <= MAX_DELAY_MS:
+            raise MacroInvalid(
+                f"steps[{number - 1}].delay_ms",
+                f"Step {number} of {len(macro.steps)}: the delay is not a whole number of "
+                f"milliseconds from 0 to {MAX_DELAY_MS}. Nothing was sent.")
+        delay = step.delay_ms / 1000.0 / speed if number > 1 else 0.0
+        steps.append(PlayStep(number, step.command, delay, expect,
+                              _RESPONSE_TIMEOUT_S / speed, step.command.strip() in stops))
+    return steps
+
+
+def _numbers(numbers: list[int]) -> str:
+    return (str(numbers[0]) if len(numbers) == 1
+            else ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}")
+
+
+def _steps_were(kind: str, numbers: list[int], what: str) -> str:
+    if not numbers:
+        return ""
+    plural = len(numbers) > 1
+    return (f"{kind.capitalize()}{'s' if plural else ''} {_numbers(numbers)} "
+            f"{'were' if plural else 'was'} {what}.")
+
+
 def _not_sent(last: int, total: int) -> str:
     """The sentence that names the steps after step *last* of *total* as not sent, by number."""
     after = total - last
@@ -407,6 +516,33 @@ class Macro:
         return len(self.steps)
 
 
+def _checked(data: object, source: str) -> None:
+    """Check *data*, a macro as stored, against every rule a saved macro keeps.
+
+    Raises:
+        MacroInvalid: Its words name *source* and the step or field that is wrong.
+    """
+    from src.core.macro_catalog import MacroInvalid, validate
+
+    try:
+        validate(data, stored=True)
+    except MacroInvalid as wrong:
+        raise MacroInvalid(wrong.field, f"{source}, {wrong.field}: {wrong.message}") from None
+
+
+def _playable(data: object, source: str) -> bool:
+    """Whether *data* is a macro that can be listed for playback. One that is not is logged
+    with what is wrong with it."""
+    from src.core.macro_catalog import MacroInvalid
+
+    try:
+        _checked(data, source)
+    except MacroInvalid as wrong:
+        log.warning("Macro not listed: %s", wrong)
+        return False
+    return True
+
+
 PlaybackProgress = Callable[[int, int, str], None]  # (step_index, total_steps, message)
 PlaybackComplete = Callable[[bool, str], None]  # (success, message)
 
@@ -427,10 +563,11 @@ class MacroRecorder:
 
         self._lock = threading.Lock()
         self._recording = False
-        self._playing = False
+        # The run playing on each port, and the last that ended there.
+        self._runs: dict[str, MacroRun] = {}
+        self._ended: dict[str, MacroRun] = {}
         # Each stop counts up. A playback asked for before a stop does not start after it.
         self._stops = 0
-        self._playback = Playback(0)
 
         self._record_steps: list[MacroStep] = []
         # The log's record of a step is masked by the passwords of the steps recorded before it.
@@ -505,7 +642,9 @@ class MacroRecorder:
 
     @property
     def is_playing(self) -> bool:
-        return self._playing
+        """Whether a macro plays on any port."""
+        with self._lock:
+            return bool(self._runs)
 
     def start_recording(self, device_port: str, protocol: str = "") -> None:
         """Begin capturing commands.
@@ -603,15 +742,24 @@ class MacroRecorder:
         async_: bool = True,
         on_exit: Callable[[], None] | None = None,
         playback: Playback | None = None,
+        port: str = "",
+        hold: Callable[[], AbstractContextManager[object]] | None = None,
+        firmware: str | None = None,
     ) -> bool:
         """Replay a macro's commands. Returns True when playback started, False when it was
-        declined (a placeholder has no value, the macro is not armed, or another is playing).
-        A declined playback sends nothing and reports why through *complete_callback*.
+        declined (a placeholder has no value, a step's expected reply is no pattern, the speed is
+        out of range, the macro is not armed, or another macro plays on *port*). A declined
+        playback sends nothing and reports why through *complete_callback*.
+
+        A run that ends before its last step, whatever ended it, still sends each step after
+        that one which *firmware*'s STOP ALL sends, once any step may have reached the board,
+        and its end names those steps.
 
         Args:
             macro: The Macro to replay.
             send_command: Callable that sends a command string to the device.
-            speed_multiplier: Time scaling factor (2.0 = double speed).
+            speed_multiplier: Time scaling factor (2.0 = double speed), from
+                   :data:`MIN_SPEED` to :data:`MAX_SPEED`.
             variables: Dict of variable substitutions (e.g. TARGET_MAC -> value).
             progress_callback: Optional (step_index, total, message) callback.
             complete_callback: Optional (success, message) callback.
@@ -628,24 +776,36 @@ class MacroRecorder:
             playback: This run's own stop, from :meth:`admit` when the caller's request came in.
                    Without it the run is admitted now. Either way a stop that comes before the
                    run starts declines it with :data:`STOPPED_BEFORE_START`.
+            port: The port the run plays on. One macro plays per port; boards on other ports
+                   play their own at the same time.
+            hold: Gives the port's hold for the run (``DeviceManager.hold``), entered on the
+                   run's thread before its first line and left after its last, so no other
+                   writer's line lands between two steps.
+            firmware: The firmware whose STOP ALL lines are the run's stop steps. Without it the
+                   macro's recorded protocol is used.
         """
         from src.core.lifecycle import dispatch_owned
+        from src.core.macro_catalog import MacroInvalid
 
         transferred = False
         run_stop = playback if playback is not None else self.admit()
 
+        def decline(message: str) -> bool:
+            if complete_callback:
+                complete_callback(False, message)
+            return False
+
         def prepare_and_play() -> bool:
             nonlocal transferred
+            refusal = _speed_refusal(speed_multiplier)
+            if refusal:
+                return decline(refusal)
             # An unfilled placeholder would go to the device as literal text, and the steps after it
             # would still run against whatever the device already had selected.
             missing = missing_variables(macro, variables)
             if missing:
-                if complete_callback:
-                    complete_callback(
-                        False,
-                        f"This macro needs a value for {', '.join(missing)} before it can run.",
-                    )
-                return False
+                return decline(
+                    f"This macro needs a value for {', '.join(missing)} before it can run.")
 
             # A placeholder can expand to a command that needs arming. Resolve once into a
             # private snapshot so later edits cannot change what the gate approved.
@@ -657,63 +817,55 @@ class MacroRecorder:
             }
 
             if has_removed_step(resolved):
-                if complete_callback:
-                    complete_callback(False, REMOVED_STEP_MESSAGE)
-                return False
+                return decline(REMOVED_STEP_MESSAGE)
+            try:
+                steps = play_steps(resolved, float(speed_multiplier),
+                                   resolved.device_protocol if firmware is None else firmware)
+            except MacroInvalid as wrong:
+                return decline(wrong.message)
 
             # Every caller must explicitly arm a transmitting or offensive macro. Check here
             # because some callers have no confirmation dialog.
             if is_offensive_macro(resolved) and not armed:
                 log.warning("Refusing to play offensive macro %r: not armed", resolved.name)
-                if complete_callback:
-                    complete_callback(
-                        False,
-                        "Macro not armed — a transmitting/offensive macro needs arm "
-                        "confirmation before playback.",
-                    )
-                return False
+                return decline("Macro not armed — a transmitting/offensive macro needs arm "
+                               "confirmation before playback.")
 
+            run = MacroRun(port, run_stop)
             with self._lock:
-                if self._playing:
-                    if complete_callback:
-                        complete_callback(False, "Playback already in progress")
-                    return False
+                if port in self._runs:
+                    return decline("Playback already in progress")
                 if run_stop.admitted_at != self._stops or run_stop.stop_asked:
                     log.info("Macro %r not played: a stop came before it started",
                              resolved.name)
-                    if complete_callback:
-                        complete_callback(False, STOPPED_BEFORE_START)
-                    return False
-                self._playing = True
-                self._playback = run_stop
+                    return decline(STOPPED_BEFORE_START)
+                self._runs[port] = run
+
+            def loop() -> None:
+                self._playback_loop(resolved.name, run, steps, masked, send_command,
+                                    progress_callback, complete_callback, read_response, hold)
 
             if async_:
                 transferred = True
                 entered = False
 
-                def run():
+                def run_on_thread():
                     nonlocal entered
                     entered = True
-                    self._playback_loop(resolved, masked, send_command, speed_multiplier,
-                                        progress_callback, complete_callback, read_response,
-                                        run_stop.stopped)
+                    loop()
 
                 def finalize():
                     if not entered:
-                        with self._lock:
-                            self._playing = False
+                        self._release(run)
                     if on_exit is not None:
                         on_exit()
 
                 dispatch_owned(
                     lambda target: threading.Thread(target=target, name="macro-playback", daemon=True).start(),
-                    run, finalize,
+                    run_on_thread, finalize,
                 )
             else:
-                self._playback_loop(
-                    resolved, masked, send_command, speed_multiplier,
-                    progress_callback, complete_callback, read_response, run_stop.stopped,
-                )
+                loop()
             return True
 
         try:
@@ -738,39 +890,83 @@ class MacroRecorder:
             return Playback(self._stops)
 
     def stop_playback(self) -> None:
-        """Request playback to stop after the current step, and keep every playback asked for
-        before now from starting."""
+        """Ask every run to stop after its current step, and keep every playback asked for
+        before now from starting. A run that stops still sends its stop steps."""
         with self._lock:
             self._stops += 1
-            self._playback.stopped.set()
+            for run in self._runs.values():
+                run.playback.stopped.set()
+                if run.state is RunState.PLAYING:
+                    run.state = RunState.STOPPING
 
     @property
     def stop_asked(self) -> bool:
-        """Whether the playback now running, or the last one, was asked to stop. A sender asks
-        its own :class:`Playback` under the port's write lock right before a step's line
-        (``send_text``'s *unless*)."""
-        return self._playback.stop_asked
+        """Whether a run playing now was asked to stop."""
+        with self._lock:
+            return any(run.playback.stopped.is_set() for run in self._runs.values())
+
+    def run_on(self, port: str) -> MacroRun | None:
+        """The run playing on *port*, or the last one that ended there, or ``None``."""
+        with self._lock:
+            return self._runs.get(port) or self._ended.get(port)
+
+    def _release(self, run: MacroRun) -> None:
+        with self._lock:
+            if self._runs.get(run.port) is run:
+                del self._runs[run.port]
+            self._ended[run.port] = run
+            run.state = RunState.ENDED
+
+    def _send_stops(self, run: MacroRun, rest: list[PlayStep],
+                    send_command: Callable[[str], None], sent: list[int]) -> str:
+        """Send the stop steps among *rest*, the steps a run that ended early did not send, and
+        say which went and which did not. ``""`` when *rest* holds no stop step."""
+        stops = [step for step in rest if step.stop]
+        if not stops:
+            return ""
+        with self._lock:
+            run.state = RunState.STOPPING
+        went: list[int] = []
+        failed: list[int] = []
+        run.playback.sending_stops = True
+        try:
+            for step in stops:
+                try:
+                    send_command(step.command)
+                except Exception as exc:
+                    log.error("Macro stop step %d was not sent: %s", step.number,
+                              type(exc).__name__)
+                    failed.append(step.number)
+                else:
+                    went.append(step.number)
+                    sent.append(step.number)
+        finally:
+            run.playback.sending_stops = False
+        others = [step.number for step in rest if step.number not in went + failed]
+        return " ".join(words for words in (
+            _steps_were("stop step", went, "sent"),
+            _steps_were("stop step", failed, "tried but could not be sent"),
+            _steps_were("step", others, "not sent")) if words)
 
     def _playback_loop(
         self,
-        macro: Macro,
+        name: str,
+        run: MacroRun,
+        steps: list[PlayStep],
         masked: set[int],
         send_command: Callable[[str], None],
-        speed: float,
         progress: PlaybackProgress | None,
         complete: PlaybackComplete | None,
-        read_response: Callable[[float], str] | None = None,
-        stopped: threading.Event | None = None,
+        read_response: Callable[[float], str] | None,
+        hold: Callable[[], AbstractContextManager[object]] | None,
     ) -> None:
-        """Internal playback loop. *macro* is the already variable-resolved snapshot from
-        :func:`resolve_macro`, so each ``step.command`` is transmitted verbatim (no re-substitution).
-        *stopped* is this playback's own stop."""
-        stopped = stopped if stopped is not None else self._playback.stopped
-        total = len(macro.steps)
-        log.info("Macro playback: %s (%d steps, speed=%.1fx)", macro.name, total, speed)
+        """Send *steps*, made from the already variable-resolved snapshot, each verbatim."""
+        stopped = run.playback.stopped
+        total = len(steps)
+        log.info("Macro playback: %s (%d steps)", name, total)
         unverified = 0  # steps that declared expected_response but had no response channel to check
         met = 0  # steps whose check a line read from the board's port met
-        sent = 0  # steps whose send returned
+        sent: list[int] = []  # steps whose send returned
         said = False
 
         def end(ok: bool, message: str) -> None:
@@ -778,93 +974,114 @@ class MacroRecorder:
             # run's end, and gets no second one.
             nonlocal said
             said = True
+            run.outcome = RunOutcome(ok, message, tuple(sent), tuple(
+                step.number for step in steps if step.number not in sent))
             if complete:
                 try:
                     complete(ok, message)
                 except Exception as exc:
                     log.error("Macro playback could not show its end: %s", type(exc).__name__)
 
+        def ended_early(last: int, message: str | Callable[[str], str], *,
+                        may_have_gone: bool = False) -> None:
+            # *last* is the number of the last step tried. Its stop steps follow once anything
+            # may have reached the board.
+            stops = (self._send_stops(run, steps[last:], send_command, sent)
+                     if sent or may_have_gone else "")
+            if callable(message):
+                message = message("" if stops else _not_sent(last, total))
+                end(False, f"{message.rstrip()} {stops}" if stops else message)
+            else:
+                end(False, f"{message} {stops}" if stops else message)
+
         has_secrets = bool(masked)
         try:
             # A progress message reaches every signed-in tab, so a step is shown as the activity
             # log records the lines of a run, without a password. The board gets it whole.
-            shown, removed = lines_without_secrets([step.command for step in macro.steps])
+            shown, removed = lines_without_secrets([step.command for step in steps])
             has_secrets = has_secrets or removed
             for index in masked:
                 shown[index] = REMOVED
-            for i, step in enumerate(macro.steps):
-                if stopped.is_set():
-                    log.info("Macro playback stopped at step %d/%d", i + 1, total)
-                    end(False, f"Stopped at step {i + 1}/{total}")
-                    return
-
-                if i > 0 and step.delay_ms > 0:
-                    delay = step.delay_ms / 1000.0
-                    if speed > 0:
-                        delay /= speed
-                    if stopped.wait(timeout=delay):
-                        end(False, f"Stopped during delay at step {i + 1}/{total}")
+            with ExitStack() as held:
+                if hold is not None:
+                    from src.core.device_manager import SendRefused
+                    try:
+                        held.enter_context(hold())
+                    except SendRefused as refused:
+                        end(False, PORT_NOT_HELD.format(why=refused))
+                        return
+                for step in steps:
+                    i = step.number - 1
+                    if stopped.is_set():
+                        log.info("Macro playback stopped at step %d/%d", i + 1, total)
+                        ended_early(i, f"Stopped at step {i + 1}/{total}")
                         return
 
-                # Send the exact string the gate classified. Never expand variables again
-                # here.
-                cmd = step.command
+                    if step.delay > 0 and stopped.wait(timeout=step.delay):
+                        ended_early(i, f"Stopped during delay at step {i + 1}/{total}")
+                        return
 
-                if progress:
-                    progress(i, total, f"Sending: {shown[i]}")
-                # Showing the step takes time, and STOP ALL may come meanwhile.
-                if stopped.is_set():
-                    log.info("Macro playback stopped at step %d/%d", i + 1, total)
-                    end(False, f"Stopped at step {i + 1}/{total}")
-                    return
-                try:
-                    send_command(cmd)
-                except BaseException as exc:
-                    log.error("Macro playback send error at step %d: %s", i + 1,
-                              type(exc).__name__)
-                    from src.core.action_resolver import _not_written
-                    from src.core.device_manager import SendRefused
+                    if progress:
+                        progress(i, total, f"Sending: {shown[i]}")
+                    # Showing the step takes time, and STOP ALL may come meanwhile.
+                    if stopped.is_set():
+                        log.info("Macro playback stopped at step %d/%d", i + 1, total)
+                        ended_early(i, f"Stopped at step {i + 1}/{total}")
+                        return
+                    try:
+                        send_command(step.command)
+                    except BaseException as exc:
+                        log.error("Macro playback send error at step %d: %s", i + 1,
+                                  type(exc).__name__)
+                        from src.core.action_resolver import _not_written
+                        from src.core.device_manager import SendRefused
 
-                    # A sender that refused the line because playback was stopped while it
-                    # waited for the port: nothing was sent, and the run was stopped.
-                    if isinstance(exc, SendRefused) and stopped.is_set():
-                        end(False, f"Stopped at step {i + 1}/{total}")
-                    # A refusal's words are the app's own and name a port. Any other error's
-                    # text may repeat the step, password and all.
-                    elif isinstance(exc, SendRefused) and not has_secrets:
-                        end(False, f"Send error at step {i + 1}: {exc}")
-                    elif isinstance(exc, SendRefused) or _not_written(exc):
-                        end(False, f"Send error at step {i + 1}: nothing was sent.")
-                    else:
-                        end(False, STEP_NOT_KNOWN.format(step=i + 1, total=total, shown=shown[i],
-                                                         rest=_not_sent(i + 1, total)))
-                    # Ctrl+C or the app's exit cut the send: the step is told, and the cut goes on.
-                    if not isinstance(exc, Exception):
-                        raise
-                    return
-                sent += 1
+                        if not isinstance(exc, Exception):
+                            # Ctrl+C or the app's exit cut the send: the step is told, no stop
+                            # step follows, and the cut goes on.
+                            nothing = isinstance(exc, SendRefused) or _not_written(exc)
+                            end(False, "Send error at step {}: nothing was sent.".format(i + 1)
+                                if nothing else STEP_NOT_KNOWN.format(
+                                    step=i + 1, total=total, shown=shown[i],
+                                    rest=_not_sent(i + 1, total)))
+                            raise
+                        # A sender that refused the line because playback was stopped while it
+                        # waited for the port: nothing was sent, and the run was stopped.
+                        if isinstance(exc, SendRefused) and stopped.is_set():
+                            ended_early(i, f"Stopped at step {i + 1}/{total}")
+                        # A refusal's words are the app's own and name a port. Any other error's
+                        # text may repeat the step, password and all.
+                        elif isinstance(exc, SendRefused) and not has_secrets:
+                            ended_early(i, f"Send error at step {i + 1}: {exc}")
+                        elif isinstance(exc, SendRefused) or _not_written(exc):
+                            ended_early(i, f"Send error at step {i + 1}: nothing was sent.")
+                        else:
+                            ended_early(i + 1, lambda rest, i=i: STEP_NOT_KNOWN.format(
+                                step=i + 1, total=total, shown=shown[i], rest=rest),
+                                may_have_gone=True)
+                        return
+                    sent.append(step.number)
 
-                # A mismatch fails playback. Without a reader we can only report the check as
-                # unverified.
-                pattern = (step.expected_response or "").strip()
-                if pattern:
-                    if read_response is not None:
-                        try:
-                            resp = read_response(_RESPONSE_TIMEOUT_S / (speed or 1.0)) or ""
-                        except Exception as exc:
-                            log.error("Macro playback read error at step %d: %s", i + 1,
-                                      type(exc).__name__)
-                            end(False, REPLY_NOT_READ.format(step=i + 1, total=total))
-                            return
-                        if not re.search(pattern, resp):
-                            log.info("Macro step %d response did not match", i + 1)
-                            end(False, REPLY_NOT_MET.format(step=i + 1, total=total))
-                            return
-                        met += 1
-                    else:
-                        unverified += 1
+                    # A mismatch fails playback. Without a reader we can only report the check
+                    # as unverified.
+                    if step.expect is not None:
+                        if read_response is not None:
+                            try:
+                                resp = read_response(step.reply_timeout) or ""
+                            except Exception as exc:
+                                log.error("Macro playback read error at step %d: %s", i + 1,
+                                          type(exc).__name__)
+                                ended_early(i + 1, REPLY_NOT_READ.format(step=i + 1, total=total))
+                                return
+                            if not step.expect.search(resp):
+                                log.info("Macro step %d response did not match", i + 1)
+                                ended_early(i + 1, REPLY_NOT_MET.format(step=i + 1, total=total))
+                                return
+                            met += 1
+                        else:
+                            unverified += 1
 
-            log.info("Macro playback complete: %s", macro.name)
+            log.info("Macro playback complete: %s", name)
             if progress:
                 progress(total, total, "Playback complete")
             if unverified:
@@ -876,19 +1093,18 @@ class MacroRecorder:
                 end(True, "Playback complete")
 
         except Exception as exc:
-            # The completion callback re-enables Play even when a malformed step stops the
-            # worker.
+            # The completion callback re-enables Play even when a step's callback fails.
             log.error("Macro playback failed: %s", type(exc).__name__, exc_info=not has_secrets)
-            end(False, f"Playback error: {type(exc).__name__ if has_secrets else exc}")
+            if not said:
+                end(False, f"Playback error: {type(exc).__name__ if has_secrets else exc}")
         except BaseException as exc:
             log.error("Macro playback interrupted: %s", type(exc).__name__)
             if not said:
-                end(False, RUN_INTERRUPTED.format(sent=sent, total=total,
-                                                  rest=_not_sent(sent, total)))
+                end(False, RUN_INTERRUPTED.format(sent=len(sent), total=total,
+                                                  rest=_not_sent(len(sent), total)))
             raise
         finally:
-            with self._lock:
-                self._playing = False
+            self._release(run)
 
     @staticmethod
     def _substitute_variables(command: str, variables: dict[str, str]) -> str:
@@ -926,7 +1142,12 @@ class MacroRecorder:
 
         Returns:
             Path to the saved file.
+
+        Raises:
+            MacroInvalid: The macro breaks a rule a saved macro keeps; nothing is written.
         """
+        # A file the app writes is one it can load and list again.
+        _checked({**macro.to_dict()}, macro.name or "This macro")
         if path is None:
             safe_name = file_stem(macro.name)
             # With the container enabled, a locked gate or failed save must never leave a
@@ -966,6 +1187,7 @@ class MacroRecorder:
         Raises:
             FileNotFoundError: If the file does not exist.
             json.JSONDecodeError: If the file is not valid JSON.
+            MacroInvalid: The file is no valid macro; its words name the file and the step.
         """
         # Never retry a failed container authentication as plain JSON.
         from src.security import secure_store
@@ -975,6 +1197,7 @@ class MacroRecorder:
                 raise FileNotFoundError(f"Secure container is locked or entry missing: {path}")
         else:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
+        _checked(data, Path(path).name)
         original = Macro.from_dict(data)
         macro = original.with_inputs()
         if original != macro:
@@ -995,7 +1218,7 @@ class MacroRecorder:
                     continue  # skip metadata dotfiles (e.g. the .seeded.json seed ledger)
                 try:
                     data = json.loads(f.read_text(encoding="utf-8"))
-                    if not isinstance(data, dict):
+                    if not _playable(data, f.name):
                         continue
                     steps = data.get("steps")
                     macros.append({
@@ -1017,7 +1240,7 @@ class MacroRecorder:
                     data = secure_store.load("macros", name)
                 except Exception:
                     continue
-                if not data or not isinstance(data, dict):
+                if not data or not _playable(data, name):
                     continue
                 steps = data.get("steps")
                 macros.append({

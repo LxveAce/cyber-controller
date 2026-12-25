@@ -8,7 +8,9 @@ from src.core import safety
 from src.core.macro_recorder import (
     Macro,
     MacroRecorder,
+    MacroRun,
     MacroStep,
+    Playback,
     _builtin_macros_dir,
     is_offensive_macro,
     macro_danger,
@@ -61,7 +63,7 @@ def test_play_reports_whether_playback_started(tmp_path):
 
     assert recorder.play(_macro("attack -t deauth"), send_command=sent.append,
                          async_=False) is False
-    recorder._playing = True
+    recorder._runs[""] = MacroRun("", Playback(0))
     assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False) is False
     assert sent == ["scanall"]
 

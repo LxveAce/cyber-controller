@@ -9,7 +9,7 @@ import pytest
 
 from src.core.host_shell import HostShellSession
 from src.core.lifecycle import dispatch_owned
-from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+from src.core.macro_recorder import Macro, MacroRecorder, MacroRun, MacroStep, Playback
 
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt, SystemExit])
@@ -66,7 +66,7 @@ def test_macro_finalizes_control_exit_independently_of_outcome(monkeypatch, tmp_
 
 def test_declined_macro_finalizes_without_clearing_another_playback(tmp_path):
     recorder = MacroRecorder(tmp_path)
-    recorder._playing = True
+    recorder._runs[""] = MacroRun("", Playback(0))
     finalized = []
     recorder.play(Macro("inert"), lambda command: pytest.fail("no commands expected"),
                   on_exit=lambda: finalized.append(True))

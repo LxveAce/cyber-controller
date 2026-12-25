@@ -97,6 +97,15 @@ class Case:
             return self.resolved
         return self.resolved[:self.at - 1 if self.ending == NOTHING_SENT else self.at]
 
+    @property
+    def sent_to_a_marauder(self) -> list[str]:
+        """What a board the macro was recorded on as Marauder receives: a run that ended early
+        after a step went, or may have, also sends the steps after it that stop a Marauder."""
+        if self.ending == PLAYS or not (self.sent or self.ending == MAY_HAVE_GONE):
+            return self.sent
+        after = self.resolved[self.at if self.ending != NOTHING_SENT else self.at - 1:]
+        return self.sent + [command for command in after if command == "stopscan"]
+
     def ended(self) -> tuple[bool, str]:
         total = len(self.commands)
         return {
@@ -232,7 +241,7 @@ def test_a_run_through_the_workspace_shows_no_value(web, monkeypatch, caplog, ca
                                             "variables": case.saved_inputs, "confirm": True})
 
     assert response.status_code == 202, response.get_json()
-    assert conn.wire == [command + "\n" for command in case.sent]
+    assert conn.wire == [command + "\n" for command in case.sent_to_a_marauder]
     assert len(done) == 1 and done[0]["success"] is case.ended()[0]
     assert done[0]["message"].startswith(case.ended()[1])
     assert pieces(case.values, done, web.audit.records, logged(caplog)) == []

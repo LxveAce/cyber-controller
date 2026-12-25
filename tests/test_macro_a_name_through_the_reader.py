@@ -14,7 +14,9 @@ from tests.test_recon_a_name_through_the_reader import Board, row
 WANTED = "Scanning for APs"
 CHECK = MacroStep(command="scanap", expected_response=WANTED)
 THEN = MacroStep(command="stopscan")
-NOT_MET = "Step 1 of 2: the reply did not match what this step expects. The macro stopped here."
+#: The run stops at the check, and the macro's stop step still goes.
+NOT_MET = ("Step 1 of 2: the reply did not match what this step expects. The macro stopped here. "
+           "Stop step 2 was sent.")
 NAMES = {"inside its row": b"Tracker\n" + WANTED.encode() + b" and Stations\nx",
          "whole": b"\n" + WANTED.encode() + b"\n"}
 
@@ -68,7 +70,7 @@ def test_a_name_that_writes_only_a_part_of_the_line_meets_nothing_and_the_run_st
         monkeypatch, tmp_path):
     sent, done = played(monkeypatch, tmp_path, [row(b"Scanning for AP") + b"#scanap\r\n", b""])
 
-    assert sent == ["scanap"]
+    assert sent == ["scanap", "stopscan"]
     assert done == [(False, NOT_MET)]
 
 
@@ -81,7 +83,7 @@ def test_names_that_fill_the_reader_before_the_board_answers_stop_the_run(monkey
 
     sent, done = played(monkeypatch, tmp_path, [filling + board_says, b""])
 
-    assert sent == ["scanap"]
+    assert sent == ["scanap", "stopscan"]
     assert done == [(False, NOT_MET)]
 
 
