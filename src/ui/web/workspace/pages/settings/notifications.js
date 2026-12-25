@@ -63,6 +63,7 @@
     let view = render(host, context);
     return {
       get ready() { return view?.ready; },
+      updateQuiet(hours) { view?.updateQuiet(hours); },
       update(next) {
         if (!view || next.documentId !== context.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= context.revision) return false;
@@ -262,7 +263,11 @@
         add(panel, "span", "Quiet state unknown. Reload preferences to check.", "ws-warning");
         return;
       }
-      const muted = quiet.quiet;
+      if (quiet.quiet_hours_until) {
+        add(panel, "span", "Quiet hours on until " + quiet.quiet_hours_until.replace("T", " "), "ws-warning");
+        if (!quiet.temporary_quiet) return;
+      }
+      const muted = quiet.temporary_quiet ?? quiet.quiet;
       const minutes = Math.ceil(quiet.quiet_seconds / 60);
       const left = muted && minutes > 0 ? " · " + minutes + " min left at last check" : "";
       add(panel, "span", (muted ? "Quiet on" : "Quiet off") + left, muted ? "ws-warning" : "");
@@ -274,8 +279,8 @@
             quiet = await api("quiet", "POST", request);
             drawQuiet();
             banner?.refresh?.();
-            report(quiet?.quiet === !muted ? "Quiet setting updated." : "Quiet state unknown. Reload to check.",
-              quiet?.quiet !== !muted);
+            const changed = (quiet?.temporary_quiet ?? quiet?.quiet) === !muted;
+            report(changed ? "Quiet setting updated." : "Quiet state unknown. Reload to check.", !changed);
             return panel.querySelector("button");
           });
       });
@@ -287,6 +292,7 @@
         const volume = fields.volume.value;
         try {
           resolve("preview", { tone, volume });
+          if (quiet?.quiet_hours_until) return report("Wait until quiet hours end before previewing.", true);
           if (quiet?.quiet) return report("Resume notifications before previewing.", true);
           if (tone === "silent" || !fields.tones.checked || volume === "off") {
             return report("Choose an audible tone and turn on Sounds and Volume.", true);
@@ -410,6 +416,9 @@
       const root = panels[key];
       root.replaceChildren();
       const panel = group(root, title + " · " + entries.length + "/" + limit);
+      if (personal.unreadable?.includes(key)) {
+        add(panel, "p", title + " could not be read. The next list edit will replace its saved entries.", "ws-warning");
+      }
       add(panel, "p", key === "watch" ? "Match a name prefix, use * or ?, or enter an address." :
         "Skip future notices. Saved alerts and WiGLE exclusions stay unchanged.", "ws-secondary");
       const line = add(panel, "div", "", "notice-line");
@@ -427,8 +436,12 @@
         }
         const saved = await api("lists", "POST", { [key]: next });
         if (!validLists(saved) || JSON.stringify(saved[key]) !== JSON.stringify(next)) throw Error();
-        personal[key] = saved[key];
+        const reset = personal.unreadable || [];
+        personal = saved;
         drawList(key);
+        for (const other of reset) {
+          if (key !== other) drawList(other);
+        }
         report(title + " saved.");
         return panels[key].querySelector("input");
       }
@@ -582,6 +595,12 @@
     if (unavailable) report(unavailable, true);
     return {
       ready: unavailable ? Promise.resolve() : run(load, true),
+      updateQuiet({active, nextChange}) {
+        if (!quiet) return;
+        quiet.quiet_hours_until = active ? nextChange : null;
+        quiet.quiet = active || quiet.temporary_quiet;
+        drawQuiet();
+      },
       destroy() {
         life.abort();
         cancel();

@@ -214,6 +214,7 @@ def register(app, ctx):
             watch = _status("alert_watch", ctx.service("alert_watch"))
             return dict(session_id=current.session.id, stopping=stopping,
                         quiet=watch.get("quiet") if isinstance(watch, dict) else None,
+                        quiet_hours_until=watch.get("quiet_hours_until") if isinstance(watch, dict) else None,
                         **current.warning_snapshot())
 
     @app.route("/api/drive/preflight")

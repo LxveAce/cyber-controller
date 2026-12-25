@@ -21,9 +21,15 @@ from src.core.field.security import keep_label, parse_security
 
 from . import quiet_hours
 from .categories import load_categories
-from .classify import GRADES, Verdict, classify_ble, classify_frame, classify_operator, classify_wifi
+from .classify import (
+    GRADES,
+    Verdict,
+    classify_ble,
+    classify_frame,
+    classify_operator,
+    classify_wifi,
+)
 from .evidence_log import EvidenceLog
-
 
 FIRST_HIT = {"flock", "alpr", "axon", "ring", "camera", "glasses", "drone", "hacker", "lorawan", "mine"}
 FIXED = {"flock", "alpr", "ring", "camera", "raven", "lorawan"}

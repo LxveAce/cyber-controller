@@ -3,7 +3,9 @@
 import json
 import os
 import sys
+import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -12,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from src.config import settings
+from src.core.alerts import drive_watch
 from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive import service
@@ -266,7 +269,11 @@ def test_enable_only_for_this_drive(tmp_path):
 if __name__ == "__main__":
     home = Path(os.environ["CC_ISO_HOME"])
     assert home.resolve() == Path.home().resolve()
-    with opened(home) as (client, _, live):
+    monday = datetime(2026, 1, 5, 22, 30)
+    with (opened(home) as (client, _, live),
+          patch.object(drive_watch, "time", wraps=time) as clock,
+          patch("src.ui.web.workspace.handlers.wire_notifications._now", return_value=monday)):
+        clock.time.return_value = monday.timestamp()
         for line in sys.stdin:
             request = json.loads(line)
             if "sample" in request:

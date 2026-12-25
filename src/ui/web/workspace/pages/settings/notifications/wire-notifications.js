@@ -30,6 +30,8 @@
     add(panel, "h3", "Quiet hours");
     const fields = add(panel, "div", "", "notice-fields");
     const notice = add(fields, "p", "", "ws-secondary");
+    add(fields, "p", "Quiet hours silence Drive alerts, survey tones and audio cues " +
+      "while Recon and survey notices stay visible.", "ws-secondary");
     const times = add(fields, "div", "", "notice-line");
     const enabled = field(times, "Use quiet hours", "checkbox");
     const start = field(times, "Start", "time");
@@ -76,19 +78,26 @@
       const timing = !hours.enabled ? "Off" : active ? "Active" : "Inactive";
       const next = nextChange ? " · " + (active ? "Ends " : "Starts ") +
         nextChange.replace("T", " ") : "";
-      state.textContent = "Saved window · " + timing + " at " + checkedAt.slice(11, 16) + next + " · " +
+      state.textContent = result.unreadable ? "Saved quiet hours could not be read. Defaults are shown." :
+        "Saved window · " + timing + " at " + checkedAt.slice(11, 16) + next + " · " +
         hours.start + " to " + hours.end + " · " + hours.days.map(day => week[day]).join(", ");
       update();
-      status.textContent = result.written === false ? "Changes last only until the app closes." :
+      status.textContent = result.unreadable ? "Review and save to replace the unreadable settings." :
+        result.written === false ? "Changes last only until the app closes." :
         result.written ? "Quiet hours saved." : "Quiet hours loaded.";
     }
 
     async function run(id) {
       const request = requests[id];
-      const result = await context.invoke(id, request);
-      if (!signal.aborted && request === requests[id] && !result) {
-        status.textContent = id === hoursRead ? "Quiet hours unavailable. Reload to check." :
-          "Save cancelled or unverified. Check the command status before retrying.";
+      const reply = await context.attempt(id, request);
+      if (signal.aborted || reply.state === "done") return;
+      if (id === hoursRead) {
+        if (!revision) state.textContent = "";
+        status.textContent = "Quiet hours unavailable. Reload to check.";
+      } else if (reply.state === "unknown") {
+        status.textContent = "Quiet hours save status unknown. Reload quiet hours to check.";
+      } else if (request === requests[id]) {
+        status.textContent = "Save refused or cancelled. Review your changes before retrying.";
       }
     }
     fields.addEventListener("input", update, {signal});
@@ -96,9 +105,9 @@
     save.addEventListener("click", () => run(hoursWrite), {signal});
     doc.getElementById("document").addEventListener("result", ({detail}) => {
       if (detail?.kind === "quietHours") show(detail);
-      // Let the sibling policy read finish before starting another shell request.
-      if (detail?.kind === "policyLoaded" && !revision && !read.disabled) run(hoursRead);
     }, {signal});
+    if (!read.disabled) run(hoursRead);
+    else state.textContent = context.registry.reason(hoursRead, context);
     return {panel, destroy() {
       life.abort();
       delete requests[hoursRead];
@@ -208,10 +217,11 @@
       }
       pending = request;
       try {
-        const result = await context.invoke(id, request);
+        const reply = await context.attempt(id, request);
         options.signal.throwIfAborted();
-        if (!result) return reject("Save cancelled or unverified. Check the command status.");
-        if (!result.written) return reject("The change lasts only until the app closes.");
+        if (reply.state === "refused") return reject("Save refused or cancelled. Review your changes.");
+        if (reply.state !== "done") throw Error("Save status unknown.");
+        if (!reply.result.written) return reject("The change lasts only until the app closes.");
         return host.fetch(url, {method: "GET", signal: options.signal});
       } finally {
         pending = null;
@@ -261,6 +271,8 @@
         status.textContent = label + " · " + detail.count + " entries · " + detail.type +
           (detail.written ? " · Saved" : " · Only until the app closes");
         if (!pending) root.querySelector('[data-command="notifications.load"]')?.click();
+      } else if (detail?.kind === "quietHours" && detail.written !== undefined) {
+        form.updateQuiet(detail);
       } else if (detail?.kind === "preferencesSaved") {
         preview(true);
         if (!detail.written) status.textContent = "Changes last only until the app closes.";

@@ -10,7 +10,6 @@ from flask import abort
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.field.hub import FieldHub
 
-
 _MODES = {
     "all": "Enable local and external detector notices.",
     "local": "Enable local notices and detach external detector notices.",
@@ -111,6 +110,7 @@ def bind(services):
             counts = recorder.counters()
             return dict(kind="liveNotices", mode=_current(watch)[0], stamp=_stamp(watch),
                         recording=recorder.session.id, quiet=status["quiet"],
+                        quiet_hours_until=status["quiet_hours_until"],
                         notices=counts["alerts"], observations=counts["placed"] + counts["unplaced"],
                         saved=status["evidence_saved"], missed=status["evidence_missed"],
                         dropped=status["dropped"] + counts["dropped"], errors=status["errors"])

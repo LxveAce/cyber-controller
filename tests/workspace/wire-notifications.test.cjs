@@ -9,14 +9,15 @@ const {createInterface} = require("node:readline");
 const origin = "http://localhost";
 const path = "/work/settings/notifications";
 
-async function open(t) {
+async function open(t, {refusePolicy = false, damaged = false} = {}) {
   assert.ok(process.env.CC_ISO_HOME);
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_notifications"],
-    {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
+    {windowsHide: true, stdio: ["pipe", "pipe", "inherit"],
+      env: {...process.env, TEST_DAMAGED_NOTICES: damaged ? "1" : ""}});
   const ended = once(app, "exit");
   t.after(async () => {
     app.stdin.end();
@@ -53,6 +54,9 @@ async function open(t) {
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
       name === "content-type" || name === "x-csrf-token" || name.startsWith("x-workspace-")));
     const item = {path: url.pathname, headers, method: req.method(), data: req.postData()};
+    if (refusePolicy && item.method === "POST" && JSON.parse(item.data).id === "policy.load") {
+      return route.fulfill({status: 403, json: {refused: true}});
+    }
     const {writes, ...response} = await send(item);
     if (item.method === "POST") {
       const event = JSON.parse(item.data);
@@ -64,8 +68,11 @@ async function open(t) {
   await page.goto(origin + path);
   const panel = page.locator('section.notifications[aria-label="Notifications"]');
   await panel.getByText("Preferences loaded.").waitFor();
-  await page.getByText("Saved selections loaded.").waitFor();
-  await panel.getByText("Quiet hours loaded.").waitFor();
+  if (!refusePolicy) {
+    await page.getByText("Saved selections loaded.").waitFor();
+    await page.getByText("Drive preferences loaded.", {exact: true}).waitFor();
+  }
+  if (!damaged) await panel.getByText("Quiet hours loaded.").waitFor();
   assert.equal(await panel.count(), 1);
   const review = page.locator("body > dialog[open]");
   async function accept(id, risk) {
@@ -80,6 +87,39 @@ async function open(t) {
   return {page, panel, accept, read, posts, errors, review, send};
 }
 
+test("Quiet hours load even when the policy read is refused", async t => {
+  const {panel, errors} = await open(t, {refusePolicy: true});
+  assert.ok(await panel.getByLabel("Use quiet hours").isEnabled());
+  assert.deepEqual(errors, []);
+});
+
+test("Unreadable settings show a warning and can be replaced", async t => {
+  const {panel, accept, errors} = await open(t, {damaged: true});
+  await panel.getByText(/Saved quiet hours could not be read/).waitFor();
+  await panel.getByText(/My alerts could not be read/).waitFor();
+  await panel.getByLabel("Use quiet hours").check();
+  await panel.getByRole("button", {name: /Save quiet hours/}).click();
+  await accept("notifications.saveHours", "WRITES");
+  await panel.getByText("Quiet hours saved.").waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("Lost confirmations leave the save outcome unknown", async t => {
+  const {page, panel, accept, errors} = await open(t);
+  await page.route("**/api/work/invoke", route => route.request().headers()["x-workspace-confirm"] ?
+    route.abort() : route.fallback());
+  await panel.getByLabel("Use quiet hours").check();
+  await panel.getByRole("button", {name: /Save quiet hours/}).click();
+  await accept("notifications.saveHours", "WRITES");
+  await panel.getByText(/Quiet hours save status unknown/).waitFor();
+  await panel.getByLabel("Name, pattern or address", {exact: true}).fill("Desk");
+  await panel.getByLabel("Name, pattern or address", {exact: true}).press("Enter");
+  await panel.locator("dialog[open]").getByRole("button", {name: /^Add/}).click();
+  await accept("notifications.add", "WRITES");
+  await panel.getByText(/Save status unknown\. Reload preferences/).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("Local quiet hours show the next change and reject a stale review", async t => {
   const {page, panel, accept, posts, errors, review, send} = await open(t);
   const hours = panel.getByRole("region", {name: "Quiet hours"});
@@ -90,8 +130,8 @@ test("Local quiet hours show the next change and reject a stale review", async t
   const read = hours.getByRole("button", {name: "Reload quiet hours"});
   const raw = page.locator("#work-raw");
   async function check(active, next, days) {
-    const result = posts.at(-1).result;
-    assert.deepEqual(JSON.parse(await raw.textContent()), result);
+    const result = posts.findLast(post => post.result?.kind === "quietHours").result;
+    assert.deepEqual(JSON.parse(await raw.textContent()), posts.at(-1).result);
     assert.equal(result.active, active);
     assert.equal(result.nextChange, next);
     assert.deepEqual(result.hours.days, days);
@@ -105,7 +145,8 @@ test("Local quiet hours show the next change and reject a stale review", async t
     }
   }
   await check(false, null, [0, 1, 2, 3, 4, 5, 6]);
-  await hours.getByText(/stay in the feed/).waitFor();
+  await hours.getByText(/next time that device is heard/).waitFor();
+  await hours.getByText(/survey tones.*Recon/i).waitFor();
   await use.check();
   for (const day of ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
     await hours.getByLabel(day, {exact: true}).uncheck();
@@ -118,9 +159,9 @@ test("Local quiet hours show the next change and reject a stale review", async t
   await hours.getByLabel("Mon").check();
   await save.click();
   await review.getByText(/the next day/).waitFor();
-  await review.getByText(/stay in the feed/).waitFor();
+  await review.getByText(/next time that device is heard/).waitFor();
   await review.getByText("Cancel", {exact: true}).click();
-  await hours.getByText(/Save cancelled/).waitFor();
+  await hours.getByText(/Save refused or cancelled/).waitFor();
   assert.equal(posts.at(-1).status, 428);
   await page.locator("main").focus();
   await page.keyboard.press("Control+k");
@@ -132,6 +173,7 @@ test("Local quiet hours show the next change and reject a stale review", async t
   await check(true, "2026-01-06T06:00+00:00", [0]);
   await page.reload();
   await hours.getByText("Quiet hours loaded.").waitFor();
+  await page.getByText("Drive preferences loaded.", {exact: true}).waitFor();
   await check(true, "2026-01-06T06:00+00:00", [0]);
   await start.fill("09:00");
   await end.fill("12:00");
@@ -159,7 +201,7 @@ test("Local quiet hours show the next change and reject a stale review", async t
     "X-Workspace-Decision": JSON.parse(challenge.body).decision, "X-Workspace-Confirm": "true"}});
   assert.equal(other.status, 200);
   await accept("notifications.saveHours", "WRITES");
-  await hours.getByText(/Save cancelled/).waitFor();
+  await hours.getByText(/Save refused or cancelled/).waitFor();
   assert.equal(posts.at(-1).status, 409);
   assert.equal(await use.isChecked(), false);
   await read.click();
@@ -342,7 +384,7 @@ test("Personal and silence lists use one reviewed edit and keep private values o
       "X-Workspace-Decision": JSON.parse(challenge.body).decision, "X-Workspace-Confirm": "true"}});
     assert.equal(other.status, 200);
     await accept("notifications.add", "WRITES");
-    await panel.getByText(/Save cancelled or unverified/).waitFor();
+    await panel.getByText(/Save refused or cancelled/).waitFor();
     assert.equal(posts.at(-1).status, 403);
     assert.equal(posts.at(-1).writes, other.writes);
     assert.equal(await watch.inputValue(), "Still here");

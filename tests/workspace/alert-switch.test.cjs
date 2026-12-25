@@ -106,6 +106,23 @@ test("Live notices change on the same drive through the Notifications shell", as
   assert.deepEqual(calls.filter(c => c.id === "driveNotices.apply" && c.status === 200)
     .map(c => c.mode), ["local", "paused", "all"]);
 
+  const hours = page.getByRole("region", {name: "Quiet hours", exact: true});
+  await hours.getByLabel("Use quiet hours").check();
+  await hours.getByRole("button", {name: /Save quiet hours/}).click();
+  await confirm.click();
+  await hours.getByText("Quiet hours saved.").waitFor();
+  await page.getByText(/Quiet hours on until 2026-01-06 06:00/).waitFor();
+  assert.equal(await page.locator('[data-command="notifications.resume"]').count(), 0);
+  await check.click();
+  await panel.getByText(/Quiet hours on until 2026-01-06 06:00/).waitFor();
+  await page.goto(origin + "/work/capture/drive");
+  await page.getByText(/Detection alerts quiet.*Quiet hours on until 2026-01-06 06:00/).waitFor();
+  await page.goto(origin + "/work/settings/notifications");
+  await page.getByText("Preferences loaded.", {exact: true}).waitFor();
+  await page.getByText(/Quiet hours on until 2026-01-06 06:00/).first().waitFor();
+  assert.equal(await page.locator('[data-command="notifications.resume"]').count(), 0);
+  await check.click();
+  await shown(record);
   await choose("local");
   assert.equal((await send({finish: true})).state, "stopped");
   await confirm.click();
