@@ -953,6 +953,8 @@
       } catch (error) {
         win.console.error("Stop on leaving was not confirmed.", error);
         if (!signal.aborted) warnStop();
+      } finally {
+        if (!signal.aborted) frame.refreshSafety?.();
       }
     }
 
@@ -1124,11 +1126,28 @@
       try {
         command = access.registry.resolve(event, access);
       } catch {
-        if (mapCommand) return REFUSED;
-        status.textContent = access.registry.reason(event.id, access) ||
-          "Check the command inputs and reopen the menu.";
+        command = access.registry.commands?.find(item => item.id === event.id);
+        if (!mapCommand) {
+          status.textContent = access.registry.reason(event.id, access) ||
+            "Check the command inputs and reopen the menu.";
+        }
+        refreshAfter(command);
         return REFUSED;
       }
+      try {
+        return await runCommand(event, command, mapCommand, quiet, own);
+      } finally {
+        refreshAfter(command);
+      }
+    }
+
+    function refreshAfter(command) {
+      if (!signal.aborted && command?.dangerClass.some(name => name !== "READ")) {
+        frame.refreshSafety?.();
+      }
+    }
+
+    async function runCommand(event, command, mapCommand, quiet, own) {
       if (mapCommand) {
         if (command.page !== route.slug || command.confirmation !== "none" ||
             command.dangerClass.length !== 1 || command.dangerClass[0] !== "READ") return REFUSED;

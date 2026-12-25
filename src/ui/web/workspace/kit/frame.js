@@ -27,6 +27,8 @@
     return { label: armed ? "ARMED" : safe ? "SAFE" : "NOT SURE", reasons };
   }
 
+  const safetyLifetime = 30000;
+
   async function readSafety(fetch) {
     const unknown = words => ({not_known: [{words}]});
     try {
@@ -258,6 +260,7 @@
     let online = false;
     let evidence = {reason: "Waiting for a safety reading."};
     let readId = 0;
+    let expiry;
     let review = null;
     let menu = null;
     let returnTo;
@@ -286,13 +289,27 @@
       doc.dispatchEvent(new CustomEvent(name, { detail: { documentId, revision, ...detail } }));
     }
 
+    function setEvidence(next) {
+      clearTimeout(expiry);
+      evidence = next;
+      if (next.at) {
+        const remaining = safetyLifetime - (now() - next.at);
+        if (remaining > 0 && remaining <= safetyLifetime) {
+          expiry = setTimeout(() => setEvidence({reason: "Safety reading expired."}), remaining);
+        } else {
+          evidence = {reason: "Safety reading expired or time unknown."};
+        }
+      }
+      drawLamp();
+    }
+
     function drawLamp() {
       const safety = evidence.value;
       const reading = lamp(safety, snapshot.consent === true
         || doc.querySelector("#bc-consent:checked, #macro-consent:checked") !== null);
       const age = Math.max(0, Math.floor((now() - evidence.at) / 1000));
       const origin = evidence.reason || evidence.source + " · " +
-        (Number.isFinite(age) ? age + " s ago" : "Time unknown");
+        age + " s ago · valid for " + safetyLifetime / 1000 + " s";
       const button = get("lamp");
       button.textContent = reading.label;
       button.dataset.state = reading.label;
@@ -309,12 +326,12 @@
     }
 
     async function refreshSafety() {
+      if (life.signal.aborted || !online) return;
       const id = ++readId;
+      setEvidence({reason: "Waiting for a current safety reading."});
+      const at = now();
       const state = await readSafety(adapters.fetch);
-      if (readId === id && online) {
-        evidence = {value: state, at: now(), source: "/api/safety-state"};
-        drawLamp();
-      }
+      if (readId === id) setEvidence({value: state, at, source: "/api/safety-state"});
     }
 
     let decideWithdrawal;
@@ -462,7 +479,7 @@
       doc.querySelector("main").scrollTop = 0;
       const sent = log.press(list(picked().devices).filter(device => device.port));
       emit("stopRequested", { press: log.presses[0].number });
-      return sent;
+      return sent.finally(() => { refreshSafety(); });
     }
 
     function choose(deviceId) {
@@ -473,7 +490,7 @@
     function update(next) {
       if (next.documentId === snapshot.documentId && next.revision <= snapshot.revision) return;
       if (review) closeDialog();
-      const wasOnline = online;
+      const initial = snapshot.revision < 0;
       online = next.connected === true;
       if (online || snapshot.revision < 0) snapshot = next;
       else snapshot = { ...snapshot, revision: next.revision };
@@ -498,15 +515,14 @@
       get("command-announcement").textContent = snapshot.notice || "";
       if (!online) {
         ++readId;
-        evidence = {reason: "Offline. No current safety reading."};
-      } else if (next.safety != null) {
+        setEvidence({reason: "Offline. No current safety reading."});
+      } else if (next.safety != null && (initial || !adapters.fetch)) {
         ++readId;
-        evidence = {value: next.safety, source: "Workspace snapshot",
-          at: next.readAt == null ? now() : new Date(next.readAt)};
-      } else if (!wasOnline && adapters.fetch) {
+        setEvidence({value: next.safety, source: "Workspace snapshot",
+          at: next.readAt == null ? now() : new Date(next.readAt)});
+      } else {
         refreshSafety();
       }
-      drawLamp();
       if (online && next.owed_stops) log.updateOwed(next.owed_stops);
     }
 
@@ -808,6 +824,7 @@
       compose: options => compose(doc, options, adapters.fetch),
       destroy() {
         life.abort();
+        clearTimeout(expiry);
         ++readId;
         if (dialog.open) closeDialog();
         menus.replaceChildren();

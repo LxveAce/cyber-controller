@@ -50,6 +50,7 @@ async function page({menus} = {}) {
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
       return frame = {updateOwed() {}, update() {}, destroy() {},
+        reads: 0, refreshSafety() {this.reads++;},
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
@@ -96,6 +97,29 @@ async function page({menus} = {}) {
 
 // The reply of a command that ran, as the door sends it.
 const ran = (id, result) => ({id, documentId: "doc", revision: 3, result});
+
+test("only a non-READ settlement supersedes the lamp, including refusal and lost replies", async () => {
+  const p = await page();
+  p.hold("look");
+  const read = p.app.attempt("look");
+  await p.release("look", ran("look", {}));
+  assert.equal((await read).state, "done");
+  assert.equal(p.frame.reads, 0);
+  p.hold("stop");
+  for (const [reply, code, expected] of [
+    [ran("stop", {}), 200, "done"], [{refused: true}, 403, "refused"], [{}, 502, "unknown"]
+  ]) {
+    const before = p.frame.reads;
+    const pending = p.app.attempt("stop");
+    await p.tick();
+    assert.equal(p.frame.reads, before);
+    await p.release("stop", reply, code);
+    assert.equal((await pending).state, expected);
+    assert.equal(p.frame.reads, before + 1);
+  }
+  assert.equal((await p.app.attempt("broken")).state, "refused");
+  assert.equal(p.frame.reads, 4);
+});
 
 test("stop reaches the receipt log offline and during review", async () => {
   const p = await page();
