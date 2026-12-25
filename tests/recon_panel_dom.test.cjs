@@ -300,9 +300,14 @@ test("controls that would be a second stop for one action are out of the tab ord
   assert.deepEqual([log.getAttribute("role"), log.getAttribute("tabindex")], ["region", "0"]);
 });
 
-test("a built-in scan that found no host says what to try, and the down hosts can be listed", async () => {
-  const r = await opened([host("127.0.0.1", { status: "down", reason: "no-response" })],
+for (const [reason, shown] of [["no response, seems down", "no response, seems down"],
+                               ["no-response", "seems down (no-response)"],
+                               ["", "seems down (no response)"]]) {
+test("a built-in scan that found no host says what to try, and the down hosts can be listed: " +
+     (reason || "no reason"), async () => {
+  const r = await opened([host("127.0.0.1", { status: "down", reason })],
     { hosts_up: 0, command: "builtin -p common 127.0.0.1" });
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "0 up, 1 seem down (no response)");
   const panel = byId(r.root, "recon-panel");
   assert.match(panel.textContent, /^No host answered the check for live hosts\. 1 host did not answer/);
   assert.match(panel.textContent, /Turn off “Find live hosts first”/);
@@ -311,8 +316,9 @@ test("a built-in scan that found no host says what to try, and the down hosts ca
   down.checked = true;
   down.fire("change");
   assert.deepEqual(tagged(panel, "tr").slice(1).map(row => row.children.map(cell => cell.textContent)),
-    [["127.0.0.1", "", "", "", "down"]]);
+    [["127.0.0.1", "", "", "", shown]]);
 });
+}
 
 test("the Scan button comes after the options in the page", async () => {
   const r = rig();

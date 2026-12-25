@@ -1275,6 +1275,14 @@
       return sightingTables(all, "", () => [{ head: "Heard", cell: seen => cell(heard(seen)) }]);
     }
 
+    // A host that answered nothing may only be filtered, so it is shown as seeming down, in
+    // the words the scanners use. The scanner's own reason is shown where it sent one.
+    const SILENT_REASON = "no response, seems down";
+    function silentHost(host) {
+      if (host.reason === SILENT_REASON) return SILENT_REASON;
+      return "seems down (" + (host.reason || "no response") + ")";
+    }
+
     function hostsPanel() {
       const all = state.scan.hosts;
       const up = all.filter(host => host.status === "up");
@@ -1283,7 +1291,7 @@
       const ofBoard = state.scan.engine === "radio";
       showDownField.hidden = ofBoard;
       counts.textContent = ofBoard ? up.length + " answered"
-        : up.length + " up, " + (all.length - up.length) + " down";
+        : up.length + " up, " + (all.length - up.length) + " seem down (no response)";
       const shown = sortHosts(filterHosts(ui.showDown ? all : up, ui.filter), ui.sort, ui.descending);
       if (!shown.length) {
         const filtering = !!ui.filter.trim() && (ui.showDown ? all : up).length > 0;
@@ -1318,7 +1326,7 @@
           } },
         cell(address(host) || host.key, "mono"), cell(host.hostnames[0] || ""),
         cell(hardware(host)), cell(bestOs(host)),
-        cell(host.status === "up" ? String(openPorts(host)) : "down", "r"));
+        cell(host.status === "up" ? String(openPorts(host)) : silentHost(host), "r"));
       });
       return [table("Hosts", heads, rows)];
     }

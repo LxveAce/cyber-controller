@@ -486,7 +486,7 @@ test("a scan of another engine still counts hosts that are up and down, and can 
   listed(r)[0].click();
   await r.settle();
 
-  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 1 down");
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 1 seem down (no response)");
   assert.equal(byId(r.root, "recon-show-down-field").shown, true);
 });
 
@@ -510,7 +510,7 @@ test("the checkbox for hosts that are down comes back when a scan of another eng
 
   listed(r)[1].click();
   await r.settle();
-  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 0 down");
+  assert.equal(byId(r.root, "recon-host-counts").textContent, "1 up, 0 seem down (no response)");
   assert.equal(byId(r.root, "recon-show-down-field").shown, true);
 
   listed(r)[0].click();
