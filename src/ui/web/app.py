@@ -2431,7 +2431,31 @@ def create_app(
         except Exception:
             log.exception("gate-status read failed")
             return jsonify({"error": "The access gate's state could not be read."}), 503
-        return jsonify({**state, "configured": state["state"] == "configured"})
+        return jsonify({**state, "configured": state["state"] == "configured",
+                        "unprotected_files": _unprotected_files()})
+
+    _FILE_KINDS = {
+        "access_gate.json": "the access gate's settings",
+        "access_gate.lock": "the access gate's lock",
+        "vault.hdr.json": "the vault header",
+        "web_auth.json": "the web sign-in password",
+        "web_secret.key": "the web session key",
+        "web_lockout.json": "the web sign-in count",
+        "settings.json": "the app's settings",
+    }
+
+    def _unprotected_files() -> dict:
+        """How many of the app's files could not be made owner-only and, for a request made at
+        this computer, what each is and why. Never a path: it names the account."""
+        from src.security import win_acl
+        left = win_acl.unprotected()
+        if not gate_api.made_here(bool(trusted_proxy_ips)):
+            return {"count": len(left)}
+        return {"count": len(left), "files": [
+            {"kind": "a folder of the app's files" if Path(path).is_dir()
+             else _FILE_KINDS.get(Path(path).name, "another file of the app"),
+             "reason": reason}
+            for path, reason in left.items()]}
 
     # The web and desktop settings share an atomic, owner-only store. Return only
     # whether a WiGLE token is set. Saving the masked value must preserve the secret.

@@ -36,7 +36,13 @@ _unprotected_lock = threading.Lock()
 
 
 class AclNotApplied(OSError):
-    """The owner-only ACL could not be applied, and why."""
+    """The owner-only ACL could not be applied. Its words are fixed, as they are shown on the
+    status page; what the system said, which can name the file and so the account, is in
+    :attr:`detail` for the log."""
+
+    def __init__(self, words: str, detail: object = ""):
+        super().__init__(words)
+        self.words, self.detail = words, str(detail)
 
 
 @dataclass(frozen=True)
@@ -172,9 +178,10 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
             timeout=_ICACLS_TIMEOUT, creationflags=_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise AclNotApplied(f"icacls could not be run: {exc}") from exc
+        raise AclNotApplied("icacls could not be run", exc) from exc
     if proc.returncode != 0:
-        raise AclNotApplied(f"icacls ended with {proc.returncode}: {(proc.stderr or '').strip()}")
+        raise AclNotApplied("icacls refused to change the permissions",
+                            f"exit {proc.returncode}: {(proc.stderr or '').strip()}")
     try:
         import ctypes
         from ctypes import wintypes
@@ -205,7 +212,7 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         finally:
             kernel32.LocalFree(descriptor)
     except OSError as exc:
-        raise AclNotApplied(f"the explicit ACL could not be replaced: {exc}") from exc
+        raise AclNotApplied("the explicit ACL could not be replaced", exc) from exc
     return True
 
 
@@ -221,13 +228,15 @@ def owner_only(path: str | Path, *, is_dir: bool = False) -> Protection:
     if sys.platform != "win32":
         return Protection(key, applied=False, failed=False,
                           reason="not Windows: the POSIX mode bits hold")
+    detail = ""
     if not path.exists():
-        return Protection(key, applied=False, failed=True, reason="there is no such path")
-    try:
-        applied = _run_icacls(path, "(OI)(CI)F" if is_dir else "F")
-        reason = "" if applied else "the owner-only ACL was not applied"
-    except AclNotApplied as exc:
-        applied, reason = False, str(exc)
+        applied, reason = False, "the file was not there to protect"
+    else:
+        try:
+            applied = _run_icacls(path, "(OI)(CI)F" if is_dir else "F")
+            reason = "" if applied else "the owner-only ACL was not applied"
+        except AclNotApplied as exc:
+            applied, reason, detail = False, exc.words, exc.detail
     with _unprotected_lock:
         if applied:
             _unprotected.pop(key, None)
@@ -235,7 +244,7 @@ def owner_only(path: str | Path, *, is_dir: bool = False) -> Protection:
             _unprotected[key] = reason
     if not applied:
         log.warning("win_acl: %s is left on its inherited ACL, which other local accounts may "
-                    "be able to read: %s", path, reason)
+                    "be able to read: %s %s", path, reason, detail)
         return Protection(key, applied=False, failed=True, reason=reason)
     return Protection(key, applied=True, failed=False)
 

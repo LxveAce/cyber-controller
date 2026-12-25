@@ -33,17 +33,31 @@ def test_a_gate_file_left_on_its_inherited_permissions_is_listed(gate, monkeypat
 
 
 @windows_only
-def test_the_reason_icacls_gave_is_kept(tmp_path, monkeypatch):
+def test_what_icacls_said_goes_to_the_log_and_a_fixed_reason_is_kept(tmp_path, monkeypatch,
+                                                                    caplog):
     monkeypatch.setattr(win_acl, "_unprotected", {})
     target = tmp_path / "secret.json"
     target.write_text("{}", encoding="utf-8")
+    said = f"{target}: Access is denied."
     monkeypatch.setattr(win_acl.subprocess, "run", lambda *a, **k: SimpleNamespace(
-        returncode=5, stderr="Access is denied.", stdout=""))
+        returncode=5, stderr=said, stdout=""))
 
     made = win_acl.owner_only(target)
 
-    assert made.failed and "Access is denied." in made.reason
-    assert "Access is denied." in win_acl.unprotected()[str(target)]
+    assert made.failed and made.reason == "icacls refused to change the permissions"
+    assert win_acl.unprotected() == {str(target): "icacls refused to change the permissions"}
+    assert said in caplog.text
+
+
+@windows_only
+def test_a_path_that_is_not_there_is_listed(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_acl, "_unprotected", {})
+    gone = tmp_path / "gone.json"
+
+    made = win_acl.owner_only(gone)
+
+    assert made.failed
+    assert win_acl.unprotected() == {str(gone): "the file was not there to protect"}
 
 
 @windows_only
