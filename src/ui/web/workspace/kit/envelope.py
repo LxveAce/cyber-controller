@@ -10,6 +10,7 @@ import re
 import secrets
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
@@ -141,7 +142,8 @@ class Outcomes:
     Bounds: PER_DOCUMENT ended entries for one document and PER_USER for one user. When
     full, the oldest seen entry goes first. If none is seen, the oldest unseen one goes and
     `dropped` for that user rises by one, so the loss is counted and can be shown. A running
-    entry is never taken and does not count; how many run at once is bounded by the server.
+    entry is never taken and does not count. There is one for each request being served and
+    none besides: the wrapper's one exit ends any entry still running as unknown.
 
     A request id names one act: while its act runs, and while its entry is kept, the same
     user's id is refused.
@@ -183,13 +185,22 @@ class Outcomes:
     def _finish(self, entry, state, reason) -> None:
         """End *entry*. The bound counts ended entries, so room is made here, while this
         entry is still running and cannot be taken."""
+        finished = self._now()
         with self._lock:
-            self._make_room(entry.user, entry.document_id)
-            entry.state, entry.finished, entry.reason = state, self._now(), reason
+            self._end(entry, state, finished, reason)
 
-    def _stop(self, key) -> None:
+    def _stop(self, key, entry) -> None:
+        """The wrapper's one exit. It gives the id back and ends the entry as unknown if
+        nothing ended it on the way out, so no entry outlives its request. Its finish time
+        is then its start time: the clock may be what failed, and the act ended no earlier."""
         with self._lock:
             self._running.discard(key)
+            if entry.state == "running":
+                self._end(entry, "unknown", entry.started, UNKNOWN)
+
+    def _end(self, entry, state, finished, reason) -> None:
+        self._make_room(entry.user, entry.document_id)
+        entry.state, entry.finished, entry.reason = state, finished, reason
 
     def _make_room(self, user: str, document_id: str) -> None:
         for bound, held in (
@@ -261,17 +272,20 @@ class _Recorded:
             # A declared command's reason may hold its request's text: it leaves withheld.
             withhold = getattr(self._handler, "__dict__", {}).get("withhold")
             reason = error.description
-            outcomes._finish(entry, "refused",
-                             withhold(reason, invocation) if withhold else reason)
+            # The act's own refusal is what the caller hears; the exit ends a failed finish.
+            with suppress(Exception):
+                outcomes._finish(entry, "refused",
+                                 withhold(reason, invocation) if withhold else reason)
             raise
         except BaseException:
-            outcomes._finish(entry, "unknown", UNKNOWN)
+            with suppress(Exception):
+                outcomes._finish(entry, "unknown", UNKNOWN)
             raise
         else:
             outcomes._finish(entry, "done", None)
             return result
         finally:
-            outcomes._stop(key)
+            outcomes._stop(key, entry)
 
 
 def wrap_all(bound: dict[str, Callable], outcomes: Outcomes, lane_of: Any) -> dict[str, Callable]:

@@ -351,3 +351,114 @@ def test_an_act_that_leaves_by_system_exit_is_unknown():
     (entry,) = outcomes.unseen("ace")
     assert (entry.state, entry.reason) == ("unknown", envelope.UNKNOWN)
     assert act(wrapped, "ace", "leaving-act-1").description == DUPLICATE
+
+
+class ClockStopped(Exception):
+    pass
+
+
+def failing_finish(fails=lambda: True):
+    """A clock that answers when an act starts and, where *fails* says so, raises when it
+    ends. A start and an end are told apart by a mark on the request."""
+    from flask import g
+
+    def clock():
+        if "clock_started" not in g:
+            g.clock_started = True
+            return 1.0
+        if fails():
+            raise ClockStopped()
+        return 2.0
+    return clock
+
+
+def states_of(outcomes, user="ace"):
+    with outcomes._lock:
+        return [entry.state for entry in outcomes._entries.values() if entry.user == user]
+
+
+def test_a_finish_that_fails_still_ends_the_entry_and_the_failure_reaches_the_caller():
+    outcomes = envelope.Outcomes(failing_finish())
+    returns = outcomes.recording(lambda call: {}, commands.lane_of)
+
+    def raises(call):
+        raise RuntimeError("the act's own failure")
+
+    assert isinstance(act(returns, "ace", "finish-fails-1"), ClockStopped)
+    error = act(outcomes.recording(raises, commands.lane_of), "ace", "finish-fails-2")
+    assert isinstance(error, RuntimeError) and str(error) == "the act's own failure"
+    entries = {entry.request_id: entry for entry in outcomes.unseen("ace")}
+    assert {key: (entry.state, entry.reason) for key, entry in entries.items()} == {
+        "finish-fails-1": ("unknown", envelope.UNKNOWN),
+        "finish-fails-2": ("unknown", envelope.UNKNOWN)}
+    assert all(entry.finished == entry.started for entry in entries.values())
+    assert outcomes._running == set()
+    # Ended, the entry is kept, so its id is still taken.
+    assert act(returns, "ace", "finish-fails-1").description == DUPLICATE
+
+
+@pytest.mark.parametrize("documents, bound", [
+    (lambda index: "doc", "PER_DOCUMENT"),
+    (lambda index: f"doc-{index % 2}", "PER_USER"),
+])
+def test_finishes_that_fail_keep_both_bounds_and_leave_nothing_running(
+        monkeypatch, documents, bound):
+    if bound == "PER_USER":
+        monkeypatch.setattr(envelope, "PER_DOCUMENT", envelope.PER_USER)
+    limit = getattr(envelope, bound)
+    outcomes = envelope.Outcomes(failing_finish())
+    wrapped = outcomes.recording(lambda call: {}, commands.lane_of)
+    for index in range(limit + 6):
+        assert isinstance(act(wrapped, "ace", f"failing-{index:04d}", documents(index)),
+                          ClockStopped)
+        states = states_of(outcomes)
+        assert len(states) <= limit and "running" not in states
+    assert outcomes.dropped("ace") == 6 and outcomes._running == set()
+
+
+def test_a_handler_that_returned_is_not_done_when_its_finish_failed():
+    outcomes = envelope.Outcomes(failing_finish())
+    error = act(outcomes.recording(lambda call: {"ok": True}, commands.lane_of), "ace",
+                "returned-act-1")
+    assert isinstance(error, ClockStopped)
+    assert states_of(outcomes) == ["unknown"]
+
+
+def test_running_entries_are_exactly_the_acts_being_served():
+    import threading
+
+    from flask import request
+
+    outcomes = envelope.Outcomes(failing_finish(
+        lambda: request.headers[envelope.REQUEST_HEADER].endswith("finish")))
+    release, started = threading.Event(), threading.Semaphore(0)
+    ways = {"return": lambda: {}, "refuse": lambda: (_ for _ in ()).throw(Conflict("No.")),
+            "raise": lambda: 1 / 0, "exit": lambda: (_ for _ in ()).throw(SystemExit(1)),
+            "finish": lambda: {}}
+
+    def held(call):
+        started.release()
+        assert release.wait(30)
+        return ways[request.headers[envelope.REQUEST_HEADER].split("-")[-1]]()
+
+    wrapped = outcomes.recording(held, commands.lane_of)
+
+    def run(name):
+        try:
+            act(wrapped, "ace", name)
+        except BaseException:
+            pass
+
+    threads = [threading.Thread(target=run, args=(f"held-act-{way}",)) for way in ways]
+    for thread in threads:
+        thread.start()
+    for _ in threads:
+        assert started.acquire(timeout=30)
+    assert states_of(outcomes) == ["running"] * len(ways) and len(outcomes._running) == len(ways)
+    release.set()
+    for thread in threads:
+        thread.join(30)
+    assert "running" not in states_of(outcomes) and outcomes._running == set()
+    assert {entry.request_id: entry.state for entry in outcomes.unseen("ace")} == {
+        "held-act-return": "done", "held-act-refuse": "refused", "held-act-raise": "unknown",
+        "held-act-exit": "unknown", "held-act-finish": "unknown"}
