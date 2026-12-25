@@ -501,9 +501,10 @@ def test_a_record_that_refuses_what_a_reader_handed_it_costs_that_row_and_is_sai
     assert typed("ap_found", {**long, "ssid": "n" * 80, "rssi": -40}) is None
     assert refusals() == said, "a board that repeats one line filled the log"
     assert typed("rogue_ap", long) is None
+    assert refusals() == said, "the same refusal was said again under another old name"
     assert typed("ap_found", {"index": 1, "run": 1, "ssid": "Secret Marker " * 5}) is None
     assert typed("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "label": "Secret Marker " * 5}) is None
-    assert len(refusals()) == 4
+    assert len(refusals()) == 3
     assert "Secret" not in caplog.text
     assert type(typed("ap_found", {**long, "ssid": "Home"})) is ApSeen, "the next row is read"
 

@@ -360,8 +360,9 @@ def test_a_subclass_of_a_record_is_checked_with_its_fields():
     assert More(count=1, word="a").data == {"n": 1} and More(count=1, word="a").event_type == "more"
     with pytest.raises(ValueError, match=r"^More\.count "):
         More(count=10, word="a")
-    with pytest.raises(ValueError, match="no 7"):
+    with pytest.raises(ValueError, match=r"^More\.check\(\) ") as refused:
         More(count=7, word="a")
+    assert "no 7" in str(refused.value.__cause__)
     with pytest.raises(TypeError, match=r"^More\.word "):
         More(count=1, word=None)
 
@@ -461,7 +462,7 @@ def refusals(monkeypatch, caplog):
 
 @pytest.mark.parametrize("kind", [ApSeen, ApListed, ClientSeen, BleSeen, BleReport, TextLine])
 def test_of_gives_the_record_its_class_builds_and_logs_nothing(kind, refusals):
-    made = kind.of("a parser", **GOOD[kind])
+    made = kind.of("a_parser", **GOOD[kind])
 
     assert type(made) is kind and made == kind(**GOOD[kind])
     assert refusals() == []
@@ -476,13 +477,14 @@ def test_of_gives_none_for_what_a_record_refuses_and_says_each_refusal_once(refu
     assert len(said) == 1, "a board that repeats one line filled the log"
     assert "ap_found" in said[0] and "ApSeen.name" in said[0]
 
-    assert ApSeen.of("rogue_ap", **long) is None, "another builder says it for itself"
+    assert ApSeen.of("rogue_ap", **long) is None
+    assert len(refusals()) == 1, "one refusal was said again for each builder that met it"
     assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "auth": ["Secret Marker"]}) is None
     assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "rssi": 4242}) is None
     assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "run": 4}) is None
     assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "run": 5}) is None
     assert [line.partition(": ")[2].split()[0] for line in refusals()] == [
-        "ApSeen.name", "ApSeen.name", "ApSeen.auth", "ApSeen.rssi", "ApSeen"]
+        "ApSeen.name", "ApSeen.auth", "ApSeen.rssi", "ApSeen.check()"]
     assert all(entry.levelno == logging.ERROR for entry in caplog.records)
     assert "Secret" not in caplog.text and "4242" not in caplog.text
 
@@ -523,6 +525,71 @@ def test_of_lets_a_fault_inside_a_check_raise(fault, refusals):
     assert refusals() == [] and events._told == set()
 
 
+def test_what_of_remembers_is_the_class_the_field_and_the_rule(refusals):
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "name": "Secret Marker " * 5}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "auth": ["Secret Marker"]}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "rssi": 4242}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "run": 4}) is None
+
+    assert events._told == {("ApSeen", "name", "length"), ("ApSeen", "auth", "kind"),
+                            ("ApSeen", "rssi", "range"), ("ApSeen", "check()", "check")}
+
+
+def test_the_name_a_builder_gives_itself_cannot_grow_what_of_remembers(refusals):
+    long = {**GOOD[ApSeen], "name": "n" * 65}
+    for at in range(40):
+        assert ApSeen.of(f"parser_{at}", **long) is None
+
+    assert len(events._told) == 1, "each name a builder gave was kept for the life of the process"
+    assert len(refusals()) == 1 and "parser_0" in refusals()[0]
+
+
+@pytest.mark.parametrize("source", [
+    "", "Ap Found", "ap found", "AP_FOUND", "9lives", "ap\nfound", "x" * 33,
+    "[WIFI] SSID: Secret Marker", b"ap_found", None, 4, type("Named", (str,), {})("ap_found"),
+], ids=repr)
+def test_of_raises_for_a_name_of_its_builder_that_is_no_short_plain_word(source, refusals):
+    for fields in (GOOD[ApSeen], {**GOOD[ApSeen], "name": "n" * 65}):
+        with pytest.raises(ValueError) as fault:
+            ApSeen.of(source, **fields)
+        assert "Secret" not in str(fault.value)
+
+    assert refusals() == [] and events._told == set()
+
+
+def test_a_check_that_quotes_what_it_refuses_leaves_the_log_and_the_door_clean(refusals, caplog):
+    @record
+    class Quoting(Sighting):
+        word: Annotated[str, Length(0, 64)]
+
+        def check(self):
+            if "Secret" in self.word:
+                raise ValueError(f"Quoting takes no {self.word!r}")
+
+    assert Quoting.of("a_parser", word="Secret Marker") is None
+    assert Quoting.of("a_parser", word="Secret Marker, again") is None
+
+    assert events._told == {("Quoting", "check()", "check")}
+    assert len(refusals()) == 1 and "a_parser" in refusals()[0] and "Quoting" in refusals()[0]
+    assert "Secret" not in caplog.text
+    assert not any("Secret" in repr(vars(entry)) for entry in caplog.records)
+    with pytest.raises(ValueError, match=r"^Quoting\.check\(\) ") as refused:
+        Quoting(word="Secret Marker")
+    assert "Secret" not in str(refused.value)
+    assert "Secret Marker" in str(refused.value.__cause__), "a traceback still says which rule"
+
+
+def test_what_a_refusal_says_holds_nothing_of_the_kind_of_value_it_refused(refusals, caplog):
+    kind = type("SecretMarker", (), {})
+
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "auth": kind()}) is None
+    assert len(refusals()) == 1 and "Secret" not in caplog.text
+    for given in (dict(auth=kind()), dict(name=kind()), dict(address=kind()), dict(rssi=kind())):
+        with pytest.raises(TypeError, match=r"^ApSeen\.\w+ ") as refused:
+            ap(**given)
+        assert "Secret" not in str(refused.value)
+
+
 def test_an_unknown_reading_is_none_and_never_a_stand_in():
     seen = ap(name=None, channel=None, rssi=None)
 
@@ -536,8 +603,9 @@ def test_an_unknown_reading_is_none_and_never_a_stand_in():
 @pytest.mark.parametrize("kind", [ApSeen, ClientSeen])
 @pytest.mark.parametrize("given", [dict(run=None, number=3), dict(run=2, number=None)])
 def test_a_number_without_its_run_is_refused_and_so_is_a_run_alone(kind, given):
-    with pytest.raises(ValueError, match=rf"^{kind.__name__} "):
+    with pytest.raises(ValueError, match=rf"^{kind.__name__}\.check\(\) ") as refused:
         build(kind, **given)
+    assert "a run and a number together" in str(refused.value.__cause__)
     assert build(kind, run=2, number=3).number == 3
     assert build(kind, run=None, number=None).number is None
 
@@ -555,7 +623,7 @@ def test_a_listed_access_point_needs_both_its_run_and_its_number():
     dict(form=ReportForm.LIVE, number=0), dict(form=ReportForm.LIVE, run=4),
 ])
 def test_a_list_report_needs_both_and_a_live_one_takes_neither(given):
-    with pytest.raises(ValueError, match=r"^BleReport "):
+    with pytest.raises(ValueError, match=r"^BleReport\.check\(\) "):
         report(**given)
 
 

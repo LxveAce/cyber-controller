@@ -27,9 +27,13 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-#: Each refusal already logged, by who built the record and what it said.
-_told: set[tuple[str, str]] = set()
+#: Each refusal already logged, by its class, its field and its rule. All three are names
+#: the code declares, so nothing a board sent or a caller passed can add to it, and it holds
+#: a few entries for each field of each record class at most.
+_told: set[tuple[str, str, str]] = set()
 _telling = threading.Lock()
+#: The name a builder gives for itself. It is printed, so it is a plain word and no line.
+_SOURCE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -142,7 +146,16 @@ class ReportForm(Enum):
 class _Unfit(Exception):
     """A record's own checks refused what it was to be built of. ``Event.of`` takes this, and
     nothing else, for a row a board spoiled. Any other error is a fault in the code that
-    builds."""
+    builds.
+
+    It says the class, the field and the rule that was broken, in words the class's own
+    declaration gives. Nothing of the value is in it, not its kind either.
+    """
+
+    def __init__(self, kind: str, field: str, rule: str, why: str) -> None:
+        super().__init__(f"{kind}.{field} {why}")
+        #: What tells this refusal from any other.
+        self.told = (kind, field, rule)
 
 
 class _UnfitKind(_Unfit, TypeError):
@@ -153,8 +166,9 @@ class _UnfitBound(_Unfit, ValueError):
     """A value is outside its field's bound, or the fields break the class's own rule."""
 
 
-#: What a value is refused with, or None when the field takes it.
-_Refusal = Callable[[object], "tuple[type[_Unfit], str] | None"]
+#: The rule a value breaks and what the field takes in its place, or None when the field
+#: takes the value. The rule is "kind", "range" or "length".
+_Refusal = Callable[[object], "tuple[str, str] | None"]
 #: Names a field cannot take: the old view's, the method the record rule calls and the one
 #: every record is built through.
 _NOT_A_FIELD = frozenset({"data", "event_type", "raw", "OLD", "OLD_KEYS", "check", "of"})
@@ -193,14 +207,18 @@ class Event:
         for name, refusal in kind._CHECKS:
             refused = refusal(getattr(self, name))
             if refused is not None:
-                error, why = refused
-                raise error(f"{kind.__name__}.{name} {why}")
+                rule, why = refused
+                error = _UnfitKind if rule == "kind" else _UnfitBound
+                raise error(kind.__name__, name, rule, why)
         check = getattr(kind, "check", None)
         if check is not None:
             try:
                 check(self)
             except ValueError as refused:
-                raise _UnfitBound(str(refused)) from refused
+                # What a check says is its author's, and may quote a value. A traceback
+                # shows it as the cause, and it is no part of what this refusal says.
+                raise _UnfitBound(kind.__name__, "check()", "check",
+                                  "refuses these fields together") from refused
 
     @classmethod
     def of(cls, source: str, /, **fields: object) -> typing.Self | None:
@@ -208,24 +226,33 @@ class Event:
 
         Whatever reads a board's values into a record builds it here. A value past a bound
         then costs that one row, where building the class itself would raise in the thread
-        that reads the port. A refusal is logged as an error once for each thing it can say,
-        with *source*, the builder's own name for itself. It names the class, the field and
-        the bound, and never the value.
+        that reads the port.
+
+        A refusal is logged as an error once for each class, field and rule, with *source*,
+        the name of the builder that met it first. The line says those and the bound, which
+        the class declares. It says nothing of the value and nothing a ``check()`` wrote.
 
         Only what the record's own checks refuse costs a row. A field the class does not
         have, one left out, a class that is no record and a fault inside a ``check()`` raise
         as they would without this door, since the code that builds is what is wrong.
+
+        Raises:
+            ValueError: *source* is not a lower-case word of at most 32 letters, digits and
+                underscores.
         """
+        if type(source) is not str or _SOURCE.fullmatch(source) is None:
+            raise ValueError("Event.of takes its builder's own name first: a lower-case word "
+                             "of at most 32 letters, digits and underscores")
         try:
             return cls(**fields)
         except _Unfit as refused:
-            told = (source, str(refused))
-            with _telling:
-                new = told not in _told
-                _told.add(told)
-            if new:
-                log.error("%s gave no %s: %s", source, cls.__name__, refused)
-            return None
+            told, said = refused.told, str(refused)
+        with _telling:
+            new = told not in _told
+            _told.add(told)
+        if new:
+            log.error("%s gave no %s: %s", source, cls.__name__, said)
+        return None
 
     @property
     def event_type(self) -> str:
@@ -260,37 +287,34 @@ def _a(kind: type) -> str:
 def _exactly(kind: type, bound: Range | Length | None) -> _Refusal:
     def refusal(value: object):
         if type(value) is not kind:
-            return _UnfitKind, f"holds {_a(type(value))} where it takes {_a(kind)}"
+            return "kind", f"is not {_a(kind)}"
         if isinstance(bound, Range) and not bound.lo <= value <= bound.hi:
-            return _UnfitBound, f"is outside {bound.lo} to {bound.hi}"
+            return "range", f"is outside {bound.lo} to {bound.hi}"
         if isinstance(bound, Length) and not bound.lo <= len(value) <= bound.hi:
-            # The length is left out: a refusal is logged once for each thing it can say.
-            return _UnfitBound, f"is not {bound.lo} to {bound.hi} characters long"
+            return "length", f"is not {bound.lo} to {bound.hi} characters long"
         return None
     return refusal
 
 
 def _instance(kind: type) -> _Refusal:
     def refusal(value: object):
-        if not isinstance(value, kind):
-            return _UnfitKind, f"holds {_a(type(value))} where it takes {_a(kind)}"
-        return None
+        return None if isinstance(value, kind) else ("kind", f"is not {_a(kind)}")
     return refusal
 
 
 def _each(items: tuple[_Refusal, ...], repeated: bool) -> _Refusal:
     def refusal(value: object):
         if type(value) is not tuple or not (repeated or len(value) == len(items)):
-            return _UnfitKind, f"holds {_a(type(value))} where it takes a tuple of its items"
+            return "kind", "is not a tuple of its items"
         for at, item in enumerate(value):
             refused = items[0 if repeated else at](item)
             if refused is not None:
-                return refused
+                return refused[0], f"holds an item that {refused[1]}"
         return None
     return refusal
 
 
-def _one_of(takers: tuple[_Refusal, ...], or_none: bool) -> _Refusal:
+def _one_of(takers: tuple[_Refusal, ...], or_none: bool, takes: str) -> _Refusal:
     def refusal(value: object):
         if value is None and or_none:
             return None
@@ -300,9 +324,20 @@ def _one_of(takers: tuple[_Refusal, ...], or_none: bool) -> _Refusal:
             if refused is None:
                 return None
             refusals.append(refused)
-        # A value of the right type that is out of bounds says more than the wrong types do.
-        return next((refused for refused in refusals if refused[0] is _UnfitBound), refusals[0])
+        # A value of the right kind that is out of bounds says more than the wrong kinds do.
+        return next((refused for refused in refusals if refused[0] != "kind"),
+                    ("kind", f"is not {takes}"))
     return refusal
+
+
+def _said(hint: object) -> str:
+    """What a field of type *hint* takes, as a refusal says it."""
+    origin = typing.get_origin(hint)
+    if origin is typing.Annotated:
+        return _said(typing.get_args(hint)[0])
+    if origin in (typing.Union, types.UnionType):
+        return " or ".join(_said(option) for option in typing.get_args(hint))
+    return "a tuple" if origin is tuple else _a(hint)
 
 
 def _refusal_of(hint: object, where: str, bounds: tuple = ()) -> _Refusal:
@@ -325,7 +360,7 @@ def _refusal_of(hint: object, where: str, bounds: tuple = ()) -> _Refusal:
     if origin in (typing.Union, types.UnionType):
         options = typing.get_args(hint)
         return _one_of(tuple(_refusal_of(option, where) for option in options
-                             if option is not type(None)), type(None) in options)
+                             if option is not type(None)), type(None) in options, _said(hint))
     if origin is tuple and typing.get_args(hint):
         items = typing.get_args(hint)
         repeated = len(items) == 2 and items[1] is Ellipsis
