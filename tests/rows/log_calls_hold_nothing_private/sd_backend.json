@@ -1,0 +1,8 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "src/core/backends/sd_backend.py",
+    "call": "log.warning(\"unreadable stamp %s, unpacking again: %s\", path, exc)",
+    "why": "A file of the app's own, beside an unpacked image in its private image folder. The home folder in its path holds the person's user name, which a report takes out (diagnostics.redact). The error names a position in the stamp, not what it holds."
+  }
+]
