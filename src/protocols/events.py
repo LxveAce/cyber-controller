@@ -460,12 +460,22 @@ _Rssi = typing.Annotated[int, _RSSI]
 _Channel = typing.Annotated[int, _CHANNEL]
 _Number = typing.Annotated[int, _NUMBER]
 _Sixteen = typing.Annotated[int, Range(0, 65535)]
-# The reader's cap on a line that has no end (core/serial_handler.py). A field the board's own
-# text fills takes no more.
-_Text = typing.Annotated[str, Length(0, 65536)]
-_Given = typing.Annotated[str, Length(1, 65536)]
+# What a whole line carried: the text of a line with no fields, or a payload that runs to the
+# line's end. Its bound is the one the serial reader cuts a line with no end at
+# (core/serial_handler.py, _MAX_LINE_CHARS). The reader can pass on a longer line that came
+# in one read, and no record takes that one.
+_LINE = 65536
+_Line = typing.Annotated[str, Length(0, _LINE)]
+# A name someone gave, or a label a firmware prints for a kind of thing. The drive's store
+# takes this much of a name (core/field/codec.py, text).
 _Name = typing.Annotated[str, Length(0, 64)]
+# One token: a number as the board wrote it, a few hex digits, a word from a short list.
 _Word = typing.Annotated[str, Length(0, 32)]
+_GivenWord = typing.Annotated[str, Length(1, 32)]
+# A board's word for how a network is secured. The drive's store, where the word ends up
+# untouched, takes this much (core/field/codec.py, note), and no label the host's own
+# sweep writes is longer (core/hostradio/wifi_sweep.py, _security).
+_Label = typing.Annotated[str, Length(0, 160)]
 
 
 def _run_and_number_together(seen: ApSeen | ClientSeen) -> None:
@@ -479,7 +489,7 @@ class TextLine(Event):
     """A line that had no fields, by what the board meant with it."""
 
     OLD_KEYS = {"text": "message"}
-    text: _Text
+    text: _Line
     kind: LineKind
 
     @property
@@ -502,8 +512,8 @@ class ApSeen(Sighting):
     channel: _Channel | None
     rssi: _Rssi | None
     #: The board's own word for how the network is secured. Empty when it gave none.
-    auth: _Text
-    band: _Text
+    auth: _Label
+    band: _Word
     #: A board's detector called it a rogue access point.
     rogue: bool = False
     #: The run of the board's list and the place in it, both or neither.
@@ -616,10 +626,10 @@ class AlprSeen(Sighting):
     OLD_KEYS = {"address": "mac", "name": "ssid", "method": "detection_method", "oui": "oui",
                 "frequency": "frequency", "channel": "channel", "rssi": "rssi"}
     address: Mac
-    name: _Text
-    method: _Text
-    oui: _Text
-    frequency: _Text
+    name: _Name
+    method: _Name
+    oui: _Word
+    frequency: _Word
     channel: _Channel | None
     rssi: _Rssi | None
 
@@ -631,9 +641,9 @@ class SubGhzSeen(Sighting):
     OLD = "subghz_found"
     OLD_KEYS = {"frequency": "frequency", "protocol": "modulation", "code": "data",
                 "rssi": "rssi"}
-    frequency: _Given
-    protocol: _Text
-    code: _Text
+    frequency: _GivenWord
+    protocol: _Name
+    code: _Line
     rssi: _Rssi | None
 
 
@@ -643,10 +653,11 @@ class NfcSeen(Sighting):
 
     OLD = "nfc_found"
     OLD_KEYS = {"uid": "uid", "tag_type": "nfc_type", "atqa": "atqa", "sak": "sak"}
-    uid: _Given
-    tag_type: _Text
-    atqa: _Text
-    sak: _Text
+    #: At most ten bytes, as hex with or without something between them.
+    uid: _GivenWord
+    tag_type: _Name
+    atqa: _Word
+    sak: _Word
 
 
 @record
@@ -655,6 +666,8 @@ class RfidSeen(Sighting):
 
     OLD = "rfid_found"
     OLD_KEYS = {"serial": "uid", "tag_type": "rfid_type", "contents": "data"}
-    serial: _Given
-    tag_type: _Text
-    contents: _Text
+    #: The tag's data stands for its serial when the board gave no other, so it takes as
+    #: much as the data does.
+    serial: typing.Annotated[str, Length(1, _LINE)]
+    tag_type: _Name
+    contents: _Line

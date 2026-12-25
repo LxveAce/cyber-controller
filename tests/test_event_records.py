@@ -425,7 +425,7 @@ def test_an_enum_field_holds_its_enum_and_not_the_value_of_one():
 @pytest.mark.parametrize("given", [
     dict(rssi=128), dict(rssi=-129), dict(channel=0), dict(channel=1_000_000_000),
     dict(run=-1, number=1), dict(run=1, number=1_000_000_000), dict(name="x" * 65),
-    dict(auth="x" * 65537),
+    dict(auth="x" * 161), dict(band="x" * 33),
 ])
 def test_a_value_outside_its_range_or_length_is_refused(given):
     with pytest.raises(ValueError, match=r"^ApSeen\.\w+ "):
@@ -433,7 +433,7 @@ def test_a_value_outside_its_range_or_length_is_refused(given):
 
 
 def test_the_bounds_of_the_first_records_are_the_stated_ones():
-    assert ap(rssi=-128, channel=999_999_999, name="x" * 64, auth="x" * 65536).rssi == -128
+    assert ap(rssi=-128, channel=999_999_999, name="x" * 64, auth="x" * 160).rssi == -128
     assert TextLine(text="x" * 65536, kind=LineKind.ERROR).event_type == "error"
     with pytest.raises(ValueError, match=r"^TextLine\.text "):
         TextLine(text="x" * 65537, kind=LineKind.INFO)
@@ -452,6 +452,43 @@ def test_the_bounds_of_the_first_records_are_the_stated_ones():
     for kind, field in ((SubGhzSeen, "frequency"), (NfcSeen, "uid"), (RfidSeen, "serial")):
         with pytest.raises(ValueError, match=rf"^{kind.__name__}\.{field} "):
             build(kind, **{field: ""})
+
+
+def lengths(hint: object):
+    """Each Length a field of type *hint* states for its text."""
+    stated = get_args(hint)
+    if stated and stated[0] is str:
+        yield from (note for note in stated[1:] if isinstance(note, Length))
+    else:
+        for part in stated:
+            yield from lengths(part)
+
+
+#: The fields whose value is what a whole line carried, so the line's own bound is theirs.
+WHOLE_LINE = {("TextLine", "text"), ("SubGhzSeen", "code"), ("RfidSeen", "serial"),
+              ("RfidSeen", "contents")}
+
+
+def test_only_a_field_that_takes_what_a_whole_line_carried_has_the_bound_of_a_line():
+    most = {(kind.__name__, field): length.hi for kind in made_here()
+            for field, hint in get_type_hints(kind, include_extras=True).items()
+            for length in lengths(hint)}
+
+    assert {where for where, hi in most.items() if hi > 256} == WHOLE_LINE
+    assert {most[where] for where in WHOLE_LINE} == {65536}
+
+
+@pytest.mark.parametrize("kind, field, most", [
+    (ApSeen, "auth", 160), (ApSeen, "band", 32), (AlprSeen, "name", 64),
+    (AlprSeen, "method", 64), (AlprSeen, "oui", 32), (AlprSeen, "frequency", 32),
+    (SubGhzSeen, "frequency", 32), (SubGhzSeen, "protocol", 64), (NfcSeen, "uid", 32),
+    (NfcSeen, "tag_type", 64), (NfcSeen, "atqa", 32), (NfcSeen, "sak", 32),
+    (RfidSeen, "tag_type", 64),
+])
+def test_a_field_that_is_no_whole_line_takes_what_its_kind_of_value_needs(kind, field, most):
+    assert getattr(build(kind, **{field: "x" * most}), field) == "x" * most
+    with pytest.raises(ValueError, match=rf"^{kind.__name__}\.{field} "):
+        build(kind, **{field: "x" * (most + 1)})
 
 
 def test_what_a_refusal_says_holds_nothing_of_the_value():

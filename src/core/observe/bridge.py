@@ -26,8 +26,9 @@ from src.protocols.events import (
 __all__ = ["OldView", "typed"]
 
 
-# The most characters a record keeps of a name, of a word and of anything else a board said.
-_NAME, _WORD, _SAID = 64, 32, 65_536
+# The most characters a record keeps of a name, of a word and of a board's word for how a
+# network is secured.
+_NAME, _WORD, _LABEL = 64, 32, 160
 # No number a board gives for how a network is secured comes near it.
 _MOST = 999_999_999
 
@@ -69,10 +70,10 @@ def _word(value: object) -> str:
     return ""
 
 
-def _said(value: object) -> str:
-    """Text a board gave in its own words, whole, or empty when it is no text or more than a
-    record keeps."""
-    return value if isinstance(value, str) and len(value) <= _SAID else ""
+def _said(value: object, most: int) -> str:
+    """Text a board gave in its own words, whole, or empty when it is no text or more than
+    the *most* characters its field keeps."""
+    return value if isinstance(value, str) and len(value) <= most else ""
 
 
 def _given(data: dict, *keys: str) -> object:
@@ -104,8 +105,8 @@ def _auth(data: dict) -> str:
     Text longer than a record keeps is no word, and the next key is asked."""
     for key in ("encryption", "enc", "auth"):
         value = data.get(key)
-        if isinstance(value, str) and value.strip() and _said(value):
-            return _said(value)
+        if isinstance(value, str) and value.strip() and _said(value, _LABEL):
+            return value
         if type(value) is int and value and -_MOST <= value <= _MOST:
             return str(value)
     return ""
@@ -146,7 +147,7 @@ def _access_point(name: str, data: dict) -> ApSeen | ApListed | None:
     if address is not None:
         return ApSeen.of(name, address=address, name=said, name_incomplete=incomplete,
                          channel=channel, rssi=rssi, auth=_auth(data),
-                         band=_said(data.get("band")), rogue=name == "rogue_ap", run=run,
+                         band=_said(data.get("band"), _WORD), rogue=name == "rogue_ap", run=run,
                          number=number)
     # With no address, the run and the place are all that tell one listed row from another.
     if name == "rogue_ap" or run is None:

@@ -301,14 +301,14 @@ def test_each_access_point_field_is_read_by_its_rule(given, field, expected):
 
 
 @pytest.mark.parametrize("given, field, expected", [
-    ({"auth": "x" * 65537}, "auth", ""),
-    ({"auth": "x" * 65536}, "auth", "x" * 65536),
-    ({"encryption": "x" * 65537, "enc": "WPA2"}, "auth", "WPA2"),
+    ({"auth": "x" * 161}, "auth", ""),
+    ({"auth": "x" * 160}, "auth", "x" * 160),
+    ({"encryption": "x" * 161, "enc": "WPA2"}, "auth", "WPA2"),
     ({"encryption": 10 ** 5000}, "auth", ""),
     ({"encryption": 10 ** 5000, "auth": "WEP"}, "auth", "WEP"),
     ({"encryption": -3}, "auth", "-3"),
-    ({"band": "x" * 65537}, "band", ""),
-    ({"band": "x" * 65536}, "band", "x" * 65536),
+    ({"band": "x" * 33}, "band", ""),
+    ({"band": "x" * 32}, "band", "x" * 32),
 ], ids=["auth over", "auth at its bound", "the next key's word", "a number past any word",
         "a word behind such a number", "a negative number", "band over", "band at its bound"])
 def test_a_word_longer_than_its_field_is_unknown_and_the_record_is_kept(given, field, expected):
@@ -465,7 +465,9 @@ def test_any_other_name_gives_nothing(name):
 
 JUNK = [None, True, False, 0, -1, 2 ** 70, 10 ** 5000, 1.5, float("nan"), float("inf"), "", "  ",
         "x" * 70000, b"\xff", [], [1], {}, {"a": 1}, (), object(), "aa:bb:cc:dd:ee:ff", "٣",
-        "\x00"]
+        "\x00",
+        # One more than each bound a record holds on text.
+        "x" * 33, "x" * 65, "x" * 161, "x" * 257]
 KEYS = ["bssid", "ssid", "channel", "ch", "rssi", "encryption", "enc", "auth", "band", "run",
         "index", "name_incomplete", "label_incomplete", "said_bssid", "client_mac", "mac",
         "ap_mac", "ap", "addr",
