@@ -588,7 +588,7 @@ class EventFeed:
         finally:
             # A mailbox's thread would else hold the last line it handed over for as long as
             # nothing more came. It is let go before the call counts as ended.
-            call.clear()
+            del call[:]
             took_ms = (time.perf_counter() - began) * 1000.0
             with self._lock:
                 reader.running.remove(threading.get_ident())
