@@ -250,7 +250,10 @@ def snapshot(services: Sources, *, home=False) -> Status:
             def ask():
                 instance = services.load(name) if load else services.service(name)
                 if instance is None:
-                    return None if load else idle
+                    if load:
+                        # Match loaded_service for a failed build, even on the read that requested it.
+                        raise RuntimeError("Service unavailable")
+                    return idle
                 return query(instance)
 
             return read(name, ask, optional=idle is None and not load)

@@ -1,5 +1,7 @@
 from unittest.mock import Mock
 
+import pytest
+
 from tests.workspace.test_dispatch import factory, sign_in
 
 PATH = "/api/work/status"
@@ -237,6 +239,29 @@ def test_idle_services_and_failed_build_are_distinct(caplog):
         assert not failed["transmitting"]["value"]["complete"]
         assert not failed["jobs"]["complete"]
         assert any("lora_sender" in row.message and row.exc_info for row in caplog.records)
+
+
+@pytest.mark.parametrize("name, reading", [
+    ("drive_store", "free_bytes"), ("receiver_owner", "receivers"), ("uploads", "uploads"),
+])
+def test_feed_and_inventory_share_one_build_failure(tmp_path, caplog, name, reading):
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+    from tests.workspace.test_parity_home_status import desktop
+
+    with desktop(tmp_path) as desk:
+        desk.field._services.pop(name)
+        desk.field._failed[name] = (float("inf"), "Build failed")
+        sources = Sources(
+            safety=lambda: dict(still_running=[], sure=True, not_known=[]),
+            service=desk.field.loaded_service, load=desk.field.service,
+            work=tuple, macro=lambda: False, log=tuple, leases=lambda owner: (),
+        )
+        caplog.clear()
+        samples = [snapshot(sources, home=bool(i % 2)) for i in range(20)]
+        assert len(caplog.records) == 1
+        assert name in caplog.records[0].message and caplog.records[0].exc_info
+        assert {sample.revision for sample in samples} == {1}
+        assert {getattr(s, reading).unknown_because for s in samples} == {f"{name} read failed"}
 
 
 def test_bad_job_does_not_hide_storage_or_other_readings(tmp_path, caplog):
