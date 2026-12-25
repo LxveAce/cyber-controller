@@ -45,7 +45,7 @@ def test_reads_and_acts_refused_before_they_started_are_not_listed(app):
     assert bench.send("specimen.page", start=0).state == "done"
     assert bench.send("specimen.key", runId="r-9999").state == "refused"
     assert bench.send("specimen.note", note="").code == "invalid"
-    assert bench.send("specimen.tone", level=1.0, band="lab").code == "regraded"
+    assert bench.send("specimen.tone", level=1.0, band="lab-only").code == "regraded"
     assert bench.send("specimen.note", note="never", confirm=False).state == "refused"
     assert bench.unseen() == []
 

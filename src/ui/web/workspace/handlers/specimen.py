@@ -224,7 +224,7 @@ def line(call, request: LineAsk) -> Lines:
 @dataclass(frozen=True)
 class ToneAsk:
     level: Annotated[float, Limit(above=0)]
-    band: Literal["plain", "lab", "illegal"]
+    band: Grade
 
 
 @dataclass(frozen=True)
@@ -234,8 +234,8 @@ class Toned:
 
 @specimen.action("specimen.tone", TX, label="Specimen tone (sends nothing)", menu=MENU,
                  graded=True, needs=FIXTURE,
-                 classify=lambda call, request: _grade_of(request.band),
-                 subjects=lambda call, request: (Subject("specimen-tone", request.band),))
+                 classify=lambda call, request: request.band,
+                 subjects=lambda call, request: (Subject("specimen-tone", request.band.value),))
 def tone(call, request: ToneAsk) -> Toned:
     return Toned(request.level)
 

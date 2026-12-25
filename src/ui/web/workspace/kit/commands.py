@@ -70,8 +70,10 @@ class Grade(Enum):
     LAB_ONLY = "lab-only"
     ILLEGAL_TX = "illegal-tx"
 
-
-GRADE_SUFFIX = {Grade.PLAIN: "", Grade.LAB_ONLY: "Lab", Grade.ILLEGAL_TX: "Illegal"}
+    @property
+    def suffix(self) -> str:
+        """What the graded id adds to the plain one: `Lab` for lab-only."""
+        return self.value.split("-")[0].capitalize()
 
 
 # Request kinds. A bare `str` in a request class is refused at import, with a message naming
@@ -328,7 +330,7 @@ class Declared(Generic[R, T]):
                 raise ValueError(f"{self.id}: {name} cannot be offered, it is never echoed")
             wire, _ = fields[name]
             wired[wire] = _wire_in(value)
-        return Offer(self.ids[list(GRADE_SUFFIX).index(grade)], wired, label, blocked, grade)
+        return Offer(self.ids[list(Grade).index(grade)], wired, label, blocked, grade)
 
     def select(self, *, current: bool = False, **fixed: Any) -> Offer:
         """An offer drawn as a choice among its siblings. Same checks as `offer`."""
@@ -430,7 +432,7 @@ class Panel:
             refuse("menu", f"the menu path starts with one of {sorted(MENUS)}")
         if shortcut is not None and shortcut not in SHORTCUTS:
             refuse("shortcut", f"{shortcut} is not a shortcut the shell knows")
-        ids = (id,) if not graded else tuple(id + GRADE_SUFFIX[grade] for grade in Grade)
+        ids = (id,) if not graded else tuple(id + grade.suffix for grade in Grade)
         declared = Declared(
             panel=self, kind=kind, id=id, ids=ids, classes=tuple(classes), fn=fn,
             request=request, result=result, label=label, menu_path=path,
@@ -456,7 +458,7 @@ def kind_of(annotation: Any) -> str:
     """The registry kind of a request field.
 
     bool, Consent -> boolean        int -> integer        float -> number
-    Board, FileRef, Line, Text, Key, Secret, Literal[...] -> string
+    Board, FileRef, Line, Text, Key, Secret, Literal[...], an Enum -> string
     list[...] -> list               a nested dataclass -> record
     X | None -> the kind of X followed by "?"
     """
@@ -467,7 +469,8 @@ def kind_of(annotation: Any) -> str:
         kind = "integer"
     elif base is float:
         kind = "number"
-    elif base in (Board, FileRef, Line, Text, Key, Secret) or get_origin(base) is Literal:
+    elif (base in (Board, FileRef, Line, Text, Key, Secret) or get_origin(base) is Literal
+          or _enum(base)):
         kind = "string"
     elif get_origin(base) is list:
         kind = "list"
@@ -737,6 +740,15 @@ def _unwrap(annotation: Any) -> tuple[Any, tuple, bool]:
     return annotation, metas, nullable
 
 
+def _enum(base: Any) -> bool:
+    return isinstance(base, type) and issubclass(base, Enum)
+
+
+def _choices(base: Any) -> list[str]:
+    """The values a Literal or an Enum field may take, in declared order."""
+    return [member.value for member in base] if _enum(base) else list(get_args(base))
+
+
 def _meta(metas: tuple, kind: type) -> Any:
     return next((meta for meta in metas if isinstance(meta, kind)), None)
 
@@ -897,10 +909,11 @@ def _parse_value(hint, value, call, path):
         if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > MAX_INTEGER:
             raise _invalid(path, "Enter a number.")
         return _bounded(float(value), value, limit, path)
-    if get_origin(base) is Literal:
-        if not isinstance(value, str) or value not in get_args(base):
-            raise _invalid(path, "Choose one of " + ", ".join(get_args(base)) + ".")
-        return value
+    if get_origin(base) is Literal or _enum(base):
+        choices = _choices(base)
+        if not isinstance(value, str) or value not in choices:
+            raise _invalid(path, "Choose one of " + ", ".join(choices) + ".")
+        return base(value) if _enum(base) else value
     if base is Board:
         if not isinstance(value, str):
             raise _invalid(path, "Choose a connected board.")
@@ -1026,9 +1039,9 @@ def _field_desc(name: str, wire: str, hint: Any) -> dict:
     shown = _meta(metas, Shown)
     label = shown.label if shown and shown.label else _words(name)
     desc: dict[str, Any] = {"name": wire, "label": label}
-    if get_origin(base) is Literal:
+    if get_origin(base) is Literal or _enum(base):
         desc["type"] = "choice"
-        desc["choices"] = list(get_args(base))
+        desc["choices"] = _choices(base)
     elif get_origin(base) is list:
         desc["type"] = "list"
         desc["of"] = _field_desc(name, wire, get_args(base)[0])

@@ -529,12 +529,21 @@ def test_a_line_is_graded_reviewed_and_never_written(bench):
 
 def test_a_graded_command_with_no_free_text_is_still_graded(bench):
     # A number and a choice only: the core grades it because the catalogue lists it.
-    outcome = refused(bench.send("specimen.tone", level=1.0, band="lab"), "regraded")
+    outcome = refused(bench.send("specimen.tone", level=1.0, band="lab-only"), "regraded")
     assert outcome.status == 403 and not outcome.review
     assert outcome.reason == "Command classification missing or inconsistent."
-    refused(bench.send("specimen.toneLab", level=1.0, band="illegal"), "regraded")
-    assert bench.send("specimen.toneLab", level=1.0, band="lab").result == {"level": 1.0}
-    refused(bench.send("specimen.tone", level=0, band="plain"), "invalid", "level")
+    refused(bench.send("specimen.toneLab", level=1.0, band="illegal-tx"), "regraded")
+    assert bench.send("specimen.toneLab", level=1.0, band="lab-only").result == {"level": 1.0}
+    refused(bench.send("specimen.tone", level=0, band=""), "invalid", "level")
+    refused(bench.send("specimen.tone", level=1.0, band="lab"), "invalid", "band")
+
+
+def test_the_grade_vocabulary_comes_from_the_grade_type(bench):
+    tone = next(command for panel in bench.description()["panels"]
+                for command in panel["commands"] if command["id"] == "specimen.tone")
+    (band,) = [field for field in tone["request"] if field["name"] == "band"]
+    assert band["type"] == "choice" and band["choices"] == [grade.value for grade in commands.Grade]
+    assert [grade.suffix for grade in commands.Grade] == ["", "Lab", "Illegal"]
 
 
 def test_a_secret_is_checked_and_never_echoed(bench, monkeypatch, caplog):
