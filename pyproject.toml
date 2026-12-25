@@ -96,6 +96,9 @@ addopts = "-q"
 # A test that rests on something the system does in its own time, which it gives no way to wait
 # for. Run it by itself, after the others: `-m "not alone"`, then `-m alone`.
 markers = ["alone(reason): run by itself, after the others; the reason says why"]
+# A test that has run this many seconds is stuck. Every thread's stack is printed, so the log
+# of a run that never ends names the test and the line it waits on. The test is not stopped.
+faulthandler_timeout = 900
 
 [tool.setuptools]
 include-package-data = true
