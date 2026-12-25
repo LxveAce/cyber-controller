@@ -1,7 +1,8 @@
 "use strict";
 
-// Map reads need a local map server, so the shell runs here under node with a stand-in
-// window, as door.test.cjs runs it.
+// Read tickets where the browser test cannot hold a reply: map reads, which need a local map
+// server, and a failed page, which the browser leaves at once. The shell runs here under node
+// with a stand-in window, as door.test.cjs runs it.
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
@@ -58,6 +59,14 @@ async function shell({route, capabilities}) {
   return {app,
     drawn: () => nodes.document.events.filter(event => event.type === "workspace-map")
       .map(event => event.detail.id),
+    // What the frame does when a page script throws: drop what is unconfirmed, then say so.
+    fail() {
+      frame.emit("cancelConfirmation", {});
+      for (const listener of listeners.workspacePageFailed || []) {
+        listener({type: "workspacePageFailed", detail: {kind: "Error", documentId: "doc"}});
+      }
+    },
+    stop() { frame.emit("cancelConfirmation", {}); },
     async release(id) {
       while (!waiting.get(id)?.length) await tick();
       waiting.get(id).shift()();
@@ -85,4 +94,20 @@ test("a newer map read of the same command replaces the older, which is never dr
   await page.release("map.tiles");
   assert.deepEqual([(await older).state, (await newer).state], ["stale", "done"]);
   assert.deepEqual(page.drawn(), ["map.tiles"]);
+});
+
+test("a failed page drops the reads it still waits for", async () => {
+  const page = await shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});
+  const read = page.app.attempt("nodes.refresh", {});
+  page.fail();
+  await page.release("nodes.refresh");
+  assert.equal((await read).state, "refused");
+});
+
+test("STOP ALL keeps the reads it finds waiting", async () => {
+  const page = await shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});
+  const read = page.app.attempt("nodes.refresh", {});
+  page.stop();
+  await page.release("nodes.refresh");
+  assert.equal((await read).state, "done");
 });

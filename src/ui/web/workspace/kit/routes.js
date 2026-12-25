@@ -784,6 +784,8 @@
     doc.addEventListener("visibilitychange", () => {
       if (doc.visibilityState === "hidden") closeMap();
     }, {signal});
+    // The frame says a page failed right after its cancelConfirmation, before any reply can come.
+    doc.addEventListener("workspacePageFailed", () => reads.retireAll(), {signal});
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal,
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
@@ -934,7 +936,8 @@
       if (name === "reconnect") win.location.reload();
     }
 
-    // The frame sends cancelConfirmation only for STOP ALL and a failed page. Reads go on.
+    // The frame sends cancelConfirmation for STOP ALL, where reads go on, and for a failed page,
+    // whose reads are dropped when its failure is announced.
     function frameEvent(name, detail) {
       if (name !== "cancelConfirmation") return emit(name, detail);
       closeMap();
