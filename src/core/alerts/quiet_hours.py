@@ -53,6 +53,20 @@ def timing(hours, now):
     return active, None
 
 
+def local_label(change, now):
+    if not change:
+        return None
+    end = datetime.fromisoformat(change)
+    return end.strftime("%H:%M" if end.date() == now.date() else "%Y-%m-%d %H:%M")
+
+
+def audio_muted(watch):
+    if watch is None:
+        return True
+    status = watch.status()
+    return status["quiet"] or bool(status.get("quiet_hours_until"))
+
+
 def saved(value):
     try:
         return validate(value), False

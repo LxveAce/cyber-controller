@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const fs = require("node:fs");
 const vm = require("node:vm");
-const { fakeDocument } = require("./fake_dom.cjs");
+const { setImmediate: flush } = require("node:timers/promises");
+const { button, fakeDocument } = require("./fake_dom.cjs");
 const panel = require("../src/ui/web/static/alerts_panel.js");
 const banner = require("../src/ui/web/static/alerts_banner.js");
 
@@ -35,6 +36,77 @@ test("equals wait three seconds and pending kinds collapse into a summary", () =
   const summary = banner.tick(state, 9000).current;
   assert.equal(summary.count, 4);
   assert.deepEqual(summary.kinds, { c: 2, d: 1, e: 1 });
+});
+
+const scheduled = {quiet: true, quiet_seconds: 0, temporary_quiet: false, quiet_hours_until: "06:00"};
+
+async function openFeed() {
+  const document = fakeDocument();
+  const create = document.createElement;
+  document.createElement = tag => {
+    const node = create(tag);
+    node.dataset = {};
+    node.insertBefore = child => node.append(child);
+    node.closest = () => feed;
+    return node;
+  };
+  const feed = document.createElement("div");
+  feed.querySelector = () => feed.children[0];
+  document.getElementById = id => id === "alerts-feed-root" ? feed : document.createElement("div");
+  document.querySelector = () => feed;
+  document.addEventListener = () => {};
+  const window = {document, File: class {}, clearTimeout() {}, setTimeout() {},
+    async fetch(url, options) {
+      if (options.method === "POST") return Response.json({
+        error: "Review the saved lists on Notifications in the workspace."
+      }, {status: 409});
+      if (url.endsWith("/lists")) return Response.json({watch: [], skip: [], unreadable: ["skip"]});
+      return Response.json({...scheduled, rows: [{...item("mine", 1), key: "Desk"}]});
+    }};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../src/ui/web/static/alerts_panel.js"), "utf8"),
+    {window, URLSearchParams});
+  await flush();
+  return feed;
+}
+
+test("scheduled quiet explains the end time and leaves the temporary button available", async () => {
+  const feed = await openFeed();
+  assert.ok(button(feed, "Quiet 10 min"), feed.textContent);
+  assert.match(feed.textContent, /Quiet hours on until 06:00\./);
+  assert.doesNotMatch(feed.textContent, /Resume/);
+});
+
+test("a refused list save explains the repair beside the pressed button", async () => {
+  const add = button(await openFeed(), "Add to silenced list");
+  add.click();
+  await flush();
+  assert.match(add.parentNode.textContent, /Notifications in the workspace/);
+});
+
+test("a scheduled feed poll keeps a manual preview playing and holds automatic notices", async () => {
+  const document = fakeDocument();
+  const root = document.createElement("div");
+  document.getElementById = () => root;
+  document.querySelector = () => null;
+  document.addEventListener = () => {};
+  let starts = 0, stops = 0;
+  const feed = {...scheduled, prefs: {}, session_id: "drive", next_cursor: 0, rows: []};
+  const window = {fetch: async () => Response.json(feed), AudioContext: class {
+    createBuffer(_, length) { return {getChannelData: () => new Float32Array(length)}; }
+    createGain() { return {gain: {}, connect() {}}; }
+    createBufferSource() { return {connect() {}, start() { starts++; }, stop() { stops++; }}; }
+  }};
+  vm.runInNewContext(fs.readFileSync(require.resolve("../src/ui/web/static/alerts_banner.js"), "utf8"),
+    {document, window, URLSearchParams, clearTimeout() {}, setTimeout() {}});
+  await window.CCAlertBanner.refresh();
+  await window.CCAlertBanner.preview("blip", "medium");
+  feed.rows = [{...item("mine", 1), label: "Automatic"}];
+  await window.CCAlertBanner.refresh();
+  assert.deepEqual([starts, stops], [1, 0]);
+  assert.doesNotMatch(root.textContent, /Automatic/);
+  Object.assign(feed, {quiet: true, temporary_quiet: true, quiet_seconds: 600});
+  await window.CCAlertBanner.refresh();
+  assert.equal(stops, 1);
 });
 
 test("quiet mode clears a rendered notification and keeps polling the feed", async () => {

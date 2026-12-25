@@ -534,14 +534,17 @@ class DriveWatch:
         now = time.time()
         settings = self._settings if self._session else self.load_settings().get("alerts", {})
         reason = self._quiet_reason(now, settings)
+        temporary = now < self._quiet_until
         until = None
         if reason == "schedule":
-            _, until = quiet_hours.timing(settings["quiet_hours"], datetime.fromtimestamp(now))
+            local = datetime.fromtimestamp(now)
+            _, change = quiet_hours.timing(settings["quiet_hours"], local)
+            until = quiet_hours.local_label(change, local)
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
                 "delayed": self.delayed, "suppressed": self.suppressed,
                 "evidence_saved": log.saved if log else 0, "evidence_missed": missed,
-                "errors": self.errors + missed, "quiet": reason is not None,
-                "quiet_hours_until": until, "temporary_quiet": now < self._quiet_until}
+                "errors": self.errors + missed, "quiet": temporary,
+                "quiet_hours_until": until, "temporary_quiet": temporary}
 
 
 def build(ctx):

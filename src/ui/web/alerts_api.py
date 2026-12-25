@@ -12,6 +12,7 @@ from pathlib import PureWindowsPath
 
 from flask import Response, abort, jsonify, request
 
+from src.config import settings as app_settings
 from src.core import install
 from src.core.alerts.categories import load_categories
 from src.core.alerts.evidence_log import export_redacted
@@ -312,8 +313,12 @@ def register(app, ctx):
                 return {"ok": True}
             if not data or data.keys() - {"watch", "skip"}:
                 _fail("Choose a personal list.")
-            values = {**personal_lists(), **data}
-            saved = watch.set_lists(_entries(values["watch"], 8, 32), _entries(values["skip"], 32, 64))
+            with watch.edit_preferences(), app_settings._WRITE_LOCK:
+                values, unreadable = saved_lists(personal_lists())
+                if unreadable:
+                    _fail("A saved list could not be read. Review it on Notifications in the workspace.", 409)
+                values.update(data)
+                saved = watch.set_lists(_entries(values["watch"], 8, 32), _entries(values["skip"], 32, 64))
             return {"watch": saved["watch"], "skip": saved["skip"]}
 
     @app.route("/api/alerts/sounds")

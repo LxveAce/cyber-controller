@@ -12,6 +12,7 @@ from werkzeug.exceptions import HTTPException
 
 from src.config import settings
 from src.core.alerts.categories import load_categories
+from src.core.alerts.quiet_hours import audio_muted
 from src.core.drive.recorder import _BATTERY, _BATTERY_ERROR, _WRITE_ERROR
 from src.core.field import files
 from src.ui.web import alerts_api
@@ -61,11 +62,6 @@ def _state(field):
     return state
 
 
-def _quiet(field):
-    watch = field.service("alert_watch")
-    return watch is None or watch.status()["quiet"]
-
-
 def _cue(state, row, source, quiet):
     tone = row["choice"] or row["fallback"]
     level = row["level"] or _VOLUME[state["volume"]]
@@ -86,10 +82,10 @@ def _cue(state, row, source, quiet):
 
 def _current(field):
     state = _choices(field)
-    quiet = _quiet(field)
     rows = {row["category"]: row for row in state["categories"]}
     cues = []
     watch = field.service("alert_watch")
+    quiet = audio_muted(watch)
     recon = field.service("recon")
     for source, events in (("Drive", reversed(watch.feed().rows) if watch else ()),
                            ("Survey", recon.state()["history"] if recon else ())):
@@ -194,7 +190,8 @@ def bind(services):
         data = call.request
         state = _check(services.field, data)
         row = next(row for row in state["categories"] if row["category"] == data["category"])
-        cue = _cue(state | data, row | data, data["source"], _quiet(services.field))
+        cue = _cue(state | data, row | data, data["source"],
+                   audio_muted(services.field.service("alert_watch")))
         return dict(kind="audioPreview", cues=[cue])
 
     def subjects(call):

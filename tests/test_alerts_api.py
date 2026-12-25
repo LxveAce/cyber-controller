@@ -1,8 +1,10 @@
 import struct
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 
+from src.core.alerts import drive_watch
 from src.core.field.alert import Alert
 from src.core.field.files import LiveRing
 from src.ui.web import alerts_api
@@ -26,6 +28,37 @@ def web(tmp_path, monkeypatch):
     finally:
         app.extensions["cc_begin_close"]()
         app.extensions["cc_finish_close"]()
+
+
+def test_scheduled_feed_keeps_the_temporary_timer_separate(web, monkeypatch):
+    client, headers, ctx = web
+    watch = ctx.service("alert_watch")
+    watch.load_settings = ctx.load_settings
+    ctx.patch_settings({"alerts": {"quiet_hours": dict(enabled=True, start="22:00", end="06:00", days=[0])}})
+    clock = MagicMock()
+    monkeypatch.setattr(drive_watch, "time", clock)
+    clock.time.return_value = datetime(2026, 1, 5, 23).timestamp()
+    feed = client.get("/api/alerts/feed").json
+    assert not feed["quiet"] and feed["quiet_seconds"] == 0
+    assert feed["quiet_hours_until"] == "2026-01-06 06:00"
+    clock.time.return_value = datetime(2026, 1, 6, 5).timestamp()
+    for enabled in (True, False):
+        reply = client.post("/api/alerts/quiet", headers=headers, json={"quiet": enabled}).json
+        assert reply["quiet"] is enabled and reply["temporary_quiet"] is enabled
+        assert reply["quiet_hours_until"] == "06:00"
+        assert (reply["quiet_seconds"] > 0) is enabled
+
+
+@pytest.mark.parametrize("list_name", ["skip", "watch"])
+def test_unreviewed_list_save_cannot_replace_damaged_entries(web, list_name):
+    client, headers, ctx = web
+    damaged = ["Lab", "lab", "Other"]
+    ctx.patch_settings({"alerts": {"skip": damaged}})
+    assert client.get("/api/alerts/lists").json["unreadable"] == ["skip"]
+    response = client.post("/api/alerts/lists", json={list_name: ["New"]}, headers=headers)
+    assert response.status_code == 409
+    assert "Notifications in the workspace" in response.json["error"]
+    assert ctx.load_settings()["alerts"] == {"skip": damaged}
 
 
 def test_quiet_and_dismiss_preserve_feed_and_redact_export(web):

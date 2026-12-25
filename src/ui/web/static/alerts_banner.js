@@ -294,9 +294,10 @@
   }
 
   function applyQuiet(data) {
-    quietUntil = data.quiet ? Date.now() + data.quiet_seconds * 1000 : 0;
-    if (data.quiet) {
-      hush();
+    const temporary = data.temporary_quiet ?? data.quiet;
+    quietUntil = temporary ? Date.now() + data.quiet_seconds * 1000 : 0;
+    if (temporary || data.quiet_hours_until) {
+      if (temporary || !previewing) hush();
       state = empty();
       warning = "";
     }
@@ -333,7 +334,7 @@
       }
       const previous = state.current;
       state = tick(state, now);
-      if (cursor !== null && !quiet() && prefs.enabled !== false) {
+      if (cursor !== null && !quiet() && !data.quiet_hours_until && prefs.enabled !== false) {
         for (const row of data.rows) {
           if (row.state === "new") state = present(state, row, now);
         }

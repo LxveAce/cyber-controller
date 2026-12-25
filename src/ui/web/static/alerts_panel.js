@@ -75,13 +75,21 @@
 
   function button(text, action) {
     const node = el("button", text);
+    let problem;
     node.type = "button";
     node.addEventListener("click", async () => {
       const root = node.closest(".alerts-panel");
       node.disabled = true;
+      problem?.remove();
       message(root, "");
       try { await action(); }
-      catch (error) { message(root, error.message, true); }
+      catch (error) {
+        if (error.listConflict) {
+          problem = el("span", error.message, "field-warn");
+          problem.setAttribute("role", "alert");
+          node.parentNode.append(problem);
+        } else message(root, error.message, true);
+      }
       finally { node.disabled = false; }
     });
     return node;
@@ -97,7 +105,11 @@
     }
     const response = await browser.fetch("/api/alerts/" + path, options);
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || result.reason || "Alerts unavailable. Check your session.");
+    if (!response.ok) {
+      const error = new Error(result.error || result.reason || "Alerts unavailable. Check your session.");
+      error.listConflict = path === "lists" && response.status === 409;
+      throw error;
+    }
     return result;
   }
 
@@ -147,17 +159,20 @@
   }
 
   const summary = el("p", "", "field-note");
+  const schedule = el("p", "", "field-note");
   const notices = el("div");
   let quiet = false;
   const quietButton = button("Quiet 10 min", async () => {
     updateQuiet(await banner().setQuiet(!quiet));
   });
   function updateQuiet(data) {
-    quiet = data.quiet;
+    quiet = data.temporary_quiet ?? data.quiet;
+    schedule.hidden = !data.quiet_hours_until;
+    schedule.textContent = schedule.hidden ? "" : "Quiet hours on until " + data.quiet_hours_until + ".";
     const left = data.quiet_seconds;
     quietButton.textContent = quiet ? "Resume · " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0") : "Quiet 10 min";
   }
-  feed.append(row(el("h3", "Recent drive alerts"), quietButton), summary, notices, exportForm("drive"));
+  feed.append(row(el("h3", "Recent drive alerts"), quietButton), schedule, summary, notices, exportForm("drive"));
 
   async function silence(item, permanent) {
     if (permanent) {

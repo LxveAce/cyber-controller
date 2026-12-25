@@ -11,6 +11,7 @@ from flask import abort
 
 from src.core.alerts.categories import load_categories
 from src.core.alerts.evidence_log import EvidenceLog
+from src.core.alerts.quiet_hours import audio_muted
 from src.core.alerts.recon import _DEFAULT_CATEGORIES, _RECON_CATEGORIES
 from src.core.drive.recorder import DriveRecorder
 from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
@@ -124,7 +125,7 @@ def _policy(field, settings):
     chosen = (set(categories) & _RECON_CATEGORIES if isinstance(categories, list)
               else _DEFAULT_CATEGORIES)
     watch = field.service("alert_watch")
-    quiet = watch is None or watch.status()["quiet"]
+    quiet = audio_muted(watch)
     volume = prefs.get("volume", "medium")
     return dict(categories=[c["label"] for c in load_categories() if c["key"] in chosen],
                 display=prefs.get("recon_display_min", "low"),
