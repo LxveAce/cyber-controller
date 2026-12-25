@@ -67,7 +67,7 @@
     }
 
     function show(result) {
-      const {hours, active, nextChange, checkedAt} = result;
+      const {hours, active, nextChangeLocal, checkedAt} = result;
       notice.textContent = result.notice;
       revision = result.revision;
       enabled.checked = hours.enabled;
@@ -76,8 +76,7 @@
       checks.forEach((input, day) => { input.checked = hours.days.includes(day); });
       for (const input of inputs) input.disabled = false;
       const timing = !hours.enabled ? "Off" : active ? "Active" : "Inactive";
-      const next = nextChange ? " · " + (active ? "Ends " : "Starts ") +
-        nextChange.replace("T", " ") : "";
+      const next = nextChangeLocal ? " · " + (active ? "Ends " : "Starts ") + nextChangeLocal : "";
       state.textContent = result.unreadable ? "Saved quiet hours could not be read. Defaults are shown." :
         "Saved window · " + timing + " at " + checkedAt.slice(11, 16) + next + " · " +
         hours.start + " to " + hours.end + " · " + hours.days.map(day => week[day]).join(", ");

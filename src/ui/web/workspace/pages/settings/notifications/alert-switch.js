@@ -77,7 +77,7 @@ WorkspaceRoutes.registerExtension("notifications", "alert-switch", (root, initia
     })[data.mode];
     current.textContent = data.observations + " observations · " + data.notices + " recorded alerts · " +
       data.saved + " evidence records saved during this run" + (data.quiet_hours_until ?
-        " · Quiet hours on until " + data.quiet_hours_until.replace("T", " ") :
+        " · Quiet hours on until " + data.quiet_hours_until :
         data.quiet ? " · Quiet mode on" : "");
     totals.textContent = data.dropped + " dropped · " + data.errors + " watch errors including " +
       data.missed + " missed evidence records";

@@ -140,7 +140,8 @@ test("Local quiet hours show the next change and reject a stale review", async t
     assert.equal(await use.isChecked(), result.hours.enabled);
     if (next) {
       const text = await hours.textContent();
-      assert.ok(text.includes(next.replace("T", " ")));
+      assert.ok(text.includes(next.slice(0, 16).replace("T", " ")));
+      assert.doesNotMatch(text, /[+-]\d\d:\d\d/);
       assert.ok(text.includes((active ? "Active" : "Inactive") + " at 22:30"));
     }
   }

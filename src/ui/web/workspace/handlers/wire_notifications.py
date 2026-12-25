@@ -1,4 +1,8 @@
-"""Reviewed Drive notification lists and local quiet hours."""
+"""Reviewed Drive notification lists and local quiet hours.
+
+Store future fields beside quiet_hours. An unknown key inside it makes the
+schedule unreadable to this build.
+"""
 
 import hashlib
 import json
@@ -46,6 +50,7 @@ def _hours_result(value):
     now = _now()
     active, change = quiet_hours.timing(hours, now)
     return dict(kind="quietHours", hours=hours, active=active, nextChange=change,
+                nextChangeLocal=quiet_hours.local_label(change, now),
                 checkedAt=now.isoformat(timespec="minutes"), notice=HOURS_NOTICE,
                 unreadable=unreadable, revision=route_policy._revision(value)[0])
 

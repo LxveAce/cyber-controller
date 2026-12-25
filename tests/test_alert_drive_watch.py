@@ -10,7 +10,6 @@ from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 
-
 SOURCE = SourceRef("host_ble", "radio", "", None, False)
 
 

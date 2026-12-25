@@ -71,7 +71,7 @@ WorkspaceRoutes.registerExtension("drive", "warning", function mount(root, conte
       "No active recording";
     badge.className = count ? "ws-warning" : "";
     quiet.textContent = data.quiet_hours_until ?
-      "Detection alerts quiet · Quiet hours on until " + data.quiet_hours_until.replace("T", " ") :
+      "Detection alerts quiet · Quiet hours on until " + data.quiet_hours_until :
       data.quiet === true ? "Detection alerts quiet" : "";
     const reason = unavailable(session, stopping);
     const focused = list.contains(doc.activeElement);

@@ -264,7 +264,7 @@
         return;
       }
       if (quiet.quiet_hours_until) {
-        add(panel, "span", "Quiet hours on until " + quiet.quiet_hours_until.replace("T", " "), "ws-warning");
+        add(panel, "span", "Quiet hours on until " + quiet.quiet_hours_until, "ws-warning");
         if (!quiet.temporary_quiet) return;
       }
       const muted = quiet.temporary_quiet ?? quiet.quiet;
@@ -595,10 +595,9 @@
     if (unavailable) report(unavailable, true);
     return {
       ready: unavailable ? Promise.resolve() : run(load, true),
-      updateQuiet({active, nextChange}) {
+      updateQuiet({active, nextChangeLocal}) {
         if (!quiet) return;
-        quiet.quiet_hours_until = active ? nextChange : null;
-        quiet.quiet = active || quiet.temporary_quiet;
+        quiet.quiet_hours_until = active ? nextChangeLocal : null;
         drawQuiet();
       },
       destroy() {

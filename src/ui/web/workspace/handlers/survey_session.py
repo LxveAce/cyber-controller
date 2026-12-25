@@ -17,7 +17,6 @@ from src.core.drive.recorder import DriveRecorder
 from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
 from src.ui.web import gate_api
 
-
 DISTINCT_LIMIT = 10_000
 
 
