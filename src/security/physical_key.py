@@ -41,7 +41,7 @@ from typing import NamedTuple, Optional
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import advisory_lock
+from src.security.file_lock import LockNotHeld, required_lock
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -278,8 +278,10 @@ _STATE_LOCK = threading.Lock()
 
 def _config_file_lock():
     """The lock on the gate's settings that separate processes share. Only ever entered by one
-    thread at a time (under _STATE_LOCK), so there is no re-lock inside a process."""
-    return advisory_lock(_config_path().with_suffix(".lock"))
+    thread at a time (under _STATE_LOCK), so there is no re-lock inside a process. A change that
+    cannot take it raises LockNotHeld and is not made: without it, a gate command in a terminal
+    and the app could each write over the other's change."""
+    return required_lock(_config_path().with_suffix(".lock"))
 
 
 def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
@@ -1261,8 +1263,11 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     not count toward the duress wipe: the vault is open, so a wipe would keep nothing from
     whoever is typing and would cost the owner everything.
     """
-    _restart_a_lockout_from_the_future()
-    answered, cfg = _take_attempt()
+    try:
+        _restart_a_lockout_from_the_future()
+        answered, cfg = _take_attempt()
+    except LockNotHeld as exc:
+        return False, f"access denied: the attempt could not be counted, because {exc}"
     if answered is not None:
         return answered
     granted, reason, wrong_secret = _evaluate_policy(cfg, password, drives)
@@ -1274,7 +1279,11 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
             slip = (recovery_code.looks_like_one(password)
                     and recovery_code.secret(password) is None)
     if granted:
-        record_successful_unlock()
+        try:
+            record_successful_unlock()
+        except LockNotHeld:
+            # The answer was right and stays right. The count it took is left standing.
+            log.exception("the gate's failure count could not be reset after an unlock")
         return True, reason
     # What was typed has the form of a recovery code and its check characters do not match: a
     # slip of the hand. It was tried as the password too, so it counts toward the cooldown like
@@ -1283,7 +1292,12 @@ def check_access(password: Optional[str] = None, drives: Optional[list[Path]] = 
     # slip there must not bring the owner closer to destroying their own data.
     # Toward the wipe counts only a secret that was presented and is wrong. An owner who left
     # the stick at home must not destroy their own data by trying the right password a few times.
-    st = _record_wrong_answer(allow_wipe=allow_wipe and wrong_secret and not slip)
+    try:
+        st = _record_wrong_answer(allow_wipe=allow_wipe and wrong_secret and not slip)
+    except LockNotHeld:
+        # The attempt itself is counted. What is lost is a step of the duress wipe's count.
+        log.exception("the outcome of a wrong gate answer could not be written")
+        st = {**lockout_status(), "wipe_triggered": False}
     if slip:
         reason = "that looks like a recovery code with a character mistyped"
     if st.get("wipe_triggered"):
