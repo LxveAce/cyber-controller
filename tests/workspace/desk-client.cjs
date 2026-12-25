@@ -55,6 +55,13 @@ async function left(name, pid, graceMs) {
   return [name + " is still running" + (said ? " (" + said + ")" : "")];
 }
 
+async function processOf(browser) {
+  const session = await browser.newBrowserCDPSession();
+  const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+  await session.detach();
+  return processInfo.find(one => one.type === "browser").id;
+}
+
 // Starts the Python test client named by `module`, which answers one JSON line for each line
 // it is sent, and a page for it to serve. `first` is the line the client prints as it starts.
 //
@@ -62,8 +69,10 @@ async function left(name, pid, graceMs) {
 // flight gets its reply before the client is told to end. A client ended first fails whichever
 // case is running. Every step of the ending runs whatever the step before it did, and each has
 // a limit. A step that fails or runs late, a browser or client that had to be killed, and one
-// still running after that each fail the test by name.
-async function deskClient(t, module, { routesMs = 5000, browserMs = 15000, clientMs = 15000 } = {}) {
+// still running after that each fail the test by name. Starting has limits too, and the ending
+// runs when a start fails.
+async function deskClient(t, module,
+  { startMs = 30000, routesMs = 5000, browserMs = 15000, clientMs = 15000 } = {}) {
   const app = spawn("py", ["-3.12", "-m", module],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
   const exit = once(app, "close").then(([code]) => code);
@@ -85,7 +94,11 @@ async function deskClient(t, module, { routesMs = 5000, browserMs = 15000, clien
     }
     if (browser) {
       const closed = await step("closing the browser", () => browser.close(), browserMs);
-      if (browserPid) faults.push(...await left("the browser", browserPid, closed ? KILL_MS : 0));
+      if (browserPid) {
+        faults.push(...await left("the browser", browserPid, closed ? KILL_MS : 0));
+      } else if (!closed) {
+        faults.push("the browser may still be running: its process id was never read");
+      }
     }
     await step("ending the test client's input", async () => app.stdin.end(), KILL_MS);
     let code = await within(exit, clientMs);
@@ -101,7 +114,8 @@ async function deskClient(t, module, { routesMs = 5000, browserMs = 15000, clien
     assert.ok(!line.done, "Desktop test client stopped");
     return JSON.parse(line.value);
   }
-  const first = await receive();
+  const first = await within(receive(), startMs);
+  assert.notEqual(first, LATE, "The test client printed nothing in time");
   let queue = Promise.resolve();
   function send(message) {
     queue = queue.then(() => {
@@ -113,10 +127,9 @@ async function deskClient(t, module, { routesMs = 5000, browserMs = 15000, clien
 
   browser = await chromium.launch({ channel: "chrome", headless: true, args: [
     "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"] });
-  const session = await browser.newBrowserCDPSession();
-  const { processInfo } = await session.send("SystemInfo.getProcessInfo");
-  browserPid = processInfo.find(one => one.type === "browser").id;
-  await session.detach();
+  const pid = await within(processOf(browser), KILL_MS);
+  assert.notEqual(pid, LATE, "The browser did not say which process it is");
+  browserPid = pid;
   page = await browser.newPage({ serviceWorkers: "block" });
   return { first, send, page };
 }
