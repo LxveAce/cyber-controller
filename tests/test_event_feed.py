@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import sys
 import threading
 import time
+import weakref
 from typing import Annotated
 
 import pytest
@@ -75,10 +77,13 @@ class Held:
         self.entered = threading.Event()
         self.free = threading.Event()
         self.got: list[int] = []
+        #: The line of each call, for a handler registered to be given it.
+        self.lines: list[str | None] = []
         self.error = error
 
-    def __call__(self, event: Event, heard: Heard) -> None:
+    def __call__(self, event: Event, heard: Heard, *line: str | None) -> None:
         self.got.append(heard.seq)
+        self.lines.extend(line)
         self.entered.set()
         assert self.free.wait(PATIENCE), "the test never freed its handler"
         if self.error is not None:
@@ -91,8 +96,8 @@ def nothing(event: Event, heard: Heard) -> None:
 
 def state(**given) -> HandlerState:
     """A state with every count at nought but for what the test gives."""
-    values = dict(waiting=0, dropped=0, late=0, lost=0, failed=0, in_flight=0, slowest_ms=0.0,
-                  raw=False)
+    values = dict(waiting=0, dropped=0, raw_dropped=0, late=0, lost=0, failed=0, in_flight=0,
+                  slowest_ms=0.0, raw=False)
     return HandlerState(**{**values, **given})
 
 
@@ -781,6 +786,152 @@ def test_a_raw_handler_is_called_with_the_line(feed):
     assert box.state().raw is True
 
 
+class Watched(str):
+    """A line a test can see let go of, which a plain str gives no way to."""
+
+
+class Weightless(str):
+    """A line that says it takes no memory."""
+
+    def __sizeof__(self) -> int:
+        return 0
+
+
+def test_a_mailbox_that_did_not_ask_for_the_line_keeps_none(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=4, at_close=AtClose.DROP)
+    read = Watched("the line as read")
+    kept = weakref.ref(read)
+
+    feed.publish(seen(), heard(1, 1), read)
+    feed.publish(seen(), heard(1, 2), read)
+    assert slow.entered.wait(PATIENCE)
+    del read
+
+    assert (box.state().waiting, box.state().in_flight) == (1, 1)
+    assert kept() is None, "a mailbox whose handler takes no line still held one"
+    assert box.state().raw_dropped == 0
+
+
+def test_a_line_handed_over_is_let_go_of_when_its_call_ends(feed):
+    got = []
+    feed.on(lambda event, heard, raw: got.append(len(raw)), name="box", queue=4,
+            at_close=AtClose.DRAIN, raw=True)
+    read = Watched("the line as read")
+    kept = weakref.ref(read)
+
+    feed.publish(seen(), heard(1, 1), read)
+    assert feed.idle(PATIENCE)
+    del read
+
+    assert got == [16]
+    assert kept() is None, "an idle mailbox still held the last line it handed over"
+
+
+def test_a_line_that_came_too_late_for_its_session_is_let_go_of_with_its_record(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=4, at_close=AtClose.DROP, raw=True)
+    read = Watched("the line as read")
+    kept = weakref.ref(read)
+    feed.publish(seen(), heard(1, 1), "first")
+    assert slow.entered.wait(PATIENCE)
+
+    feed.publish(seen(), heard(1, 2), read)
+    feed.close(1)
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    del read
+
+    assert (slow.lines, box.state().late) == (["first"], 1)
+    assert kept() is None, "an idle mailbox still held the line of a record it never handed over"
+
+
+@pytest.mark.parametrize("kind", [str, Weightless])
+def test_a_line_that_one_mailbox_has_no_room_for_is_left_out_and_counted(feed, kind):
+    got = []
+    box = feed.on(lambda event, heard, raw: got.append((heard.seq, raw)), name="box", queue=4,
+                  at_close=AtClose.DRAIN, raw=True)
+    # The text of a class under str takes a little more than a str of the same length.
+    room = EventFeed.RAW_BYTES - str.__sizeof__(kind(""))
+    most, over = kind("x" * room), kind("x" * (room + 1))
+
+    for seq, read in enumerate((most, over, "a short line"), start=1):
+        feed.publish(seen(), heard(1, seq), read)
+        assert feed.idle(PATIENCE)
+
+    assert [seq for seq, _ in got] == [1, 2, 3], "the record is handed over with or without"
+    assert got[0][1] is most and got[1][1] is None and got[2][1] == "a short line"
+    assert counts(box) == dataclasses.asdict(
+        state(name="box", queue=4, at_close=AtClose.DRAIN, raw=True, raw_dropped=1))
+
+
+def test_lines_that_together_pass_the_bound_are_left_out_until_there_is_room(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=100, at_close=AtClose.DRAIN, raw=True)
+    feed.publish(seen(), heard(1, 1), "first")
+    assert slow.entered.wait(PATIENCE)
+    long = "x" * 65_536
+    fit = EventFeed.RAW_BYTES // sys.getsizeof(long)
+    assert 8 < fit < 90, "the bound holds some lines of the longest a reader cuts, and not all"
+
+    for seq in range(2, fit + 7):
+        feed.publish(seen(), heard(1, seq), long)
+
+    assert box.state() == state(name="slow", queue=100, at_close=AtClose.DRAIN, raw=True,
+                                waiting=fit + 5, raw_dropped=5, in_flight=1)
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert slow.got == list(range(1, fit + 7))
+    assert slow.lines == ["first", *[long] * fit, *[None] * 5]
+
+    feed.publish(seen(), heard(1, fit + 7), long)
+    assert feed.idle(PATIENCE)
+    assert slow.lines[-1] is long, "a mailbox that emptied had no room for a line"
+    assert box.state().raw_dropped == 5
+
+
+def test_a_record_pushed_out_of_a_full_mailbox_gives_back_the_room_of_its_line(feed, held):
+    slow = held()
+    box = feed.on(slow, name="slow", queue=2, at_close=AtClose.DRAIN, raw=True)
+    feed.publish(seen(), heard(1, 1), "first")
+    assert slow.entered.wait(PATIENCE)
+    big = "x" * (EventFeed.RAW_BYTES * 2 // 3)
+
+    for seq in (2, 3, 4):
+        feed.publish(seen(), heard(1, seq), big)
+
+    assert box.state() == state(name="slow", queue=2, at_close=AtClose.DRAIN, raw=True,
+                                waiting=2, dropped=1, raw_dropped=1, in_flight=1)
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+    assert list(zip(slow.got, slow.lines, strict=True)) == [(1, "first"), (3, None), (4, big)]
+
+
+def test_a_handler_on_the_readers_thread_gets_the_whole_line_whatever_its_length(feed):
+    got = []
+    said = feed.on(lambda event, heard, raw: got.append(raw), Ready, name="said", raw=True)
+    long = "x" * (EventFeed.RAW_BYTES + 1)
+
+    feed.publish(ready(), heard(1, 1), long)
+
+    assert got == [long] and got[0] is long
+    assert said.state().raw_dropped == 0
+
+
+@pytest.mark.parametrize("read", [None, b"a line", 5, ["a line"]], ids=repr)
+def test_publish_takes_the_line_as_text_and_reaches_nobody_with_anything_else(feed, read):
+    got = []
+    feed.on(lambda *given: got.append(given), Ready, name="said", raw=True)
+    box = feed.on(lambda *given: got.append(given), name="box", queue=2, at_close=AtClose.DRAIN,
+                  raw=True)
+
+    with pytest.raises(TypeError):
+        feed.publish(ready(), heard(1, 1), read)
+
+    assert feed.idle(PATIENCE)
+    assert got == [] and box.state().waiting == 0
+
+
 def test_the_slowest_call_is_kept(feed, held):
     gate = held()
     inside = []
@@ -824,8 +975,8 @@ def test_a_heard_and_a_state_cannot_be_changed_and_hold_no_dict():
     assert [field.name for field in dataclasses.fields(Heard)] == [
         "session", "seq", "port", "firmware", "link", "at", "wall"]
     assert [field.name for field in dataclasses.fields(HandlerState)] == [
-        "name", "queue", "at_close", "raw", "waiting", "dropped", "late", "lost", "failed",
-        "in_flight", "slowest_ms"]
+        "name", "queue", "at_close", "raw", "waiting", "dropped", "raw_dropped", "late", "lost",
+        "failed", "in_flight", "slowest_ms"]
     assert [(kind.name, kind.value) for kind in (*Link, *AtClose)] == [
         ("WIRED", "wired"), ("NODE", "node"), ("DRAIN", "drain"), ("DROP", "drop")]
 

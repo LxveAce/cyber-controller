@@ -247,11 +247,12 @@ class OldView:
 
     The name and the dict are read from the record once, here. The old route may change them
     and the line as it changes an old event, and nothing reads them back into the record.
+    A record whose mailbox kept no line has an empty one, as an old event with no line has.
     """
 
-    def __init__(self, event: Event, heard: Heard, raw: str) -> None:
+    def __init__(self, event: Event, heard: Heard, raw: str | None) -> None:
         self.event = event
         self.heard = heard
         self.event_type = event.event_type
         self.data = event.data
-        self.raw = raw
+        self.raw = "" if raw is None else raw

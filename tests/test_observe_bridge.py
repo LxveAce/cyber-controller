@@ -647,6 +647,12 @@ def test_an_old_view_gives_the_old_name_the_old_keys_and_the_line():
     assert not isinstance(view.data["bssid"], Mac)
 
 
+def test_an_old_view_of_a_record_that_came_without_its_line_has_an_empty_one():
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff"})
+
+    assert OldView(made, heard(), None).raw == "", "the old route strips the line it reads"
+
+
 def test_a_change_to_an_old_views_data_does_not_reach_the_record():
     made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", "rssi": -42})
     view = OldView(made, heard(), "the line")

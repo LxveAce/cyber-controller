@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 import traceback
+import typing
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -67,6 +68,8 @@ class HandlerState:
     waiting: int
     #: Records a full mailbox let go, oldest first.
     dropped: int
+    #: Lines a mailbox had no room for. Each record was handed over without its line.
+    raw_dropped: int
     #: Records that came for a session that had closed.
     late: int
     #: Records a close found waiting and never handed over.
@@ -79,7 +82,9 @@ class HandlerState:
     slowest_ms: float
 
 
-_Item = tuple[Event, Heard, str]
+#: A record, where it was heard, its line when the mailbox keeps it, and the bytes counted
+#: for that line.
+_Item = tuple[Event, Heard, str | None, int]
 
 
 def _raised_at(error: BaseException) -> str:
@@ -95,9 +100,9 @@ class _Reader:
     """One handler with its mailbox and its counts. Every field is read and written with the
     feed's lock held."""
 
-    __slots__ = ("name", "handler", "types", "queue", "at_close", "raw", "items", "wake",
-                 "closed", "ended", "closing", "running", "dropped", "late", "lost", "failed",
-                 "slowest_ms")
+    __slots__ = ("name", "handler", "types", "queue", "at_close", "raw", "items", "held",
+                 "wake", "closed", "ended", "closing", "running", "dropped", "raw_dropped",
+                 "late", "lost", "failed", "slowest_ms")
 
     def __init__(self, handler: Callable[..., object], types: tuple[type[Event], ...], name: str,
                  queue: int, at_close: AtClose | None, raw: bool, lock: threading.Lock) -> None:
@@ -108,6 +113,8 @@ class _Reader:
         self.at_close = at_close
         self.raw = raw
         self.items: deque[_Item] = deque()
+        #: The bytes of the lines in ``items``.
+        self.held = 0
         #: Tells the mailbox's thread that a record waits or that the mailbox has closed.
         self.wake = threading.Condition(lock)
         self.closed = False
@@ -116,31 +123,43 @@ class _Reader:
         self.closing: Closing | None = None
         #: The thread of each call that has started and not ended.
         self.running: list[int] = []
-        self.dropped = self.late = self.lost = self.failed = 0
+        self.dropped = self.raw_dropped = self.late = self.lost = self.failed = 0
         self.slowest_ms = 0.0
 
     def takes(self, event: Event) -> bool:
         return not self.types or isinstance(event, self.types)
 
-    def put(self, item: _Item) -> None:
+    def put(self, event: Event, heard: Heard, raw: str) -> None:
         # A reader's thread makes the put, so it never waits for room.
         if len(self.items) >= self.queue:
-            self.items.popleft()
+            self.held -= self.items.popleft()[3]
             self.dropped += 1
-        self.items.append(item)
+        line, size = None, 0
+        if self.raw:
+            # What the text itself takes, asked of str so a class under it cannot answer less.
+            size = str.__sizeof__(raw)
+            if self.held + size <= EventFeed.RAW_BYTES:
+                line = raw
+                self.held += size
+            else:
+                # Part of a line would pass for the whole of another, so none of it is kept.
+                size = 0
+                self.raw_dropped += 1
+        self.items.append((event, heard, line, size))
         self.wake.notify()
 
     def let_go(self) -> None:
         """Count what waits as lost, and hand none of it over."""
         self.lost += len(self.items)
         self.items.clear()
+        self.held = 0
 
     def resolved(self) -> bool:
         return self.closed and self.ended and not self.running
 
     def state(self) -> HandlerState:
-        counts = {"dropped": self.dropped, "late": self.late, "lost": self.lost,
-                  "failed": self.failed}
+        counts = {"dropped": self.dropped, "raw_dropped": self.raw_dropped, "late": self.late,
+                  "lost": self.lost, "failed": self.failed}
         return HandlerState(name=self.name, queue=self.queue, at_close=self.at_close,
                             raw=self.raw, waiting=len(self.items), in_flight=len(self.running),
                             slowest_ms=self.slowest_ms, **counts)
@@ -224,6 +243,11 @@ class Listening:
 class EventFeed:
     """The sessions that publish and the handlers that listen."""
 
+    #: The most memory, in bytes, that the lines waiting in one mailbox take. A full mailbox
+    #: of ordinary lines stays well inside it, and a board that floods long ones cannot grow
+    #: a slow listener past it.
+    RAW_BYTES: typing.ClassVar[int] = 4 * 1024 * 1024
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         #: Told when a mailbox empties, a call ends or a close settles.
@@ -274,6 +298,11 @@ class EventFeed:
         with *at_close* what becomes of the records that wait at a close. It is called with
         the record and its ``Heard``, and with the line as well when *raw* is true.
 
+        A mailbox keeps a line only for a handler that asked, and at most ``RAW_BYTES`` of
+        lines at once. A line there is no room for is not kept: its record is handed over
+        with None for the line, and ``raw_dropped`` counts it. A handler on the reader's
+        thread is called with the whole line, whatever its length.
+
         Raises:
             ValueError: The registration breaks one of those rules.
             RuntimeError: The feed has shut down.
@@ -318,11 +347,16 @@ class EventFeed:
         a full mailbox lets its oldest record go and counts it. A record for a session that
         is not open goes to nobody, and each handler it was for counts it late. A handler
         that raises is counted as failed and logged by name, and stops no other.
+
+        Raises:
+            TypeError: The record, its ``Heard`` or the line is of another kind. Nothing is
+                delivered.
         """
         if not isinstance(event, Event) or not isinstance(heard, Heard):
             raise TypeError("publish takes a record and its Heard")
+        if not isinstance(raw, str):
+            raise TypeError("publish takes the line as text")
         said = isinstance(event, BoardSaid) and not isinstance(event, Sighting)
-        item = (event, heard, raw)
         with self._lock:
             if self._stopped:
                 return
@@ -341,11 +375,11 @@ class EventFeed:
                     if not self._reaches(reader, event, heard):
                         continue
                     reader.running.append(threading.get_ident())
-                self._deliver(reader, item)
+                self._deliver(reader, [event, heard, raw])
             with self._lock:
                 for reader in readers:
                     if reader.queue and self._reaches(reader, event, heard):
-                        reader.put(item)
+                        reader.put(event, heard, raw)
 
     def handlers(self) -> tuple[HandlerState, ...]:
         """The state of each listening that is open or whose close has not resolved, in the
@@ -461,42 +495,46 @@ class EventFeed:
         try:
             while True:
                 with self._lock:
-                    item = self._next(reader)
-                    if item is None:
+                    call = self._next(reader)
+                    if call is None:
                         return
                     reader.running.append(threading.get_ident())
-                self._deliver(reader, item)
+                self._deliver(reader, call)
         finally:
             with self._lock:
                 reader.ended = True
                 self._changed(reader)
 
-    def _next(self, reader: _Reader) -> _Item | None:
-        """Wait for the record this mailbox's thread hands over next. None once the mailbox
-        is closed and empty. The lock is held, and let go while it waits."""
+    def _next(self, reader: _Reader) -> list | None:
+        """Wait for the record this mailbox's thread hands over next, and give it with its
+        ``Heard`` and its line as ``_deliver`` takes them. None once the mailbox is closed
+        and empty. The lock is held, and let go while it waits."""
         while True:
             while not reader.items:
                 if reader.closed:
                     return None
                 reader.wake.wait()
             item = reader.items.popleft()
+            reader.held -= item[3]
             if reader.at_close is AtClose.DROP and item[1].session not in self._open:
                 reader.late += 1
                 self._quiet.notify_all()
+                # The wait for the next record holds nothing of this one, its line least of all.
+                del item
                 continue
-            return item
+            return list(item[:3])
 
-    def _deliver(self, reader: _Reader, item: _Item) -> None:
-        """Call the handler once, with no lock held, and count how the call went. The caller
-        has listed this thread in ``running``."""
-        event, heard, raw = item
+    def _deliver(self, reader: _Reader, call: list) -> None:
+        """Call the handler once, with no lock held, and count how the call went. *call* is
+        the record, its ``Heard`` and its line, and is empty afterwards. The caller has
+        listed this thread in ``running``."""
         failed = False
         began = time.perf_counter()
         try:
             if reader.raw:
-                reader.handler(event, heard, raw)
+                reader.handler(*call)
             else:
-                reader.handler(event, heard)
+                reader.handler(*call[:2])
         except Exception as error:
             failed = True
             # A handler's own message may quote the record or the line, so the log gets the
@@ -504,6 +542,9 @@ class EventFeed:
             log.error("feed handler %s raised %s at %s", reader.name, type(error).__name__,
                       _raised_at(error))
         finally:
+            # A mailbox's thread would else hold the last line it handed over for as long as
+            # nothing more came. It is let go before the call counts as ended.
+            call.clear()
             took_ms = (time.perf_counter() - began) * 1000.0
             with self._lock:
                 reader.running.remove(threading.get_ident())
