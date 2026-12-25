@@ -49,10 +49,10 @@ class NodeFeed:
                 record = decode(frame)
             except ValueError:
                 return
-        source = origin if isinstance(origin, SourceRef) else SourceRef("qm_node", origin, "", None, False)
+        source = origin if isinstance(origin, SourceRef) else SourceRef("qm_node", origin)
         if isinstance(record, Relayed):
             via = source.via if source.id == record.origin else source.id
-            source = SourceRef("qm_node", record.origin, via, source.hops, True)
+            source = SourceRef("qm_node", record.origin, via=via, hops=source.hops, air=True)
             record = record.record
         if not isinstance(record, (WifiSeen, BleSeen)):
             return
@@ -71,44 +71,34 @@ class NodeFeed:
         if freshness(fix, heard_at) != "fresh":
             fix = None
 
-        if isinstance(record, WifiSeen):
-            name = record.ssid
-            radio = dict(
-                kind="wifi", address=record.bssid, address_type="",
-                auth=_auth(record),
-                auth_raw={"auth": record.auth, "pairwise": record.pairwise, "group": record.group},
-                channel=record.channel if 1 <= record.channel <= 233 else None,
-                frequency_mhz=record.mhz or None, band=_band(record.mhz), mfgr_id=None,
-            )
-        else:
-            name = record.name
-            radio = dict(
-                kind="ble", address=record.address,
-                address_type="random" if record.address_type else "public",
-                auth="Misc [LE]", auth_raw=None,
-                channel=None, frequency_mhz=None, band="", mfgr_id=record.manufacturer,
-            )
+        name = record.ssid if isinstance(record, WifiSeen) else record.name
         raw = frame.fields[-1] if frame else None
         if raw is None and "\ufffd" not in name:
             raw = name.encode().hex()
-        sighting = Observation(
-            **radio,
-            name=name.replace("\0", ""),
-            name_hex=raw,
-            rssi=record.rssi if -127 <= record.rssi <= 0 else None,
-            rssi_estimated=False,
-            flags=record.flags,
-            rcois="",
-            heard_at=heard_at,
-            received_at=received_at,
-            lat=fix.lat if fix else None,
-            lon=fix.lon if fix else None,
-            alt_m=fix.alt_m if fix else None,
-            accuracy_m=placement_accuracy(fix, heard_at, air=source.air),
-            source=source,
-            session_id=None,
-            seq=None,
-        )
+        name = name.replace("\0", "")
+        rssi = record.rssi if -127 <= record.rssi <= 0 else None
+        lat = fix.lat if fix else None
+        lon = fix.lon if fix else None
+        alt_m = fix.alt_m if fix else None
+        accuracy_m = placement_accuracy(fix, heard_at, air=source.air)
+
+        if isinstance(record, WifiSeen):
+            sighting = Observation.wifi(
+                address=record.bssid, name=name, name_hex=raw,
+                security=SecurityLabel.of(_auth(record)),
+                auth_raw={"auth": record.auth, "pairwise": record.pairwise, "group": record.group},
+                channel=record.channel if 1 <= record.channel <= 233 else None,
+                frequency_mhz=record.mhz or None, band=_band(record.mhz),
+                rssi=rssi, flags=record.flags, heard_at=heard_at, received_at=received_at,
+                lat=lat, lon=lon, alt_m=alt_m, accuracy_m=accuracy_m, source=source,
+            )
+        else:
+            sighting = Observation.ble(
+                address=record.address, address_type="random" if record.address_type else "public",
+                name=name, name_hex=raw, auth="Misc [LE]", mfgr_id=record.manufacturer,
+                rssi=rssi, flags=record.flags, heard_at=heard_at, received_at=received_at,
+                lat=lat, lon=lon, alt_m=alt_m, accuracy_m=accuracy_m, source=source,
+            )
         self._hub.publish("observation", sighting)
 
     def cancel_all(self):

@@ -17,11 +17,9 @@ from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 from src.ui.web.alerts_api import DEFAULTS
 
-
-_EXAMPLE = Observation(
-    "ble", "C2:00:00:00:00:01", "random", "Axon example", None, "", None, None, None,
-    "", -68, False, None, 0x034D, "", 100, 100, None, None, None, None,
-    SourceRef("import", "example", "", None, False), None, None,
+_EXAMPLE = Observation.ble(
+    address="C2:00:00:00:00:01", address_type="random", name="Axon example",
+    rssi=-68, mfgr_id=0x034D, heard_at=100, received_at=100, source=SourceRef("import", "example"),
 )
 _TONES = {"axon": "siren", "flock": "caw", "glasses": "ping", "adult": "oolala"}
 

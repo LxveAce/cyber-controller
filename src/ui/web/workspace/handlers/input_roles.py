@@ -12,6 +12,7 @@ from src.config import settings
 from src.core.field import codec
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
+from src.core.field.security import SecurityLabel
 from src.core.field.source import SourceRef
 from src.core.hostradio import deepscan, service
 from src.core.hostradio.service_status import SessionChanged
@@ -37,14 +38,13 @@ def _observation(line):
     if channel is None:
         raise ValueError
     # A sample row carries no capability field, so its security is unknown, never open.
-    return Observation(
-        kind="wifi", address=f"02:00:00:00:{sample >> 8:02X}:{sample & 255:02X}", address_type="",
-        name=f"Sample {sample}", name_hex=None, auth="", auth_raw=None, channel=channel,
-        frequency_mhz=frequency, band=band_of(frequency),
-        rssi=codec.integer(int(signal), -127, 0), rssi_estimated=False, flags=None, mfgr_id=None,
-        rcois="", heard_at=codec.epoch(float(stamp)), received_at=time(),
-        lat=None, lon=None, alt_m=None, accuracy_m=None,
-        source=SourceRef("deepscan", "synthetic", "", None, False), session_id=None, seq=None)
+    return Observation.wifi(
+        address=f"02:00:00:00:{sample >> 8:02X}:{sample & 255:02X}", name=f"Sample {sample}",
+        security=SecurityLabel.of(""), channel=channel, frequency_mhz=frequency,
+        band=band_of(frequency), rssi=codec.integer(int(signal), -127, 0),
+        heard_at=codec.epoch(float(stamp)), received_at=time(),
+        source=SourceRef("deepscan", "synthetic"),
+    )
 
 
 def _survey(text):

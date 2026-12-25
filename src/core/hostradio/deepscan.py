@@ -17,6 +17,7 @@ import psutil
 from .. import local_paths, tool_process
 from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
+from ..field.security import SecurityLabel
 from ..field.source import SourceRef
 from ..resources import resource_path
 from ..sdr.owner import Busy, Claim
@@ -221,7 +222,7 @@ def _parse_line(line: str, interface: str) -> tuple[dict, float] | None:
                  "ssid": parts[7], "protected": protected, "capability": capability,
                  "ies": ies,
                  "raw_hex": raw[:1024].hex(),
-                 "source": SourceRef("deepscan", interface, "", None, True)}
+                 "source": SourceRef("deepscan", interface, air=True)}
         return frame, stamp
     except (ValueError, IndexError):
         return None
@@ -236,15 +237,12 @@ def _observation(frame: dict, stamp: float) -> Observation | None:
     try:
         capability = frame["capability"]
         auth = "" if capability is None else security_from_elements(frame["ies"], capability)
-        return Observation(kind="wifi", address=address.upper(), address_type="",
-                           name=frame["ssid"][:32], name_hex=None,
-                           auth=auth,
-                           auth_raw=None, channel=frame["channel"],
-                           frequency_mhz=frame["freq_mhz"], band=band_of(frame["freq_mhz"]),
-                           rssi=frame["rssi"], rssi_estimated=False, flags=None,
-                           mfgr_id=None, rcois="", heard_at=stamp, received_at=time.time(),
-                           lat=None, lon=None, alt_m=None, accuracy_m=None,
-                           source=frame["source"], session_id=None, seq=None)
+        return Observation.wifi(
+            address=address.upper(), name=frame["ssid"][:32], security=SecurityLabel.of(auth),
+            channel=frame["channel"], frequency_mhz=frame["freq_mhz"],
+            band=band_of(frame["freq_mhz"]), rssi=frame["rssi"], heard_at=stamp,
+            received_at=time.time(), source=frame["source"],
+        )
     except ValueError:
         return None
 

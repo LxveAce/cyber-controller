@@ -381,8 +381,10 @@ class DriveRecorder:
         if obs.lat is None and self.position is not None:
             fix = self.position.nearest(obs.heard_at)
             if freshness(fix, obs.heard_at) == "fresh":
-                obs = replace(obs, lat=fix.lat, lon=fix.lon, alt_m=fix.alt_m,
-                              accuracy_m=placement_accuracy(fix, obs.heard_at, air=obs.source.air))
+                obs = obs.placed(
+                    lat=fix.lat, lon=fix.lon, alt_m=fix.alt_m,
+                    accuracy_m=placement_accuracy(fix, obs.heard_at, air=obs.source.air),
+                )
             else:
                 fix = None
         with self._lock:
@@ -391,7 +393,7 @@ class DriveRecorder:
             self._counts[obs.kind] += 1
             self._counts["unplaced" if obs.lat is None else "placed"] += 1
             seq = self._counts["placed"] + self._counts["unplaced"]
-            obs = replace(obs, session_id=self.session.id, seq=seq)
+            obs = obs.kept_as(session_id=self.session.id, seq=seq)
             self._pending["observations"].append(obs)
             self._recent.add(obs.to_json())
             self._track(fix)

@@ -1,4 +1,6 @@
+import ast
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 from src.core.field.observation import Observation
@@ -148,3 +150,21 @@ def test_source_defaults():
 def test_security_preserves_auth():
     obs = replace(parity_alert_policy._EXAMPLE, auth=" WPA2 ")
     assert obs.security == SecurityLabel.of(obs.auth)
+
+
+def test_only_observation_module_calls_constructor():
+    src = Path(__file__).resolve().parents[1] / "src"
+    calls = []
+    for path in sorted(src.rglob("*.py")):
+        if path == src / "core/field/observation.py":
+            continue
+        code = path.read_bytes()
+        if b"Observation" not in code:
+            continue
+        for node in ast.walk(ast.parse(code)):
+            if not isinstance(node, ast.Call):
+                continue
+            match node.func:
+                case ast.Name(id="Observation") | ast.Attribute(attr="Observation"):
+                    calls.append(f"{path.relative_to(src).as_posix()}:{node.lineno}")
+    assert not calls, calls

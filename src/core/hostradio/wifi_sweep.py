@@ -24,7 +24,7 @@ class ScanError(RuntimeError):
 
 class _Batch:
     def __init__(self, interface, window, previous):
-        self.source = SourceRef("host_wifi", interface, "", None, True)
+        self.source = SourceRef("host_wifi", interface, air=True)
         self.now = time.time()
         self.window = window
         self.previous = previous
@@ -62,14 +62,11 @@ class _Batch:
             return
         if age is not None:
             self.timed += 1
-        self.rows.append(Observation(
-            kind="wifi", address=address, address_type="", name=name,
-            name_hex=raw.hex() if raw is not None else None,
-            auth=auth, auth_raw=None, channel=channel, frequency_mhz=mhz, band=band,
-            rssi=rssi, rssi_estimated=quality is not None, flags=flags, mfgr_id=None,
-            rcois="", heard_at=self.now - max(0, age or 0), received_at=self.now,
-            lat=None, lon=None, alt_m=None, accuracy_m=None, source=self.source,
-            session_id=None, seq=None,
+        self.rows.append(Observation.wifi(
+            address=address, name=name, name_hex=raw.hex() if raw is not None else None,
+            security=SecurityLabel.of(auth), channel=channel, frequency_mhz=mhz, band=band,
+            rssi=rssi, rssi_estimated=quality is not None, flags=flags,
+            heard_at=self.now - max(0, age or 0), received_at=self.now, source=self.source,
         ))
 
 
