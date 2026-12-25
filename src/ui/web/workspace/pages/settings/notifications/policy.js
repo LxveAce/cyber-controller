@@ -182,7 +182,14 @@
       }
     }, {signal: life.signal});
     context.requests["policy.load"] = {};
-    run("policy.load");
+    function loadAfterHours(current) {
+      // All panels mount in one turn. Starting policy earlier cancels the hours read.
+      queueMicrotask(async () => {
+        await global.CCNotifications?.hoursReady?.(current);
+        if (context === current && !life.signal.aborted) run("policy.load");
+      });
+    }
+    loadAfterHours(initial);
 
     return {
       update(next) {
@@ -195,7 +202,7 @@
           save.disabled = preview.disabled = true;
           status.textContent = "Policy unavailable for this session.";
         } else if (ready) refresh();
-        else run("policy.load");
+        else loadAfterHours(next);
       },
       unmount() {
         life.abort();

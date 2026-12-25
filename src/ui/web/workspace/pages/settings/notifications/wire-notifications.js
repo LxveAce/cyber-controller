@@ -3,6 +3,7 @@
 
   const preferences = global.CCNotifications;
   const hosts = new WeakMap();
+  const initialHours = new WeakMap();
   const edits = ["notifications.add", "notifications.replace", "notifications.remove"];
   const hoursRead = "notifications.hours";
   const hoursWrite = "notifications.saveHours";
@@ -105,7 +106,7 @@
     doc.getElementById("document").addEventListener("result", ({detail}) => {
       if (detail?.kind === "quietHours") show(detail);
     }, {signal});
-    if (!read.disabled) run(hoursRead);
+    if (!read.disabled) initialHours.set(context, run(hoursRead));
     else state.textContent = context.registry.reason(hoursRead, context);
     return {panel, destroy() {
       life.abort();
@@ -117,11 +118,13 @@
 
   // The shell retires the standalone view when it finds a wired panel. Give the
   // panel the page's read-only adapter and mount the existing form exactly once.
-  global.CCNotifications = Object.freeze({...preferences, mount(root, context) {
-    if (!context.requests || !context.invoke) return preferences.mount(root, context);
-    hosts.set(context.requests, context);
-    return {update() {}, destroy() {}};
-  }});
+  global.CCNotifications = Object.freeze({...preferences, hoursReady: context => initialHours.get(context),
+    mount(root, context) {
+      if (!context.requests || !context.invoke) return preferences.mount(root, context);
+      hosts.set(context.requests, context);
+      return {update() {}, destroy() {}};
+    }
+  });
 
   global.WorkspaceRoutes.registerExtension("notifications", "wire-notifications", (root, initial) => {
     const host = hosts.get(initial.requests);

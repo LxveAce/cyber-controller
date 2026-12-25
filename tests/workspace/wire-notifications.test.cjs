@@ -9,7 +9,7 @@ const {createInterface} = require("node:readline");
 const origin = "http://localhost";
 const path = "/work/settings/notifications";
 
-async function open(t, {refusePolicy = false, damaged = false} = {}) {
+async function open(t, {refuse, damaged = false} = {}) {
   assert.ok(process.env.CC_ISO_HOME);
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -39,6 +39,13 @@ async function open(t, {refusePolicy = false, damaged = false} = {}) {
     viewport: {width: 1440, height: 1080}});
   page.setDefaultTimeout(10000);
   const errors = [], posts = [];
+  await page.addInitScript(() => {
+    document.addEventListener("result", event => {
+      if (event.detail?.kind === "quietHours") {
+        window.hoursRaw = document.getElementById("work-raw").textContent;
+      }
+    }, true);
+  });
   page.on("pageerror", error => errors.push(error.message));
   await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
@@ -54,7 +61,7 @@ async function open(t, {refusePolicy = false, damaged = false} = {}) {
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
       name === "content-type" || name === "x-csrf-token" || name.startsWith("x-workspace-")));
     const item = {path: url.pathname, headers, method: req.method(), data: req.postData()};
-    if (refusePolicy && item.method === "POST" && JSON.parse(item.data).id === "policy.load") {
+    if (refuse && item.method === "POST" && JSON.parse(item.data).id === refuse) {
       return route.fulfill({status: 403, json: {refused: true}});
     }
     const {writes, ...response} = await send(item);
@@ -68,11 +75,11 @@ async function open(t, {refusePolicy = false, damaged = false} = {}) {
   await page.goto(origin + path);
   const panel = page.locator('section.notifications[aria-label="Notifications"]');
   await panel.getByText("Preferences loaded.").waitFor();
-  if (!refusePolicy) {
+  if (refuse !== "policy.load") {
     await page.getByText("Saved selections loaded.").waitFor();
     await page.getByText("Drive preferences loaded.", {exact: true}).waitFor();
   }
-  if (!damaged) await panel.getByText("Quiet hours loaded.").waitFor();
+  if (!damaged && refuse !== "notifications.hours") await panel.getByText("Quiet hours loaded.").waitFor();
   assert.equal(await panel.count(), 1);
   const review = page.locator("body > dialog[open]");
   async function accept(id, risk) {
@@ -88,8 +95,14 @@ async function open(t, {refusePolicy = false, damaged = false} = {}) {
 }
 
 test("Quiet hours load even when the policy read is refused", async t => {
-  const {panel, errors} = await open(t, {refusePolicy: true});
+  const {panel, errors} = await open(t, {refuse: "policy.load"});
   assert.ok(await panel.getByLabel("Use quiet hours").isEnabled());
+  assert.deepEqual(errors, []);
+});
+
+test("Policy and Drive preferences load when the hours read is refused", async t => {
+  const {panel, errors} = await open(t, {refuse: "notifications.hours"});
+  await panel.getByText("Quiet hours unavailable. Reload to check.").waitFor();
   assert.deepEqual(errors, []);
 });
 
@@ -128,10 +141,10 @@ test("Local quiet hours show the next change and reject a stale review", async t
   const end = hours.getByLabel("End", {exact: true});
   const save = hours.getByRole("button", {name: /Save quiet hours/});
   const read = hours.getByRole("button", {name: "Reload quiet hours"});
-  const raw = page.locator("#work-raw");
   async function check(active, next, days) {
     const result = posts.findLast(post => post.result?.kind === "quietHours").result;
-    assert.deepEqual(JSON.parse(await raw.textContent()), posts.at(-1).result);
+    await page.waitForFunction(() => window.hoursRaw);
+    assert.deepEqual(JSON.parse(await page.evaluate(() => window.hoursRaw)), result);
     assert.equal(result.active, active);
     assert.equal(result.nextChange, next);
     assert.deepEqual(result.hours.days, days);
