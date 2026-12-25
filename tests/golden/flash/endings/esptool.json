@@ -1,0 +1,2247 @@
+{
+  "jobs": {
+    "backup": {
+      "another-board": {
+        "gave": {
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled": {
+        "gave": {
+          "message": "Cancelled. No backup was made. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "message": "Cancelled. No backup was made. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. No backup was made. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "ended-0": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": ""
+        },
+        "last_said": [
+          100,
+          "Backup complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "leaves": 4194304,
+          "lines": [
+            "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
+          ]
+        }
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "message": "No backup was made. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone"
+        },
+        "last_said": [
+          0,
+          "No backup was made. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "leaves": 4194304,
+          "lines": [
+            "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
+          ]
+        }
+      },
+      "ended-2": {
+        "gave": {
+          "message": "Backup failed. esptool said: No serial data received.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Backup failed. esptool said: No serial data received."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "message": "No backup was made. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone"
+        },
+        "last_said": [
+          0,
+          "No backup was made. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "not-started": {
+        "gave": {
+          "message": "No backup was made. The program esptool could not be started.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "No backup was made. The program esptool could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. No backup was made. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "raises": {
+        "gave": {
+          "message": "Backup failed.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Backup failed."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "raises-outside": {
+        "gave": {
+          "message": "Backup failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Backup failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+        ],
+        "run": null
+      },
+      "short-file": {
+        "gave": {
+          "message": "Backup failed. The file came out 1048576 bytes long, and the flash has 4194304. It was removed.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Backup failed. The file came out 1048576 bytes long, and the flash has 4194304. It was removed."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "leaves": 1048576,
+          "lines": []
+        }
+      },
+      "silent": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "silent-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "stopped-before-start": {
+        "gave": {
+          "message": "Cancelled. No backup was made.",
+          "ok": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. No backup was made."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        }
+      }
+    },
+    "erase": {
+      "another-board": {
+        "gave": {
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "started": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled": {
+        "gave": {
+          "message": "Cancelled. Nothing was erased. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was erased. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "message": "Cancelled. Whether the erase began is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": null,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. Whether the erase began is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "cancelled-writing": {
+        "gave": {
+          "message": "The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "cancelled-writing-not-gone": {
+        "gave": {
+          "message": "The erase was already with the board, so it may run to its end. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "The erase was already with the board, so it may run to its end. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "ended-0": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "started": true,
+          "stopped": ""
+        },
+        "last_said": [
+          100,
+          "Erase complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Erasing flash (this may take a while)...",
+            "Chip erase completed successfully in 1.0s"
+          ]
+        }
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "started": null,
+          "stopped": "not gone"
+        },
+        "last_said": [
+          0,
+          "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Erasing flash (this may take a while)...",
+            "Chip erase completed successfully in 1.0s"
+          ]
+        }
+      },
+      "ended-2": {
+        "gave": {
+          "message": "Erase failed. esptool said: No serial data received.",
+          "ok": false,
+          "started": true,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Erase failed. esptool said: No serial data received."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "started": null,
+          "stopped": "not gone"
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing": {
+        "gave": {
+          "message": "Erase failed. esptool said: No serial data received.",
+          "ok": false,
+          "started": true,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Erase failed. esptool said: No serial data received."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Erasing flash (this may take a while)...",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "started": null,
+          "stopped": "not gone"
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "Erasing flash (this may take a while)...",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "not-started": {
+        "gave": {
+          "message": "Nothing was erased. The program esptool could not be started.",
+          "ok": false,
+          "started": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Nothing was erased. The program esptool could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was erased. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. Nothing was erased. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": null,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "output-held-writing": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "output-held-writing-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "raises": {
+        "gave": {
+          "message": "Erase failed.",
+          "ok": false,
+          "started": true,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Erase failed."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "raises-outside": {
+        "gave": {
+          "message": "Erase failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
+          "ok": false,
+          "started": null,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Erase failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+        ],
+        "run": null
+      },
+      "silent": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was erased. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": false,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. Nothing was erased. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "silent-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": null,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "silent-writing": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "silent-writing-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "ok": false,
+          "started": true,
+          "stopped": "silent"
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": [
+            "Erasing flash (this may take a while)..."
+          ]
+        }
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "message": "Cancelled. Nothing was erased.",
+          "ok": false,
+          "started": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was erased."
+        ],
+        "run": null
+      },
+      "stopped-before-start": {
+        "gave": {
+          "message": "Cancelled. Nothing was erased.",
+          "ok": false,
+          "started": false,
+          "stopped": "cancelled"
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was erased."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        }
+      }
+    },
+    "flash": {
+      "another-board": {
+        "gave": {
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled": {
+        "gave": {
+          "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "cancelled-writing": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "cancelled-writing-not-gone": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "ended-0": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-0-no-hash": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
+          ]
+        }
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-2": {
+        "gave": {
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing": {
+        "gave": {
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ends-in-download-mode": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 1,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified.",
+            "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
+          ]
+        }
+      },
+      "needs-more-flash": {
+        "gave": {
+          "message": "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Detected flash size: 4MB",
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "not-started": {
+        "gave": {
+          "message": "Nothing was written. The program esptool could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program esptool could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "output-held-writing": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "output-held-writing-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "raises": {
+        "gave": {
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "raises-outside": {
+        "gave": {
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null
+      },
+      "silent": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "silent-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "silent-writing": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "silent-writing-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null
+      },
+      "stopped-before-start": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        }
+      }
+    },
+    "own-file": {
+      "another-board": {
+        "gave": {
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled": {
+        "gave": {
+          "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "cancelled-writing": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "cancelled-writing-not-gone": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "ended-0": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-0-no-hash": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
+          ]
+        }
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-2": {
+        "gave": {
+          "message": "Flash failed. esptool said: No serial data received.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing": {
+        "gave": {
+          "message": "Flash failed. esptool said: No serial data received.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ends-in-download-mode": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 1,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified.",
+            "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
+          ]
+        }
+      },
+      "needs-more-flash": {
+        "gave": {
+          "message": "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Detected flash size: 4MB",
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "not-started": {
+        "gave": {
+          "message": "Nothing was written. The program esptool could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program esptool could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "output-held-writing": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "output-held-writing-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "raises": {
+        "gave": {
+          "message": "Flash failed.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "raises-outside": {
+        "gave": {
+          "message": "Flash failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+        ],
+        "run": null
+      },
+      "silent": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "silent-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "silent-writing": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "silent-writing-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null
+      },
+      "stopped-before-start": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        }
+      }
+    },
+    "restore": {
+      "another-board": {
+        "gave": {
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled": {
+        "gave": {
+          "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "cancelled-writing": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "cancelled-writing-not-gone": {
+        "gave": {
+          "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "ended-0": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Restore complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-0-no-hash": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Restore complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
+          ]
+        }
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified."
+          ]
+        }
+      },
+      "ended-2": {
+        "gave": {
+          "message": "Restore failed. esptool said: No serial data received.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Restore failed. esptool said: No serial data received."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing": {
+        "gave": {
+          "message": "Restore failed. esptool said: No serial data received.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Restore failed. esptool said: No serial data received."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ended-2-writing-not-gone": {
+        "gave": {
+          "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "A fatal error occurred: No serial data received."
+          ]
+        }
+      },
+      "ends-in-download-mode": {
+        "gave": {
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": true,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Restore complete"
+        ],
+        "run": {
+          "end": 1,
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)",
+            "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
+            "Hash of data verified.",
+            "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
+          ]
+        }
+      },
+      "not-started": {
+        "gave": {
+          "message": "Nothing was written. The program esptool could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program esptool could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "output-held-writing": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "output-held-writing-not-gone": {
+        "gave": {
+          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "raises": {
+        "gave": {
+          "message": "Restore failed.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "Restore failed."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "raises-outside": {
+        "gave": {
+          "message": "Restore failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Restore failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+        ],
+        "run": null
+      },
+      "silent": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        }
+      },
+      "silent-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        }
+      },
+      "silent-writing": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "silent-writing-not-gone": {
+        "gave": {
+          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": [
+            "Writing at 0x00000000... (100 %)"
+          ]
+        }
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null
+      },
+      "stopped-before-start": {
+        "gave": {
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        }
+      }
+    }
+  },
+  "made_from": "fakes",
+  "shape": 1
+}
