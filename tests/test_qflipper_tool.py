@@ -9,6 +9,11 @@ import tarfile
 import pytest
 
 from src.core import qflipper_tool as q
+from src.core import tool_process
+
+
+def a_mark():
+    return tool_process._write_mark("a write of the test", lambda: True)
 
 
 def test_find_prefers_cli_in_tools_dir(tmp_path):
@@ -105,20 +110,18 @@ def test_bundle_has_resources(tmp_path):
     assert q.bundle_has_resources(str(no_res)) is False
 
 
-def test_flash_bundle_no_cli_returns_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(q, "find_qflipper",
-                        lambda *a, **k: q.QFlipperTools(cli=None, gui=None, source=""))
+def test_write_firmware_no_cli_returns_failure(tmp_path):
     lines = []
     tgz = tmp_path / "fw.tgz"
     _make_bundle(str(tgz))
-    rc = q.flash_bundle(str(tgz), lines.append, allow_provision=False)
+    dfu = q.extract_firmware_dfu(str(tgz), str(tmp_path / "out"))
+    rc = q.write_firmware("", dfu, lines.append, a_mark(),
+                          runner=lambda argv, on_line: pytest.fail("started"))
     assert rc == 1
     assert any("not found" in ln for ln in lines)
 
 
-def test_flash_bundle_extracts_and_runs_for_tgz(tmp_path, monkeypatch):
-    monkeypatch.setattr(q, "find_qflipper",
-                        lambda *a, **k: q.QFlipperTools(cli="qfc", gui=None, source="provisioned"))
+def test_write_firmware_runs_the_cli_on_the_extracted_firmware(tmp_path):
     ran = {}
 
     def fake_runner(argv, on_line):
@@ -127,22 +130,20 @@ def test_flash_bundle_extracts_and_runs_for_tgz(tmp_path, monkeypatch):
 
     tgz = tmp_path / "fw.tgz"
     _make_bundle(str(tgz), with_resources=True)
+    dfu = q.extract_firmware_dfu(str(tgz), str(tmp_path / "out"))
     lines = []
-    rc = q.flash_bundle(str(tgz), lines.append, runner=fake_runner)
+    rc = q.write_firmware("qfc", dfu, lines.append, a_mark(), runner=fake_runner)
     assert rc == 0
     assert ran["argv"][0] == "qfc" and ran["argv"][3] == "firmware"
     assert ran["argv"][4].endswith("firmware.dfu")
-    # Resources are present, so a core-only update needs a warning.
-    assert any("resources" in ln.lower() for ln in lines)
 
 
-def test_flash_bundle_rejects_unknown_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(q, "find_qflipper",
-                        lambda *a, **k: q.QFlipperTools(cli="qfc", gui=None, source="provisioned"))
+def test_write_firmware_rejects_a_file_that_is_no_dfu(tmp_path):
     lines = []
-    rc = q.flash_bundle(str(tmp_path / "firmware.bin"), lines.append)
+    rc = q.write_firmware("qfc", str(tmp_path / "firmware.bin"), lines.append, a_mark(),
+                          runner=lambda argv, on_line: pytest.fail("started"))
     assert rc == 1
-    assert any("not a Flipper firmware package" in ln for ln in lines)
+    assert any("is no firmware.dfu" in ln for ln in lines)
 
 
 def test_atomic_promote_creates_and_replaces(tmp_path):
@@ -229,15 +230,17 @@ def test_a_bundle_with_no_resources_is_said_nothing_of(tmp_path):
 
 
 @pytest.mark.parametrize("with_resources", [True, False])
-def test_flash_bundle_says_what_the_cli_leaves_out_where_the_bundle_has_resources(
-        tmp_path, monkeypatch, with_resources):
-    monkeypatch.setattr(q, "find_qflipper",
-                        lambda *a, **k: q.QFlipperTools(cli="qfc", gui=None, source="provisioned"))
+def test_the_write_of_a_firmware_says_nothing_of_what_its_package_held(
+        tmp_path, with_resources):
+    """What the CLI leaves out is said where the firmware is taken out of its package
+    (``say_what_the_cli_leaves_out``), and the write says it no second time."""
     tgz = tmp_path / "fw.tgz"
     _make_bundle(str(tgz), with_resources=with_resources)
+    dfu = q.extract_firmware_dfu(str(tgz), str(tmp_path / "out"))
     lines = []
 
-    assert q.flash_bundle(str(tgz), lines.append, runner=lambda argv, on_line: 0) == 0
+    assert q.write_firmware("qfc", dfu, lines.append, a_mark(),
+                            runner=lambda argv, on_line: 0) == 0
 
-    said = [ln for ln in lines if ln.startswith("[info] Installing the Core firmware headlessly")]
-    assert len(said) == (1 if with_resources else 0)
+    assert not any(ln.startswith("[info] Installing the Core firmware headlessly")
+                   for ln in lines)

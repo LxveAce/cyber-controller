@@ -901,8 +901,8 @@ def _uf2_copy_stopped(drive: str, why) -> str:
             f"board. The system said: {why}")
 
 
-#: Only these scratch prefixes belong to the app. Keep them in sync with _in_a_scratch_folder,
-#: qflipper_tool.flash_bundle and flash_core.flash_suicide. The hash workers share the naming
+#: Only these scratch prefixes belong to the app. Keep them in sync with _in_a_scratch_folder
+#: and flash_core.flash_suicide. The hash workers share the naming
 #: scheme so a later flash can clean up files held for a day after an unconfirmed tool exit.
 _A_BUILD, _A_FILE, _AN_NRF_PACKAGE = "cc-flash-", "cc-file-", "cc_nrf_dfu_"
 CRACK_SCRATCH_FOLDER = "cc-crack-"
@@ -1890,6 +1890,9 @@ class FlashEngine:
             return self._refused(progress, _boot_files_unavailable(exc, archive=bundled),
                                  chip=chip, mode=mode)
 
+        if getattr(core, "backend", "") == "qflipper":
+            return self._flipper_from_esptool(core_id, app_path, name, scratch, progress,
+                                              on_line, chip, done)
         app_offset = variant.get("offset") or core.app_offset(chip)
 
         # An oversized merged image can verify and still boot-loop. Refuse before writing when
@@ -1899,15 +1902,6 @@ class FlashEngine:
             image = flash_core.read_boot_files(support or {}, chip)
         else:
             image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
-        if getattr(core, "backend", "") == "qflipper":
-            # The core writes with qFlipper-cli, which is fetched and handed its firmware here,
-            # before the write is marked, so that its write waits on nothing.
-            cli = self._qflipper_cli(progress, on_line, chip)
-            if isinstance(cli, FlashOutcome):
-                return cli
-            app_path = self._firmware_dfu(app_path, name, scratch, progress, on_line, chip)
-            if isinstance(app_path, FlashOutcome):
-                return app_path
         outcome = self._flash_with_size_warning(
             image, on_line, progress,
             lambda capture, mark: core.flash_assets(
@@ -1972,6 +1966,45 @@ class FlashEngine:
             progress(100 if ended.ok else 0, "Flash complete" if ended.ok else ended.message)
         return FlashOutcome(ended.ok, message=ended.message, wrote=ended.wrote,
                             stopped=ended.stopped)
+
+    def _flipper_from_esptool(self, core_id: str, package: str, name: str, scratch: str,
+                              progress: ProgressCallback | None,
+                              on_line: Callable[[str], None], chip: str,
+                              done: str) -> FlashOutcome:
+        """The end of a flash the esptool way of a firmware whose core *core_id* writes with
+        qFlipper-cli: the CLI found or fetched and the firmware taken out of *package*, then
+        the one Flipper write (``_flipper_writes``). *chip* is the one esptool read, and *done*
+        the last word of a good end, as on the esptool write."""
+        cli = self._qflipper_cli(progress, on_line, chip)
+        if isinstance(cli, FlashOutcome):
+            return cli
+        dfu = self._firmware_dfu(package, name, scratch, progress, on_line, chip)
+        if isinstance(dfu, FlashOutcome):
+            return dfu
+        outcome = replace(self._flipper_writes(cli, dfu, on_line, progress), chip=chip)
+        if outcome.ok and done:
+            if progress:
+                progress(100, done)
+            outcome = replace(outcome, message=done)
+        return outcome
+
+    def _flipper_writes(self, cli: str, dfu: str, on_line: Callable[[str], None],
+                        progress: ProgressCallback | None) -> FlashOutcome:
+        """Hold the Flipper, then mark the write and start qFlipper-cli *cli* on the firmware
+        *dfu* (``_tool_writes``). Every route that writes a Flipper ends here, with the CLI and
+        the file made ready before it, so nothing between the mark and the start looks
+        anything up. A Flipper that another run of qFlipper-cli holds is refused with nothing
+        noted as writing."""
+        on_line(f"[qflipper] using {cli}")
+        try:
+            with ExitStack() as local:
+                work = getattr(self._here, "work", None)
+                ownership = work.ownership if work else local
+                ownership.enter_context(qflipper_tool.the_flipper("firmware flash"))
+                return self._tool_writes(cli, qflipper_tool.build_firmware_argv(cli, dfu),
+                                         on_line, progress)
+        except qflipper_tool.FlipperBusy as busy:
+            return self._refused(progress, f"Nothing was written. {busy}")
 
     def _tool_writes(self, program: str, argv: list, on_line: Callable[[str], None],
                      progress: ProgressCallback | None) -> FlashOutcome:
@@ -2442,17 +2475,7 @@ class FlashEngine:
         dfu = self._firmware_dfu(ready.path, ready.name, scratch, progress, on_line)
         if isinstance(dfu, FlashOutcome):
             return dfu
-        on_line(f"[qflipper] using {ready.tool}")
-        try:
-            with ExitStack() as local:
-                work = getattr(self._here, "work", None)
-                ownership = work.ownership if work else local
-                ownership.enter_context(qflipper_tool.the_flipper("firmware flash"))
-                return self._tool_writes(ready.tool,
-                                         qflipper_tool.build_firmware_argv(ready.tool, dfu),
-                                         on_line, progress)
-        except qflipper_tool.FlipperBusy as busy:
-            return self._refused(progress, f"Nothing was written. {busy}")
+        return self._flipper_writes(ready.tool, dfu, on_line, progress)
 
     @_in_a_folder_of_its_own(_A_BUILD)
     def _flash_dfu(

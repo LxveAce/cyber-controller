@@ -2445,16 +2445,23 @@ _MOMENTUM_API = "https://api.github.com/repos/Next-Flip/Momentum-Firmware/releas
 
 
 def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
-    """Install a downloaded .tgz or .dfu with qFlipper-cli for Momentum, Unleashed and
-    generic profiles. The GUI lacks ``--install`` and would open without flashing.
+    """Write the firmware.dfu *app_path* to a Flipper with qFlipper-cli, for Momentum,
+    Unleashed and generic profiles (``qflipper_tool.write_firmware``). The GUI lacks
+    ``--install`` and would open without flashing.
 
-    qFlipper-cli is never fetched here. *mark* is the mark of the write, made once the CLI is
-    on this computer: the engine fetches it first, where ``CC_QFLIPPER_AUTOFETCH`` allows.
+    Nothing in the app calls this; the engine writes a Flipper itself. A caller holds the
+    Flipper (``qflipper_tool.the_flipper``), has qFlipper-cli on this computer and the
+    firmware taken out of its package (``qflipper_tool.extract_firmware_dfu``), and only then
+    asks for *mark*. A package that is not taken out is refused, and qFlipper-cli is looked
+    for here and never fetched.
     """
     from . import qflipper_tool
-    return qflipper_tool.flash_bundle(
-        app_path, on_line,
-        runner=lambda argv, heard: _run_stream(Command(argv, mark), heard, result=True))
+
+    def runner(command: Command, heard: Line) -> StreamResult:
+        return _run_stream(command, heard, result=True)
+
+    return qflipper_tool.write_firmware(qflipper_tool.find_qflipper().cli or "", app_path,
+                                        on_line, mark, runner=runner)
 
 
 class MomentumProfile(FirmwareProfile):
@@ -2503,6 +2510,7 @@ class MomentumProfile(FirmwareProfile):
                      extra_args: Optional[List[str]] = None, *,
                      mark: WriteMark) -> int:
         # extra_args are esptool-only; the qFlipper CLI installs the DFU and ignores them.
+        # app_path is a firmware.dfu already taken out of its package (_qflipper_install).
         return _qflipper_install(app_path, on_line, mark)
 
 
@@ -3181,7 +3189,8 @@ class GenericProfile(FirmwareProfile):
                                     extra_args=extra_args, mark=mark)
 
     def _flash_qflipper(self, app_path: str, on_line: Line, mark: WriteMark) -> int:
-        """Use the same qFlipper-cli installer as Momentum and Unleashed."""
+        """Use the same qFlipper-cli installer as Momentum and Unleashed, on a firmware.dfu
+        already taken out of its package (``_qflipper_install``)."""
         return _qflipper_install(app_path, on_line, mark)
 
     def flash_local(self, *args, **kwargs):

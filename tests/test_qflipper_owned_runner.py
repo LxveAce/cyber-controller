@@ -11,6 +11,10 @@ import pytest
 from src.core import qflipper_tool, tool_process
 
 
+def a_mark():
+    return tool_process._write_mark("a write of the test", lambda: True)
+
+
 def test_version_probe_uses_the_owned_cli_only(monkeypatch):
     calls = []
 
@@ -49,11 +53,10 @@ def test_default_flash_runner_uses_owned_cli_and_keeps_the_ending_words(monkeypa
         return tool_process.OUTPUT_HELD
 
     monkeypatch.setattr(tool_process, "run", run)
-    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda: qflipper_tool.QFlipperTools(
-        cli="cli-stand-in", gui="gui-window-stand-in", source="PATH"))
     lines = []
 
-    code = qflipper_tool.flash_bundle(str(tmp_path / "firmware.dfu"), lines.append)
+    code = qflipper_tool.write_firmware("cli-stand-in", str(tmp_path / "firmware.dfu"),
+                                        lines.append, a_mark())
 
     assert code is tool_process.OUTPUT_HELD
     assert calls
@@ -69,11 +72,10 @@ def test_standalone_flash_refuses_success_when_its_tree_is_not_seen_gone(monkeyp
         return 0
 
     monkeypatch.setattr(tool_process, "run", run)
-    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda: qflipper_tool.QFlipperTools(
-        cli="cli-stand-in", gui="gui-window-stand-in", source="PATH"))
     lines = []
 
-    code = qflipper_tool.flash_bundle(str(tmp_path / "firmware.dfu"), lines.append)
+    code = qflipper_tool.write_firmware("cli-stand-in", str(tmp_path / "firmware.dfu"),
+                                        lines.append, a_mark())
 
     assert code != 0
     assert any(tool_process.NOT_SEEN_GONE in line for line in lines)
@@ -166,7 +168,8 @@ def test_default_flash_runner_ends_its_cli_child_on_cancel(tmp_path):
 
     try:
         with tool_process.for_work(stop):
-            answer = qflipper_tool._default_runner([sys.executable, str(parent)], heard)
+            answer = qflipper_tool._default_runner(
+                tool_process.Command([sys.executable, str(parent)], a_mark()), heard)
         assert answer.code is tool_process.CANCELLED
         assert answer.seen_gone is True
         assert len(pids) == 2

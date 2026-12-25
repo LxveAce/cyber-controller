@@ -10,14 +10,10 @@ that the start is given a Command; it does not judge what the Command says.
 from __future__ import annotations
 
 import ast
-import tarfile
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
-
-from src.core import flash_badges, flash_core, qflipper_tool, tool_process
-from src.core.flash_engine import FirmwareProfile, FlashEngine
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -125,7 +121,7 @@ STARTS = {
     "src/core/qflipper_tool.py": {
         "_launches": Start(READS, {"tool_process.run": 1}, "qFlipper's version."),
         "_default_runner": Start(NOT_CALLED, {"tool_process.run": 1},
-                                 "qFlipper writes a Flipper when flash_bundle is handed no "
+                                 "qFlipper writes a Flipper when write_firmware is handed no "
                                  "runner, and its one caller hands one."),
     },
     "src/core/recon/nmap_runner.py": {
@@ -476,59 +472,6 @@ def test_each_entry_has_one_of_the_kinds_and_a_sentence():
         for place, entry in places.items():
             assert entry.kind in KINDS, (file, place)
             assert entry.why.endswith("."), (file, place)
-
-
-def firmwares_that_reach_the_qflipper_write(paths) -> list[str]:
-    """Find profiles routed through the esptool path whose flash_assets call actually writes
-    with qFlipper.
-    """
-    engine = FlashEngine()
-    reach = []
-    for path in paths:
-        profile = FirmwareProfile.from_file(path)
-        core = flash_core.PROFILES.get(profile.core_id)
-        if (engine._backends.get(engine._backend_for(profile)) == engine._flash_esptool
-                and getattr(core, "backend", "") == "qflipper"):
-            reach.append(path.name)
-    return reach
-
-
-def test_no_firmware_of_the_app_reaches_the_qflipper_write_of_a_core_profile():
-    assert firmwares_that_reach_the_qflipper_write(flash_badges.profiles().values()) == []
-
-
-def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper_write(
-        monkeypatch, tmp_path):
-    """Confirm that the profile reaches qFlipper through flash_assets."""
-    path = tmp_path / "a-flipper-flashed-by-esptool.json"
-    path.write_text('{"id": "flipper_momentum", "name": "A Flipper flashed by esptool", '
-                    '"backend": "esptool"}', encoding="utf-8")
-    core, written = flash_core.PROFILES["momentum"], []
-
-    def download(build, cache, on_line):
-        dfu, package = tmp_path / "firmware.dfu", tmp_path / build["name"]
-        dfu.write_bytes(b"DfuSe" + bytes(64))
-        with tarfile.open(package, "w:gz") as tar:
-            tar.add(dfu, arcname="f7-update/firmware.dfu")
-        return str(package)
-
-    def qflipper_install(app_path, on_line, mark):
-        written.append((Path(app_path).name, type(mark)))
-        return 0
-
-    monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: flash_core.Board(
-        "esp32", 4))
-    monkeypatch.setattr(core, "latest_release", lambda: ("v1", [
-        {"name": "flipper-z-f7-update.tgz", "url": "https://example.invalid/f7.tgz",
-         "chip": "flipper"}]))
-    monkeypatch.setattr(flash_core, "download_variant_image", download)
-    monkeypatch.setattr(flash_core, "_qflipper_install", qflipper_install)
-    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a: qflipper_tool.QFlipperTools(
-        cli=str(tmp_path / "qFlipper-cli.exe"), gui=None, source="PATH"))
-
-    assert firmwares_that_reach_the_qflipper_write([path]) == [path.name]
-    FlashEngine().flash_outcome("PORT-OF-A-TEST", FirmwareProfile.from_file(path))
-    assert written == [("firmware.dfu", tool_process.WriteMark)]
 
 
 def test_the_reading_finds_each_start_by_its_place():

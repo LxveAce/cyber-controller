@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import shutil
 import tarfile
@@ -42,8 +41,6 @@ from typing import Callable, Iterator, NamedTuple, Optional
 from . import flash_core, tool_process
 
 Line = Callable[[str], None]
-
-log = logging.getLogger(__name__)
 
 #: The name of the folder a package's firmware is taken out into for a flash, before what
 #: ``tempfile`` adds. It is one of the names of the folders of flashes
@@ -341,8 +338,9 @@ def _launches(cli: str) -> bool:
         if isinstance(line, tool_process.RunnerNotice) and tool_process.NOT_SEEN_END in line:
             unseen = True
 
+    version = tool_process.Command([cli, "--version"], tool_process.Touch.COMPUTER)
     with tool_process.off_the_port():
-        code = tool_process.run([cli, "--version"], heard, echo=f"$ {cli} --version",
+        code = tool_process.run(version, heard, echo=f"$ {cli} --version",
                                 name=os.path.basename(cli), silence=15, whole=15)
     return not isinstance(code, tool_process.Cut) and not unseen
 
@@ -458,7 +456,7 @@ class _OwnedRun(NamedTuple):
     seen_gone: bool
 
 
-def _default_runner(argv: list[str], on_line: Line) -> _OwnedRun:
+def _default_runner(argv: tool_process.Command, on_line: Line) -> _OwnedRun:
     """Run the standalone flash in the owned tree and retain whether it was seen gone."""
     seen_gone = True
 
@@ -473,60 +471,29 @@ def _default_runner(argv: list[str], on_line: Line) -> _OwnedRun:
     return _OwnedRun(code, seen_gone)
 
 
-def flash_bundle(path: str, on_line: Line, *, allow_provision: bool = False,
-                 runner: Optional[Callable[[list[str], Line], int]] = None) -> int:
-    """Return zero only after qFlipper-cli flashes a raw .dfu or firmware.dfu from a .tgz. If
-    the CLI is missing, provision it only with allow_provision after user consent. Missing
-    CLI or firmware.dfu and nonzero CLI exits report failure.
+def write_firmware(cli: str, dfu: str, on_line: Line, mark: tool_process.WriteMark, *,
+                   runner: Optional[Callable[[tool_process.Command, Line],
+                                             "int | tuple[int, bool]"]] = None) -> int:
+    """Write a Flipper: start qFlipper-cli *cli* on the Core firmware *dfu* with *mark*, the
+    mark of this write, and return zero only for a write that ended well.
 
-    The CLI skips SD resources. When present, log that only core firmware was installed and
-    point to the GUI or on-device updater for the full install.
+    The caller holds the Flipper (``the_flipper``), and made *cli* and *dfu* ready before it
+    asked for *mark*: *cli* found or fetched (``find_qflipper``, ``provision_qflipper``) and
+    *dfu* taken out of its package (``extract_firmware_dfu``). This finds nothing, fetches
+    nothing, extracts nothing and removes nothing. An empty *cli*, or a file that is no
+    ``.dfu``, is refused with nothing started.
     """
-    run = runner or _default_runner
-    tools = find_qflipper()
-    cli = tools.cli
-    if not cli and allow_provision:
-        try:
-            cli = provision_qflipper(on_line)
-        except Exception as exc:  # noqa: BLE001 — surface the provisioning failure, don't fake a flash
-            on_line(f"[error] could not provision qFlipper: {exc}")
-            return 1
     if not cli:
         on_line("[error] qFlipper-cli not found. CC can install it for you (Flipper tab → Get "
                 "qFlipper), or install qFlipper from https://flipperzero.one/update.")
-        if tools.gui:
-            on_line(f"[info] A qFlipper GUI is installed at {tools.gui} — you can open it and use "
-                    "'Install from file' on the downloaded package for a full install with resources.")
         return 1
-
-    lower = path.lower()
-    if lower.endswith(".dfu"):
-        dfu = path
-        cleanup = None
-    elif lower.endswith((".tgz", ".tar.gz")):
-        try:
-            tmpdir = tempfile.mkdtemp(prefix=PACKAGE_FOLDER)
-            dfu = extract_firmware_dfu(path, tmpdir)
-            cleanup = tmpdir
-        except Exception as exc:  # noqa: BLE001
-            on_line(f"[error] {exc}")
-            return 1
-        say_what_the_cli_leaves_out(path, on_line)
-    else:
-        on_line(f"[error] not a Flipper firmware package (.tgz) or DFU: {os.path.basename(path)}")
+    if not dfu.lower().endswith(".dfu"):
+        on_line(f"[error] {os.path.basename(dfu)} is no firmware.dfu. Take the firmware out of "
+                "a Flipper package with extract_firmware_dfu first.")
         return 1
-
     on_line(f"[qflipper] using {cli}")
-    try:
-        result = run(build_firmware_argv(cli, dfu), on_line)
-    finally:
-        if cleanup:
-            try:
-                shutil.rmtree(cleanup)
-            except OSError:
-                # A scanner can hold a file open just after the tool read it.
-                log.warning("the folder %s of a flash could not be removed, and is left",
-                            cleanup, exc_info=True)
+    result = (runner or _default_runner)(
+        tool_process.Command(build_firmware_argv(cli, dfu), mark), on_line)
     code, seen_gone = (result, True) if isinstance(result, int) else result
     outcome = flash_core.tool_ended(code, cli, seen_gone=seen_gone)
     if not outcome.ok:

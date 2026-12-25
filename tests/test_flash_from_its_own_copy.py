@@ -12,7 +12,6 @@ import os
 import queue
 import shutil
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -1412,28 +1411,8 @@ def a_dead_mans_switch_bundle(monkeypatch, tmp_path) -> tuple:
             lambda: started[0][-1], flash_core.__name__)
 
 
-def a_flipper_package(monkeypatch, tmp_path) -> tuple:
-    """The flash of a Flipper package by qflipper_tool, which takes the firmware out of the
-    package into a folder of its own. qFlipper-cli is stood in for."""
-    from src.core import qflipper_tool
-
-    package = tmp_path / "f7-update.tgz"
-    with tarfile.open(package, "w:gz") as tar:
-        info = tarfile.TarInfo("f7-update/firmware.dfu")
-        info.size = len(b"DFU OF A TEST")
-        tar.addfile(info, io.BytesIO(b"DFU OF A TEST"))
-    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a, **k: qflipper_tool.QFlipperTools(
-        cli="qFlipper-cli", gui=None, source="provisioned"))
-    started = []
-    return (lambda: qflipper_tool.flash_bundle(
-                str(package), lambda line: None,
-                runner=lambda argv, on_line, **_kwargs: started.append(list(argv)) or 0),
-            lambda: started[0][4], qflipper_tool.__name__)
-
-
 #: The flashes that make a folder of their own outside the engine, which cannot reach them.
-OUTSIDE = {"a Dead Man's Switch bundle": a_dead_mans_switch_bundle,
-           "a Flipper package by qflipper_tool": a_flipper_package}
+OUTSIDE = {"a Dead Man's Switch bundle": a_dead_mans_switch_bundle}
 
 
 @pytest.mark.parametrize("flash", sorted(OUTSIDE))
