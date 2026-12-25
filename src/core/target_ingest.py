@@ -381,8 +381,9 @@ class TargetIngestor:
         # one opened above and the old one closes here, both in the lock hold that changes
         # whose the port is. A record an old parse publishes after this is for a closed
         # session and is counted late. So the feed's own check is the admission, and
-        # nothing is decided twice. This close waits for nothing: the old session's
-        # handlers are waited for by the caller, with this lock released.
+        # nothing is decided twice. This close waits for nothing: the caller waits, with
+        # this lock released, for the calls a reader's thread is inside for the old session.
+        # What a mailbox still holds of it follows that mailbox's policy.
         ended = None if previous_session is None else self.feed.close(previous_session[0])
         self._attached[port] = on_line
         self._parsers[port] = protocol
@@ -624,8 +625,8 @@ class TargetIngestor:
                         "TargetIngestor: detached callback cleanup will be retried on close")
         finally:
             # Once the session was popped it is gone from the port on every way out, also
-            # when a cleanup raised. So its handlers are waited for on each of them, with
-            # the lock released.
+            # when a cleanup raised. So the calls a reader's thread is inside for it are
+            # waited for on each of them, with the lock released.
             self._wait_out(ended)
 
     def parser_for(self, port: str) -> Any:

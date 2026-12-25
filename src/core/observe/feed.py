@@ -348,18 +348,20 @@ class EventFeed:
     def close(self, session: int) -> Closing:
         """End a session at once, and wait for nothing.
 
-        From here a record published for it reaches nobody and is counted late, and no
-        handler is called for it again. ``publish`` looks for the session under the lock
-        this takes, so nothing is admitted in between, and whoever closes a session where
-        it gives up the session's source needs no check of its own before it publishes.
+        From here no new record is admitted for it. One published for it reaches nobody and
+        is counted late, and one whose publish is under way goes on to no further handler
+        and into no mailbox. ``publish`` looks for the session under the lock this takes, so
+        nothing is admitted in between, and whoever closes a session where it gives up the
+        session's source needs no check of its own before it publishes.
 
+        A record admitted before, which waits in a mailbox, follows that mailbox's policy:
+        one that drains still hands it to its handler, and one that drops counts it late.
         A call that a reader's thread is inside for the session goes on. The ``Closing``
         follows those calls and nothing else, and ``wait`` on it returns once no handler on
         a reader's thread is running for the session. A caller that holds a lock such a
         handler may ask for waits after it has released that lock. No mailbox is waited
-        for and nothing is lost: a record that waits in one is handed over or counted
-        late, as the mailbox says. A session that is not open is left alone, and closing
-        one again gives a ``Closing`` that follows the same calls.
+        for, and nothing is counted lost. A session that is not open is left alone, and
+        closing one again gives a ``Closing`` that follows the same calls.
         """
         with self._lock:
             self._open.pop(session, None)

@@ -402,7 +402,7 @@ def test_closing_a_session_waits_for_nothing_and_what_it_gives_follows_the_runni
     assert not boxed.free.is_set()
 
 
-def test_from_a_sessions_close_on_no_handler_is_called_for_it_though_one_still_runs(
+def test_from_a_sessions_close_on_no_record_is_admitted_for_it_though_a_call_still_runs(
         feed, held):
     first, got = held(), []
     feed.on(first, Ready, name="first")
@@ -419,7 +419,7 @@ def test_from_a_sessions_close_on_no_handler_is_called_for_it_though_one_still_r
     reader.join(PATIENCE)
 
     assert closing.wait(PATIENCE) and feed.idle(PATIENCE)
-    assert first.got == [1] and got == [], "a handler was called for a session that had closed"
+    assert first.got == [1] and got == [], "a record went further after its session had closed"
     assert (second.state().late, box.state().late) == (2, 2)
 
 
