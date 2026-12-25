@@ -151,6 +151,8 @@ test("the specimen panel draws every kind of field and value from its descriptio
   await field("specimen.line", "command").fill("help");
   await field("specimen.line", "consent").check();
   await press("specimen.line").click();
+  // The review shows the line the person is confirming.
+  assert.match(await page.locator("dialog[open]").textContent(), /"command": "help"/);
   await confirm(page);
   assert.deepEqual((await arrived(view, "specimen.line", from, true)).request,
     {command: "help", port: "COM7", consent: true});
@@ -170,6 +172,9 @@ test("the specimen panel draws every kind of field and value from its descriptio
   from = view.invokes.length;
   await field("specimen.secret", "password").fill("longpassword");
   await press("specimen.secret").click();
+  const reviewed = await page.locator("dialog[open]").textContent();
+  assert.doesNotMatch(reviewed, /longpassword/);
+  assert.match(reviewed, /"password": "\[withheld\]"/);
   await confirm(page);
   assert.deepEqual((await arrived(view, "specimen.secret", from, true)).request, {password: "longpassword"});
   assert.equal(await field("specimen.secret", "password").inputValue(), "");
@@ -200,107 +205,53 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.deepEqual(view.errors, []);
 });
 
-test("values the specimen does not return are drawn by the same rules", async t => {
-  const view = await open(t);
-  if (!view) return;
-  const {page} = view;
-  const drawn = await page.evaluate(async () => {
-    const text = {type: "string", shown: {label: "Name"}};
-    const offer = {type: "offer", shown: {label: "Pick"}};
-    const row = {type: "record", name: "Row", shown: {label: "Row"}, fields: [
-      {name: "id", of: {type: "string", shown: {label: "Id"}}},
-      {name: "name", of: text},
-      {name: "pick", of: offer}]};
-    const result = {type: "record", name: "Shown", shown: {label: "Shown"}, fields: [
-      {name: "alerts", of: {type: "list", of: text, shown: {label: "Alerts", tone: "warning"}}},
-      {name: "level", of: {type: "number", shown: {label: "Level", low: 0, high: 10}}},
-      {name: "rows", of: {type: "list", of: row, shown: {label: "Rows"}}},
-      {name: "many", of: {type: "list", of: row, shown: {label: "Many"}}},
-      {name: "secret", of: {type: "string", shown: {label: "Inner", hidden: true}}},
-      {name: "none", of: {type: "list", of: text, shown: {label: "None", empty: "Nothing yet."}}},
-      {name: "bars", of: {type: "integer", shown: {label: "Bars", view: "synthetic-bars"}}},
-      {name: "held", of: offer},
-      {name: "run", of: {type: "run", shown: {label: "Run"}}}]};
-    const pick = (id, current) => ({$offer: "synthetic.choose", label: id, fixed: {key: id},
-      blocked: "", grade: "", select: true, current});
-    const value = {alerts: ["Check the antenna."], level: 4, secret: "inner words",
-      rows: [{id: "a", name: "Alpha", pick: pick("a", false)}, {id: "b", name: "Beta", pick: pick("b", true)}],
-      many: Array.from({length: 60}, (_, index) => ({id: "r" + index, name: "Row " + index, pick: null})),
-      none: [], bars: 7,
-      held: {$offer: "synthetic.act", label: "Act", fixed: {}, blocked: "Stop the run first.",
-        grade: "lab-only", select: false, current: false},
-      run: {$run: "r1", state: "running", stop: null, how: "socket",
-        follow: {$offer: "synthetic.choose", label: null, fixed: {key: "r1"}, blocked: "",
-          grade: "", select: false, current: false}}};
-    const item = (id, classes) => ({id, label: id, dangerClass: classes, qualifiers: [],
-      confirmation: classes[0] === "READ" ? "none" : "required", outputs: [{type: "sample", redact: []}]});
-    const description = {version: 1, page: "broadcast", registryRevision: "x", panels: [{
-      name: "synthetic", title: "Synthetic", note: "", dock: "main", views: [], commands: [
-        {id: "synthetic.show", family: "synthetic.show", kind: "query", load: "press", request: [], result},
-        {id: "synthetic.choose", family: "synthetic.choose", kind: "query", load: "press",
-          request: [{name: "key", label: "Key", type: "key", nullable: false, missing: "Pick one."}],
-          result: {type: "record", name: "Empty", fields: [], shown: {label: "Empty"}}},
-        {id: "synthetic.act", family: "synthetic.act", kind: "action", load: "press", request: [],
-          result: {type: "record", name: "Empty", fields: [], shown: {label: "Empty"}}}]}]};
-    CCPanel.view("synthetic-bars", (host, api) => {
-      const node = api.el("p", {className: "synthetic-bars"});
+// The page has no view file for "gauge", so the test registers one as a page's view would.
+function barsView() {
+  let held;
+  Object.defineProperty(window, "CCPanel", {configurable: true, get: () => held, set(value) {
+    held = value;
+    value.view("gauge", (host, api) => {
+      const node = api.el("p", {className: "specimen-bars"});
       host.append(node);
       return {update(next) { node.textContent = "bars " + next; }, destroy() { node.remove(); }};
     });
-    const sent = [];
-    const context = {revision: 1, documentId: "doc", requests: {},
-      registry: {commands: [item("synthetic.show", ["READ"]), item("synthetic.choose", ["READ"]),
-        item("synthetic.act", ["WRITES"])], reason: () => ""},
-      send: async (id, request) => {
-        sent.push({id, request});
-        return id === "synthetic.show" ? {state: "done", requestId: "r", result: value}
-          : {state: "done", requestId: "r", result: {}};
-      },
-      edited() {}, onOutcome: () => () => {}};
-    const host = document.createElement("div");
-    host.id = "synthetic";
-    document.body.append(host);
-    window.syntheticPanel = CCPanel.mounter(description, "broadcast", "synthetic")(host, context);
-    host.querySelector("button[data-command='synthetic.show']").click();
-    await new Promise(resolve => setTimeout(resolve, 200));
-    const region = host.querySelector("[data-result='synthetic.show']");
-    const cells = [...region.querySelectorAll("[data-path='synthetic.show.rows'] th")].map(node => node.textContent);
-    const current = region.querySelector("[data-path='synthetic.show.rows'] tr[data-current]");
-    const held = region.querySelector("button[data-offer='synthetic.show.held']");
-    const before = sent.length;
-    region.querySelector("[data-path='synthetic.show.rows'] tr[data-current] button").click();
-    await new Promise(resolve => setTimeout(resolve, 100));
-    return {
-      tone: region.querySelector("ul[data-path='synthetic.show.alerts']").className,
-      meter: [region.querySelector("[data-path='synthetic.show.level'] meter")?.max,
-        region.querySelector("[data-path='synthetic.show.level'] meter")?.value],
-      cells,
-      current: current?.dataset.path,
-      grid: !!region.querySelector("[data-path='synthetic.show.many'] .cc-grid"),
-      hidden: !!region.querySelector("[data-path='synthetic.show.secret']"),
-      raw: host.querySelector("details.ws-raw pre").textContent.includes("inner words"),
-      empty: region.querySelector("[data-path='synthetic.show.none']").textContent,
-      bars: region.querySelector(".synthetic-bars")?.textContent,
-      held: [held.disabled, held.textContent, held.title],
-      socket: sent.slice(0, before).map(entry => entry.id),
-      chose: sent.slice(before),
-      carried: host.querySelector("[data-family='synthetic.choose'] [data-field=key]").dataset.from
-    };
-  });
-  assert.equal(drawn.tone, "ws-warning");
-  assert.deepEqual(drawn.meter, [10, 4]);
-  assert.deepEqual(drawn.cells, ["Name", "Pick"]);
-  assert.equal(drawn.current, "synthetic.show.rows.b");
-  assert.equal(drawn.grid, true);
-  assert.equal(drawn.hidden, false);
-  assert.equal(drawn.raw, true);
-  assert.match(drawn.empty, /Nothing yet\./);
-  assert.equal(drawn.bars, "bars 7");
-  assert.deepEqual(drawn.held, [true, "Act · lab only", "Stop the run first."]);
-  // A run followed by a socket is carried and never asked for.
-  assert.deepEqual(drawn.socket, ["synthetic.show"]);
-  // A select offer is carried and its read is asked with it.
-  assert.deepEqual(drawn.chose, [{id: "synthetic.choose", request: {key: "b"}}]);
-  assert.equal(drawn.carried, "carried");
+  }});
+}
+
+test("tones, meters, grids, hidden values, views, blocked offers and socket runs come from the app", async t => {
+  const view = await open(t, {init: barsView});
+  if (!view) return;
+  const {page} = view;
+  const panel = page.locator(PANEL);
+  const shows = panel.locator("[data-result='specimen.shows']");
+  await panel.locator("button[data-command='specimen.shows']:not([data-offer])").click();
+  const reply = await arrived(view, "specimen.shows");
+  assert.equal(reply.status, 200);
+  await shows.locator("[data-path='specimen.shows.many'] .cc-grid").waitFor();
+
+  assert.equal(await shows.locator("ul[data-path='specimen.shows.alerts']").getAttribute("class"), "ws-warning");
+  const meter = shows.locator("[data-path='specimen.shows.level'] meter");
+  assert.deepEqual(await meter.evaluate(node => [node.max, node.value]), [10, 4]);
+  const picks = shows.locator("[data-path='specimen.shows.picks'] table");
+  assert.deepEqual(await picks.locator("th").allTextContents(), ["Name", "Pick"]);
+  const current = picks.locator("tr[data-current]");
+  assert.equal(await current.getAttribute("data-path"), "specimen.shows.picks.r-0002");
+  assert.equal(await shows.locator("[data-path='specimen.shows.inner']").count(), 0);
+  assert.match(await panel.locator("details.ws-raw pre").textContent(), /inner words/);
+  assert.match(await shows.locator("[data-path='specimen.shows.none']").textContent(), /Nothing yet\./);
+  assert.equal(await shows.locator(".specimen-bars").textContent(), "bars 7");
+  const held = shows.locator("button[data-offer='specimen.shows.held']");
+  assert.deepEqual([await held.isDisabled(), await held.textContent(), await held.getAttribute("title")],
+    [true, "Act · lab only", "Stop the run first."]);
+  assert.equal(await held.getAttribute("data-command"), "specimen.toneLab");
+
+  // A run followed by a socket is not asked for; a select offer is carried and asked.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const from = view.invokes.length;
+  assert.deepEqual(view.invokes.filter(entry => entry.id === "specimen.key"), []);
+  await current.locator("button").click();
+  assert.deepEqual((await arrived(view, "specimen.key", from)).request, {runId: "r-0002"});
+  assert.equal(await panel.locator("[data-family='specimen.key'] [data-field=runId]").getAttribute("data-from"),
+    "carried");
   assert.deepEqual(view.errors, []);
 });

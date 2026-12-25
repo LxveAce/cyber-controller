@@ -301,6 +301,40 @@ def leak(call, request: LeakAsk) -> Leaked:
 
 
 @dataclass(frozen=True)
+class Pick:
+    id: str
+    name: str
+    pick: Offer
+
+
+@dataclass(frozen=True)
+class Shows:
+    alerts: Annotated[list[str], Shown(tone="warning")]
+    level: Annotated[float, Shown(low=0, high=10)]
+    picks: list[Pick]
+    many: list[Row]
+    inner: Annotated[str, Shown(hidden=True)]
+    none: Annotated[list[str], Shown(empty="Nothing yet.")]
+    bars: Annotated[int, Shown(view="gauge")]
+    held: Offer
+    run: Run
+
+
+@specimen.query("specimen.shows", label="Shows", menu=MENU, needs=FIXTURE)
+def shows(call, request: Empty) -> Shows:
+    return Shows(
+        alerts=["Check the antenna."], level=4,
+        picks=[Pick(id, f"Run {id}", key.select(run_id=id, current=id == "r-0002"))
+               for id in RUNS],
+        many=[Row(f"row {index}", index) for index in range(60)],
+        inner="inner words", none=[], bars=7,
+        held=tone.offer(grade=Grade.LAB_ONLY, blocked="Stop the run first.", label="Act",
+                        level=1),
+        run=Run("r-0001", "running", follow=key.offer(run_id="r-0001"), how="socket"),
+    )
+
+
+@dataclass(frozen=True)
 class Stopped:
     stopped: bool
 
