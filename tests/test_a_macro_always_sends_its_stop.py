@@ -325,25 +325,15 @@ def test_an_error_between_two_sends_still_sends_the_stop_steps(tmp_path):
 
 @pytest.mark.parametrize("pattern, rule", [
     ("a" * 257, "at most 256 characters"),
-    (r"(ok)\1", "may hold only"),
-    (r"OK(?=\r)", "may hold only"),
-    (r"(a+)+b", "repeat only one character"),
-    (r"(?:x|(\d*)*)y", "repeat only one character"),
-    (r"(a|aa)*b", "repeat only one character"),
-    (r"(?:a|.)*b", "repeat only one character"),
-    (r".*.*.*X", "more than one open-ended repeat"),
-    (r".*.*X", "more than one open-ended repeat"),
-    (r"\w*\w*-", "more than one open-ended repeat"),
-    ("(a|aa)" * 40 + "X", "too many ways"),
-    ("(a|aa)" * 5 + "X", "too many ways"),
-    ("a?" * 20 + "X", "too many ways"),
+    (r"(ok)\1", "match a group again"),
+    (r"OK(?=\r)", "look ahead"),
+    (r"[ab]{500,}[ab]{500,}", "too large to check"),
+    (r"(?:ab|ba){300}", "too large to check"),
     (r"x{2000}", "at most 1000"),
     (r"a{99999999999}", "not a valid pattern"),
-], ids=["too long", "backreference", "lookahead", "nested repeat", "nested repeat in a branch",
-        "repeated choice", "repeated choice with any", "three open repeats", "two open repeats",
-        "two open word repeats", "forty choices", "five choices", "twenty optionals", "count",
-        "count past any size"])
-def test_a_pattern_whose_search_has_no_bound_is_refused_at_load(tmp_path, pattern, rule):
+], ids=["too long", "backreference", "lookahead", "two long repeats", "a long repeated choice",
+        "count", "count past any size"])
+def test_a_pattern_outside_what_the_check_runs_is_refused_at_load(tmp_path, pattern, rule):
     recorder = MacroRecorder(macros_dir=tmp_path)
     path = _saved(tmp_path, "slow", [
         {"command": "scanap", "delay_ms": 0, "expected_response": ""},
@@ -357,14 +347,14 @@ def test_a_pattern_whose_search_has_no_bound_is_refused_at_load(tmp_path, patter
     assert recorder.list_saved_macros() == []
 
 
-def test_a_handed_macro_with_a_nested_repeat_sends_nothing(tmp_path):
+def test_a_handed_macro_with_a_lookahead_sends_nothing(tmp_path):
     macro = Macro("m", device_protocol="marauder",
-                  steps=[MacroStep("scanap"), MacroStep("info", 0, "(a+)+b")])
+                  steps=[MacroStep("scanap"), MacroStep("info", 0, "OK(?=!)")])
 
     started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro)
 
     assert (started, sent) == (False, [])
-    assert "repeat only one character" in ended[0][1]
+    assert "look ahead" in ended[0][1]
 
 
 def test_only_the_end_of_a_long_reply_is_searched(tmp_path):
@@ -454,7 +444,8 @@ def test_a_stop_picked_from_the_label_is_not_called_the_board_s_stop(tmp_path):
 
 @pytest.mark.parametrize("pattern", ["", "^OK$", "ready|done", r"rssi: -?\d+",
                                      r"(OK|ready) \d+ dBm", r"\d+ dBm", ".*error.*",
-                                     "Scan.*done", r"\bOK\b", r"(?:a|b)*c"])
+                                     "Scan.*done", r"\bOK\b", r"(?:a|b)*c", r"(a+)+b",
+                                     r".*Scan started", r"^\d+\s+OK"])
 def test_a_plain_pattern_is_accepted(pattern):
     from src.core.macro_recorder import pattern_refusal
 
@@ -468,92 +459,3 @@ def test_a_bad_pattern_in_one_macro_leaves_the_others_listed(tmp_path):
     _saved(tmp_path, "fine", [{"command": "info", "delay_ms": 0, "expected_response": "^OK$"}])
 
     assert [entry["name"] for entry in recorder.list_saved_macros()] == ["fine"]
-
-
-# Characters beyond U+FFFF, which a class tests one by one.
-WIDE = "".join(chr(0x10000 + i * 37) for i in range(60))
-CATEGORIES = r"\w\W\s\S\d\D" * 40
-
-WORST_ACCEPTED = {
-    "four ways before an open repeat": "[ab]{0,3}.*[ab][XY]",
-    "an open repeat then classes": ".*" + "[ab]" * 7 + "[XY]",
-    "an open repeat then a count": ".*[ab]{7}[XY]",
-    "an optional then an open repeat": "[ab]?.*[ab][ab][ab][XY]",
-    "a required open repeat then classes": "[ab]+" + "[ab]" * 7 + "[XY]",
-    "an open repeat then letters": ".*aaaaaaaX",
-    "sixteen ways and no open repeat": "(ab|a)(ab|a)(ab|a)(ab|a)" + "a" * 200 + "X",
-    "an open repeat then empty groups": ".*" + "(?:)" * 60 + "X",
-    "an open repeat of eight emoji and categories": "[" + WIDE[:8] + CATEGORIES[:200] + "]*X",
-    "an open repeat then a category": r".*\W[ab]{3}X",
-    "an open repeat then classes ignoring case": r"(?i).*[ab]{3}X",
-}
-
-
-def _replies():
-    """Replies a search does the most work on: the pattern's own letters, runs of them broken
-    by a letter or a space at several spacings, emoji, and letters that change with case."""
-    size = 1024
-    yield ("ab" * size)[:size]
-    yield "a" * size
-    yield ("a " * size)[:size]
-    yield "\U0001F600" * size
-    yield ("\U0001F600a 7" * size)[:size]
-    yield ("\u00e9\u0130\u212a" * size)[:size]
-    for every in (2, 32, 128, 341):
-        run = ("ab" * every)[:every - 1] + "z"
-        yield (run * (size // every + 1))[:size]
-
-
-@pytest.mark.parametrize("pattern", WORST_ACCEPTED.values(), ids=WORST_ACCEPTED.keys())
-def test_the_slowest_accepted_patterns_search_a_full_reply_quickly(pattern):
-    import re
-
-    from src.core.macro_recorder import MAX_PATTERN, REPLY_SEARCHED, pattern_refusal
-
-    assert pattern_refusal(pattern) == "" and len(pattern) <= MAX_PATTERN
-    compiled = re.compile(pattern)
-    for reply in _replies():
-        began = time.perf_counter()
-        compiled.search(reply[-REPLY_SEARCHED:])
-        # Measured at most about 31 ms here; the ceiling leaves room for a busy machine.
-        assert time.perf_counter() - began < 0.25
-
-
-@pytest.mark.parametrize("pattern, rule", [
-    (r".*[ab]{341,}", "more than one open-ended repeat"),
-    ("[ab ]{0,3}.*" + r"\b" * 120 + "X", "searched quickly"),
-    (".*" + "()" * 120 + "X", "searched quickly"),
-    ("[ab]{0,3}.*" + "a{0}" * 60 + "X", "searched quickly"),
-    ("[ab]{0,3}.*" + "^" * 240 + "X", "searched quickly"),
-    ("[^" + WIDE[:40] + "]*X", "beyond U+FFFF"),
-    ("[ab]{0,3}.*[" + WIDE[:9] + "]", "beyond U+FFFF"),
-    (".*[^" + WIDE[:8] + "]{7}X", "searched quickly"),
-    (r".*\W{7}X", "searched quickly"),
-    (r"(?i).*[ab]{7}X", "searched quickly"),
-    (r".*(?i:[a-z]{7})X", "searched quickly"),
-    (r"a{0,2}a{0,2}.*[ab]{341,}", "more than one open-ended repeat"),
-    (r"[ab]{500,}[ab]{500,}", "more than one open-ended repeat"),
-    (r"[ab]{0,7}.*[XY]", "searched quickly"),
-    (r"[ab]{0,15}.*[XY]", "searched quickly"),
-    (".*" + "[ab]" * 9 + "[XY]", "searched quickly"),
-    (".*" + "a" * 70 + "X", "searched quickly"),
-], ids=["a long required repeat at the end", "boundaries after an open repeat",
-        "empty groups after an open repeat", "empty repeats after an open repeat",
-        "a run of anchors after an open repeat", "a negated class of forty emoji",
-        "a class of nine emoji", "a negated class of eight emoji after an open repeat",
-        "a category after an open repeat", "classes ignoring case after an open repeat",
-        "a group ignoring case after an open repeat", "choices then a long required repeat at the end",
-        "two long required repeats", "eight ways before an open repeat",
-        "sixteen ways before an open repeat", "ten classes after an open repeat",
-        "seventy letters after an open repeat"])
-def test_a_pattern_whose_search_costs_too_much_is_refused(pattern, rule):
-    from src.core.macro_recorder import pattern_refusal
-
-    assert rule in pattern_refusal(pattern)
-
-
-@pytest.mark.parametrize("pattern", [r".*[ab]{341,}", r"a{0,2}a{0,2}.*[ab]{341,}"])
-def test_the_reported_patterns_are_refused_before_any_search(pattern):
-    from src.core.macro_recorder import pattern_refusal
-
-    assert pattern_refusal(pattern) != ""

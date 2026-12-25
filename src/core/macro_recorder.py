@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import re
+import re._compiler as _re_compiler
 import re._constants as _re_constants
 import re._parser as _re_parser
 import threading
@@ -340,7 +341,7 @@ class PlayStep:
     command: str
     #: Seconds to wait before sending, at the run's speed.
     delay: float
-    expect: re.Pattern[str] | None
+    expect: ReplyPattern | None
     #: Seconds to wait for the reply that *expect* checks.
     reply_timeout: float
     #: The board's firmware sends this line for STOP ALL, so a run that ends early sends it.
@@ -355,146 +356,240 @@ def _speed_refusal(speed: object) -> str:
 
 
 #: The longest reply pattern a step may hold, and the end of a reply a pattern is searched in.
-#: Python's search holds the interpreter lock until it ends and cannot be cut short, so a slow
-#: one freezes every thread of the app, STOP ALL with them. These, with
-#: :func:`pattern_refusal`, bound what a search can cost: it tries every start in the reply, at
-#: each start at most :data:`MAX_WAYS` ways through the pattern and one open-ended repeat, and
-#: with such a repeat it tries each place the repeat can stop, so the ways times the characters
-#: the pattern holds stays at most :data:`MAX_WORK`. The worst pattern so allowed took 0.15 s
-#: over 1,024 characters made of its own letters.
 MAX_PATTERN = 256
 REPLY_SEARCHED = 1024
 MAX_COUNT = 1000
-MAX_WAYS = 16
-MAX_OPEN = 1
-MAX_WORK = 8
-#: The ways an attempt may branch when it holds an open-ended repeat: each way scans the reply
-#: again from every place that repeat can stop.
-MAX_WAYS_OPEN = 4
-#: Members above U+FFFF a class may hold: each is tested one by one, not looked up, so every
-#: two of them cost one plain character more.
-MAX_WIDE = 8
-#: What testing one category such as \w costs, counted in plain characters.
-CATEGORY_WEIGHT = 4
+#: The most states a reply pattern's machine may hold. A reply is run through every state at
+#: once, one character at a time, so a check costs at most the characters times the states.
+MAX_STATES = 400
 
 _C = _re_constants
 _ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
-_ANCHORS = (_C.AT_BEGINNING, _C.AT_END, _C.AT_BOUNDARY)
 _REPEATS = (_C.MAX_REPEAT, _C.MIN_REPEAT)
 
-PATTERN_NOT_VALID = "This is not a valid pattern."
-PATTERN_PARTS = ("A reply pattern may hold only characters, classes such as [a-z] or \\d, "
-                 "repeats of one of those, groups, choices, and the anchors ^, $ and \\b.")
-PATTERN_REPEATS_GROUP = ("A reply pattern may repeat only one character or class, not a group "
-                         "or a choice.")
-PATTERN_COUNT = f"A repeat count in a reply pattern can be at most {MAX_COUNT}."
-PATTERN_WAYS = "This pattern can match the same text in too many ways."
-PATTERN_OPEN = "This pattern has more than one open-ended repeat before its end."
-PATTERN_WORK = ("This pattern holds too many characters or choices around its open-ended "
-                "repeat to be searched quickly.")
-PATTERN_WIDE = (f"A class in a reply pattern may hold at most {MAX_WIDE} characters beyond "
-                "U+FFFF, such as emoji.")
+PATTERN_NOT_VALID = ("This is not a valid pattern. Check its brackets and backslashes: to match a "
+                     "bracket or a dot as text, put a backslash before it, as in \\(OK\\) or "
+                     "v1\\.2.")
+PATTERN_LONG = (f"A reply pattern can be at most {MAX_PATTERN} characters. Keep the part that "
+                "tells the reply apart, such as Scan started instead of the whole line.")
+PATTERN_COUNT = (f"A repeat count in a reply pattern can be at most {MAX_COUNT}. Write an "
+                 "open-ended repeat instead, such as \\d+ for \\d{1,5000}.")
+PATTERN_STATES = ("This pattern is too large to check quickly. Write it shorter or with smaller "
+                  "counts, such as \\d+ instead of \\d{1,200}, or [a-z]+ instead of a long list "
+                  "of choices.")
+PATTERN_PARTS = ("A reply pattern may hold only characters, classes such as [a-z] or \\d, the "
+                 "dot, repeats, groups, choices with |, and the anchors ^, $ and \\b. For "
+                 "example: ^rssi: -?\\d+$.")
+PATTERN_LOOK = ("A reply pattern cannot look ahead or behind with (?=, (?!, (?<= or (?<!. Write "
+                "the text you expect in its place, such as ready instead of (?=ready).")
+PATTERN_BACK = ("A reply pattern cannot match a group again by its number, as \\1 does. Write "
+                "the text out again, such as (ab)ab instead of (ab)\\1.")
+PATTERN_IF = ("A reply pattern cannot choose by whether a group matched, as (?(1)...) does. "
+              "Write the choices with |, such as (OK|ready).")
+PATTERN_ATOMIC = ("A reply pattern cannot use (?>...) or a possessive repeat such as a*+. Leave "
+                  "out the > or the last +, such as a* instead of a*+.")
+PATTERN_ANCHOR = {
+    _C.AT_BEGINNING_STRING: ("A reply pattern marks the start of the reply with ^, not \\A, "
+                             "such as ^OK."),
+    _C.AT_END_STRING: "A reply pattern marks the end of the reply with $, not \\Z, such as OK$.",
+    _C.AT_NON_BOUNDARY: ("A reply pattern cannot use \\B. Write the characters on each side "
+                         "instead, such as a[a-z] for a\\B."),
+}
+_REFUSED_BY_KIND = {
+    _C.ASSERT: PATTERN_LOOK, _C.ASSERT_NOT: PATTERN_LOOK, _C.GROUPREF: PATTERN_BACK,
+    _C.GROUPREF_EXISTS: PATTERN_IF, _C.ATOMIC_GROUP: PATTERN_ATOMIC,
+    _C.POSSESSIVE_REPEAT: PATTERN_ATOMIC,
+}
 
 
 class _Refused(Exception):
     pass
 
 
-def _weight(op, av, folded: bool) -> int:
-    """What testing one character against *op* costs, in plain characters. A class that ignores
-    case (*folded*) tests each character in more than one case, which costs about twice as much."""
-    if op is not _C.IN:
-        return 1
-    wide = sum(1 for kind, value in av
-               if (kind is _C.LITERAL and value > 0xFFFF)
-               or (kind is _C.RANGE and value[1] > 0xFFFF))
-    if wide > MAX_WIDE:
-        raise _Refused(PATTERN_WIDE)
-    categories = sum(1 for kind, _value in av if kind is _C.CATEGORY)
-    weight = 1 + (CATEGORY_WEIGHT - 1) * categories + wide // 2
-    return 2 * weight if folded else weight
-
-
-def _cost(items, tail: bool = True, folded: bool = False) -> tuple[int, int, int, int | None]:
-    """For one attempt at *items*: the ways it can branch, the open-ended repeats it can stack,
-    the parts it tests one by one (a repeat by its most, or its least when open-ended, every
-    choice together, and an anchor, a group or an empty repeat as one each, since the search
-    still steps through them), and those of them after its last stacked open-ended repeat, which
-    a search tries again at each place that repeat can stop (``None`` with no such repeat).
-    Whatever is not allowed by name is refused. An open-ended repeat at the very end of the
-    pattern (*tail*) that may match nothing is not stacked: nothing after it can fail and send
-    the search back."""
-    ways, stacked, units, after = 1, 0, 0, None
-    last = len(items) - 1
-    for index, (op, av) in enumerate(items):
-        at_end = tail and index == last
+def _size(items) -> int:
+    """How many states the machine for *items* holds, at the least, refusing what is not allowed
+    by name. Each copy of a repeated body counts, even one with no state, as building it is work
+    too. It stops counting once the bound is passed, so a pattern of nested counts is never
+    built."""
+    total = 0
+    for op, av in items:
         if op in _ONE_CHARACTER:
-            weight = _weight(op, av, folded)
-            part = (1, 0, weight, None)
+            total += 1
         elif op is _C.AT:
-            if av not in _ANCHORS:
+            if av in PATTERN_ANCHOR:
+                raise _Refused(PATTERN_ANCHOR[av])
+            if av not in (_C.AT_BEGINNING, _C.AT_END, _C.AT_BOUNDARY):
                 raise _Refused(PATTERN_PARTS)
-            part = (1, 0, 1, None)
+            total += 1
         elif op in _REPEATS:
             low, high, body = av
-            if len(body) != 1 or body[0][0] not in _ONE_CHARACTER:
-                raise _Refused(PATTERN_REPEATS_GROUP)
-            weight = _weight(*body[0], folded)
             if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
                 raise _Refused(PATTERN_COUNT)
-            if high != _C.MAXREPEAT:
-                part = (high - low + 1, 0, max(high, 1) * weight, None)
-            elif at_end and low == 0:
-                part = (1, 0, 1, None)
-            else:
-                # What it must match before it can stop is tried again after any earlier one.
-                units += max(low, 1) * weight
-                stacked += 1
-                after = 0
-                continue
+            # A body with no state of its own is still built once per count, so it costs one.
+            each = max(_size(body), 1)
+            extra = each + 1 if high == _C.MAXREPEAT else (high - low) * (each + 1)
+            total += low * each + extra
         elif op is _C.SUBPATTERN:
-            _group, add, remove, inner = av
-            inside = (folded or bool(add & re.IGNORECASE)) and not remove & re.IGNORECASE
-            inner_ways, inner_stacked, inner_units, inner_after = _cost(inner, at_end, inside)
-            part = (inner_ways, inner_stacked, inner_units + 1,
-                    None if inner_after is None else inner_after + 1)
+            total += _size(av[3])
         elif op is _C.BRANCH:
-            parts = [_cost(branch, at_end, folded) for branch in av[1]]
-            afters = [part[3] for part in parts if part[3] is not None]
-            part = (sum(part[0] for part in parts), max(part[1] for part in parts),
-                    sum(part[2] for part in parts), max(afters) if afters else None)
+            total += 1 + sum(_size(branch) for branch in av[1])
         else:
-            raise _Refused(PATTERN_PARTS)
-        part_ways, part_stacked, part_units, part_after = part
-        ways, stacked, units = ways * part_ways, stacked + part_stacked, units + part_units
-        if part_after is not None:
-            after = part_after
-        elif after is not None:
-            after += part_units
-        if ways > MAX_WAYS:
-            raise _Refused(PATTERN_WAYS)
-    return ways, stacked, units, after
+            raise _Refused(_REFUSED_BY_KIND.get(op, PATTERN_PARTS))
+        if total > MAX_STATES:
+            raise _Refused(PATTERN_STATES)
+    return total
+
+
+_CHAR, _SPLIT, _BEGIN, _END, _BOUNDARY, _MATCH = range(6)
+
+
+class ReplyPattern:
+    """A reply pattern run as a machine of states, every state at once, one character of the
+    reply at a time and never back. Python's own search can try one start again and again and
+    holds the interpreter lock until it ends, so a slow one froze STOP ALL; this one costs at
+    most the characters times the states and lets other threads run as it goes. It answers only
+    whether the reply holds a match, the same as ``re.search`` would."""
+
+    def __init__(self, parsed) -> None:
+        self._kinds: list[int] = []
+        self._tests: list[Callable[[str], bool] | None] = []
+        self._outs: list[list[int]] = []
+        self._tests_by_key: dict[tuple, Callable[[str], bool]] = {}
+        self._words: dict[bool, Callable[[str], bool]] = {}
+        match = self._state(_MATCH)
+        self._start = self._build(list(parsed), parsed.state.flags, match)
+
+    def _state(self, kind: int, test=None, outs=None) -> int:
+        self._kinds.append(kind)
+        self._tests.append(test)
+        self._outs.append(outs if outs is not None else [])
+        return len(self._kinds) - 1
+
+    def _test(self, op, av, flags: int) -> Callable[[str], bool]:
+        """Whether one character matches the item *op*: Python's own engine decides it, so
+        case, classes and categories mean just what they mean to ``re``."""
+        key = (op, repr(av), flags)
+        if key not in self._tests_by_key:
+            state = _re_parser.State()
+            state.flags = flags
+            compiled = _re_compiler.compile(_re_parser.SubPattern(state, [(op, av)]), flags)
+            seen: dict[str, bool] = {}
+
+            def test(character: str, compiled=compiled, seen=seen) -> bool:
+                found = seen.get(character)
+                if found is None:
+                    found = seen[character] = compiled.match(character) is not None
+                return found
+            self._tests_by_key[key] = test
+        return self._tests_by_key[key]
+
+    def _word(self, flags: int) -> Callable[[str], bool]:
+        ascii_only = bool(flags & re.ASCII)
+        if ascii_only not in self._words:
+            self._words[ascii_only] = self._test(
+                _C.IN, [(_C.CATEGORY, _C.CATEGORY_WORD)], flags & re.ASCII or re.UNICODE)
+        return self._words[ascii_only]
+
+    def _build(self, items, flags: int, following: int) -> int:
+        """The first state of the machine for *items*, which goes on to *following*."""
+        for op, av in reversed(items):
+            following = self._build_one(op, av, flags, following)
+        return following
+
+    def _build_one(self, op, av, flags: int, following: int) -> int:
+        if op in _ONE_CHARACTER:
+            return self._state(_CHAR, self._test(op, av, flags), [following])
+        if op is _C.AT:
+            if av == _C.AT_BOUNDARY:
+                return self._state(_BOUNDARY, self._word(flags), [following])
+            kind = _BEGIN if av == _C.AT_BEGINNING else _END
+            return self._state(kind, bool(flags & re.MULTILINE), [following])
+        if op is _C.SUBPATTERN:
+            _group, add, remove, inner = av
+            return self._build(list(inner), (flags | add) & ~remove, following)
+        if op is _C.BRANCH:
+            starts = [self._build(list(branch), flags, following) for branch in av[1]]
+            return self._state(_SPLIT, None, starts)
+        low, high, body = av
+        body = list(body)
+        if high == _C.MAXREPEAT:
+            loop = self._state(_SPLIT, None, [])
+            self._outs[loop][:] = [self._build(body, flags, loop), following]
+            following = loop
+        else:
+            end = following
+            for _ in range(high - low):
+                following = self._state(_SPLIT, None, [self._build(body, flags, following), end])
+        for _ in range(low):
+            following = self._build(body, flags, following)
+        return following
+
+    def search(self, text: str) -> bool:
+        """Whether *text* holds a match anywhere."""
+        kinds, tests, outs = self._kinds, self._tests, self._outs
+        size = len(text)
+        seen = [-1] * len(kinds)
+        moved: list[int] = []
+        for at in range(size + 1):
+            waiting = []
+            stack = moved
+            stack.append(self._start)
+            while stack:
+                state = stack.pop()
+                if seen[state] == at:
+                    continue
+                seen[state] = at
+                kind = kinds[state]
+                if kind == _CHAR:
+                    waiting.append(state)
+                    continue
+                if kind == _MATCH:
+                    return True
+                if kind == _SPLIT:
+                    stack.extend(outs[state])
+                    continue
+                if kind == _BEGIN:
+                    holds = at == 0 or (tests[state] and text[at - 1] == "\n")
+                elif kind == _END:
+                    holds = at == size or (text[at] == "\n"
+                                           and (tests[state] or at == size - 1))
+                else:
+                    word = tests[state]
+                    holds = size > 0 and (at > 0 and word(text[at - 1])) != (
+                        at < size and word(text[at]))
+                if holds:
+                    stack.extend(outs[state])
+            if at == size:
+                return False
+            character = text[at]
+            moved = [outs[state][0] for state in waiting if tests[state](character)]
+        return False
+
+
+def compile_reply_pattern(pattern: str) -> ReplyPattern:
+    """The machine that checks a reply against *pattern*.
+
+    Raises:
+        ValueError: *pattern* is refused, with :func:`pattern_refusal`'s words.
+    """
+    refusal = pattern_refusal(pattern, length=False)
+    if refusal:
+        raise ValueError(refusal)
+    return ReplyPattern(_re_parser.parse(pattern))
 
 
 def pattern_refusal(pattern: str, *, length: bool = True) -> str:
-    """Why *pattern* may not be a step's expected reply, or ``""``. Only what is allowed by name
-    passes: characters, classes, a repeat of one character or class, groups and choices with no
-    repeat on them, and the anchors ^, $ and \\b. One attempt may branch at most
-    :data:`MAX_WAYS` ways and stack at most :data:`MAX_OPEN` open-ended repeat before the end,
-    and with one, its ways times its characters is at most :data:`MAX_WORK`.
-    A pattern longer than :data:`MAX_PATTERN` (when *length*) is refused. The words never quote
-    the pattern, which can hold a password."""
+    """Why *pattern* may not be a step's expected reply, or ``""``, in words that say what to
+    write instead. Only what is allowed by name passes: characters, classes, the dot, repeats,
+    groups, choices, and the anchors ^, $ and \\b, and its machine may hold at most
+    :data:`MAX_STATES` states. A pattern longer than :data:`MAX_PATTERN` (when *length*) is
+    refused. The words never quote the pattern, which can hold a password."""
     if length and len(pattern) > MAX_PATTERN:
-        return f"A reply pattern can be at most {MAX_PATTERN} characters."
+        return PATTERN_LONG
     try:
         parsed = _re_parser.parse(pattern)
         re.compile(pattern)
-        ways, stacked, _units, after = _cost(
-            parsed, folded=bool(parsed.state.flags & re.IGNORECASE))
-        if stacked > MAX_OPEN:
-            return PATTERN_OPEN
-        if after is not None and (ways > MAX_WAYS_OPEN or ways * after > MAX_WORK):
-            return PATTERN_WORK
+        _size(parsed)
     except _Refused as refused:
         return str(refused)
     except (re.error, OverflowError, RecursionError, ValueError):
@@ -560,7 +655,7 @@ def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlaySt
                 f"steps[{number - 1}].expected_response",
                 f"Step {number} of {len(macro.steps)}: the reply it expects, once its values "
                 f"are filled in, is refused. {refusal} Nothing was sent.")
-        expect = re.compile(pattern) if pattern else None
+        expect = ReplyPattern(_re_parser.parse(pattern)) if pattern else None
         if type(step.delay_ms) is not int or not 0 <= step.delay_ms <= MAX_DELAY_MS:
             raise MacroInvalid(
                 f"steps[{number - 1}].delay_ms",
