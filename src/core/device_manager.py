@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 import threading
 import time
@@ -10,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
+from types import GetSetDescriptorType
 from typing import Any, Callable, Iterator
 
 import serial.tools.list_ports
@@ -28,7 +30,7 @@ from src.core.deadman_auth import (
 )
 from src.core.drivers import driver_for
 from src.core.port_arbitration import PortArbiter, desktop_ports
-from src.core.serial_handler import SerialConnection
+from src.core.serial_handler import SerialConnection, WriteDisposition, WriteReceipt
 from src.models.device import BoardType, Device
 
 log = logging.getLogger(__name__)
@@ -36,16 +38,6 @@ log = logging.getLogger(__name__)
 DeviceCallback = Callable[[Device], None]
 # Check immediately before delivery and return the callback for a completed write.
 BeforeWrite = Callable[[], Callable[[], None]]
-
-
-def _confirmed(before_write: BeforeWrite | None, deliver: Callable[..., bool], *args) -> bool:
-    """Call *deliver* with *args* after *before_write*, and confirm the write once it was made.
-    For a Ctrl+C press, which has no take-back to guard."""
-    confirm_write = before_write() if before_write is not None else None
-    written = deliver(*args)
-    if written and confirm_write is not None:
-        confirm_write()
-    return written
 
 #: How long after a port opens, or after its gate lifts, a Dead Man's Switch prompt is given to
 #: show before the port is reported or probed. A board prints the prompt as it boots.
@@ -210,6 +202,125 @@ class SendRefused(Exception):
     """Nothing was written to the device. The message says why in plain words."""
 
 
+@dataclass(frozen=True, slots=True)
+class Presses:
+    """Ctrl+C pressed *count* times in one write, with nothing after the presses.
+
+    Raises:
+        ValueError: *count* is not an ``int`` from 1 to :data:`MOST_PRESSES`. A ``bool`` is not a
+            count. This is raised where the value is made, before any port is looked at.
+    """
+
+    count: int
+
+    def __post_init__(self) -> None:
+        if type(self.count) is not int or not 1 <= self.count <= MOST_PRESSES:
+            raise ValueError(
+                f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {self.count!r}.")
+
+
+class Refusal(Enum):
+    """Who said no to a write of which no byte left the computer."""
+
+    #: The board is at its Dead Man's Switch gate, or may be. The result's ``doubt`` holds what
+    #: the gate's doubt named.
+    GATE = "gate"
+    #: The manager's own rules, the state of the port, the message itself or the caller's own
+    #: check: no connection, not the connection the run was started on, not identified, no
+    #: channel for this message, a control character, a run that was stopped first.
+    DECLINED = "declined"
+    #: The write was tried and the port failed before any byte left.
+    FAILED = "failed"
+
+
+class WriteResult:
+    """What came of one write to a board: :class:`Refused`, :class:`Delivered` or
+    :class:`Uncertain`. Exactly one of ``refused``, ``delivered`` and ``uncertain`` is true, and
+    ``disposition`` says which in the words the serial layer and the browser already use.
+
+    A result is not a yes or a no. Testing one as a boolean raises ``TypeError``, so a line that
+    reads ``if not manager.send(...)`` fails the first time it runs.
+    """
+
+    __slots__ = ()
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> WriteResult:
+        if cls is WriteResult:
+            raise TypeError("A WriteResult is made as Refused, Delivered or Uncertain.")
+        return super().__new__(cls)
+
+    @property
+    def disposition(self) -> WriteDisposition:
+        return self._DISPOSITION
+
+    @property
+    def refused(self) -> bool:
+        """No byte left the computer."""
+        return self.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
+
+    @property
+    def delivered(self) -> bool:
+        """The computer wrote every byte to the port. Nothing is claimed about the board."""
+        return self.disposition is WriteDisposition.HOST_WRITE_COMPLETE
+
+    @property
+    def uncertain(self) -> bool:
+        """Some or all of it may have left."""
+        return self.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+
+    def __bool__(self) -> bool:
+        raise TypeError("A WriteResult is not a yes or a no. Read refused, delivered or "
+                        "uncertain.")
+
+
+@dataclass(frozen=True)
+class Refused(WriteResult):
+    """No byte of the write left the computer.
+
+    Raises:
+        ValueError: A doubt on a refusal that is not a gate's.
+    """
+
+    _DISPOSITION = WriteDisposition.DEFINITELY_NOT_WRITTEN
+
+    refusal: Refusal
+    #: Plain words for a person: why nothing was sent. Never the message or a failure's own text.
+    words: str
+    #: What the gate's doubt named (``GateWatch.doubt``), for a run that reports a board it held
+    #: back. Empty for a gate the app is sure of.
+    doubt: tuple[str, ...] = ()
+    #: The failure behind it, for the log. Not shown.
+    cause: BaseException | None = None
+
+    def __post_init__(self) -> None:
+        if self.doubt and self.refusal is not Refusal.GATE:
+            raise ValueError("Only a gate's refusal carries a doubt.")
+
+
+@dataclass(frozen=True)
+class Delivered(WriteResult):
+    """The computer wrote every byte to the port. Nothing is claimed about the board."""
+
+    _DISPOSITION = WriteDisposition.HOST_WRITE_COMPLETE
+
+    #: False only for a board whose command line opens while the port's DTR line is high, when
+    #: the line was low before the write and after it (see :data:`FLIPPER_LINE_LOW`).
+    line_open: bool
+
+
+@dataclass(frozen=True)
+class Uncertain(WriteResult):
+    """Some or all of the write may have left the computer."""
+
+    _DISPOSITION = WriteDisposition.DELIVERY_UNCERTAIN
+
+    #: Plain words for a person: that the line may have gone. Never the message or a failure's
+    #: own text.
+    words: str
+    #: The failure behind it, for the log. Not shown.
+    cause: BaseException | None = None
+
+
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = IN_DOUBT + " " + TAKEN_AWAY
 #: A gate that is up with no prompt the app read on the link as it is: what the app knows of it,
@@ -248,6 +359,7 @@ class PortGated(SendRefused):
             words = (f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
                      "Unlock the board first.")
         super().__init__(words)
+        self.doubt = doubt
 
 
 def gate_is_sure(watch: GateWatch) -> bool:
@@ -385,6 +497,68 @@ class NotIdentified(SendRefused):
         super().__init__(
             f"{port} has not been identified on this connection, so nothing was sent to it "
             "automatically. Press Identify for that board first.")
+
+
+#: What :func:`_receipt_on` gives for a failure that carries no receipt at all.
+_NO_RECEIPT = object()
+
+
+def _receipt_on(failure: BaseException) -> object:
+    """Read only the receipt on *failure* itself, where the serial layer puts one.
+
+    An inherited value says nothing about this write. A class that hides the instance
+    dictionary or supplies a receipt descriptor makes the receipt unreadable (``None``).
+    Neither lookup runs failure code.
+    """
+    if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
+        return None
+    receipt = BaseException.__dict__["__dict__"].__get__(failure, BaseException).get(
+        "receipt", _NO_RECEIPT)
+    if receipt is not _NO_RECEIPT:
+        return receipt
+    inherited = inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
+    if (inherited is not _NO_RECEIPT
+            and inspect.getattr_static(type(inherited), "__get__", None) is not None):
+        return None
+    return _NO_RECEIPT
+
+
+#: What a person is told of a write the port failed before it took any of it.
+PORT_TOOK_NONE = "The port failed before it took any of this. Nothing was sent."
+#: ... of a line refused before the port for a character the line cannot carry.
+CANNOT_CARRY = ("This holds a character a board's command line does not take: a control "
+                "character, or one its encoding cannot carry. Nothing was sent.")
+#: ... of a write that failed in a way that does not say whether any of it left.
+MAY_HAVE_GONE = ("The write failed after it began. Some or all of it may have reached the "
+                 "board.")
+
+
+def _what_failed(failure: BaseException, receipt: object) -> Refused | Uncertain:
+    """What the write that raised *failure* came to, from *receipt*, which :func:`_receipt_on`
+    read on it: by the receipt first, and by the failure's kind only when it carries none. The
+    serial layer gives a receipt to every failure raised once the port was handed the write, so
+    one with none was raised before it when it is a refusal of this layer or a ``ValueError``,
+    a line with a control character or one its encoding cannot carry. Any other failure with no
+    receipt may have put the line on the board. Never raises."""
+    if receipt is _NO_RECEIPT:
+        if isinstance(failure, PortGated):
+            return Refused(Refusal.GATE, str(failure), failure.doubt, failure)
+        if isinstance(failure, SendRefused):
+            return Refused(Refusal.DECLINED, str(failure), cause=failure)
+        if isinstance(failure, ValueError):
+            return Refused(Refusal.DECLINED, CANNOT_CARRY, cause=failure)
+    elif (type(receipt) is WriteReceipt
+            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN):
+        return Refused(Refusal.FAILED, PORT_TOOK_NONE, cause=failure)
+    return Uncertain(MAY_HAVE_GONE, failure)
+
+
+def _port_took_none(failure: BaseException) -> bool:
+    """Whether the serial layer's receipt on *failure* says that the port took none of the
+    write that raised it. Anything else in its place, or a receipt that cannot be read, proves
+    nothing."""
+    went = _what_failed(failure, _receipt_on(failure))
+    return went.refused and went.refusal is Refusal.FAILED
 
 
 def identify_on_connect_enabled() -> bool:
@@ -1885,12 +2059,10 @@ class DeviceManager:
         except EraseAsked:
             raise _erase_refusal(port, relay=wire.watch.relay) from None
         except Exception as failure:
-            from src.core.action_resolver import _not_written  # it imports this module
-
             # A write that raised a ValueError with no receipt is the serial layer's refusal of a
             # character before the port. A failure of the port's own write carries the write's
             # receipt.
-            if not place or (not whole and (_not_written(failure) or (
+            if not place or (not whole and (_port_took_none(failure) or (
                     isinstance(failure, ValueError) and not hasattr(failure, "receipt")))):
                 raise
             how = UnlockNotKnown.ANSWER_NOT_READ if whole else UnlockNotKnown.WRITE_BROKE
@@ -1928,21 +2100,18 @@ class DeviceManager:
 
     @staticmethod
     def _admit(port: str, state: PortState, origin: Origin, wire: _Wire | None,
-               on_connect: bool, stop: Stop | None = None) -> None:
+               on_connect: bool, stop: bool = False) -> None:
         """Raise unless a write from *origin* may go to a port in *state*. *on_connect* is what
         :meth:`_on_connect` gave for *origin*. Nothing goes to a gate, a *stop* neither: a line
-        typed there counts as a wrong password. A stop held back at a gate in doubt keeps that
-        doubt (``Stop.held``). On a connection whose gate was last lifted with nothing typed,
+        typed there counts as a wrong password. The refusal at a gate carries the gate's doubt
+        (``PortGated.doubt``). On a connection whose gate was last lifted with nothing typed,
         only a person's line, to that board or to several, and a stop go, and a step once a
         person has sent a line to that board since."""
         if state is PortState.GATED:
-            doubt = wire.watch.doubt
-            if stop is not None:
-                stop.held = doubt
             # Named by the port whose gate it is: a node link's is its gateway's.
             raise gate_refusal(wire.watch)
         if (wire is not None and wire.watch.lifted_untyped
-                and origin not in (Origin.PERSON, Origin.BROADCAST) and stop is None):
+                and origin not in (Origin.PERSON, Origin.BROADCAST) and not stop):
             if origin is not Origin.STEP:
                 raise SendRefused(NOTHING_ON_ITS_OWN.format(port=port))
             if wire.person_at != wire.watch.gatings:
@@ -1959,7 +2128,7 @@ class DeviceManager:
         raise NotIdentified(port)
 
     def _admitted(self, port: str, conn: Any, origin: Origin, put: Callable[[], Any],
-                  bound: ConnectionBinding | None = None, stop: Stop | None = None) -> Any:
+                  bound: ConnectionBinding | None = None, stop: bool = False) -> Any:
         """Run *put*, the write, if *origin* may write to *port* now. The check and the write
         happen under the port's write lock. The gate watch passes through the same lock when a
         prompt is read, so a prompt the app has read is never overtaken by a later write. Closing
@@ -1998,54 +2167,78 @@ class DeviceManager:
                 wire.person_at = wire.watch.gatings
             return written
 
-    def send_text(self, port: str, command: str, *, origin: Origin,
-                  bound: ConnectionBinding | None = None, stop: Stop | None = None,
-                  unless: Callable[[], bool] | None = None,
-                  before_write: BeforeWrite | None = None) -> bool:
-        """Write one command line to the device on *port*. Every surface sends through here, and
-        every caller says who decided to send (see :class:`Origin`).
+    def send(self, port: str, what: str | Presses | bytes, *, origin: Origin,
+             bound: ConnectionBinding | None = None, only_on: object | None = None,
+             stop: bool = False, unless: Callable[[], bool] | None = None,
+             before_write: BeforeWrite | None = None) -> WriteResult:
+        """Write *what* to the board on *port*, if *origin* may write there now.
 
-        A person's own send goes to any port that is not gated. The app's own sends go only to a
-        port it has identified on this connection. The firmware's own line terminator is stamped
-        at send time. Listeners registered with :meth:`on_command_writing` are told just before
-        the write, and those registered with :meth:`on_command_sent` once it returned. A write
-        that fails changes no state: what the first kind did is taken back.
+        *what* is a command line (``str``), key presses (``Presses``) or a frame that is
+        already whole (``bytes``). The device's driver turns the first two into bytes. A node
+        link's payload is sealed and sent on its gateway.
 
-        A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
-        then refused once the port has another connection. A line of STOP ALL or a disarm is
-        sent with its run's *stop*, which keeps the doubt of a gate that held it back.
+        *bound* refuses a port that no longer has the connection a run was started on.
+        *only_on* refuses a port whose connection is no longer this object, for a caller that
+        holds the connection it listens on. *stop* marks a line of STOP ALL or a disarm: it is
+        admitted like any line, never to a gate, and it passes where only a person's line
+        passes after a gate lifted with nothing typed. *unless* and *before_write* are asked
+        under the port's write lock, right before the write.
 
-        A run that can be told to stop passes *unless*, which says whether it was. It is asked
-        under the port's write lock, right before the write, so a line of a run stopped before a
-        STOP ALL line was written to the port never follows that line.
+        Every check, the encoding and the write happen under the port's write lock. Nothing
+        that can be decided before the port is touched is decided after it.
 
-        Gives whether the board's command line was open for the line (see :meth:`_deliver`).
+        A person's own send goes to any port that is not gated. The app's own sends go only to
+        a port it has identified on this connection. Listeners registered with
+        :meth:`on_command_writing` are told of a line just before its write, and those
+        registered with :meth:`on_command_sent` once it went. A write that fails changes no
+        state: what the first kind did is taken back. A listener or a confirmation that fails
+        once the bytes went is logged by its type, and the result still says delivered.
+
+        Never raises for a refusal or a failed write: the result says it.
 
         Raises:
-            PortGated: The board is waiting at its Dead Man's Switch prompt.
-            NotIdentified: An automatic send to a board that has not been identified.
-            SendRefused: No live connection, not the connection of *bound*, the device has no
-                text command channel, or *unless* said the run was stopped.
-            ValueError: *command* carries a control character (see ``SerialConnection.write``).
+            TypeError: *origin* is not an ``Origin``, or *what* is none of the three kinds.
         """
-        def write(conn: Any, dev: Device | None) -> bool:
+        if not isinstance(origin, Origin):
+            raise TypeError("origin must be a device_manager.Origin: who decided to send this")
+        if not isinstance(what, (str, Presses, bytes)):
+            raise TypeError(
+                f"A board is sent a line, Presses or a frame of bytes, not {type(what).__name__}.")
+        from src.protocols import holds_dtr_for
+
+        conn = self.get_connection(port) if only_on is None else only_on
+        dev = self.get_device(port)
+        with self._lock:
+            wire = self._wires.get(port)
+        own = wire is not None and wire.conn is conn
+        line_open = True
+
+        def put() -> bool:
+            nonlocal line_open
+            # A frame is no line typed at the command line, so the DTR line says nothing of it.
+            low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
+                   and not conn.dtr_taken)
             if unless is not None and unless():
                 raise SendRefused(
                     f"The run was stopped before its line to {port}. Nothing was sent.")
             take_back = []
-            for cb in self._callback_snapshot(self._on_command_writing):
-                try:
-                    take_back.append(cb(port, command))
-                except Exception:
-                    log.exception("on_command_writing callback error")
+            if isinstance(what, str):
+                for cb in self._callback_snapshot(self._on_command_writing):
+                    try:
+                        take_back.append(cb(port, what))
+                    except Exception:
+                        log.exception("on_command_writing callback error")
             written = False
             try:
-                driver = driver_for(dev)
                 confirm_write = before_write() if before_write is not None else None
                 # Recorded before the confirmation runs: a line that went is never taken back.
-                written = bool(driver.deliver_text(conn, dev, command))
+                written = self._put(conn, dev, what)
                 if written and confirm_write is not None:
-                    confirm_write()
+                    try:
+                        confirm_write()
+                    except Exception as failure:
+                        log.error("The confirmation of a write to %s failed (%s)", port,
+                                  type(failure).__name__)
             finally:
                 if not written:
                     for undo in take_back:
@@ -2057,22 +2250,107 @@ class DeviceManager:
                             except Exception as failure:
                                 log.error("take-back of a line to %s failed (%s)", port,
                                           type(failure).__name__)
+            line_open = not (low and not conn.dtr_taken)
             return written
 
-        heard = self._deliver(port, origin, bound, write, stop)
-        if stop is not None:
+        try:
+            if not self._admitted(port, conn, origin, put, bound, stop):
+                channel = "byte" if isinstance(what, bytes) else "text command"
+                raise SendRefused(f"The device on {port} has no {channel} channel.")
+        except Exception as failure:
+            return _what_failed(failure, _receipt_on(failure))
+        if stop:
             with self._lock:
                 device = self._devices.get(port)
                 if device is not None and device.app_work is not None:
                     device.app_work = replace(device.app_work, stop_sent_time=time.time())
-        for cb in self._callback_snapshot(self._on_command_sent):
-            try:
-                cb(port, command)
-            except Exception:
-                # The command is already on the wire. A listener bug must not report it unsent
-                # and invite a retry of something that may not be safe to repeat.
-                log.exception("on_command_sent callback error")
-        return heard
+        if isinstance(what, str):
+            for cb in self._callback_snapshot(self._on_command_sent):
+                try:
+                    cb(port, what)
+                except Exception as failure:
+                    # The command is already on the wire. A listener bug must not report it
+                    # unsent and invite a retry of something that may not be safe to repeat.
+                    # Its words can hold the line.
+                    log.error("on_command_sent callback error (%s)", type(failure).__name__)
+        return Delivered(line_open)
+
+    @staticmethod
+    def _put(conn: Any, dev: Device | None, what: str | Presses | bytes) -> bool:
+        """Write *what* to *conn*, the connection of the device *dev*, once it was admitted: a
+        line or presses through the device's driver, a frame as it is. Gives whether the device
+        has a channel for it."""
+        if isinstance(what, str):
+            return bool(driver_for(dev).deliver_text(conn, dev, what))
+        if isinstance(what, Presses):
+            return bool(driver_for(dev).deliver_interrupt(conn, dev, what.count))
+        writer = getattr(conn, "write_bytes", None)
+        if not callable(writer):
+            return False
+        writer(what)
+        return True
+
+    def _send_as_before(self, port: str, what: str | Presses | bytes, *, stop: Stop | None,
+                        before_write: BeforeWrite | None = None, **given: Any) -> bool:
+        """Send *what* through :meth:`send` as :meth:`send_text`, :meth:`send_interrupt` and
+        :meth:`send_bytes` always have. Gives whether the board's command line was open, once
+        it was delivered. Otherwise raises the result's cause, the exception their callers have
+        always caught, with its receipt still on it, and after a delivered write the failure of
+        its confirmation, which they have always raised too. A line held back at a gate keeps
+        the gate's doubt in *stop*."""
+        failed: list[Exception] = []
+        asked = before_write
+
+        def keeping_failure() -> Callable[[], None] | None:
+            confirm_write = asked()
+            if confirm_write is None:
+                return None
+
+            def confirm() -> None:
+                try:
+                    confirm_write()
+                except Exception as failure:
+                    failed.append(failure)
+                    raise
+            return confirm
+
+        result = self.send(port, what, stop=stop is not None,
+                           before_write=keeping_failure if asked is not None else None, **given)
+        if stop is not None and result.refused and result.refusal is Refusal.GATE:
+            stop.held = result.doubt
+        if not result.delivered:
+            raise result.cause
+        if failed:
+            raise failed[0]
+        return result.line_open
+
+    def send_text(self, port: str, command: str, *, origin: Origin,
+                  bound: ConnectionBinding | None = None, stop: Stop | None = None,
+                  unless: Callable[[], bool] | None = None,
+                  before_write: BeforeWrite | None = None) -> bool:
+        """Write one command line to the device on *port* through :meth:`send`. Every caller
+        says who decided to send (see :class:`Origin`). The firmware's own line terminator is
+        stamped at send time.
+
+        A run of several sends passes the binding it got from :meth:`bind` as *bound*, and is
+        then refused once the port has another connection. A line of STOP ALL or a disarm is
+        sent with its run's *stop*, which keeps the doubt of a gate that held it back.
+
+        A run that can be told to stop passes *unless*, which says whether it was. It is asked
+        under the port's write lock, right before the write, so a line of a run stopped before a
+        STOP ALL line was written to the port never follows that line.
+
+        Gives whether the board's command line was open for the line (see :class:`Delivered`).
+
+        Raises:
+            PortGated: The board is waiting at its Dead Man's Switch prompt.
+            NotIdentified: An automatic send to a board that has not been identified.
+            SendRefused: No live connection, not the connection of *bound*, the device has no
+                text command channel, or *unless* said the run was stopped.
+            ValueError: *command* carries a control character (see ``SerialConnection.write``).
+        """
+        return self._send_as_before(port, command, origin=origin, bound=bound, stop=stop,
+                                    unless=unless, before_write=before_write)
 
     def send_interrupt(self, port: str, presses: int, *, origin: Origin,
                        bound: ConnectionBinding | None = None, stop: Stop | None = None,
@@ -2085,73 +2363,24 @@ class DeviceManager:
         and the presses of STOP ALL as its lines are, with their run's *stop*. No
         listener of :meth:`on_command_writing` or :meth:`on_command_sent` is told: a key is no
         command a parser keeps a note of. The DTR line is left as it stands. Gives whether the
-        board's command line was open for the presses (see :meth:`_deliver`).
+        board's command line was open for the presses (see :class:`Delivered`).
 
         Raises:
             ValueError: *presses* is not an ``int`` from 1 to :data:`MOST_PRESSES`: a ``bool``
                 is not a count. Nothing was written, and the port was not looked at.
             PortGated, NotIdentified, SendRefused: As for a line.
         """
-        if type(presses) is not int or not 1 <= presses <= MOST_PRESSES:
-            raise ValueError(
-                f"Ctrl+C is pressed 1 to {MOST_PRESSES} times in one write, not {presses!r}.")
-        # A lambda, not a nested function, so the inventory of presses finds this one write
-        # in send_interrupt itself.
-        heard = self._deliver(port, origin, bound, lambda conn, dev: _confirmed(
-            before_write, driver_for(dev).deliver_interrupt, conn, dev, presses), stop)
-        if stop is not None:
-            with self._lock:
-                device = self._devices.get(port)
-                if device is not None and device.app_work is not None:
-                    device.app_work = replace(device.app_work, stop_sent_time=time.time())
-        return heard
-
-    def _deliver(self, port: str, origin: Origin, bound: ConnectionBinding | None,
-                 deliver: Callable[[Any, Device | None], bool], stop: Stop | None = None) -> bool:
-        """Run *deliver* with the live connection of *port* and its device, admitted by
-        :meth:`_admitted` with *stop*, which refuses a port with no connection. *deliver* gives
-        whether the device's driver has a text command channel to write to.
-
-        Gives whether the board's command line was open for what was written: not when its
-        firmware opens it only while the port's DTR line is high (a Flipper's, see
-        ``holds_dtr_for``) and the line was low before the write and after it. The line is read
-        as the port took it, not as it was asked for, under the write lock, so no probe raises
-        it meanwhile, and is left as it stands. Only a serial port this manager opened has a
-        line of its own: a link that rides another port, or one handed in, has none, and its
-        board's is taken to be open.
-
-        Raises:
-            SendRefused: No live connection, not admitted, or no text command channel.
-        """
-        from src.protocols import holds_dtr_for
-
-        conn = self.get_connection(port)
-        dev = self.get_device(port)
-        with self._lock:
-            wire = self._wires.get(port)
-        own = wire is not None and wire.conn is conn
-
-        def put() -> tuple[bool, bool]:
-            low = own and holds_dtr_for(dev.firmware) and not conn.dtr_taken
-            delivered = deliver(conn, dev)
-            return delivered, not (low and not conn.dtr_taken)
-
-        delivered, heard = self._admitted(port, conn, origin, put, bound, stop)
-        if not delivered:
-            raise SendRefused(f"The device on {port} has no text command channel.")
-        return heard
+        return self._send_as_before(port, Presses(presses), origin=origin, bound=bound,
+                                    stop=stop, before_write=before_write)
 
     def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
-        """Write raw bytes to the stream device on *conn*, the live connection of *port*, under
-        the same admission as :meth:`send_text`. For a framed binary link such as Meshtastic.
+        """Write raw bytes to the stream device on *conn*, the live connection of *port*, through
+        :meth:`send`. For a framed binary link such as Meshtastic.
 
         Raises:
             SendRefused: Not admitted, *conn* was replaced, or it has no byte channel.
         """
-        writer = getattr(conn, "write_bytes", None)
-        if not callable(writer):
-            raise SendRefused(f"The device on {port} has no byte channel.")
-        self._admitted(port, conn, origin, lambda: writer(payload))
+        self._send_as_before(port, payload, origin=origin, only_on=conn, stop=None)
 
     def identify(self, port: str, *, origin: Origin, timeout: float = 0.8,
                  settle: float = GATE_SETTLE_SECONDS):

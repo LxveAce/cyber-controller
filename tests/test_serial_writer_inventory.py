@@ -44,7 +44,7 @@ ALLOWED = {
         "encode a classic capture into an in-memory buffer",
     ("core/device_manager.py", "DeviceManager.unlock_gate.answer", "wire.conn", "write"):
         "the person's gate answer is the sole write allowed while the gate is held",
-    ("core/device_manager.py", "DeviceManager.send_bytes", "conn", "write_bytes"):
+    ("core/device_manager.py", "DeviceManager._put", "conn", "write_bytes"):
         "the manager admits raw bytes against the port and gate before this write",
     ("core/drivers/__init__.py", "TextCliDriver.deliver_text", "conn", "write"):
         "the text driver's admitted command reaches the connection here",
@@ -204,10 +204,10 @@ def test_the_inventory_fails_on_a_write_added_outside_the_list():
 
 
 def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
-    site = ("core/device_manager.py", "DeviceManager.send_bytes", "conn", "write_bytes")
+    site = ("core/device_manager.py", "DeviceManager._put", "conn", "write_bytes")
 
     assert _unexplained(_sites() + [site]) == [
-        "core/device_manager.py  [DeviceManager.send_bytes]  conn.write_bytes"]
+        "core/device_manager.py  [DeviceManager._put]  conn.write_bytes"]
 
 
 def test_a_place_export_lists_only_its_buffer_writes():

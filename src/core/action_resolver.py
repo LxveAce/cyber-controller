@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import inspect
 import logging
 import re
 import threading
@@ -13,7 +12,6 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
-from types import GetSetDescriptorType
 from typing import TYPE_CHECKING, Any, Literal
 
 from src.core import safety
@@ -25,13 +23,15 @@ from src.core.device_manager import (
     FirmwareSelection,
     Origin,
     PortRunning,
+    Refusal,
     SendRefused,
     Stop,
+    _receipt_on,
+    _what_failed,
     as_shown,
     presses_in,
 )
 from src.core.diagnostics import first_word
-from src.core.serial_handler import WriteDisposition, WriteReceipt
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import Target, TargetType
 from src.protocols import get_protocol_module
@@ -446,28 +446,9 @@ def _log_sent(what: str, port: str, line: str) -> None:
     log.debug("%s sent to %s with details: %s", what, port, without_secrets(line)[0])
 
 
-#: What :func:`_receipt_of` gives for a failure that carries no receipt at all.
-_NO_RECEIPT = object()
-
-
 def _receipt_of(failure: Exception) -> object:
-    """Read only the receipt on *failure* itself, where the serial layer puts one.
-
-    An inherited value says nothing about this write. A class that hides the instance
-    dictionary or supplies a receipt descriptor makes the receipt unreadable (``None``).
-    Neither lookup runs failure code.
-    """
-    if type(inspect.getattr_static(failure, "__dict__", None)) is not GetSetDescriptorType:
-        return None
-    receipt = BaseException.__dict__["__dict__"].__get__(failure, BaseException).get(
-        "receipt", _NO_RECEIPT)
-    if receipt is not _NO_RECEIPT:
-        return receipt
-    inherited = inspect.getattr_static(failure, "receipt", _NO_RECEIPT)
-    if (inherited is not _NO_RECEIPT
-            and inspect.getattr_static(type(inherited), "__get__", None) is not None):
-        return None
-    return _NO_RECEIPT
+    """The receipt on *failure* itself, as the device manager reads it (``_receipt_on``)."""
+    return _receipt_on(failure)
 
 
 def _not_written(failure: Exception) -> bool:
@@ -494,15 +475,12 @@ def failed_write(failure: Exception) -> FailedWrite:
     port was handed the write, so one with none was raised before it when it is a refusal of
     the device layer or a ``ValueError``: a line with a control character or one its encoding
     cannot carry. Any other failure with no receipt may have put the line on the board. The
-    receipt is read once (:func:`_receipt_of`)."""
-    receipt = _receipt_of(failure)
-    if receipt is _NO_RECEIPT:
-        return (FailedWrite.REFUSED if isinstance(failure, (SendRefused, ValueError))
-                else FailedWrite.MAY_HAVE_GONE)
-    if (type(receipt) is WriteReceipt
-            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN):
-        return FailedWrite.NOT_WRITTEN
-    return FailedWrite.MAY_HAVE_GONE
+    receipt is read once (:func:`_receipt_of`), and the device manager reads what the write
+    came to from it (``_what_failed``)."""
+    went = _what_failed(failure, _receipt_of(failure))
+    if went.uncertain:
+        return FailedWrite.MAY_HAVE_GONE
+    return FailedWrite.NOT_WRITTEN if went.refusal is Refusal.FAILED else FailedWrite.REFUSED
 
 
 #: What a person is told when the board named another network at the number the action uses.

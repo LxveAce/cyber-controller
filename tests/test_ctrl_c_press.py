@@ -314,7 +314,7 @@ def test_the_manager_and_its_drivers_write_bytes_as_they_are_in_three_places_onl
 
     assert sites == {
         # A framed message to a stream device, which has no command line to type into.
-        ("core/device_manager.py", "DeviceManager.send_bytes"),
+        ("core/device_manager.py", "DeviceManager._put"),
         ("core/drivers/__init__.py", "StreamDriver.deliver_raw"),
         ("core/drivers/__init__.py", "TextCliDriver.deliver_interrupt"),
     }
@@ -327,7 +327,7 @@ def test_a_press_is_written_only_by_the_manager_and_asked_for_only_by_a_run(monk
     written = {(rel, function) for rel, function, _receiver, _writer in inventory._sites()}
 
     assert asked == {("core/action_resolver.py", "_write_lines")}
-    assert written == {("core/device_manager.py", "DeviceManager.send_interrupt")}
+    assert written == {("core/device_manager.py", "DeviceManager._put")}
 
 
 @pytest.mark.parametrize("receiver, writer", [
