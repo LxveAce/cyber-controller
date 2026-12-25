@@ -303,8 +303,8 @@ def test_link_strip_shows_tier_when_a_relay_link_is_reported(qapp):
 
 
 def test_poll_interval_is_base_without_a_link(qapp):
+    from src.core.node_link import POLL_BASE_MS
     from src.models.device import Device
-    from src.ui.qt.link_strip import POLL_BASE_MS
 
     dev = Device(port="COM23", firmware="lxveos", connected=True)
     tab = _tab(dev)
@@ -312,8 +312,8 @@ def test_poll_interval_is_base_without_a_link(qapp):
 
 
 def test_poll_interval_throttles_on_a_lora_link_and_recovers(qapp):
+    from src.core.node_link import POLL_BASE_MS, POLL_THROTTLED_MS
     from src.models.device import Device
-    from src.ui.qt.link_strip import POLL_BASE_MS, POLL_THROTTLED_MS
 
     dev = Device(port="COM23", firmware="lxveos", connected=True)
     tab = _tab(dev)

@@ -4,8 +4,7 @@ import time
 
 from werkzeug.exceptions import ServiceUnavailable
 
-from src.core.node_link import NodeLink
-from src.ui.qt.link_strip import LINK_STALE_S
+from src.core.node_link import LINK_STALE_S, NodeLink
 
 from .wire_reports import _report
 

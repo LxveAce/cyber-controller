@@ -1,13 +1,9 @@
-"""Render relay status and limit bandwidth use from Device.link. Device.apply_link_state
-merges the node's link, tier and stats reports. Operate uses that state for the Link
-strip, polling interval and stream buttons. These functions need no Qt or I/O.
-
-This is READ-ONLY telemetry — nothing here transmits or drives the relay; it only
-describes the link so the operator understands the bandwidth they are working with.
-"""
+"""Render the last reported relay link for the tab window."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from src.core.node_link import current_tier
 
 # Show unknown tier names in grey so new firmware labels remain visible.
 _TIER_BADGES: dict[str, tuple[str, str]] = {
@@ -18,18 +14,6 @@ _TIER_BADGES: dict[str, tuple[str, str]] = {
 _MUTED = "#8b949e"
 _DOWN = "#f85149"
 
-# LoRa and any link reporting compact mode need slower polling and limits on streaming. A
-# compact link can report any tier.
-_LOW_BANDWIDTH_TIERS = frozenset({"lora"})
-
-# A 15-second interval keeps status requests from saturating LoRa.
-POLL_BASE_MS = 2000
-POLL_THROTTLED_MS = 15000
-
-# A relay can go silent without sending DOWN. Allow for the slowest poll before ignoring its
-# last tier for streaming and polling decisions.
-LINK_STALE_S = 45.0
-
 
 @dataclass(frozen=True)
 class LinkStripView:
@@ -38,44 +22,6 @@ class LinkStripView:
     visible: bool
     text: str
     color: str
-
-
-def _current_tier(link: dict) -> str:
-    """Return the lowercase tier, or '' if unknown. A failover reports the new tier in
-    to and leaves the previous tier in the merged dict. Prefer to when the last event
-    was a tier change so the badge and bandwidth limits update immediately.
-    """
-    if link.get("link_event") == "tier" and link.get("to"):
-        return str(link["to"]).strip().lower()
-    return str(link.get("tier", "")).strip().lower()
-
-
-def _is_constrained(link: dict) -> bool:
-    """Throttle polls and block streams for LoRa or when the firmware reports compact
-    framing with mode=compact.
-    """
-    if not isinstance(link, dict) or not link:
-        return False
-    if _current_tier(link) in _LOW_BANDWIDTH_TIERS:
-        return True
-    return str(link.get("mode", "")).strip().lower() == "compact"
-
-
-def poll_interval_ms(link: dict, base_ms: int = POLL_BASE_MS,
-                     throttled_ms: int = POLL_THROTTLED_MS, stale: bool = False) -> int:
-    """Return milliseconds between status polls. Slow down on LoRa and compact links to
-    avoid saturating the relay, and on stale links because the relay may be gone. Use
-    normal timing for Wi-Fi, ESP-NOW and direct connections.
-    """
-    return throttled_ms if (stale or _is_constrained(link)) else base_ms
-
-
-def stream_blocked(link: dict, stale: bool = False) -> bool:
-    """Block high-bandwidth commands on LoRa, compact or stale links that may lack
-    capacity or have gone silent. Allow them on fresh Wi-Fi, ESP-NOW and direct
-    connections. Compact console output still passes in either case.
-    """
-    return stale or _is_constrained(link)
 
 
 def _badge_label(tier: str) -> str:
@@ -140,7 +86,7 @@ def link_strip_render(link: dict, stale: bool = False) -> LinkStripView:
     if not isinstance(link, dict) or not link:
         return LinkStripView(False, "", _MUTED)
 
-    tier = _current_tier(link)
+    tier = current_tier(link)
     badge = _badge_label(tier)
     known = _TIER_BADGES.get(tier)
     color = known[1] if known is not None else _MUTED

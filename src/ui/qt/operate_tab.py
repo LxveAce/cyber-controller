@@ -7,7 +7,7 @@ command grid whose offensive-TX buttons stay disabled until the device is ARMED.
 When the active device is a relayed target behind a LxveNode, a read-only Link strip surfaces the
 link tier + quality, the poll cadence lengthens on a constrained LoRa/compact link (so the auto-
 ``status`` probe can't saturate the mesh), and high-bandwidth STREAM verbs are disabled on that link.
-The tier decisions are pure functions in ``src.ui.qt.link_strip``; this tab only renders them.
+The tier decisions are pure functions in ``src.core.node_link``; this tab only renders them.
 
 It is a POLL-DRIVEN, READ-ONLY VIEW of shared ``Device`` state: the TargetIngestor mutates the
 Device on the serial reader thread; this tab only reads it (on the Qt thread, via the timer or a
@@ -42,15 +42,15 @@ from PyQt5.QtWidgets import (
 
 from src.config.settings import load_settings
 from src.core import safety
-from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol
-from src.ui.qt.arm_lamp import arm_lamp_render
-from src.ui.qt.link_strip import (
+from src.core.node_link import (
     LINK_STALE_S,
     POLL_BASE_MS,
-    link_strip_render,
     poll_interval_ms,
     stream_blocked,
 )
+from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol
+from src.ui.qt.arm_lamp import arm_lamp_render
+from src.ui.qt.link_strip import link_strip_render
 from src.ui.qt.op_panel import OpPanel
 
 log = logging.getLogger(__name__)
