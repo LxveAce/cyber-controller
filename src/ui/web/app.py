@@ -3533,7 +3533,8 @@ def create_app(
         """The last version read on *port* when *reading* names it, and the port still has the
         connection it was read on, to the board of the generation read that the app knows as
         Marauder; otherwise None."""
-        held = _version_reads.get(port)
+        with _version_reads_lock:
+            held = _version_reads.get(port)
         if not (isinstance(reading, str) and held is not None
                 and secrets.compare_digest(held[0], reading)):
             return None
@@ -3548,7 +3549,8 @@ def create_app(
 
     def _reading_id(port: str, reading: str | None = None) -> str | None:
         """Let a page recognize its live reading without handing out the update permission."""
-        held = _version_reads.get(port)
+        with _version_reads_lock:
+            held = _version_reads.get(port)
         if held is None or _reading_of(port, held[0] if reading is None else reading) is not held:
             return None
         return hashlib.sha256(held[0].encode()).hexdigest()
@@ -3737,7 +3739,8 @@ def create_app(
         if reads_version and command != "protocolinfo":
             return jsonify({"error": "Choose a connected Marauder board."}), 400
         if reads_version:
-            _version_reads.pop(port, None)
+            with _version_reads_lock:
+                _version_reads.pop(port, None)
         if reads_version and _firmware_of(port) != "marauder":
             # Before any other answer: the Firmware card offers an update only to a board the
             # app knows runs Marauder, and this one tells it the board is not known so.
@@ -3809,7 +3812,8 @@ def create_app(
                 # offered from. A silent board, or a line that is not that reply, names none.
                 if not stale and version is not None:
                     body["reading"] = secrets.token_hex(16)
-                    _version_reads[port] = (body["reading"], read_on, read_gen)
+                    with _version_reads_lock:
+                        _version_reads[port] = (body["reading"], read_on, read_gen)
         finally:
             if query:
                 conn.remove_line_callback(query.receive)
