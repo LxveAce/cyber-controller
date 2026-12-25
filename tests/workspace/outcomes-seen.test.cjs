@@ -72,8 +72,9 @@ async function open(t, options = {}) {
     const entry = event && {id: event.id, requestId: headers["x-workspace-request"]};
     if (entry) sent.push(entry);
     if (url.pathname === seen && options.failSeen) {
+      const failure = options.failSeen;
       options.failSeen = false;
-      return route.fulfill({status: 503});
+      return failure === "offline" ? route.abort() : route.fulfill({status: failure});
     }
     const reply = await serve({method: request.method(), path: url.pathname + url.search, headers, body});
     if (entry) {
@@ -232,15 +233,44 @@ test("leaving flushes the queue with keepalive", async t => {
   assert.deepEqual(batches[1].requestIds, [view.sent[1].requestId]);
 });
 
-test("a failed acknowledgement is logged and rides on the next POST", async t => {
-  const view = await open(t, {failSeen: true});
-  const failed = view.page.waitForResponse(origin + seen);
-  await view.attempt("probe");
-  assert.equal((await view.acks()).length, 1);
-  assert.equal((await failed).status(), 503);
-  const marked = await acknowledged(view, () => view.attempt("halt"));
-  assert.ok(view.errors.some(line => line.includes("HTTP 503")), view.errors.join("\n"));
-  assert.deepEqual(marked, view.sent.map(post => post.requestId));
+for (const failure of [401, 403, 429, 503, "offline"]) {
+  const retry = failure === "offline" || failure === 503;
+  test("an acknowledgement rejected with " + failure + (retry ? " is retried" : " is dropped"), async t => {
+    const view = await open(t, {failSeen: failure});
+    const logged = view.page.waitForEvent("console", message =>
+      message.type() === "error" && message.text().includes("Could not acknowledge command results."));
+    const failed = failure === "offline"
+      ? view.page.waitForEvent("requestfailed", request => request.url() === origin + seen)
+      : view.page.waitForResponse(origin + seen);
+    await view.attempt("probe");
+    assert.equal((await view.acks()).length, 1);
+    const response = await failed;
+    if (failure !== "offline") assert.equal(response.status(), failure);
+    const message = (await logged).text();
+    assert.ok(message.includes(failure === "offline" ? "Failed to fetch" : "HTTP " + failure), message);
+    const marked = await acknowledged(view, () => view.attempt("halt"));
+    const ids = view.sent.map(post => post.requestId);
+    assert.deepEqual(marked, retry ? ids : ids.slice(1));
+    assert.deepEqual((await view.acks())[1].requestIds, marked);
+  });
+}
+
+test("a reply after pagehide is not acknowledged and keeps its session entry", async t => {
+  const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+  const view = await open(t, {async intercept(route, entry, reply) {
+    arrived.resolve();
+    await release.promise;
+    await route.fulfill(reply);
+  }});
+  const outcome = view.attempt("probe");
+  await arrived.promise;
+  await view.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  release.resolve();
+  assert.equal(await outcome, "done");
+  assert.deepEqual(await view.acks(), []);
+  const entries = await view.page.evaluate(() => JSON.parse(sessionStorage.getItem("workspace.unseen")).items);
+  assert.deepEqual(entries.map(entry => entry.requestId), [view.sent[0].requestId]);
+  assert.ok((await view.record()).some(entry => entry.requestId === view.sent[0].requestId));
 });
 
 const reload = "This page is older than the app. Reload it.";

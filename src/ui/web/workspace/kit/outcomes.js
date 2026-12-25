@@ -19,6 +19,7 @@
       storage.setItem(unseenKey, JSON.stringify({session, items}));
     }
 
+    // Save before sending because a crash or reload can leave no chance to write on pagehide.
     function sent({requestId, label, page, port}) {
       const entry = {key: requestId, requestId, label, page, time: Date.now()};
       if (typeof port === "string" && port) entry.port = port;
@@ -37,8 +38,9 @@
     let timer;
 
     async function post(requestIds, keepalive) {
+      let response;
       try {
-        const response = await fetch("/api/work/outcomes/seen", {
+        response = await fetch("/api/work/outcomes/seen", {
           method: "POST", credentials: "same-origin", cache: "no-store", keepalive,
           headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf},
           body: JSON.stringify({requestIds})
@@ -47,6 +49,7 @@
         if (!Array.isArray((await response.json()).seen)) throw new Error("Unexpected reply.");
       } catch (error) {
         console.error("Could not acknowledge command results.", error);
+        if (response?.status >= 400 && response.status < 500) return;
         retry.push(...requestIds);
       }
     }
@@ -69,6 +72,7 @@
     }
 
     function shown({key, requestId, heard}) {
+      // A late reply cannot be shown on the departing page, so the next page still needs it.
       if (signal.aborted) return;
       if (key && session) {
         try {
