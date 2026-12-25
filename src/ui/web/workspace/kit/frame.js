@@ -258,8 +258,10 @@
     let snapshot = { documentId: "inventory", revision: -1 };
     let boards = null;
     let online = false;
-    let evidence = {reason: "Waiting for a safety reading."};
-    let readId = 0;
+    const waiting = {reason: "Waiting for a current safety reading."};
+    let evidence;
+    let pendingRead;
+    let readAgain = false;
     let expiry;
     let review = null;
     let menu = null;
@@ -290,24 +292,24 @@
     }
 
     function setEvidence(next) {
-      clearTimeout(expiry);
       evidence = next;
-      if (next.at) {
-        const remaining = safetyLifetime - (now() - next.at);
-        if (remaining > 0 && remaining <= safetyLifetime) {
-          expiry = setTimeout(() => setEvidence({reason: "Safety reading expired."}), remaining);
-        } else {
-          evidence = {reason: "Safety reading expired or time unknown."};
-        }
-      }
       drawLamp();
     }
 
     function drawLamp() {
+      clearTimeout(expiry);
+      const elapsed = now() - evidence.at;
+      if (evidence.at) {
+        if (elapsed >= 0 && elapsed < safetyLifetime) {
+          expiry = setTimeout(drawLamp, safetyLifetime - elapsed);
+        } else {
+          evidence = {reason: elapsed >= safetyLifetime ? "Safety reading expired." : "Reading time unknown."};
+        }
+      }
       const safety = evidence.value;
       const reading = lamp(safety, snapshot.consent === true
         || doc.querySelector("#bc-consent:checked, #macro-consent:checked") !== null);
-      const age = Math.max(0, Math.floor((now() - evidence.at) / 1000));
+      const age = Math.floor(elapsed / 1000);
       const origin = evidence.reason || evidence.source + " · " +
         age + " s ago · valid for " + safetyLifetime / 1000 + " s";
       const button = get("lamp");
@@ -325,13 +327,26 @@
       }
     }
 
-    async function refreshSafety() {
+    function refreshSafety() {
       if (life.signal.aborted || !online) return;
-      const id = ++readId;
-      setEvidence({reason: "Waiting for a current safety reading."});
-      const at = now();
-      const state = await readSafety(adapters.fetch);
-      if (readId === id) setEvidence({value: state, at, source: "/api/safety-state"});
+      if (evidence !== waiting) setEvidence(waiting);
+      if (pendingRead) readAgain = true;
+      else pendingRead = readLatest();
+      return pendingRead;
+    }
+
+    async function readLatest() {
+      try {
+        do {
+          readAgain = false;
+          const at = now();
+          const state = await readSafety(adapters.fetch);
+          if (life.signal.aborted || evidence !== waiting) return;
+          if (!readAgain) setEvidence({value: state, at, source: "/api/safety-state"});
+        } while (readAgain);
+      } finally {
+        pendingRead = null;
+      }
     }
 
     let decideWithdrawal;
@@ -514,10 +529,8 @@
       get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
       get("command-announcement").textContent = snapshot.notice || "";
       if (!online) {
-        ++readId;
         setEvidence({reason: "Offline. No current safety reading."});
       } else if (next.safety != null && (initial || !adapters.fetch)) {
-        ++readId;
         setEvidence({value: next.safety, source: "Workspace snapshot",
           at: next.readAt == null ? now() : new Date(next.readAt)});
       } else {
@@ -825,7 +838,6 @@
       destroy() {
         life.abort();
         clearTimeout(expiry);
-        ++readId;
         if (dialog.open) closeDialog();
         menus.replaceChildren();
         get("tools").replaceChildren();
