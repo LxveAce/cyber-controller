@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
@@ -18,6 +19,7 @@ from src.core.field.codec import Page
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.field.security import keep_label, parse_security
 
+from . import quiet_hours
 from .categories import load_categories
 from .classify import GRADES, Verdict, classify_ble, classify_frame, classify_operator, classify_wifi
 from .evidence_log import EvidenceLog
@@ -257,6 +259,22 @@ class DriveWatch:
             self._settings = {**self._settings, **values}
             return self.lists()
 
+    def edit_preferences(self):
+        """Keep a reviewed settings write and its live update in the same lock order as start."""
+        return self._lock
+
+    def set_quiet_hours(self, value):
+        with self._lock:
+            self._settings = {**self._settings, "quiet_hours": value}
+
+    def _quiet_reason(self, now, settings):
+        hours = settings.get("quiet_hours")
+        if hours:
+            schedule, _ = quiet_hours.saved(hours)
+            if quiet_hours.active_at(schedule, datetime.fromtimestamp(now)):
+                return "schedule"
+        return "temporary" if now < self._quiet_until else None
+
     def _process(self, channel, item):
         if channel == "observation":
             if any(_matches(v, item.address or "", item.name) for v in self.lists()["ignore"]):
@@ -380,9 +398,7 @@ class DriveWatch:
         skipped = (self._silenced.get(key) is not None or self._silenced.get(address) is not None
                    or any(_matches(v, address, name) for v in lists["skip"]))
         priority = next((v["priority"] for v in load_categories() if v["key"] == verdict.category), 10)
-        from .quiet_hours import held
-
-        quiet = held(settings, self._quiet_until, time.time)
+        quiet = self._quiet_reason(time.time(), settings)
         hit = Alert(id=uuid4().hex, time_utc=now, category=verdict.category, label=verdict.label[:64],
                     confidence=verdict.confidence, evidence=(verdict.evidence[:160],), transport=transport,
                     key=address[:64], name=name[:64], vendor=verdict.vendor[:64], rssi_peak=rssi,
@@ -403,7 +419,11 @@ class DriveWatch:
         self._devices.put(key, {"last": now, "first": first, "count": count,
                                 "notified_at": notified_at, "best": best,
                                 "alert": prior_alert})
-        qualifies = not skipped and (verdict.category in FIRST_HIT | INCIDENTS or count >= 2 and now - first >= 0.4)
+        held = (prior_alert is not None and prior_alert.state == "silenced"
+                and prior_alert.category == verdict.category)
+        # A held row already met the sighting threshold, even if the count has since expired.
+        meets_threshold = verdict.category in FIRST_HIT | INCIDENTS or count >= 2 and now - first >= 0.4
+        qualifies = not skipped and (not quiet if held else meets_threshold)
         if incident or verdict.category in INCIDENTS:
             tag = (incident or verdict.category, address)
             again = settings.get("again", 0)
@@ -412,22 +432,22 @@ class DriveWatch:
                 if qualifies:
                     self._suppressed()
                 qualifies = False
-            elif qualifies:
+            elif qualifies and not quiet:
                 self._incidents.put(tag, {"when": now})
-        elif notified_at is not None:
+        elif notified_at is not None and not held:
             again = settings.get("again", 0)
             qualifies = (qualifies and verdict.category not in FIXED and isinstance(again, (int, float))
                          and again > 0 and now - old["last"] >= max(600, again))
             if not qualifies and not skipped:
                 self._suppressed()
-            if not qualifies and prior_alert is not None:
-                update = self._updates.get(prior_alert.id)
-                if update:
-                    prior_alert = update["alert"]
-                sources = (*prior_alert.sources, source) if source is not None and source not in prior_alert.sources else None
-                prior_alert = self._revise(prior_alert, now, best, sources)
-                self._devices.put(key, {"last": now, "first": first, "count": count,
-                                        "notified_at": notified_at, "best": best, "alert": prior_alert})
+        if not qualifies and prior_alert is not None and (held or not hit.incident):
+            update = self._updates.get(prior_alert.id)
+            if update:
+                prior_alert = update["alert"]
+            sources = (*prior_alert.sources, source) if source is not None and source not in prior_alert.sources else None
+            prior_alert = self._revise(prior_alert, now, best, sources)
+            self._devices.put(key, {"last": now, "first": first, "count": count,
+                                    "notified_at": notified_at, "best": best, "alert": prior_alert})
         if qualifies:
             flood_key = (verdict.category, key)
             prior_hit = self._flood.get(flood_key)
@@ -444,8 +464,12 @@ class DriveWatch:
                 qualifies = False
         if not qualifies:
             return
+        if not quiet:
+            notified_at = now
         if not incident and source is not None:
             for prior in reversed(self._history.items()):
+                if prior.state != hit.state:
+                    continue
                 if prior.category != verdict.category or now - prior.last_seen > 30 or not prior.sources or source in prior.sources:
                     continue
                 same_address = prior.key == address
@@ -463,11 +487,11 @@ class DriveWatch:
                 sources = current.sources if source in current.sources else (*current.sources, source)
                 revision = self._revise(current, now, best, sources)
                 self._devices.put(key, {"last": now, "first": first, "count": count,
-                                        "notified_at": now, "best": best, "alert": revision})
+                                        "notified_at": notified_at, "best": best, "alert": revision})
                 return
         alert = replace(hit, count=count, first_seen=first, rssi_peak=best)
         self._devices.put(key, {"last": now, "first": first, "count": count,
-                                "notified_at": now, "best": best, "alert": alert})
+                                "notified_at": notified_at, "best": best, "alert": alert})
         self._history.add(alert)
         self.hub.publish("alert", alert)
 
@@ -501,10 +525,17 @@ class DriveWatch:
     def status(self):
         log = self._evidence
         missed = log.dropped + log.errors if log else 0
+        now = time.time()
+        settings = self._settings if self._session else self.load_settings().get("alerts", {})
+        reason = self._quiet_reason(now, settings)
+        until = None
+        if reason == "schedule":
+            _, until = quiet_hours.timing(settings["quiet_hours"], datetime.fromtimestamp(now))
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
                 "delayed": self.delayed, "suppressed": self.suppressed,
                 "evidence_saved": log.saved if log else 0, "evidence_missed": missed,
-                "errors": self.errors + missed, "quiet": time.time() < self._quiet_until}
+                "errors": self.errors + missed, "quiet": reason is not None,
+                "quiet_hours_until": until, "temporary_quiet": now < self._quiet_until}
 
 
 def build(ctx):

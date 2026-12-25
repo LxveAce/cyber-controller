@@ -25,7 +25,7 @@ def validate(hours):
     return dict(hours, days=sorted(days))
 
 
-def _active(hours, local):
+def active_at(hours, local):
     if not hours["enabled"]:
         return False
     day = local.weekday()
@@ -40,29 +40,22 @@ def _active(hours, local):
 def timing(hours, now):
     if not hours["enabled"]:
         return False, None
-    active = _active(hours, now)
+    active = active_at(hours, now)
     # Walk elapsed minutes so both folds of a repeated hour are real candidates.
     # A skipped window can leave the next occurrence a second week away.
     minute = int(now.timestamp() // 60)
     for delta in range(1, 15 * 24 * 60 + 1):
         local = datetime.fromtimestamp((minute + delta) * 60, now.tzinfo)
-        if _active(hours, local) != active:
+        if active_at(hours, local) != active:
             if local.tzinfo is None:
                 local = local.astimezone()
             return active, local.isoformat(timespec="minutes")
     return active, None
 
 
-def held(settings, temporary_until, clock):
-    now = clock()
-    if now < temporary_until:
-        return True
-    hours = settings.get("quiet_hours")
-    if not hours:
-        return False
+def saved(value):
     try:
-        schedule = validate(hours)
+        return validate(value), False
     except ValueError:
         # Invalid saved preferences must not silently suppress notifications.
-        return False
-    return _active(schedule, datetime.fromtimestamp(now))
+        return DEFAULT_HOURS, True

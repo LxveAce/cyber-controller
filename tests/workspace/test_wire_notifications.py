@@ -15,8 +15,10 @@ from src.config import settings
 from src.core.alerts import drive_watch, quiet_hours
 from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
+from src.core.alerts.evidence_log import EvidenceLog
 from src.core.drive.store import SessionStore
-from src.ui.web.workspace.handlers import wire_notifications
+from src.core.field.source import SourceRef
+from src.ui.web.workspace.handlers import parity_alert_audio, survey_session, wire_notifications
 from tests.workspace.test_dispatch import INVOKE
 from tests.workspace.test_route_policy import command, confirm
 from tests.workspace.test_wire_appearance import workspace
@@ -195,10 +197,16 @@ def test_local_start_day_and_edges(instant, active, change):
     ("2026-11-01T05:50", "01:30", "02:00", True, "2026-11-01T01:00-05:00"),
     ("2026-11-01T06:00", "01:30", "02:00", False, "2026-11-01T01:30-05:00"),
 ])
-def test_skipped_and_repeated_local_minutes(utc, start, end, active, change):
+def test_skipped_and_repeated_local_minutes(tmp_path, utc, start, end, active, change):
     now = datetime.fromisoformat(utc + "+00:00").astimezone(ZoneInfo("America/New_York"))
     hours = dict(NIGHT, days=[6], start=start, end=end)
     assert quiet_hours.timing(hours, now) == (active, change)
+    watch = _watch(tmp_path, hours)
+    with (patch.object(drive_watch, "time") as clock,
+          patch.object(drive_watch, "datetime", wraps=datetime) as local):
+        local.fromtimestamp.side_effect = lambda stamp, tz=None: datetime.fromtimestamp(stamp, now.tzinfo)
+        clock.time.return_value = now.timestamp()
+        assert _notice(watch, 1) == ("silenced" if active else "new")
 
 
 def _watch(tmp_path, hours):
@@ -209,9 +217,9 @@ def _watch(tmp_path, hours):
     return watch
 
 
-def _notice(watch, number, category="mine"):
-    watch._consider("ble", f"02:00:00:00:00:{number:02X}", "Example", -55, 100.0 + number,
-                    None, [Verdict(category, "Example", "high", "Example")], None, "public")
+def _notice(watch, number, category="mine", *, when=None, source=None):
+    watch._consider("ble", f"02:00:00:00:00:{number:02X}", "Example", -55, when or 100.0 + number,
+                    source, [Verdict(category, "Example", "high", "Example")], None, "public")
     channel, alert = watch.hub.publish.call_args.args
     assert channel == "alert"
     assert watch.feed().rows[-1]["state"] == alert.state == watch._evidence[-1].state
@@ -234,6 +242,84 @@ def test_watch_combines_schedule_and_temporary_quiet(tmp_path, temporary, instan
         watch.quiet(0)
         assert _notice(watch, 2, "ring") == ("silenced" if scheduled else "new")
     assert watch.hub.publish.call_count == 2
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+def test_first_sighting_after_quiet_announces_once(tmp_path, temporary):
+    watch = _watch(tmp_path, None if temporary else NIGHT)
+    with patch.object(drive_watch, "time") as clock:
+        def hear(hour, minute):
+            clock.time.return_value = datetime(2026, 1, 6, hour, minute).timestamp()
+            return _notice(watch, 1, when=clock.time.return_value)
+
+        clock.time.return_value = datetime(2026, 1, 6, 5, 30).timestamp()
+        if temporary:
+            watch.quiet(30)
+        assert hear(5, 31) == hear(5, 50) == "silenced"
+        assert len(watch.feed().rows) == 1
+        assert hear(6, 30) == hear(7, 0) == hear(9, 0) == "new"
+        assert [row["state"] for row in watch.feed().rows] == ["silenced", "new"]
+        assert _notice(watch, 2, when=clock.time.return_value) == "new"
+
+
+def test_held_alert_saves_evidence_without_counting_as_suppressed(tmp_path):
+    watch = _watch(tmp_path, NIGHT)
+    watch._evidence = EvidenceLog(tmp_path / "alerts.jsonl")
+    watch._recorder = Mock()
+    with patch.object(drive_watch, "time") as clock:
+        def hear(hour, minute):
+            now = datetime(2026, 1, 6, hour, minute).timestamp()
+            clock.time.return_value = now
+            watch._consider("ble", "02:00:00:00:00:01", "Example", -55, now, None,
+                            [Verdict("mine", "Example", "high", "Example")], None, "public")
+            return watch.status()
+
+        first = hear(5, 31)
+        assert first["alerts"] == first["evidence_saved"] == 1
+        assert first["delayed"] == first["dropped"] == first["suppressed"] == 0
+        held = hear(5, 50)
+        assert held["alerts"] == 1 and held["evidence_saved"] == 2 and held["suppressed"] == 0
+        assert hear(6, 0)["suppressed"] == 0
+        assert [row["state"] for row in watch.feed().rows] == ["silenced", "new"]
+        watch._recorder.count_alerts.assert_not_called()
+        repeat = hear(6, 1)
+        assert repeat["alerts"] == 2 and repeat["evidence_saved"] == 4 and repeat["suppressed"] == 1
+        watch._recorder.count_alerts.assert_called_once_with(suppressed=1)
+
+
+def test_heard_only_during_quiet_stays_one_silenced_row(tmp_path):
+    watch = _watch(tmp_path, NIGHT)
+    with patch.object(drive_watch, "time") as clock:
+        clock.time.return_value = datetime(2026, 1, 6, 5, 31).timestamp()
+        assert _notice(watch, 1) == _notice(watch, 1) == "silenced"
+        clock.time.return_value += 3600
+        assert [row["state"] for row in watch.feed().rows] == ["silenced"]
+        assert all(call.args[1].state == "silenced" for call in watch.hub.publish.call_args_list)
+
+
+def test_other_source_after_quiet_starts_a_new_row(tmp_path):
+    watch = _watch(tmp_path, NIGHT)
+    with patch.object(drive_watch, "time") as clock:
+        for second, expected in [(-2, "silenced"), (-1, "silenced"), (0, "new")]:
+            clock.time.return_value = datetime(2026, 1, 6, 6).timestamp() + second
+            source = SourceRef("host_ble", f"source{second}", "", None, False)
+            assert _notice(watch, 1, when=clock.time.return_value, source=source) == expected
+        assert [row["state"] for row in watch.feed().rows] == ["silenced", "new"]
+
+
+def test_schedule_controls_survey_tones_and_audio_cues_before_a_drive(desktop):
+    client, _, _ = desktop
+    field = client.application.extensions["cc_field"]
+    settings.patch_settings({"alerts": {"quiet_hours": NIGHT, "survey_audio": True}})
+    recon = Mock()
+    recon.state.return_value = {"history": [{"category": "mine", "state": "new"}]}
+    field._services.update(recon=recon, drive=None)
+    with patch.object(drive_watch, "time") as clock:
+        for hour, expected in [(5, True), (6, False)]:
+            clock.time.return_value = datetime(2026, 1, 6, hour, 31).timestamp()
+            policy = survey_session._policy(field, field.load_settings())
+            cue, = parity_alert_audio._current(field)["cues"]
+            assert (not policy["tones"], "Quiet mode" in cue["reason"]) == (expected, expected)
 
 
 def test_watch_keeps_held_records_without_replaying_them(tmp_path):
