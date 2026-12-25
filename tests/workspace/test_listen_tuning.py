@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 import re
 import struct
 import sys
@@ -16,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core import tool_process
 from src.core.sdr import discovery, programs, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
@@ -80,6 +80,13 @@ class ReceiverProcess:
         self.radio.closed.set()
 
 
+def pipe_read(pipe):
+    try:
+        return pipe()
+    except BlockingIOError:
+        return None
+
+
 @contextmanager
 def desktop():
     def find(name):
@@ -87,12 +94,11 @@ def desktop():
 
     radio = SimpleNamespace(calls=[], sticks=list(STICKS), opened=Event(), ready=Event(), closed=Event())
     simulate = partial(runner.run_program, start_tree=partial(ReceiverProcess, radio))
-    pipes = SimpleNamespace(path=os.path, read=lambda pipe, size: pipe())
     with (
         patch.object(discovery, "_usb_sticks", lambda: list(radio.sticks)),
         patch.object(discovery, "_other_rtl_user", return_value=False),
         patch.object(programs, "find", find),
-        patch.object(runner, "os", pipes),
+        patch.object(tool_process, "bytes_from", pipe_read),
         patch.object(runner, "run_program", simulate),
         patch("subprocess.Popen", side_effect=AssertionError),
         patch("socket.socket.connect", side_effect=AssertionError),
