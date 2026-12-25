@@ -151,3 +151,25 @@ def test_drive_scan_runs_off_the_gui_thread(qapp, monkeypatch):
     assert seen.get("ident") is not None
     assert seen["ident"] != gui_ident
     assert tab._drive_combo.itemData(0).device == r"\\.\PhysicalDrive9"
+
+
+def test_the_flash_worker_fetches_into_the_private_folder(qapp, monkeypatch, tmp_path):
+    from src.ui.qt import software_tab
+
+    asked, fetched_into = [], []
+    monkeypatch.setattr(software_tab.sd, "private_cache_dir",
+                        lambda name, *_a: asked.append(name) or str(tmp_path))
+
+    def download(_url, dest_dir, *_a, **_k):
+        fetched_into.append(dest_dir)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(software_tab.oc, "download", download)
+    entry = software_tab.oc.get_image("arch")
+    resolved = software_tab.oc.Resolved("arch", "v", "https://example.invalid/a.iso", "iso",
+                                        "image_sig")
+    target = software_tab.sd.DriveTarget.from_card({"device": "fake-disk"})
+    software_tab._OSFlashWorker(entry, resolved, target).run()
+
+    assert asked == ["os_arch"]
+    assert fetched_into == [str(tmp_path)]

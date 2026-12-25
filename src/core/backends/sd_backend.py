@@ -1259,7 +1259,7 @@ def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
         # Everything that exists is checked before anything is made, so nothing is created or
         # changed inside a folder another account controls. Kept.folder() is not used here
         # because it creates and chmods first.
-        _require_private_dir(home, others_only=True)
+        _require_private_dir(home, fix=f"remove write for group and others: chmod g-w,o-w {home}")
         missing = [path for path in (app, d) if not _private_if_there(path)]
         for path in missing:
             os.mkdir(path, 0o700)
@@ -1288,27 +1288,28 @@ def _private_if_there(path: str) -> bool:
     return True
 
 
-def _require_private_dir(path: str, *, others_only: bool = False) -> None:
+def _require_private_dir(path: str, *, fix: str = "") -> None:
     """Refuse *path* unless it is a real folder of the effective user that no one else can
-    write in; with *others_only*, as for a home, a group that can write is allowed."""
+    write in. *fix* says what the person can do about it."""
     st = os.lstat(path)
-    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid(),
-                                   0o002 if others_only else 0o022)
+    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid())
     if problem:
-        raise ValueError(f"refusing the image folder {path}: it {problem}")
+        raise ValueError(f"refusing the image folder {path}: it {problem}"
+                         + (f"; {fix}" if fix else ""))
 
 
-def _private_dir_problem(mode: int, uid: int, euid: int, writers: int = 0o022) -> str:
-    """What makes a folder with *mode* and owner *uid* unsafe for user *euid*, when the
-    *writers* bits must be clear; "" for none."""
+def _private_dir_problem(mode: int, uid: int, euid: int) -> str:
+    """What makes a folder with *mode* and owner *uid* unsafe for user *euid*; "" for none."""
     if stat.S_ISLNK(mode):
         return "is a link"
     if not stat.S_ISDIR(mode):
         return "is not a folder"
     if uid != euid:
         return f"belongs to user {uid}, not {euid}"
-    if mode & writers:
+    if mode & 0o002:
         return f"can be written by others (mode {stat.S_IMODE(mode):o})"
+    if mode & 0o020:
+        return f"can be written by its group (mode {stat.S_IMODE(mode):o})"
     return ""
 
 

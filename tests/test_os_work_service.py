@@ -471,3 +471,30 @@ def _confirm_and_record(work, work_id, preview, errors):
                      preview["erase_question"], True)
     except ValueError as exc:
         errors.append(exc)
+
+
+def test_without_a_scratch_root_images_are_fetched_into_the_private_folder(
+        tmp_path, monkeypatch):
+    disk = {"device": "fake-disk", "name": "Stick", "size": 4096, "bus": "USB",
+            "removable": True, "identity": "disk-identity", "system": False, "boot": False,
+            "fixed": False, "labels": ["DATA"], "labels_known": True}
+    private = tmp_path / "private"
+    private.mkdir()
+    asked, fetched_into = [], []
+    monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [disk])
+    monkeypatch.setattr(sd, "private_cache_dir",
+                        lambda name, *_a: asked.append(name) or str(private))
+
+    def prepare(_entry, dest_dir, _line, **_kwargs):
+        fetched_into.append(Path(dest_dir))
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(catalog, "prepare_os_image", prepare)
+    work = OSWorkService(lambda _event: None)
+    choice, = work.choices("owner")
+    work.wait(work.start("arch", choice["selection"], "owner"))
+    work.begin_close()
+    work.wait()
+
+    assert asked == ["os_work"]
+    assert fetched_into and fetched_into[0].parent == private

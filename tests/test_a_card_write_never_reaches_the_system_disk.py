@@ -504,7 +504,7 @@ def test_linux_opens_the_disk_exclusively(monkeypatch):
     (stat.S_IFREG | 0o600, 1000, "is not a folder"),
     (stat.S_IFDIR | 0o700, 0, "belongs to user 0, not 1000"),
     (stat.S_IFDIR | 0o777, 1000, "can be written by others (mode 777)"),
-    (stat.S_IFDIR | 0o720, 1000, "can be written by others (mode 720)"),
+    (stat.S_IFDIR | 0o720, 1000, "can be written by its group (mode 720)"),
 ])
 def test_the_image_folder_must_be_private(mode, uid, problem):
     assert sd._private_dir_problem(mode, uid, 1000) == problem
@@ -618,12 +618,22 @@ def test_an_app_folder_that_is_a_link_is_refused_before_anything_is_made(homes):
     assert homes.made == []
 
 
-def test_a_root_cache_folder_that_others_can_write_in_is_refused(homes):
+def test_a_root_cache_folder_its_group_can_write_in_is_refused(homes):
     folder = os.path.realpath(homes.root_home) + "/.cyber-controller/sd_images"
     os.makedirs(folder)
     homes.modes[os.path.normpath(folder)] = stat.S_IFDIR | 0o770
     homes.made.clear()
 
-    with pytest.raises(ValueError, match="can be written by others"):
+    with pytest.raises(ValueError, match="can be written by its group"):
         sd.private_cache_dir("sd_images", lambda _l: None)
+    assert homes.made == []
+
+
+def test_a_home_its_group_can_write_in_is_refused(homes):
+    homes.euid["uid"] = 501
+    homes.modes[os.path.normpath(os.path.realpath(homes.person))] = stat.S_IFDIR | 0o775
+
+    with pytest.raises(ValueError, match="can be written by its group") as refused:
+        sd.private_cache_dir("sd_images", lambda _l: None)
+    assert "chmod g-w" in str(refused.value)
     assert homes.made == []

@@ -181,7 +181,8 @@ class OSWorkService:
             disk = self._fresh_disk(choice[1])
             if disk["identity"] in self._busy:
                 raise ValueError("drive is busy with another OS write")
-            scratch = tempfile.TemporaryDirectory(prefix="cc-os-", dir=self._scratch_root)
+            scratch = tempfile.TemporaryDirectory(
+                prefix="cc-os-", dir=self._scratch_root or sd.private_cache_dir("os_work"))
             work_id = secrets.token_urlsafe(18)
             job = _Job(work_id, owner, disk, scratch.name, scratch)
             job.previous_unfinished = self._note_path(disk).exists()

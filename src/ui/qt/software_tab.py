@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import tempfile
 
 from PyQt5.QtCore import QThread, pyqtSignal
 from PyQt5.QtWidgets import (
@@ -98,8 +97,8 @@ class _OSFlashWorker(QThread):
         entry, r = self._entry, self._resolved
         img, sig = self._local_image, self._local_sig
         sums = sums_sig = None
-        cache = os.path.join(tempfile.gettempdir(), f"cc_os_{entry.id}")
         try:
+            cache = sd.private_cache_dir(f"os_{entry.id}", on)
             if not img:
                 img = oc.download(r.image_url, cache, on, prog)
                 if r.verify_model == "image_sig" and r.sig_url and not sig:
