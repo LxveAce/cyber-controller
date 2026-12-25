@@ -1,8 +1,9 @@
 "use strict";
 
-// Read tickets where the browser test cannot hold a reply: map reads, which need a local map
-// server, and a failed page, which the browser leaves at once. The shell runs here under node
-// with a stand-in window, as door.test.cjs runs it.
+// What the browser test cannot hold: map reads, which need a local map server; a failed page,
+// which the browser leaves at once; the frame between a withdrawal's result and its drawing;
+// and session storage that refuses a write. The shell runs here under node with a stand-in
+// window, as door.test.cjs runs it.
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
@@ -13,7 +14,10 @@ async function shell({route, capabilities}) {
   const nodes = {};
   const listeners = {};
   const waiting = new Map();
-  let frame;
+  const sent = [];
+  const stored = new Map();
+  const refuse = new Set();
+  let frame, loads = 0;
   function element(tag) {
     const el = {tag, children: [], events: [], dataset: {}, style: {},
       append(...items) { this.children.push(...items); }, prepend() {}, setAttribute() {},
@@ -26,37 +30,63 @@ async function shell({route, capabilities}) {
     getElementById: id => nodes[id] ||= element(id), querySelector: () => element("div"),
     querySelectorAll: () => [], dispatchEvent() {},
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); }};
-  const command = id => ({id, label: id, page: route.slug, menuPath: ["View", id],
-    shortcut: null, dangerClass: ["READ"], qualifiers: [], confirmation: "none", outputs: []});
+  // A probe reads a board, so it goes as an act with no review. A withdrawal is reviewed.
+  const command = id => ({id, label: id === "withdraw" ? "Withdraw owed stop" : id,
+    page: route.slug, menuPath: ["View", id], shortcut: null,
+    dangerClass: id === "withdraw" ? ["WRITES"] : ["READ"], qualifiers: [],
+    confirmation: id === "withdraw" ? "required" : "none",
+    outputs: id === "probe" ? [{type: "serial-line", redact: []}] : []});
   const registry = {commands: [], reason: () => "", revision: "fresh",
     resolve: event => command(event.id)};
   const win = {document: doc, navigator: {onLine: true}, addEventListener() {}, location: {},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    CCMenus: {load: async () => registry, mount: () => ({})},
+    CCMenus: {load: async request => {
+      if (++loads > 1) await request("/api/work/commands", {});
+      return registry;
+    }, mount: () => ({})},
     CCWorkspacePalette: {mount: () => ({})},
     CCWorkspaceTokens: {symbol: () => element("svg")},
     CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
-    sessionStorage: {getItem: () => null, setItem() {}},
+    sessionStorage: {getItem: key => stored.get(key) ?? null,
+      setItem(key, value) {
+        if (refuse.delete(key)) throw new DOMException("Storage is full.", "QuotaExceededError");
+        stored.set(key, value);
+      }},
     WorkspaceFrame: {mount(_, adapters) {
       frame = adapters;
-      return {update() {}, destroy() {}, refreshSafety() {},
+      return {update() {}, destroy() {}, refreshSafety() {}, confirmWithdrawal: async () => true,
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}})};
     }},
     fetch(url, options) {
+      if (url === "/api/work/commands") {
+        return Promise.resolve(Response.json({registry: {}, document: {documentId: "doc",
+          revision: 3, context: "owed", capabilities: {owed: true}}}));
+      }
       if (url !== "/api/work/invoke") return Promise.resolve(Response.json({}));
       const body = JSON.parse(options.body);
+      sent.push(body.id);
+      if (body.id === "withdraw" && !options.headers["X-Workspace-Decision"]) {
+        return Promise.resolve(Response.json({decision: "challenge", consequences: "Write"},
+          {status: 428}));
+      }
+      const result = body.id === "withdraw" ? {status: 200, body: {stop: {...body.request,
+        state: "withdrawn"}, owed_stops: []}} : {id: body.id};
       return new Promise(resolve => {
         const queue = waiting.get(body.id) || [];
         queue.push(() => resolve(Response.json({id: body.id, documentId: "doc",
-          revision: body.revision, result: {id: body.id}})));
+          revision: body.revision, result})));
         waiting.set(body.id, queue);
       });
     }};
   const initial = {route: {...route, refs: {}}, role: "operator", capabilities, csrf: "proof",
-    documentId: "doc", scope: route.slug, revision: 3};
+    documentId: "doc", scope: route.slug, revision: 3, receiptKey: "session"};
   const app = await boot(win, initial, {...catalog, modules: []});
   const tick = () => new Promise(setImmediate);
-  return {app,
+  return {app, frame, sent, refuse,
+    announced: () => nodes["command-announcement"].textContent,
+    // The labels a reload would show as sent with no result seen.
+    unseen: () => JSON.parse(stored.get("workspace.unseen") ?? '{"items": []}').items
+      .map(entry => entry.label),
     drawn: () => nodes.document.events.filter(event => event.type === "workspace-map")
       .map(event => event.detail.id),
     // What the frame does when a page script throws: drop what is unconfirmed, then say so.
@@ -110,4 +140,39 @@ test("STOP ALL keeps the reads it finds waiting", async () => {
   page.stop();
   await page.release("nodes.refresh");
   assert.equal((await read).state, "done");
+});
+
+const nodesPage = () => shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});
+
+test("a withdrawal stays owed to the next page until the frame has taken its result",
+  async () => {
+    const page = await nodesPage();
+    const asked = page.frame.requestWithdrawal({port: "COM7", owed_id: 4});
+    await page.release("withdraw");
+    const result = await asked;
+    assert.deepEqual(page.unseen(), ["Withdraw owed stop"], "a reload here shows the line");
+    // The frame reads the result and draws it in the same task.
+    const {status, body} = result;
+    assert.deepEqual([status, body.stop.state], [200, "withdrawn"]);
+    assert.deepEqual(page.unseen(), []);
+  });
+
+test("a refused write of the record is announced, and the act is still sent", async () => {
+  const page = await nodesPage();
+  page.refuse.add("workspace.unseen");
+  const first = page.app.attempt("probe", {});
+  await new Promise(setImmediate);
+  assert.equal(page.announced(),
+    "The result of probe can only be shown on this page. Stay on it until it ends.");
+  assert.deepEqual(page.sent, ["probe"]);
+  assert.deepEqual(page.unseen(), []);
+  await page.release("probe");
+  assert.equal((await first).state, "done");
+
+  const second = page.app.attempt("probe", {});
+  await new Promise(setImmediate);
+  assert.deepEqual(page.unseen(), ["probe"]);
+  await page.release("probe");
+  assert.equal((await second).state, "done");
+  assert.deepEqual(page.unseen(), []);
 });

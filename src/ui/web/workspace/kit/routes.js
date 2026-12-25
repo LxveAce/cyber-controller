@@ -731,6 +731,9 @@
     }
     let pending;
     const reads = CCTickets.createReads();
+    const unseenKey = "workspace.unseen";
+    const handedOver = new WeakMap();
+    let unseenSequence = 0;
     // Only the act that is asking or reviewing can be ended, and the open dialog is its own.
     const gate = CCTickets.createGate({ended: () => pending?.close()});
     // The panel each command was sent from. The event's own shape is fixed by the registry.
@@ -858,10 +861,16 @@
         const access = {...snapshot, ...state, registry, revision: snapshot.revision,
           prerequisites: state.capabilities};
         const event = {...addressed("withdraw", data), registryRevision: registry.revision};
+        const unseen = {};
+        handedOver.set(event, unseen);
         const outcome = await settle(event, true, false, access);
-        if (outcome.state === "done") return outcome.result;
-        if (outcome === UNKNOWN) return {status: 0};
-        return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}};
+        const {status, body} = outcome.state === "done" ? outcome.result : outcome === UNKNOWN ?
+          {status: 0} : {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}};
+        // The frame reads the body and draws it in the same task, so no page change falls between.
+        return {status, get body() {
+          seen(unseen.key);
+          return body;
+        }};
       } catch {
         return refused;
       }
@@ -1202,28 +1211,35 @@
         return REFUSED;
       }
       let outcome = UNKNOWN;
-      const unseen = {};
+      // A quiet caller draws the outcome itself and crosses the entry out when it does.
+      const unseen = handedOver.get(event) || {};
       try {
         outcome = await exchange(event, command, quiet, own, ticket, act, unseen);
         return outcome;
       } finally {
         act?.settle(outcome);
         // A page on its way out may see its request fail, but shows nothing of it.
-        if (!signal.aborted) seen(unseen.key);
+        if (!signal.aborted && !handedOver.has(event)) seen(unseen.key);
       }
     }
 
     // An act that may have run is written down when it is sent and crossed out once this page
     // shows its outcome. A reload, a crash or a kill fires no pagehide, so the entry cannot wait
     // for one; the frame shows what is left on the next document.
-    const unseenKey = "workspace.unseen";
-    let unseenSequence = 0;
     function unseenSent(command, event) {
       const port = event.request?.port;
       const entry = {key: event.documentId + "." + Date.now() + "." + ++unseenSequence,
         label: command.label, page: page.label, ...(typeof port === "string" && port ? {port} : {}),
         time: Date.now()};
-      save(unseenKey, [...readSaved(unseenKey), entry]);
+      try {
+        if (!initial.receiptKey) throw new Error("No session to keep the entry under.");
+        win.sessionStorage.setItem(unseenKey, JSON.stringify({session: initial.receiptKey,
+          items: [...readSaved(unseenKey), entry]}));
+      } catch (error) {
+        win.console?.error("Could not keep the sent act for the next page.", error);
+        status.textContent = "The result of " + command.label +
+          " can only be shown on this page. Stay on it until it ends.";
+      }
       return entry.key;
     }
 
