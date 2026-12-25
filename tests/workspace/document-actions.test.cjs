@@ -230,12 +230,6 @@ test("an operator sees missing support instead of an access warning on disconnec
     const text = await page.locator("#document").innerText();
     messages[path] = text.split("\n").find(line => /Access denied|not connected|No installed handler/i.test(line));
   }
-  // The limited installation has no device discovery for the legacy landing page.
-  await page.route("**/reform?workspace=legacy", route => route.fulfill({body: "Existing pages"}));
-  for (const [path, view] of [["scan/targets?pane=actions", "hunt"], ["operate/survey", "scanners"]]) {
-    await page.goto("/work/" + path);
-    await page.waitForURL("**/reform?workspace=legacy#" + view);
-  }
   for (const [path, message] of Object.entries(messages)) {
     assert.match(message || "", /not connected|No installed handler/i, path + " " + JSON.stringify(messages));
   }

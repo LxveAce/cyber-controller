@@ -177,6 +177,10 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   assert.match(cut.format, /complete frames before a truncated record at offset \d+$/);
   assert.ok(cut.frames.length >= 1 && !cut.error);
   assert.equal(posts.length, 11);
+  const refreshed = page.waitForResponse("**/api/work/status");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await refreshed;
+  await check(11, "61 62 63");
   const next = {documentId: boot.documentId, revision: boot.revision + 1};
   assert.equal(await page.evaluate(change => workspace.update(change), next), true);
   assert.equal(await page.getByLabel("Frame bytes").count(), 0);
