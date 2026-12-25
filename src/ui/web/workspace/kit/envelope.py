@@ -151,32 +151,8 @@ class Outcomes:
     def recording(self, handler: Callable, lane_of: Callable[[dict], str]) -> Callable:
         """Wrap one bound callable. The wrapper makes the entry, calls through, and closes
         the entry on each of the core's three ways out: a return is done, an HTTPException is
-        refused with its description, anything else is unknown. It carries over `classify`,
-        `subjects` and `review`, which the core reads as attributes."""
-
-        def recorded(invocation):
-            lane = lane_of(invocation.command)
-            if lane == "read":
-                return handler(invocation)
-            key = self._start(invocation, lane)
-            try:
-                result = handler(invocation)
-            except HTTPException as error:
-                # A declared command's reason may hold its request's text: it leaves withheld.
-                reason = getattr(handler, "withhold", lambda value, _: value)(
-                    error.description, invocation)
-                self._finish(key, "refused", reason)
-                raise
-            except Exception:
-                self._finish(key, "unknown", UNKNOWN)
-                raise
-            self._finish(key, "done", None)
-            return result
-
-        for name in CARRIED:
-            if hasattr(handler, name):
-                setattr(recorded, name, getattr(handler, name))
-        return recorded
+        refused with its description, anything else is unknown."""
+        return _Recorded(self, handler, lane_of)
 
     def _start(self, invocation, lane) -> tuple[str, str]:
         key = (invocation.user, request_id())
@@ -232,6 +208,42 @@ class Outcomes:
                     self._entries[(user, request_id)] = replace(entry, seen=True)
                     marked.append(request_id)
         return marked
+
+
+class _Recorded:
+    """A bound callable as Outcomes.recording gives it. `classify`, `subjects`, `review` and
+    `classification_error` are read from the wrapped callable when the core asks, so one set
+    on it after binding is still seen."""
+
+    def __init__(self, outcomes: Outcomes, handler: Callable, lane_of: Callable[[dict], str]):
+        self._outcomes = outcomes
+        self._handler = handler
+        self._lane_of = lane_of
+
+    def __getattr__(self, name):
+        if name in CARRIED:
+            return getattr(self._handler, name)
+        raise AttributeError(name)
+
+    def __call__(self, invocation):
+        lane = self._lane_of(invocation.command)
+        if lane == "read":
+            return self._handler(invocation)
+        outcomes = self._outcomes
+        key = outcomes._start(invocation, lane)
+        try:
+            result = self._handler(invocation)
+        except HTTPException as error:
+            # A declared command's reason may hold its request's text: it leaves withheld.
+            withhold = getattr(self._handler, "__dict__", {}).get("withhold")
+            reason = error.description
+            outcomes._finish(key, "refused", withhold(reason, invocation) if withhold else reason)
+            raise
+        except Exception:
+            outcomes._finish(key, "unknown", UNKNOWN)
+            raise
+        outcomes._finish(key, "done", None)
+        return result
 
 
 def wrap_all(bound: dict[str, Callable], outcomes: Outcomes, lane_of: Any) -> dict[str, Callable]:
