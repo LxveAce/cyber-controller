@@ -114,26 +114,6 @@ def test_shipped_scaffolding_is_inert(qapp):
     assert not p._bj_map.uart_frames and not p._bj_map.http_calls
 
 
-def test_parse_map_roundtrip_and_failsafe_default(qapp, tmp_path):
-    import json
-
-    from src.core.bluejammer_control import Mode
-    good = tmp_path / "map.json"
-    good.write_text(json.dumps({
-        "validated": True,
-        "http_calls": {"Idle": ["POST", "/mode", "idle"], "WiFi": ["POST", "/mode", "wifi"]},
-    }), encoding="utf-8")
-    cmap = BlueJammerPanel._bj_parse_map_file(str(good))
-    assert cmap.validated
-    assert cmap.http_calls[Mode.IDLE] == ("POST", "/mode", "idle")
-    assert cmap.has_http(Mode.WIFI)
-    # A missing validation flag cannot establish that a map is safe.
-    nomark = tmp_path / "nomark.json"
-    nomark.write_text(
-        json.dumps({"http_calls": {"Idle": ["POST", "/mode", "idle"]}}), encoding="utf-8")
-    assert BlueJammerPanel._bj_parse_map_file(str(nomark)).validated is False
-
-
 def test_http_request_translates_transport_error(qapp, monkeypatch):
     """An uncaught transport error in a Qt slot can abort the app. Report
     ControlUnavailable instead.

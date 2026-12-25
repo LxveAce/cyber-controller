@@ -14,10 +14,13 @@ Safety model:
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Optional, Protocol, Tuple
+
+from src.config.settings import load_settings, save_settings
 
 log = logging.getLogger(__name__)
 
@@ -161,3 +164,103 @@ class BlueJammerController:
         self._t.send(payload)
         log.info("BlueJammer %s via %s", mode.value, self._t.name)
         self._on("sent", mode, self._t.name)
+
+
+class SavedMapState(str, Enum):
+    """What :func:`load_saved_control_map` found."""
+    NONE = "none"
+    UNREADABLE = "unreadable"
+    VALIDATED = "validated"
+    NOT_VALIDATED = "not validated"
+
+
+@dataclass(frozen=True)
+class SavedControlMap:
+    """The saved map at start. ``control_map`` is the empty, unvalidated map unless one loaded."""
+
+    state: SavedMapState
+    control_map: ControlMap = field(default_factory=ControlMap)
+    path: Optional[str] = None
+
+    @property
+    def loaded(self) -> bool:
+        return self.state in (SavedMapState.VALIDATED, SavedMapState.NOT_VALIDATED)
+
+
+def _mode_named(key: str) -> Mode:
+    try:
+        return Mode(key)
+    except ValueError:
+        return Mode[key]
+
+
+def _parse_control_map(path: str) -> ControlMap:
+    """Parse a USER-SUPPLIED control map JSON (frames/endpoints captured from their own device;
+    none are shipped). Schema::
+
+        {"validated": true,
+         "uart_frames": {"Idle": "<hex>", "WiFi": "<hex>"},
+         "http_calls":  {"Idle": ["POST", "/mode", "idle"]}}
+    """
+    with open(path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    uart = {
+        _mode_named(k): (bytes.fromhex(v) if isinstance(v, str) else bytes(v))
+        for k, v in (data.get("uart_frames") or {}).items()
+    }
+    http = {
+        _mode_named(k): (v[0], v[1], v[2] if len(v) > 2 else None)
+        for k, v in (data.get("http_calls") or {}).items()
+    }
+    # Fail-safe default: an unmarked map is NOT trusted. ControlMap defaults validated=False (a
+    # user map may hold GUESSED frames) and the controller refuses to send it. Defaulting True
+    # re-opened that hole. The author must assert it.
+    return ControlMap(
+        uart_frames=uart, http_calls=http, validated=bool(data.get("validated", False)))
+
+
+def choose_control_map(path: str) -> ControlMap:
+    """Parse the map a person picked and remember its path for the next start.
+
+    Whatever reading or parsing raises is passed on, and then nothing is remembered.
+    """
+    control_map = _parse_control_map(path)
+    try:
+        settings = load_settings()
+        settings.setdefault("bluejammer", {})["control_map_path"] = path
+        save_settings(settings)
+    except Exception as exc:  # noqa: BLE001
+        # The map is in use now either way; only the next start would miss it.
+        log.warning("BlueJammer control map path not saved: %s", exc)
+    return control_map
+
+
+def load_saved_control_map() -> SavedControlMap:
+    """Load the map remembered by :func:`choose_control_map`, never raising."""
+    try:
+        path = (load_settings().get("bluejammer") or {}).get("control_map_path")
+    except Exception:  # noqa: BLE001
+        path = None
+    if not path:
+        return SavedControlMap(SavedMapState.NONE)
+    # open() takes an int as a file descriptor, so only a string is a path here.
+    if not isinstance(path, str):
+        return SavedControlMap(SavedMapState.UNREADABLE)
+    try:
+        control_map = _parse_control_map(path)
+    except Exception:  # noqa: BLE001
+        return SavedControlMap(SavedMapState.UNREADABLE, path=path)
+    state = SavedMapState.VALIDATED if control_map.validated else SavedMapState.NOT_VALIDATED
+    return SavedControlMap(state, control_map, path)
+
+
+def describe_control_map(control_map: ControlMap) -> str:
+    """The sentence a person reads after a map loads: what it holds and whether it will send."""
+    kinds = []
+    if control_map.uart_frames:
+        kinds.append(f"{len(control_map.uart_frames)} UART")
+    if control_map.http_calls:
+        kinds.append(f"{len(control_map.http_calls)} web-UI")
+    if not control_map.validated:
+        return "Control map loaded but not marked validated — it will not send."
+    return "Control map loaded (" + (", ".join(kinds) or "empty") + ") — full control active."

@@ -9,7 +9,6 @@ The host receives control events through event_sink.
 """
 from __future__ import annotations
 
-import os
 import threading
 from collections import deque
 from typing import Callable, Optional
@@ -27,13 +26,15 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from src.config.settings import load_settings, save_settings
 from src.core.bluejammer_control import (
     BlueJammerController,
     ControlMap,
     ControlUnavailable,
     HttpTransport,
     Mode,
+    choose_control_map,
+    describe_control_map,
+    load_saved_control_map,
 )
 from src.ui.qtshell.theme import colors as C
 
@@ -367,73 +368,20 @@ class BlueJammerPanel(QWidget):
         if not path:
             return
         try:
-            self._bj_map = self._bj_parse_map_file(path)
+            self._bj_map = choose_control_map(path)
         except Exception as exc:  # noqa: BLE001
             self._bj_status.setText(f"Could not load control map: {exc}")
             return
         self._bj_build_controller()
         self._bj_status.setText(self._bj_map_summary())
-        try:
-            s = load_settings()
-            s.setdefault("bluejammer", {})["control_map_path"] = path
-            save_settings(s)
-        except Exception:  # noqa: BLE001
-            pass
 
     def _bj_load_map_from_settings(self) -> None:
-        try:
-            path = (load_settings().get("bluejammer") or {}).get("control_map_path")
-        except Exception:  # noqa: BLE001
-            path = None
-        if not path or not os.path.exists(path):
+        saved = load_saved_control_map()
+        if not saved.loaded:
             return
-        try:
-            self._bj_map = self._bj_parse_map_file(path)
-            self._bj_build_controller()
-            self._bj_status.setText(self._bj_map_summary())
-        except Exception:  # noqa: BLE001
-            pass
+        self._bj_map = saved.control_map
+        self._bj_build_controller()
+        self._bj_status.setText(self._bj_map_summary())
 
     def _bj_map_summary(self) -> str:
-        kinds = []
-        if self._bj_map.uart_frames:
-            kinds.append(f"{len(self._bj_map.uart_frames)} UART")
-        if self._bj_map.http_calls:
-            kinds.append(f"{len(self._bj_map.http_calls)} web-UI")
-        if not self._bj_map.validated:
-            return "Control map loaded but not marked validated — it will not send."
-        return "Control map loaded (" + (", ".join(kinds) or "empty") + ") — full control active."
-
-    @staticmethod
-    def _bj_parse_map_file(path: str) -> ControlMap:
-        """Parse a USER-SUPPLIED control map JSON (frames/endpoints captured from their own device;
-        none are shipped). Schema::
-
-            {"validated": true,
-             "uart_frames": {"Idle": "<hex>", "WiFi": "<hex>"},
-             "http_calls":  {"Idle": ["POST", "/mode", "idle"]}}
-        """
-        import json
-
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-
-        def _mode(key: str) -> "Mode":
-            try:
-                return Mode(key)
-            except ValueError:
-                return Mode[key]
-
-        uart = {
-            _mode(k): (bytes.fromhex(v) if isinstance(v, str) else bytes(v))
-            for k, v in (data.get("uart_frames") or {}).items()
-        }
-        http = {
-            _mode(k): (v[0], v[1], v[2] if len(v) > 2 else None)
-            for k, v in (data.get("http_calls") or {}).items()
-        }
-        # Fail-safe default: an unmarked map is NOT trusted. ControlMap defaults validated=False (a
-        # user map may hold GUESSED frames) and the controller refuses to send it. Defaulting True
-        # re-opened that hole. The author must assert it.
-        return ControlMap(
-            uart_frames=uart, http_calls=http, validated=bool(data.get("validated", False)))
+        return describe_control_map(self._bj_map)
