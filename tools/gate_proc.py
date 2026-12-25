@@ -27,13 +27,18 @@ if os.name == "nt":
     JOB_OBJECT_LIMIT_JOB_MEMORY = 0x200
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
     JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO = 4
+    JOB_OBJECT_MSG_NEW_PROCESS = 6
     JOB_OBJECT_MSG_JOB_MEMORY_LIMIT = 10
+    JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
     JOB_OBJECT_ASSOCIATE_COMPLETION_PORT_INFORMATION = 7
     PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x2000D
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x20002
     EXTENDED_STARTUPINFO_PRESENT = 0x80000
     CREATE_UNICODE_ENVIRONMENT = 0x400
+    SYNCHRONIZE = 0x100000
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    INFINITE = 0xffffffff
 
     def api(name, result, *args):
         fn = getattr(kernel, name)
@@ -69,6 +74,7 @@ if os.name == "nt":
 
     close = api("CloseHandle", BOOL, HANDLE)
     open_process = api("OpenProcess", HANDLE, DWORD, BOOL, DWORD)
+    in_job = api("IsProcessInJob", BOOL, HANDLE, HANDLE, PTR)
     wait = api("WaitForSingleObject", DWORD, HANDLE, DWORD)
     create_job = api("CreateJobObjectW", HANDLE, PTR, LPWSTR)
     set_job = api("SetInformationJobObject", BOOL, HANDLE, DWORD, PTR, DWORD)
@@ -84,7 +90,7 @@ if os.name == "nt":
     get_exit = api("GetExitCodeProcess", BOOL, HANDLE, PTR)
 
     def alive(pid):
-        process = open_process(0x100000, False, pid)
+        process = open_process(SYNCHRONIZE, False, pid)
         if not process:
             return c.get_last_error() != 87
         try:
@@ -116,9 +122,23 @@ if os.name == "nt":
                                    None, None, True, flags, c.create_unicode_buffer(block + "\0"),
                                    None, c.byref(si), c.byref(pi)))
             close(pi.thread)
-            return pi.process
+            return pi.process, pi.pid
         finally:
             free_attrs(attrs)
+
+    def job_pids(job):
+        capacity = 16
+        while True:
+            # Two DWORD counts precede the variable-length array of pointer-sized IDs.
+            header = 2 * c.sizeof(DWORD)
+            data = c.create_string_buffer(header + capacity * c.sizeof(SIZE))
+            if query_job(job, JOB_OBJECT_BASIC_PROCESS_ID_LIST, data, len(data), None):
+                assigned, listed = (DWORD * 2).from_buffer(data)
+                if listed == assigned:
+                    return (SIZE * listed).from_buffer(data, header)
+            elif c.get_last_error() != 234:  # ERROR_MORE_DATA
+                raise c.WinError(c.get_last_error())
+            capacity *= 2
 
     def run(cmd, env, log, timeout_s, memory_mb, *, clock=time.monotonic):
         with ExitStack() as stack:
@@ -135,14 +155,32 @@ if os.name == "nt":
                             association, c.sizeof(association)))
             deadline = clock() + timeout_s
             with log.open("wb") as output:
-                process = launch(job, cmd, env, output)
+                process, root_pid = launch(job, cmd, env, output)
             stack.callback(close, process)
+            members = {root_pid: process}
+
+            def retain(pid):
+                if pid in members:
+                    return
+                handle = open_process(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+                if not handle and c.get_last_error() == 87:
+                    return  # The process has already disappeared.
+                stack.callback(close, checked(handle))
+                # A delayed notification can refer to a PID that has since been reused.
+                belongs = BOOL()
+                checked(in_job(handle, job, c.byref(belongs)))
+                if belongs:
+                    members[pid] = handle
+
             reason = ""
             done = False
             while True:
                 delay = max(0, min(100, int((deadline - clock()) * 1000)))
                 message = DWORD()
-                if receive(port, c.byref(message), c.byref(SIZE()), c.byref(PTR()), delay):
+                pid = PTR()
+                if receive(port, c.byref(message), c.byref(SIZE()), c.byref(pid), delay):
+                    if message.value == JOB_OBJECT_MSG_NEW_PROCESS:
+                        retain(pid.value)
                     # A denied allocation need not raise the peak to the cap, or crash the child.
                     if message.value == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT:
                         reason = "memory cap"
@@ -161,8 +199,15 @@ if os.name == "nt":
                     if not done and not reason and clock() >= deadline:
                         reason = "timeout"
                     if done or reason:
+                        # A child can be running before its creation message reaches the port.
+                        for child in job_pids(job):
+                            retain(child)
                         checked(terminate(job, 1))
                         done = True
+            # An empty job can still have processes whose handles are not yet signalled.
+            for handle in members.values():
+                if wait(handle, INFINITE) != 0:
+                    raise c.WinError(c.get_last_error())
             code = DWORD()
             checked(get_exit(process, c.byref(code)))
             checked(query_job(job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
