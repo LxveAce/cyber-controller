@@ -71,6 +71,50 @@ def test_the_macro_tab_sends_through_the_manager_and_holds_the_port(qapp, tmp_pa
     play["send_command"]("scanap")
     stop = object()
     assert play["hold"](stop) == "held"
-    assert board.calls == [
-        ("send", "COM7", "scanap", {"origin": Origin.STEP, "bound": board.binding}),
-        ("hold", "COM7", board.binding, stop)]
+    [send, hold] = board.calls
+    unless = send[3].pop("unless")
+    assert send == ("send", "COM7", "scanap", {"origin": Origin.STEP, "bound": board.binding})
+    assert hold == ("hold", "COM7", board.binding, stop)
+    # The check at the write asks the run's own stop.
+    assert unless() is False
+    play["playback"].stopped.set()
+    assert unless() is True
+
+
+class _StoppedAtTheWrite(_Board):
+    """A device manager on which STOP ALL lands after playback's own last check and before the
+    write, then asks the run's *unless* under its write lock, as the real one does."""
+
+    def __init__(self, device, recorder):
+        super().__init__(device)
+        self.recorder = recorder
+        self.written: list[str] = []
+
+    def send_text(self, port, text, *, unless=None, **_kwargs):
+        if not self.written and text != "stop":
+            self.recorder.stop_playback()
+        if unless is not None and unless():
+            from src.core.device_manager import SendRefused
+            raise SendRefused("stopped")
+        self.written.append(text)
+        return True
+
+    def hold(self, port, bound, **_kwargs):
+        from contextlib import nullcontext
+        return nullcontext()
+
+
+def test_a_stop_that_lands_just_before_the_tab_s_write_keeps_the_step_off_the_port(qapp, tmp_path):
+    from src.ui.qt.macro_tab import MacroTab
+
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    board = _StoppedAtTheWrite(Device(port="COM7", firmware="ghost_esp", connected=True), recorder)
+    play = recorder.play
+    recorder.play = lambda **kwargs: play(**{**kwargs, "async_": False})
+    tab = MacroTab(recorder, board)
+    tab._port_combo.setCurrentIndex(tab._port_combo.findData("COM7"))
+    tab._current_macro = Macro("scan", steps=[MacroStep("scanap"), MacroStep("stop")])
+
+    tab._on_play()
+
+    assert "scanap" not in board.written

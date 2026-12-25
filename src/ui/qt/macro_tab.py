@@ -500,13 +500,18 @@ class MacroTab(QWidget):
         self._btn_stop.setEnabled(True)
         self._progress.setValue(0)
 
+        # The run's own stop is asked again under the port's write lock, so a STOP ALL that
+        # lands after the engine's last check still keeps the step off the port.
+        playback = self._recorder.admit()
         # The engine fills in the same values the same way once more, so what it sends is what
         # was asked about, and a value that breaks a line can be named in its refusal.
         self._recorder.play(
             macro=template,
             variables=variables,
-            send_command=lambda text: self._dm.send_text(port, text, origin=Origin.STEP,
-                                                         bound=bound),
+            send_command=lambda text: self._dm.send_text(
+                port, text, origin=Origin.STEP, bound=bound,
+                unless=lambda: playback.stop_asked),
+            playback=playback,
             speed_multiplier=speed,
             progress_callback=self._playback_signal.progress.emit,
             complete_callback=self._playback_signal.complete.emit,
