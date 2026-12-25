@@ -356,16 +356,17 @@ class Declared(Generic[R, T]):
 
 
 class Panel:
-    """A group of commands drawn together on one page. In this part it is only a record the
-    description lists. Nothing in the browser reads it until the renderer exists."""
+    """A group of commands drawn together on one page. The kit draws it from the description.
+    With *drawn* "page" the page's own script draws it, and the kit leaves that page alone."""
 
     def __init__(self, page: str, name: str, title: str, *, note: str = "",
-                 dock: Literal["main", "side"] = "main"):
+                 dock: Literal["main", "side"] = "main", drawn: Literal["kit", "page"] = "kit"):
         self.page = page
         self.name = name
         self.title = title
         self.note = note
         self.dock = dock
+        self.drawn = drawn
         self.commands: list[Declared] = []
 
     def query(self, id: str, *, label: str, menu: tuple[str, ...] = (),

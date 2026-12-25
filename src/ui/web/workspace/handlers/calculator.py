@@ -9,7 +9,7 @@ from src.core import antenna_calc
 
 from ..kit.commands import Limit, Named, Panel, Refused
 
-antenna = Panel("calculator", "antenna", "Antenna")
+antenna = Panel("calculator", "antenna", "Antenna", drawn="page")
 
 
 @dataclass(frozen=True)

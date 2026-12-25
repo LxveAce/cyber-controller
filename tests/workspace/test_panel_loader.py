@@ -3,7 +3,7 @@
 import pytest
 
 from src.ui.web.workspace.handlers import specimen
-from src.ui.web.workspace.kit import commands, routes
+from src.ui.web.workspace.kit import bindings, commands, routes
 from tests.workspace import bench
 
 FOLDER = "pages/operate/broadcast"
@@ -71,3 +71,30 @@ def test_the_app_lists_the_specimen_only_where_its_commands_are_served():
         assert ("specimen" in names) is lifted
         kit = [module["slug"] for module in modules if module["page"] is None]
         assert kit.index("panel") == kit.index("tickets") + 1
+
+
+def test_a_panel_its_page_draws_is_not_listed(tmp_path):
+    found = served()
+    for command in found["specimen"]:
+        command.panel.drawn = "page"
+    try:
+        (module,) = routes.described(tree(tmp_path), [page()], found)
+    finally:
+        for command in found["specimen"]:
+            command.panel.drawn = "kit"
+    assert module == page()
+
+
+def test_no_command_has_a_described_panel_and_a_form_in_its_page_s_own_script():
+    book = bindings.catalogue(routes.ROOT)
+    twice = []
+    for module in routes.described(routes.ROOT, book.modules, book.declared):
+        drawn = {panel["name"] for panel in module.get("panels", []) if panel.get("described")}
+        ids = {id for found in book.declared.values() for command in found for id in command.ids
+               if command.panel.page == module["slug"] and command.panel.name in drawn}
+        scripts = [path for path in [module["script"], *module["extensions"]]
+                   if path and not path.endswith((".panel.js", ".view.js"))]
+        for path in scripts:
+            text = (routes.ROOT / path).read_text(encoding="utf-8")
+            twice += [(path, id) for id in sorted(ids) if f'"{id}"' in text or f"'{id}'" in text]
+    assert twice == []

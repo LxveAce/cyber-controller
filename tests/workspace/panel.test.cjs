@@ -252,3 +252,19 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
     "carried");
   assert.deepEqual(view.errors, []);
 });
+
+test("a page that draws its own command keeps its form", {timeout: 120000}, async t => {
+  const view = await open(t, {path: "/work/operate/calculator"});
+  if (!view) return;
+  const {page} = view;
+  const own = page.locator(".op-calculator");
+  await own.waitFor({timeout: 60000});
+  await page.waitForFunction(() => !!window.workspace);
+  assert.equal(await own.getByLabel("Velocity factor").inputValue(), "1.0");
+  assert.equal(await page.locator("button[data-command='calculator.calculate']").count(), 1);
+  assert.equal(await page.locator("[data-field]").count(), 0);
+  await own.getByLabel("Frequency", {exact: true}).fill("2.4 GHz");
+  await own.getByRole("button", {name: "Calculate", exact: true}).click();
+  await own.getByText("quarter", {exact: false}).first().waitFor();
+  assert.deepEqual(view.errors, []);
+});

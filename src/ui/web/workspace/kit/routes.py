@@ -241,9 +241,9 @@ def module_bundles(root, approved=None, *, replacements=None):
 
 def described(root, modules, declared):
     """The loader's list once the declared panels are known. A page lists each declared panel
-    that has a command the app serves as {"name", "title", "described": True}, with its
-    `<name>.panel.js` and each `<view>.view.js` of its results when the page's folder holds
-    them. *declared* maps a stem to what commands.collect found."""
+    that has a command the app serves and that the page does not draw itself, as {"name",
+    "title", "described": True}, with its `<name>.panel.js` and each `<view>.view.js` of its
+    results when the page's folder holds them. *declared* maps a stem to what commands.collect found."""
     from .commands import item_of, views_of
 
     # The app serves what its registry holds, and the registry leaves out fixture commands.
@@ -281,7 +281,7 @@ def described(root, modules, declared):
             panel = entry["panel"]
             if panel.name in listed:
                 raise ValueError(f"{base}: declared panel {panel.name} has an extension's name")
-            if not entry["served"]:
+            if not entry["served"] or panel.drawn == "page":
                 continue
             added.append({"name": panel.name, "title": panel.title, "described": True})
             for name in [panel.name + ".panel.js", *(view + ".view.js" for view in entry["views"])]:

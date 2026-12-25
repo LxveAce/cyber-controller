@@ -47,6 +47,9 @@ script. The kit draws its panel from `GET /api/work/describe?page=<slug>`
 beside the page's hand-written panels: fields by their type, one control per
 command id, the last outcome beside the control, and the result by its type.
 The loader lists such a panel as `{"name", "title", "described": true}`.
+A `Panel` whose commands the page's own script already draws says `drawn="page"`,
+and the kit adds nothing for it. Without that the kit's plain form takes the
+place of a page that draws no table, and stands beside one that does.
 A page that wants another arrangement adds `<panel>.panel.js` calling
 `CCPanel.arrange(page, panel, {parts})`; one that needs a drawing the kit
 does not have adds `<view>.view.js` calling `CCPanel.view(name, mount)`.
