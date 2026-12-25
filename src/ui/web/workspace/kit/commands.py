@@ -572,6 +572,14 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
     def run(invocation):
         call = call_of(invocation, services)
         request = parse(declared, invocation.request, call)
+        # The core grades only ids in the catalogue's free-text set. A graded command checks
+        # its own grade again, so it is safe whether or not its id is there.
+        if len(declared.ids) > 1:
+            grade = declared.classify(call, request)
+            if not isinstance(grade, Grade) or (
+                    {grade.value} - {""} != set(invocation.command["qualifiers"])):
+                raise Refused("regraded", "The request reads at another grade than the "
+                              "command that was pressed. Choose the matching command.")
         result, extras = serialize(declared, declared.fn(call, request))
         envelope.attach(extras)
         return result

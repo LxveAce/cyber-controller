@@ -331,3 +331,39 @@ def test_a_declared_classify_is_attached_without_free_text(declare):
     """)
     assert commands.free_text(found) == frozenset()
     assert callable(commands.legacy_callable(found, None).classify)
+
+
+def test_a_graded_command_checks_its_grade_even_outside_the_free_text_set(declare):
+    from flask import Flask
+
+    (found,) = declare("""
+        @dataclass(frozen=True)
+        class Ask:
+            level: float
+            band: Literal["plain", "lab"]
+        ran = []
+        @panel.action("specimen.x", "TX", label="X", menu=("Tools",), graded=True,
+                      classify=lambda call, request:
+                          Grade.LAB_ONLY if request.band == "lab" else Grade.PLAIN)
+        def x(call, request: Ask) -> Done:
+            ran.append(request)
+            return Done(True)
+    """)
+    run = commands.legacy_callable(found, types.SimpleNamespace(boards_of=lambda document: ()))
+
+    def pressed(id, band):
+        invocation = types.SimpleNamespace(
+            user="ace", document_id="doc", document=types.SimpleNamespace(revision=1),
+            scope="broadcast", access=None, command=commands.item_of(found, id),
+            request={"level": 1.0, "band": band}, subjects=(), network_stops=None)
+        with Flask(__name__).test_request_context():
+            return run(invocation)
+
+    with pytest.raises(commands.Refused) as refusal:
+        pressed("specimen.x", "lab")
+    assert refusal.value.why == "regraded" and refusal.value.code == 409
+    with pytest.raises(commands.Refused):
+        pressed("specimen.xLab", "plain")
+    assert sys.modules["broken_specimen"].ran == []
+    assert pressed("specimen.xLab", "lab") == {"ok": True}
+    assert pressed("specimen.x", "plain") == {"ok": True}
