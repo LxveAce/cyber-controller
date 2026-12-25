@@ -15,17 +15,44 @@ function within(promise, ms) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+async function gone(pid, ms) {
+  for (const until = Date.now() + ms; alive(pid); ) {
+    if (Date.now() >= until) return false;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return true;
+}
+
 // `py` starts Python as a child of its own, so ending only the launcher leaves Python running.
 function kill(pid) {
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, timeout: KILL_MS });
-    return;
+    const done = spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"],
+      { windowsHide: true, timeout: KILL_MS });
+    return done.error ? done.error.message : "";
   }
   try {
     process.kill(pid, "SIGKILL");
-  } catch {
-    // It has already ended.
+    return "";
+  } catch (error) {
+    return error.message;
   }
+}
+
+// Whether the process ended is read from its id, not from what closing it said.
+async function left(name, pid, graceMs) {
+  if (await gone(pid, graceMs)) return [];
+  const said = kill(pid);
+  if (await gone(pid, KILL_MS)) return [name + " did not end and was killed"];
+  return [name + " is still running" + (said ? " (" + said + ")" : "")];
 }
 
 // Starts the Python test client named by `module`, which answers one JSON line for each line
@@ -33,40 +60,38 @@ function kill(pid) {
 //
 // The page asks the app for state until it closes, so at the end of a test a request still in
 // flight gets its reply before the client is told to end. A client ended first fails whichever
-// case is running. Each step of the ending has a limit. A step that passes its limit is left
-// behind, the later steps still run, a browser or a client that will not end is killed, and the
-// test fails naming what was late and anything still running after that.
+// case is running. Every step of the ending runs whatever the step before it did, and each has
+// a limit. A step that fails or runs late, a browser or client that had to be killed, and one
+// still running after that each fail the test by name.
 async function deskClient(t, module, { routesMs = 5000, browserMs = 15000, clientMs = 15000 } = {}) {
   const app = spawn("py", ["-3.12", "-m", module],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
-  const ended = once(app, "close").then(([code]) => code);
+  const exit = once(app, "close").then(([code]) => code);
   let browser, browserPid, page;
   t.after(async () => {
-    const late = [];
-    try {
-      if (page && !page.isClosed() &&
-          await within(page.unrouteAll({ behavior: "wait" }), routesMs) === LATE) {
-        late.push("a request from the page was still waiting for its reply");
+    const faults = [];
+    async function step(what, work, ms) {
+      try {
+        if (await within(work(), ms) !== LATE) return true;
+        faults.push(what + " did not finish in time");
+      } catch (error) {
+        faults.push(what + " failed: " + error.message);
       }
-      if (browser && await within(browser.close(), browserMs) === LATE) {
-        late.push("the browser did not close");
-        const gone = once(browser, "disconnected");
-        kill(browserPid);
-        if (browser.isConnected() && await within(gone, KILL_MS) === LATE) {
-          late.push("the browser is still running");
-        }
-      }
-    } finally {
-      app.stdin.end();
+      return false;
     }
-    let code = await within(ended, clientMs);
-    if (code === LATE) {
-      late.push("the test client did not end");
-      kill(app.pid);
-      code = await within(ended, KILL_MS);
-      if (code === LATE) late.push("the test client is still running");
+    if (page && !page.isClosed()) {
+      await step("answering the page's requests in flight",
+        () => page.unrouteAll({ behavior: "wait" }), routesMs);
     }
-    assert.deepEqual(late, []);
+    if (browser) {
+      const closed = await step("closing the browser", () => browser.close(), browserMs);
+      if (browserPid) faults.push(...await left("the browser", browserPid, closed ? KILL_MS : 0));
+    }
+    await step("ending the test client's input", async () => app.stdin.end(), KILL_MS);
+    let code = await within(exit, clientMs);
+    faults.push(...await left("the test client", app.pid, 0));
+    if (code === LATE) code = await within(exit, KILL_MS);
+    assert.deepEqual(faults, []);
     assert.equal(code, 0);
   });
 
