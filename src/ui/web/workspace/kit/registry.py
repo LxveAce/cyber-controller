@@ -42,6 +42,13 @@ class Access:
     capabilities: dict[str, bool]
     unavailable: dict[str, str] = field(default_factory=dict)
     audience: str = ""
+    role_error: str = ""
+
+
+class Unavailable(ValueError):
+    def __init__(self, reason):
+        super().__init__("unavailable command")
+        self.reason = reason
 
 
 def _require(condition, field):
@@ -177,7 +184,12 @@ class Registry:
         commands = []
         disabled = {}
         for item in self._commands.values():
-            if access.role not in item["roles"] or access.host not in item["hosts"]:
+            if access.host not in item["hosts"]:
+                continue
+            if access.role not in item["roles"]:
+                if access.role_error:
+                    commands.append(item)
+                    disabled[item["id"]] = access.role_error
                 continue
             commands.append(item)
             if item["id"] in access.unavailable:
@@ -209,7 +221,8 @@ class Registry:
                  "invalid revision")
         view = self._view(access)
         item = next((c for c in view["commands"] if c["id"] == event["id"]), None)
-        _require(item and item["id"] not in view["disabled"], "unavailable command")
+        if not item or item["id"] in view["disabled"]:
+            raise Unavailable(view["disabled"].get(event["id"]) if item else None)
         if item["confirmation"] == "required":
             _require(event["revision"] == revision, "stale revision")
             _require(view["revision"] == event["registryRevision"], "stale registry")

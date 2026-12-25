@@ -20,7 +20,7 @@ from src.ui.web.gate_api import made_here
 from . import persistence, query
 from .bindings import LOCAL
 from .decisions import Decisions, consequences
-from .registry import Access, _unique_keys
+from .registry import Access, Unavailable, _unique_keys
 from .routes import PAGES
 
 #: Open documents per session. The page opened after them closes the oldest one. The most
@@ -48,7 +48,7 @@ class Document:
 class Services:
     field: object
     document: Callable[[str, str, dict], Document] = lambda user, page, refs: Document()
-    role: Callable = lambda: "viewer"
+    role: Callable[[], str | None] = lambda: "viewer"
     host: Callable = lambda: "browser"
     recovery: Callable = lambda user: ()
     storage: Path | None = None
@@ -155,7 +155,7 @@ def _failure(call, error):
     reference = secrets.token_hex(4)
     # An exception may echo inputs. Scrub the formatted trace before any log sink sees it.
     inputs = tuple(value for value in call.request.values() if isinstance(value, str) and value)
-    # Looking up the platform name can launch a subprocess on Windows.
+    # Supply local values directly because Known.here() can start a subprocess on Windows.
     known = redaction.Known(secrets=inputs, user_names=(call.user,), homes=(str(Path.home()),))
     trace = redaction.redact("".join(traceback.format_exception(error)), known).text
     logging.getLogger(__name__).error("Workspace command %s failed [%s]\n%s",
@@ -236,7 +236,9 @@ def register(app, bp, book, services, requires_auth, authorize):
         audience = hashlib.sha256(json.dumps([
             owner, key, scope, document.context, document.objects, document.revision,
         ]).encode()).hexdigest()
-        access = Access(services.role(), host, capabilities, disabled, audience)
+        role = services.role()
+        access = Access(role or "viewer", host, capabilities, disabled, audience,
+                        role_error="Access state could not be read." if role is None else "")
         return key, document, scope, access
 
     def open_document(route):
@@ -365,6 +367,8 @@ def register(app, bp, book, services, requires_auth, authorize):
             if review:
                 try:
                     fresh = resolve(event)
+                except Unavailable as error:
+                    return refused(call, error.reason or "Command unavailable.")
                 except ValueError:
                     return refused(call, "The document changed.", 409, stale=True)
                 selected = _subjects(services, handler, fresh)
@@ -406,10 +410,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         except (ValueError, RecursionError) as error:
             if token and not services.field.limited():
                 services.field.audit("workspace_refused")
-            if isinstance(error, ValueError) and str(error) == "unavailable command":
-                access = current(event.get("documentId"), closed=True)[3]
-                reason = access.unavailable.get(event["id"])
-                return jsonify(error=reason or "Command unavailable.", refused=True), 403
+            if isinstance(error, Unavailable):
+                return jsonify(error=error.reason or "Command unavailable.", refused=True), 403
             if str(error) in {"stale registry", "stale revision"}:
                 return jsonify(error="The document changed.", stale=True, refused=True), 409
             return jsonify(error="Invalid command.", refused=True), 409

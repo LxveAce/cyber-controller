@@ -131,10 +131,9 @@
 
     function reason(id, current) {
       const item = byId.get(id);
-      if (!item || !item.roles.includes(current.role) || !item.hosts.includes(current.host)) {
-        return 'Command unavailable.';
-      }
+      if (!item || !item.hosts.includes(current.host)) return 'Command unavailable.';
       if (Object.hasOwn(disabled, id)) return disabled[id];
+      if (!item.roles.includes(current.role)) return 'Command unavailable.';
       if (!item.context.includes('global') && !item.context.includes(current.context)) {
         return 'Move focus to the command area.';
       }

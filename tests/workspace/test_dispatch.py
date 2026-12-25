@@ -12,7 +12,7 @@ from src.core.drive.store import SessionStore
 from src.models.device import Device
 from src.ui.web.app import create_app
 from src.ui.web.field_wiring import FieldContext
-from src.ui.web.workspace.kit import development, dispatch, routes
+from src.ui.web.workspace.kit import bindings, development, dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 
@@ -171,16 +171,52 @@ def test_gate_read_failure_explains_the_refusal(caplog):
         app.config["WORKSPACE_ENABLED"] = True
         client, headers = sign_in(app)
         boot = bootstrap(client)[1]
-        event = dict(id="context.filter", documentId=boot["documentId"],
+        event = dict(id="inventory.connectPort", documentId=boot["documentId"],
                      revision=boot["revision"], registryRevision=client.get(COMMANDS).json["revision"],
-                     request={"expression": "connected == true"})
+                     request={"port": "USB-A"})
         with patch("src.ui.web.gate_api.state", side_effect=OSError("gate read failed")):
             reply = client.post(INVOKE, headers=headers, json=event)
-            assert reply.status_code == 503 and reply.json["refused"]
-            assert "Access state could not be read" in reply.json["error"]
-            page = client.get(HOME)
-            assert page.status_code == 503 and b"Access state could not be read" in page.data
+            assert reply.status_code == 403 and reply.json["refused"]
+            assert reply.json["error"] == "Access state could not be read."
+            html, boot, _ = bootstrap(client)
+            assert boot["role"] == "viewer" and 'id="stop-all"' in html
+            assert client.get(COMMANDS).json["disabled"][event["id"]] == reply.json["error"]
         assert "gate read failed" in caplog.text and "Traceback" in caplog.text
+
+
+def test_gate_read_failure_preserves_viewer_stops(tmp_path):
+    stops = {
+        "drive.halt": ("drive", {}),
+        "drive.finish": ("drive", {"record": "example"}),
+        "listen.halt": ("listen", {"runId": "example", "decoder": False}),
+        "spectrum.halt": ("spectrum", {"job": "example"}),
+        "inventory.driveStop": ("inventory", {"record": "example"}),
+        "drive-report.cancelRead": ("drive-report", {"ticket": 1}),
+    }
+    bind = bindings.Catalogue.bind
+
+    def observe(call):
+        return [call.command["id"], call.access.role]
+
+    observe.classify = lambda call: ({"STOP"}, set())
+
+    def instrument(book, services):
+        handlers = bind(book, services)
+        assert stops.keys() <= handlers.keys()
+        return {name: observe if name in stops else handler for name, handler in handlers.items()}
+
+    with patch.object(bindings.Catalogue, "bind", instrument), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        app.extensions["cc_field"]._services["drive_store"] = SessionStore(tmp_path)
+        client, headers = sign_in(app)
+        with patch("src.ui.web.gate_api.state", side_effect=OSError("gate read failed")):
+            for name, (page, data) in stops.items():
+                _, boot, _ = bootstrap(client, f"/work/{routes.PAGES[page][0]}/{page}")
+                event = dict(id=name, documentId=boot["documentId"], revision=boot["revision"],
+                             registryRevision=client.get(COMMANDS).json["revision"], request=data)
+                reply = client.post(INVOKE, headers=headers, json=event)
+                assert reply.status_code == 200, (name, reply.json)
+                assert reply.json["result"] == [name, "viewer"]
 
 
 def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):

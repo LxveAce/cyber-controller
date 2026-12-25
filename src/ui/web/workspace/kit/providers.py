@@ -95,6 +95,9 @@ class FieldDocuments:
                         tuple(refs[key] for key in sorted(versions)))
 
     def role(self):
+        return self.read_role() or "viewer"
+
+    def read_role(self) -> str | None:
         if not self.field.local_only or not gate_api.made_here(self.field.behind_proxy):
             return "viewer"
         try:
@@ -107,7 +110,7 @@ class FieldDocuments:
                 return "operator"
         except Exception:
             logging.getLogger(__name__).exception("Could not read workspace access state")
-            abort(503, description="Access state could not be read. Try again.")
+            return None
         return "viewer"
 
     def _devices(self):
@@ -293,7 +296,7 @@ def mount(app, field):
             return app.extensions.get("cc_workspace_host", "browser")
         return "browser"
 
-    services = Services(field, document=documents.document, role=documents.role, host=host,
+    services = Services(field, document=documents.document, role=documents.read_role, host=host,
                         table_pages=("inventory", *RECORDING_PAGES),
                         decisions=Reviews(), subjects=documents.subjects,
                         required=("context.filter",), captures=captures, boards=documents.boards,

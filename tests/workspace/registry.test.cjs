@@ -119,6 +119,11 @@ test('the server and current prerequisites both constrain availability', () => {
   const locked = build([action()], { disabled: { sample: 'Select a row.' } });
   assert.equal(locked.reason('sample', current), 'Select a row.');
   assert.throws(() => locked.resolve(event, current));
+  const reason = 'Access state could not be read.';
+  const failed = build([action()], { disabled: { sample: reason } });
+  const viewer = { ...current, role: 'viewer' };
+  assert.equal(failed.reason('sample', viewer), reason);
+  assert.throws(() => failed.resolve(event, viewer));
   for (const changes of [
     { role: 'viewer' }, { host: 'qtwebengine' }, { context: 'document' },
     { capabilities: { selected: 1, saved: true } }, { documentId: 'other' }, { revision: 3 },
