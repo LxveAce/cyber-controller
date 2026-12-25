@@ -9,12 +9,13 @@ checks only that the start is given a Command; it does not judge what the Comman
 from __future__ import annotations
 
 import ast
+import tarfile
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from src.core import flash_badges, flash_core, tool_process
+from src.core import flash_badges, flash_core, qflipper_tool, tool_process
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -573,8 +574,10 @@ def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper
     core, written = flash_core.PROFILES["momentum"], []
 
     def download(build, cache, on_line):
-        package = tmp_path / build["name"]
-        package.write_bytes(b"\x1f\x8b" + bytes(64))
+        dfu, package = tmp_path / "firmware.dfu", tmp_path / build["name"]
+        dfu.write_bytes(b"DfuSe" + bytes(64))
+        with tarfile.open(package, "w:gz") as tar:
+            tar.add(dfu, arcname="f7-update/firmware.dfu")
         return str(package)
 
     def qflipper_install(app_path, on_line, mark):
@@ -588,10 +591,12 @@ def test_a_firmware_written_by_esptool_with_a_qflipper_core_reaches_the_qflipper
          "chip": "flipper"}]))
     monkeypatch.setattr(flash_core, "download_variant_image", download)
     monkeypatch.setattr(flash_core, "_qflipper_install", qflipper_install)
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a: qflipper_tool.QFlipperTools(
+        cli=str(tmp_path / "qFlipper-cli.exe"), gui=None, source="PATH"))
 
     assert firmwares_that_reach_the_qflipper_write([path]) == [path.name]
     FlashEngine().flash_outcome("PORT-OF-A-TEST", FirmwareProfile.from_file(path))
-    assert written == [("flipper-z-f7-update.tgz", tool_process.WriteMark)]
+    assert written == [("firmware.dfu", tool_process.WriteMark)]
 
 
 def test_the_reading_finds_each_start_by_its_place():

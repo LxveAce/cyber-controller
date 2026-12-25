@@ -5,12 +5,13 @@ create is recorded and refused.
 """
 from __future__ import annotations
 
+import tarfile
 import threading
 
 import pytest
 
-from src.core import flash_core, tool_process
-from src.core.flash_engine import FlashEngine
+from src.core import flash_core, qflipper_tool, tool_process
+from src.core.flash_engine import ASKED, STOPPED_CANCELLED, FirmwareProfile, FlashEngine
 
 PORT = "PORT-OF-A-TEST"
 WORK = "0a1b2c3d"
@@ -152,3 +153,86 @@ def test_a_statement_that_touches_no_board_starts_as_often_as_it_is_given(starte
 def test_a_plain_list_is_still_started_as_before(started):
     assert a_start(["a-tool"], []) == tool_process.NOT_STARTED
     assert started == [["a-tool"]]
+
+
+#: A Flipper firmware written the esptool way, through the qFlipper write of its core, and one
+#: written by the qFlipper backend.
+FLIPPER_ROUTES = ("esptool", "qflipper")
+
+
+def a_flipper_flash(monkeypatch, tmp_path, backend, provisioned):
+    """Flash a Flipper firmware with no qFlipper-cli on the computer and fetching allowed. The
+    fetch is *provisioned*; it is a fake, as are the board, the release and the download."""
+    profile = tmp_path / "a-flipper.json"
+    profile.write_text('{"id": "flipper_momentum", "name": "A Flipper", '
+                       f'"backend": "{backend}"}}', encoding="utf-8")
+    dfu = tmp_path / "firmware.dfu"
+    dfu.write_bytes(b"DfuSe" + bytes(64))
+    package = tmp_path / "flipper-z-f7-update.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        tar.add(dfu, arcname="f7-update/firmware.dfu")
+    cli = str(tmp_path / "qFlipper-cli.exe")
+    found = [None]
+
+    def provision(on_line=None, **how):
+        found[0] = provisioned()
+        return found[0]
+
+    monkeypatch.setenv("CC_QFLIPPER_AUTOFETCH", "1")
+    monkeypatch.setattr(qflipper_tool, "find_qflipper", lambda *a: qflipper_tool.QFlipperTools(
+        cli=found[0], gui=None, source="provisioned" if found[0] else ""))
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper", provision)
+    monkeypatch.setattr(flash_core, "read_board", lambda port, on_line: flash_core.Board(
+        "esp32", 4))
+    monkeypatch.setattr(flash_core.PROFILES["momentum"], "latest_release", lambda: ("v1", [
+        {"name": package.name, "url": "https://example.invalid/f7.tgz", "chip": "flipper"}]))
+    monkeypatch.setattr(flash_core, "download_variant_image",
+                        lambda build, cache, on_line: str(package))
+    return FlashEngine(), FirmwareProfile.from_file(profile), cli
+
+
+@pytest.mark.parametrize("backend", FLIPPER_ROUTES)
+def test_a_cancel_while_qflipper_is_fetched_ends_the_flash_with_nothing_started(
+        monkeypatch, tmp_path, started, backend):
+    """The fetch comes before the write is noted, so a plain cancel is taken, and the flash
+    ends cancelled before qFlipper-cli is started."""
+    answers, writing = [], []
+
+    def provisioned():
+        writing.append(engine._busy_ports[PORT].writing)
+        answers.append(engine.cancel(PORT))
+        return cli
+
+    engine, profile, cli = a_flipper_flash(monkeypatch, tmp_path, backend, provisioned)
+    outcome = engine.flash_outcome(PORT, profile)
+
+    assert answers == [ASKED] and writing == [False]
+    assert (outcome.ok, outcome.wrote, outcome.stopped) == (False, False, STOPPED_CANCELLED)
+    assert [argv for argv in started if argv[0] == cli] == []
+
+
+@pytest.mark.parametrize("backend", FLIPPER_ROUTES)
+def test_the_mark_of_the_qflipper_write_is_made_after_qflipper_is_fetched(
+        monkeypatch, tmp_path, backend):
+    order = []
+    make = tool_process._write_mark
+
+    def marked(label, live):
+        order.append("marked")
+        return make(label, live)
+
+    def popen(argv, *args, **kwargs):
+        if argv[0] == cli:
+            order.append(("started", argv[0], argv[-1].endswith(".dfu")))
+        raise OSError("no process is created in this test")
+
+    def provisioned():
+        order.append("fetched")
+        return cli
+
+    engine, profile, cli = a_flipper_flash(monkeypatch, tmp_path, backend, provisioned)
+    monkeypatch.setattr(tool_process, "_write_mark", marked)
+    monkeypatch.setattr(tool_process.subprocess, "Popen", popen)
+    engine.flash_outcome(PORT, profile)
+
+    assert order == ["fetched", "marked", ("started", cli, True)]

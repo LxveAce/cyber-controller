@@ -2446,13 +2446,14 @@ _MOMENTUM_API = "https://api.github.com/repos/Next-Flip/Momentum-Firmware/releas
 
 def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
     """Install a downloaded .tgz or .dfu with qFlipper-cli for Momentum, Unleashed and
-    generic profiles. ``CC_QFLIPPER_AUTOFETCH`` allows on-demand provisioning. The GUI
-    lacks ``--install`` and would open without flashing.
+    generic profiles. The GUI lacks ``--install`` and would open without flashing.
+
+    qFlipper-cli is never fetched here. *mark* is the mark of the write, made once the CLI is
+    on this computer: the engine fetches it first, where ``CC_QFLIPPER_AUTOFETCH`` allows.
     """
     from . import qflipper_tool
-    allow = os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in ("1", "true", "yes")
     return qflipper_tool.flash_bundle(
-        app_path, on_line, allow_provision=allow,
+        app_path, on_line,
         runner=lambda argv, heard: _run_stream(Command(argv, mark), heard, result=True))
 
 

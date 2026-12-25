@@ -1899,6 +1899,15 @@ class FlashEngine:
             image = flash_core.read_boot_files(support or {}, chip)
         else:
             image = self._merged_image(getattr(core, "image_model", None), app_path, chip)
+        if getattr(core, "backend", "") == "qflipper":
+            # The core writes with qFlipper-cli, which is fetched and handed its firmware here,
+            # before the write is marked, so that its write waits on nothing.
+            cli = self._qflipper_cli(progress, on_line, chip)
+            if isinstance(cli, FlashOutcome):
+                return cli
+            app_path = self._firmware_dfu(app_path, name, scratch, progress, on_line, chip)
+            if isinstance(app_path, FlashOutcome):
+                return app_path
         outcome = self._flash_with_size_warning(
             image, on_line, progress,
             lambda capture, mark: core.flash_assets(
@@ -2245,16 +2254,9 @@ class FlashEngine:
         record = flash_backends.BACKENDS[backend]
         tool = ""
         if backend == "qflipper":
-            found = qflipper_tool.find_qflipper()
-            tool = found.cli
-            if not tool and os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in (
-                    "1", "true", "yes"):
-                try:
-                    tool = qflipper_tool.provision_qflipper(on_line)
-                except Exception as exc:  # noqa: BLE001 — what the fetch met is said
-                    return self._refused(progress, _not_fetched(record.label, exc))
-            if not tool:
-                return self._refused(progress, _no_qflipper_cli(found.gui))
+            tool = self._qflipper_cli(progress, on_line)
+            if isinstance(tool, FlashOutcome):
+                return tool
         elif record.tool:
             tool = flash_backends.program(backend, first)
         if record.tool and not tool:
@@ -2310,6 +2312,37 @@ class FlashEngine:
             on_line(f"[{backend}] {name} is {what.kind}: {what.found}")
             return self._refused(progress, _not_taken(record.label, takes, name, what.kind))
         return _Ready(tool, path, name, what.kind)
+
+    def _qflipper_cli(self, progress: ProgressCallback | None, on_line: Callable[[str], None],
+                      chip: str = "") -> "str | FlashOutcome":
+        """qFlipper-cli, found, or fetched where ``CC_QFLIPPER_AUTOFETCH`` allows it, or the
+        refusal that says why there is none. A fetch can take minutes, so it is done before
+        the write is noted: until then a cancel is taken as it is asked, and the app's close
+        stops the work."""
+        found = qflipper_tool.find_qflipper()
+        tool = found.cli
+        if not tool and os.environ.get("CC_QFLIPPER_AUTOFETCH", "").lower() in (
+                "1", "true", "yes"):
+            try:
+                tool = qflipper_tool.provision_qflipper(on_line)
+            except Exception as exc:  # noqa: BLE001 — what the fetch met is said
+                return self._refused(progress, _not_fetched(
+                    flash_backends.BACKENDS["qflipper"].label, exc), chip=chip)
+        if not tool:
+            return self._refused(progress, _no_qflipper_cli(found.gui), chip=chip)
+        return tool
+
+    def _firmware_dfu(self, package: str, name: str, scratch: str,
+                      progress: ProgressCallback | None, on_line: Callable[[str], None],
+                      chip: str = "") -> "str | FlashOutcome":
+        """The firmware.dfu of the Flipper *package*, taken out into *scratch*, which goes when
+        the flash ends, or the refusal that says why it could not be."""
+        try:
+            dfu = qflipper_tool.extract_firmware_dfu(package, scratch)
+        except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
+            return self._refused(progress, _no_firmware_in(name, exc), chip=chip)
+        qflipper_tool.say_what_the_cli_leaves_out(package, on_line)
+        return dfu
 
     def list_variants(self, profile: "FirmwareProfile", chip: str | None = None) -> list[dict]:
         """Return the selectable firmware variants (``{name, label, chip, url}``) for *profile*'s
@@ -2406,14 +2439,10 @@ class FlashEngine:
         ready = self._tool_and_file("qflipper", profile, progress, on_line, scratch)
         if isinstance(ready, FlashOutcome):
             return ready
-        try:
-            dfu = qflipper_tool.extract_firmware_dfu(ready.path, scratch)
-        except (OSError, EOFError, RuntimeError, tarfile.TarError, zlib.error) as exc:
-            return self._refused(progress, _no_firmware_in(ready.name, exc))
-        qflipper_tool.say_what_the_cli_leaves_out(ready.path, on_line)
+        dfu = self._firmware_dfu(ready.path, ready.name, scratch, progress, on_line)
+        if isinstance(dfu, FlashOutcome):
+            return dfu
         on_line(f"[qflipper] using {ready.tool}")
-        # The firmware taken out of the package is in this flash's own folder, which goes
-        # when the flash ends, refused or not.
         try:
             with ExitStack() as local:
                 work = getattr(self._here, "work", None)
