@@ -857,7 +857,8 @@
     try { storage = win.sessionStorage; }
     catch (error) { win.console.error("Workspace session storage unavailable.", error); }
     const outcomes = CCOutcomes.mount(get("announcements"), {
-      storage, session: initial.receiptKey, signal,
+      fetch: (url, options) => win.fetch(url, options), csrf, headers, storage,
+      session: initial.receiptKey, signal,
       announce: message => { status.textContent = message; }
     });
     const live = createLive(win, {csrf, devices: boards, storage,
@@ -1003,6 +1004,7 @@
       reads.retireAll();
       gate.advance("closed");
       life.abort();
+      outcomes.destroy();
       for (const view of resultViews.splice(0)) view.destroy();
       pending?.close();
       for (const view of views.reverse()) view.destroy();

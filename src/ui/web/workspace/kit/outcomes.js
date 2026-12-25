@@ -3,7 +3,7 @@
 
   const unseenKey = "workspace.unseen";
 
-  function mount(host, {storage, session, signal, announce}) {
+  function mount(host, {fetch, storage, session, csrf, headers, signal, announce}) {
     function entries() {
       let saved;
       try {
@@ -32,16 +32,60 @@
       return entry.key;
     }
 
-    function shown({key}) {
-      if (signal.aborted || !key || !session) return;
+    let queued = [];
+    let retry = [];
+    let timer;
+
+    async function post(requestIds, keepalive) {
       try {
-        save(entries().filter(entry => entry?.key !== key));
+        const response = await fetch("/api/work/outcomes/seen", {
+          method: "POST", credentials: "same-origin", cache: "no-store", keepalive,
+          headers: {...headers, "Content-Type": "application/json", "X-CSRF-Token": csrf},
+          body: JSON.stringify({requestIds})
+        });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        if (!Array.isArray((await response.json()).seen)) throw new Error("Unexpected reply.");
       } catch (error) {
-        console.error("Could not clear the sent act.", error);
+        console.error("Could not acknowledge command results.", error);
+        retry.push(...requestIds);
       }
     }
 
-    return {sent, shown};
+    function flush(keepalive) {
+      const ids = retry.concat(queued);
+      retry = [];
+      queued = [];
+      for (let i = 0; i < ids.length; i += 256) post(ids.slice(i, i + 256), keepalive);
+    }
+
+    function acknowledge(requestId) {
+      queued.push(requestId);
+      if (timer !== undefined) return;
+      flush(false);
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (queued.length) flush(false);
+      }, 1000);
+    }
+
+    function shown({key, requestId, heard}) {
+      if (signal.aborted) return;
+      if (key && session) {
+        try {
+          save(entries().filter(entry => entry?.key !== key));
+        } catch (error) {
+          console.error("Could not clear the sent act.", error);
+        }
+      }
+      if (heard) acknowledge(requestId);
+    }
+
+    function destroy() {
+      clearTimeout(timer);
+      flush(true);
+    }
+
+    return {sent, shown, destroy};
   }
 
   const api = {mount};

@@ -9,6 +9,7 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 
 const origin = "http://workspace.invalid";
+const seen = "/api/work/outcomes/seen";
 const scripts = Object.fromEntries(["lanes-panels.js", "lanes-page.js"].map(name =>
   ["/work/assets/pages/scan/wifi/" + name, readFileSync(join(__dirname, name), "utf8")]));
 const pending = new Map();
@@ -47,7 +48,17 @@ async function open(t, options = {}) {
   t.after(() => page.close());
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(60000);
-  const sent = [];
+  const sent = [], errors = [];
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  await page.addInitScript(seen => {
+    window.acks = [];
+    const fetch = window.fetch;
+    window.fetch = function (url, init) {
+      if (url === seen) window.acks.push({...JSON.parse(init.body), keepalive: !!init.keepalive,
+        at: performance.now()});
+      return fetch.apply(this, arguments);
+    };
+  }, seen);
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -60,6 +71,10 @@ async function open(t, options = {}) {
     const event = url.pathname === "/api/work/invoke" && JSON.parse(body);
     const entry = event && {id: event.id, requestId: headers["x-workspace-request"]};
     if (entry) sent.push(entry);
+    if (url.pathname === seen && options.failSeen) {
+      options.failSeen = false;
+      return route.fulfill({status: 503});
+    }
     const reply = await serve({method: request.method(), path: url.pathname + url.search, headers, body});
     if (entry) {
       entry.reply = JSON.parse(reply.body);
@@ -73,8 +88,10 @@ async function open(t, options = {}) {
   const attempt = id => page.evaluate(id => window.workspace.attempt("lanes." + id,
     ["probe", "wait", "refuse", "error"].includes(id) ? {port: "sample"} : {})
     .then(outcome => outcome.state), id);
+  const record = () => page.evaluate(async () => (await (await fetch("/api/work/outcomes")).json()).unseen);
+  const acks = () => page.evaluate(() => window.acks);
   const confirm = () => page.getByRole("button", {name: "Confirm", exact: true}).click();
-  return {page, status, sent, attempt, confirm};
+  return {page, status, sent, errors, attempt, record, acks, confirm};
 }
 
 test("each review POST has its own id and the session names the one that may run", async t => {
@@ -101,4 +118,122 @@ test("each review POST has its own id and the session names the one that may run
   }
   assert.notEqual(ask.requestId, act.requestId);
   assert.equal(saved.items[0].requestId, act.requestId);
+});
+
+async function acknowledged(view, action) {
+  const post = view.page.waitForResponse(origin + seen);
+  await action();
+  const response = await post;
+  assert.equal(response.status(), 200);
+  return (await response.json()).seen;
+}
+
+for (const id of ["probe", "halt"]) {
+  test("after showing " + id + " the page leaves no unseen result", async t => {
+    const view = await open(t);
+    const marked = await acknowledged(view, async () => {
+      assert.equal(await view.attempt(id), "done");
+    });
+    assert.deepEqual(marked, [view.sent[0].requestId]);
+    assert.equal(JSON.parse(await view.page.locator("#work-raw").textContent()).id, "lanes." + id);
+    const [post] = view.sent;
+    assert.deepEqual((await view.record()).filter(row => row.requestId === post.reply.requestId), []);
+    assert.deepEqual((await view.acks()).map(batch => batch.requestIds), [[post.requestId]]);
+  });
+}
+
+test("a lost reply stays unseen when the next result is acknowledged", async t => {
+  const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+  const view = await open(t, {async intercept(route, entry, reply) {
+    if (entry.id !== "lanes.probe") return route.fulfill(reply);
+    arrived.resolve();
+    await release.promise;
+    await route.abort();
+  }});
+  const pending = view.attempt("probe");
+  await arrived.promise;
+  release.resolve();
+  assert.equal(await pending, "unknown");
+  assert.match(await view.status.textContent(), /Interrupted\. State unknown/);
+  await view.attempt("halt");
+  const [lost, stop] = view.sent;
+  assert.ok((await view.record()).some(row => row.requestId === lost.reply.requestId));
+  assert.deepEqual((await view.acks()).flatMap(batch => batch.requestIds), [stop.reply.requestId]);
+});
+
+for (const field of ["id", "documentId", "requestId"]) {
+  test("a reply with another " + field + " is not acknowledged", async t => {
+    const view = await open(t, {intercept(route, entry, reply) {
+      return entry.id === "lanes.probe"
+        ? route.fulfill({json: {...entry.reply, [field]: "different"}})
+        : route.fulfill(reply);
+    }});
+    await view.attempt("probe");
+    await view.attempt("halt");
+    assert.deepEqual((await view.acks()).flatMap(batch => batch.requestIds), [view.sent[1].reply.requestId]);
+  });
+}
+
+test("the server's own refusal and interruption are heard, a read is never acknowledged", async t => {
+  const view = await open(t);
+  assert.equal(await view.attempt("read"), "done");
+  assert.equal(await view.attempt("refuse"), "refused");
+  assert.equal(await view.attempt("error"), "unknown");
+  await view.page.evaluate(() => window.workspace.destroy());
+  assert.deepEqual((await view.acks()).flatMap(batch => batch.requestIds),
+    view.sent.slice(1).map(post => post.reply.requestId));
+});
+
+test("a request for the record can finish while an act is running", async t => {
+  const view = await open(t);
+  const sent = view.page.waitForRequest(origin + "/api/work/invoke");
+  const outcome = view.attempt("wait");
+  await sent;
+  let running;
+  try {
+    await view.page.waitForFunction(async () => {
+      const record = await (await fetch("/api/work/outcomes")).json();
+      return record.unseen.some(row => row.id === "lanes.wait" && row.state === "running");
+    });
+    running = (await view.record()).find(row => row.id === "lanes.wait");
+  } finally {
+    await serve({release: true});
+  }
+  assert.equal(await outcome, "done");
+  assert.equal(view.sent[0].requestId, running.requestId);
+  assert.deepEqual((await view.acks())[0].requestIds, [running.requestId]);
+});
+
+test("three acts within a second make two acknowledgements", async t => {
+  const view = await open(t);
+  await view.attempt("probe");
+  await view.attempt("probe");
+  await view.attempt("probe");
+  assert.equal((await view.acks()).length, 1);
+  await view.page.waitForFunction(() => window.acks.length === 2);
+  const [first, second] = await view.acks();
+  assert.ok(second.at - first.at >= 990);
+  assert.deepEqual(first.requestIds, [view.sent[0].requestId]);
+  assert.deepEqual(second.requestIds, view.sent.slice(1).map(post => post.requestId));
+});
+
+test("leaving flushes the queue with keepalive", async t => {
+  const view = await open(t);
+  await view.attempt("probe");
+  await view.attempt("halt");
+  await view.page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  const batches = await view.acks();
+  assert.deepEqual(batches.map(batch => batch.keepalive), [false, true]);
+  assert.deepEqual(batches[1].requestIds, [view.sent[1].requestId]);
+});
+
+test("a failed acknowledgement is logged and rides on the next POST", async t => {
+  const view = await open(t, {failSeen: true});
+  const failed = view.page.waitForResponse(origin + seen);
+  await view.attempt("probe");
+  assert.equal((await view.acks()).length, 1);
+  assert.equal((await failed).status(), 503);
+  const marked = await acknowledged(view, () => view.attempt("halt"));
+  assert.ok(view.errors.some(line => line.includes("HTTP 503")), view.errors.join("\n"));
+  assert.deepEqual(marked, view.sent.map(post => post.requestId));
 });

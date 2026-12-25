@@ -115,8 +115,10 @@ any left as sent with its result not seen. After a reload the page holds
 no act. The server keeps the outcome of each act it starts under the act's
 request id, sent as `X-Workspace-Request`: `GET /api/work/outcomes` lists
 those no page has acknowledged, and `POST /api/work/outcomes/seen`
-acknowledges the ones shown. A request id names one act; sending it again
-is refused.
+acknowledges finished acts and stops. The page acknowledges a result
+only after showing a matching reply. A running command stays unseen.
+Each POST has its own request id, including the request for confirmation.
+Reusing the id of a recorded act is refused.
 Discard stale work on update and release listeners on unmount. Existing file
 views are read-only. Test through a signed-in client with CSRF, a current
 command snapshot, two different inputs and an expired revision.
