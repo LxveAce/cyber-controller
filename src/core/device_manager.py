@@ -585,7 +585,10 @@ def _what_failed(failure: BaseException, receipt: object, *,
                  entered: bool = False) -> Refused | Uncertain:
     """What the write that raised *failure* came to, from *receipt*, which :func:`_receipt_on`
     read on it. A connection's own account of a refusal before the port (:func:`_not_sent_on`)
-    comes first, then the receipt, and the failure's kind only when it carries neither.
+    decides when the failure carries no receipt or one that says the port took none: a receipt
+    that says anything else is newer than any such account, since an adapter can raise one
+    failure again from a later write. Then the receipt decides, and the failure's kind only
+    when it carries neither.
 
     The serial layer gives a receipt to every failure raised once the port was handed the
     write. A failure with neither, from a write not known to have *entered* the connection, was
@@ -594,7 +597,9 @@ def _what_failed(failure: BaseException, receipt: object, *,
     connection, only its account or its receipt says that nothing went. Any other failure may
     have put the line on the board. Never raises."""
     said = _not_sent_on(failure)
-    if said is not None:
+    took_none = (type(receipt) is WriteReceipt
+                 and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN)
+    if said is not None and (receipt is _NO_RECEIPT or took_none):
         return Refused(_REFUSAL_FOR.get(said.reason, Refusal.FAILED), said.words, cause=failure,
                        reason=said.reason)
     if receipt is _NO_RECEIPT:
@@ -606,8 +611,7 @@ def _what_failed(failure: BaseException, receipt: object, *,
             return Refused(Refusal.DECLINED, str(failure), cause=failure)
         if isinstance(failure, ValueError):
             return Refused(Refusal.DECLINED, CANNOT_CARRY, cause=failure)
-    elif (type(receipt) is WriteReceipt
-            and receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN):
+    elif took_none:
         return Refused(Refusal.FAILED, PORT_TOOK_NONE, cause=failure)
     return Uncertain(MAY_HAVE_GONE, failure)
 

@@ -26,6 +26,7 @@ from src.core.device_manager import (
     Uncertain,
     WriteResult,
     _receipt_on,
+    _what_failed,
 )
 from src.core.node_crypto import NonceExhaustedError
 from src.core.node_link import NodeLink
@@ -36,6 +37,9 @@ from src.core.serial_handler import (
     NotSentReason,
     SerialConnection,
     WriteDisposition,
+    WriteErrorCode,
+    WriteReceipt,
+    not_sent,
 )
 from src.models.device import Device
 from tests.ports import AUTOMATIC, PERSON, identified
@@ -46,17 +50,21 @@ PORTAL = "the evil portal"
 
 
 class Port:
-    """Stands in for ``serial.Serial``: takes *takes* bytes of each write, or all of them."""
+    """Stands in for ``serial.Serial``: takes *takes* bytes of each write, or all of them, and
+    then raises what *raises* makes, when it is given."""
 
-    def __init__(self, takes: int | None = None) -> None:
+    def __init__(self, takes: int | None = None, raises=None) -> None:
         self.is_open = True
         self.takes = takes
+        self.raises = raises
         self.written: list[bytes] = []
 
     def write(self, payload: bytes) -> int:
         taken = payload if self.takes is None else payload[:self.takes]
         if taken:
             self.written.append(taken)
+        if self.raises is not None:
+            raise self.raises()
         return len(taken)
 
     def flush(self) -> None:
@@ -78,12 +86,12 @@ class Env:
 
 
 def on_a_port_that_takes(takes: int | None, *, set_aside: bool = False,
-                         encoding: str = "utf-8"):
-    """A real serial connection over a stand-in port that takes *takes* bytes of a write, set
-    aside after a failed write when *set_aside*."""
+                         encoding: str = "utf-8", raises=None):
+    """A real serial connection over a stand-in port that takes *takes* bytes of a write and
+    then raises what *raises* makes, set aside after a failed write when *set_aside*."""
     def make(_monkeypatch) -> Env:
         conn = SerialConnection("COM3")
-        conn._serial = Port(takes)
+        conn._serial = Port(takes, raises)
         conn._state = ConnectionState.CONNECTED
         conn._write_quarantined = set_aside
         conn.encoding = encoding
@@ -138,6 +146,13 @@ def breaks_mid_write(failure: Exception):
         made.fails(1, failure)
         return made
     return board
+
+
+def refused_once_before():
+    """A failure a connection already raised once for a write it refused before the port, which
+    an adapter raises again from a later write."""
+    return not_sent(OSError("the port went away"), NotSentReason.NOT_OPEN,
+                    "COM3 is not connected. Nothing was sent.", 5)
 
 
 class NoByteChannel(Board):
@@ -440,6 +455,8 @@ CASES = {
     "port took some": (on_a_port_that_takes(1), PERSON, None, IncompleteSerialWrite),
     "port took all": (on_a_port_that_takes(None), PERSON, None, None),
     "port set aside": (on_a_port_that_takes(None, set_aside=True), PERSON, None, RuntimeError),
+    "a refusal raised again mid-write": (on_a_port_that_takes(None, raises=refused_once_before),
+                                         PERSON, None, OSError),
     "a ValueError mid-write": (on_a_bench(board=breaks_mid_write(ValueError("closed file"))),
                                PERSON, None, ValueError),
     "node delivered": (on_a_node(), PERSON, None, None),
@@ -679,6 +696,58 @@ def test_a_refusal_s_reason_goes_only_with_its_own_kind():
         Refused(Refusal.FAILED, "No.", reason=NotSentReason.CANNOT_CARRY)
     with pytest.raises(ValueError):
         Refused(Refusal.APP_FAILED, "No.", reason=NotSentReason.NOT_OPEN)
+
+
+def test_a_refusal_raised_again_from_a_write_that_reached_the_port_is_uncertain(monkeypatch):
+    env = on_a_port_that_takes(None, raises=refused_once_before)(monkeypatch)
+
+    sent = env.dm.send("COM3", "help", origin=PERSON)
+
+    assert type(sent) is Uncertain and type(sent.cause) is OSError
+    assert sent.cause.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+    assert env.wire() == [b"help\n"]
+
+
+def test_the_old_door_raises_a_refusal_raised_again_as_it_always_did(monkeypatch):
+    env = on_a_port_that_takes(None, raises=refused_once_before)(monkeypatch)
+
+    with pytest.raises(OSError) as raised:
+        env.dm.send_text("COM3", "help", origin=PERSON)
+
+    assert (type(raised.value), str(raised.value)) == (OSError, "the port went away")
+    assert raised.value.receipt.disposition is WriteDisposition.DELIVERY_UNCERTAIN
+
+
+UNCERTAIN = WriteReceipt(WriteDisposition.DELIVERY_UNCERTAIN, 5, None,
+                         WriteErrorCode.WRITE_ERROR)
+
+
+@pytest.mark.parametrize("entered", [False, True], ids=["not entered", "entered"])
+def test_a_receipt_that_says_bytes_may_have_gone_wins_over_a_refusal_s_account(entered):
+    failure = refused_once_before()
+    failure.receipt = UNCERTAIN
+
+    went = _what_failed(failure, _receipt_on(failure), entered=entered)
+
+    assert type(went) is Uncertain and went.cause is failure
+
+
+def test_a_refusal_s_account_decides_with_no_receipt_or_one_that_says_none_went():
+    for failure in (refused_once_before(),
+                    not_sent(OSError("x"), NotSentReason.NOT_OPEN, "Not open.")):
+        went = _what_failed(failure, _receipt_on(failure), entered=True)
+        assert (went.refusal, went.reason) == (Refusal.FAILED, NotSentReason.NOT_OPEN)
+
+
+def test_a_refusal_made_of_a_failure_that_may_have_gone_says_what_it_is_now():
+    failure = OSError("the port went away")
+    failure.receipt = UNCERTAIN
+
+    not_sent(failure, NotSentReason.NOT_OPEN, "COM3 is not connected. Nothing was sent.", 5)
+
+    went = _what_failed(failure, _receipt_on(failure), entered=True)
+    assert (went.refusal, went.reason) == (Refusal.FAILED, NotSentReason.NOT_OPEN)
+    assert failure.receipt.disposition is WriteDisposition.DEFINITELY_NOT_WRITTEN
 
 
 class _Waits:
