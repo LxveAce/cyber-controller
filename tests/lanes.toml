@@ -7,14 +7,25 @@ memory_mb = 3072
 env_set = { PYTHONIOENCODING = "utf-8" }
 env_unset = []
 
+[excluded]
+"tests/test_map_outline.cjs" = "Loaded by tests/map_outline.test.cjs"
+
 [lane.compile]
-cmd = ["{python}", "-X", "pycache_prefix={home}/cache", "-m", "compileall", "-q", "src"]
+cmd = ["{python}", "-c", '''
+from pathlib import Path
+
+sources = sorted(Path("src").rglob("*.py"))
+if not sources:
+    raise SystemExit("No Python sources under src")
+for path in sources:
+    compile(path.read_bytes(), str(path), "exec")
+''']
 
 [lane.lint]
 cmd = ["{python}", "-m", "ruff", "check", "--select", "F", "--no-cache", "-q", "src", "tests"]
 
 [lane.py]
-files = ["tests/**/test_*.py", "tests/**/*_test.py"]
+files = ["tests/**/test_*.py"]
 select = { excludes = "qt" }
 workers = 5
 timeout_s = 2700
@@ -26,7 +37,7 @@ cmd = [
 ]
 
 [lane.qt]
-files = ["tests/**/test_*.py", "tests/**/*_test.py"]
+files = ["tests/**/test_*.py"]
 select = { contains = "qapp" }
 timeout_s = 7200
 memory_mb = 6144

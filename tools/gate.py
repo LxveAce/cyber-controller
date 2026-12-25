@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import tomllib
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -26,7 +26,12 @@ def isolated_env(root, env_set=None, env_unset=()):
     home = root.resolve()
     for sub in ("AppData/Roaming", "AppData/Local", "tmp"):
         (home / sub).mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
+    inherited = (
+        "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC",
+        "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROGRAMFILES",
+        "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "NODE_PATH",
+    )
+    env = {key: os.environ[key] for key in inherited if key in os.environ}
     # Lane overrides must never restore a caller's home or live settings.
     for name in env_unset:
         env.pop(name.upper() if os.name == "nt" else name, None)
@@ -57,6 +62,7 @@ class Lane:
     select: dict[str, str] = field(default_factory=dict)
     env_set: dict[str, str] = field(default_factory=dict)
     env_unset: list[str] = field(default_factory=list)
+    selected: list[str] = field(init=False, default_factory=list)
 
     def validate(self, name, budget):
         if self.mode not in ("once", "per-file") or not self.cmd:
@@ -86,20 +92,14 @@ class Lane:
             if not key or "=" in key or "\0" in key:
                 raise ValueError(f"{name}: invalid environment name")
 
-    def paths(self, lanes, only):
+    def paths(self, only):
+        if only is None:
+            return self.selected
         if not self.files:
-            if only:
-                raise ValueError("--only needs a lane with files")
-            return []
-        paths = sorted({p.as_posix() for glob in self.files for p in Path().glob(glob)
-                        if p.is_file() and (not only or fnmatchcase(p.as_posix(), only))})
-        if self.select:
-            excluded = self.select.get("excludes")
-            needle = lanes[excluded].select["contains"] if excluded else self.select["contains"]
-            paths = [p for p in paths if (needle in Path(p).read_text(
-                encoding="utf-8", errors="ignore")) != bool(excluded)]
+            raise ValueError("--only needs a lane with files")
+        paths = [path for path in self.selected if fnmatchcase(path, only)]
         if not paths:
-            raise ValueError(f"no files matched {only or self.files}")
+            raise ValueError(f"no files matched {only}")
         return paths
 
     def argv(self, files, home):
@@ -116,6 +116,51 @@ class Lane:
                 args.append(word.replace("{python}", sys.executable).replace("{home}", str(home))
                             .replace("{workers}", str(self.workers)))
         return args
+
+
+def inventory(lanes, flaky, excluded):
+    # Discovery must also see tests outside every declared glob.
+    names = ("test_*.py", "*_test.py", "*.t", "*.test.*", "*.spec.*")
+    scripts = ("test", "test_*", "test-*", "*_test", "*-test")
+    tests = set()
+    for path in Path("tests").rglob("*"):
+        node = path.suffix in (".js", ".cjs", ".mjs") and any(
+            fnmatchcase(path.stem, pattern) for pattern in scripts)
+        if (node or any(fnmatchcase(path.name, pattern) for pattern in names)) and path.is_file():
+            tests.add(path.as_posix())
+    owners = defaultdict(list)
+    errors = []
+    for name, lane in lanes.items():
+        candidates = set()
+        for pattern in lane.files:
+            matches = {p.as_posix() for p in Path().glob(pattern) if p.is_file()}
+            if not matches:
+                errors.append(f"{name}: no files matched {pattern}")
+            candidates.update(matches)
+        tests.update(candidates)
+        if lane.select:
+            source = lane.select.get("excludes", name)
+            needle = lanes[source].select["contains"]
+            matches = {path for path in candidates
+                       if needle in Path(path).read_text(encoding="utf-8", errors="ignore")}
+            candidates = matches if source == name else candidates - matches
+        lane.selected = sorted(candidates)
+        if lane.files and not lane.selected:
+            errors.append(f"{name}: no files selected from {lane.files}")
+        for path in lane.selected:
+            owners[path].append(name)
+    for path, reason in excluded.items():
+        if path not in tests or not isinstance(reason, str) or not reason.strip():
+            errors.append(f"{path}: exclusion needs an existing test and a reason")
+        owners[path].append("excluded")
+    for path in sorted(tests):
+        if len(owners[path]) != 1:
+            errors.append(f"{path}: expected one lane, found {', '.join(owners[path]) or 'none'}")
+    for path in flaky:
+        if path not in tests or path in excluded or not owners[path]:
+            errors.append(f"{path}: flaky entry must name a selected test")
+    if errors:
+        raise ValueError("\n".join(errors))
 
 
 def manifest():
@@ -162,6 +207,7 @@ def manifest():
             if not entry["reason"].strip():
                 raise ValueError(f"missing reason for {path}")
             date.fromisoformat(str(entry["since"]))
+    inventory(lanes, flaky, data.get("excluded", {}))
     return budget, lanes, profiles, flaky
 
 
@@ -176,6 +222,16 @@ def counts(output):
             for number, key in re.findall(r"(\d+) (passed|failed|skipped|errors?)\b", line):
                 result["failed" if key.startswith("error") else key] += int(number)
     return result
+
+
+def failed_tests(output, batch):
+    files = set(batch)
+    for line in output.splitlines():
+        if line.startswith(("FAILED ", "ERROR ")):
+            test = line.split(" ", 1)[1].partition(" - ")[0]
+            path = test.partition("::")[0].replace("\\", "/")
+            if path in files:
+                yield {"file": path, "test": test}
 
 
 def run_lane(folder, name, lane, files, flaky, scale):
@@ -220,6 +276,8 @@ def run_lane(folder, name, lane, files, flaky, scale):
                 print(source.read_text(encoding="utf-8", errors="replace"), file=stream)
                 retried.append(label)
                 result = results[i] = attempt(i, "-retry")
+                outcome = "failed" if result.exit_code else "passed"
+                print(f"{label} retry {outcome}", flush=True)
                 peak = max(peak, result.peak_bytes)
                 source = directory / f"{i}-retry" / "output.log"
             output = source.read_text(encoding="utf-8", errors="replace")
@@ -227,12 +285,16 @@ def run_lane(folder, name, lane, files, flaky, scale):
             print(output, file=stream)
             totals.update(counts(output))
             if result.exit_code:
-                failures.append({"file": label, "reason": result.reason or "exit",
-                                 "exit_code": result.exit_code})
-                print(f"{label} failed: {result.reason or result.exit_code}", flush=True)
+                tests = list(failed_tests(output, batch)) if lane.mode == "once" else []
+                for failure in tests or [{"file": label}]:
+                    failures.append(dict(failure, reason=result.reason or "exit",
+                                         exit_code=result.exit_code))
+                    target = failure.get("test", label)
+                    print(f"{target} failed: {result.reason or result.exit_code}", flush=True)
     return dict(exit_code=next((r.exit_code for r in results if r.exit_code), 0),
                 passed=totals["passed"], failed=totals["failed"], skipped=totals["skipped"],
-                retried=retried, failures=failures, peak_memory_mb=round(peak / 2**20, 2),
+                selected=files, retried=retried, failures=failures,
+                peak_memory_mb=round(peak / 2**20, 2),
                 seconds=round(time.monotonic() - start, 3), log=str(log))
 
 
@@ -247,7 +309,7 @@ def execute(args, budget, lanes, profiles, flaky):
         if args.lane not in lanes:
             raise ValueError(f"unknown lane {args.lane}")
         names = [args.lane]
-    batches = {k: lanes[k].paths(lanes, args.only) for k in names}
+    batches = {k: lanes[k].paths(args.only) for k in names}
     if not math.isfinite(args.scale) or args.scale <= 0:
         raise ValueError("--scale must be positive")
     try:

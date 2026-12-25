@@ -113,9 +113,9 @@ select = { contains = "marker" }
     Path("tests/a.txt").write_text("marker")
     Path("tests/b.txt").write_text("plain")
     _, lanes, _, _ = gate.manifest()
-    assert lanes["example"].paths(lanes, None) == ["tests/b.txt"]
+    assert lanes["example"].selected == ["tests/b.txt"]
     other = lanes["other"]
-    files = other.paths(lanes, None)
+    files = other.selected
     assert files == ["tests/a.txt"]
     assert other.argv(files, Path()) == ["echo", "@files.txt", "1"]
     assert Path("files.txt").read_text().splitlines() == files
@@ -221,16 +221,17 @@ lanes = ["compile"]
 
 
 def test_once_names_failed_tests(repo, capsys):
-    repo("print('FAILED tests/test_b.py::TestCase::test_broken - assertion'); "
-         "print('ERROR tests/test_a.py::test_setup - fixture'); raise SystemExit(1)",
-         'files = ["tests/test_*.py"]')
-    Path("tests/test_a.py").touch()
-    Path("tests/test_b.py").touch()
+    repo("import pytest,sys; sys.exit(pytest.main(['-p','no:cacheprovider','-q','-rfE',"
+         "*sys.argv[1:]]))", 'files = ["tests/test_*.py"]\n'
+         'env_set = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" }')
+    Path("tests/test_a.py").write_text("def test_setup(missing_fixture): pass")
+    Path("tests/test_b.py").write_text("class TestCase:\n    def test_broken(self): assert False")
     names = ["tests/test_b.py::TestCase::test_broken", "tests/test_a.py::test_setup"]
     _, lane = invoke(capsys, expected=1, console=names)
     assert lane["selected"] == ["tests/test_a.py", "tests/test_b.py"]
-    assert [failure["test"] for failure in lane["failures"]] == names
-    assert lane["failures"][0]["file"] == "tests/test_b.py"
+    assert {f["test"]: f["file"] for f in lane["failures"]} == {
+        test: test.split("::")[0] for test in names
+    }
 
 
 def test_environment(repo, capsys, monkeypatch):
