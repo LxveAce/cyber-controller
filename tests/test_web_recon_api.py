@@ -353,6 +353,8 @@ def test_the_notes_say_what_is_known_about_where_the_targets_are(rig, targets, e
     ({"engine": "builtin", "targets": "10.0.0.5", "options": {"timeout_s": 0}}, "options"),
     ({"engine": "builtin", "targets": "10.0.0.5", "options": {"concurrency": 5000}}, "options"),
     ({"engine": "builtin", "targets": "10.0.0.5", "options": {"udp": True}}, "options"),
+    ({"engine": "builtin", "targets": "10.0.0.5", "options": {"probe_every_port": 1}},
+     "options"),
 ])
 def test_a_request_that_is_not_valid_names_the_field(rig, body, field):
     response = rig.post("/api/recon/check", body)
@@ -555,6 +557,19 @@ def test_built_in_options_reach_the_engine(rig):
     assert options.ports == (22, 8000, 8001, 8002) and options.discovery is False
     assert (options.services, options.names, options.timeout_s, options.concurrency) == (
         False, False, 2.0, 10)
+
+
+def test_probing_every_port_is_chosen_and_labelled_in_the_review(rig):
+    body = {"engine": "builtin", "targets": "10.0.0.5", "options": {"probe_every_port": True}}
+    checked = rig.post("/api/recon/check", body).get_json()
+    assert recon_api.EVERY_PORT_NOTE in checked["notes"]
+    assert "9100 to 9107" in recon_api.EVERY_PORT_NOTE
+    assert "prints" in recon_api.EVERY_PORT_NOTE
+    rig.start({**BUILTIN, "options": {"probe_every_port": True}})
+    assert rig.first_call()["options"].probe_every_port is True
+
+    plain = rig.post("/api/recon/check", {**body, "options": {}}).get_json()
+    assert recon_api.EVERY_PORT_NOTE not in plain["notes"]
 
 
 def test_an_nmap_scan_gets_the_command_with_the_targets_appended(rig):

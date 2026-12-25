@@ -47,6 +47,8 @@ SWEEP_NOTE = ("The board does not say when a sweep is finished. It runs until yo
               "for the length you set. A board with a screen shows Done there.")
 ARP_NOTE = ("The board does not say when a sweep is finished. With no length set, this one is "
             "stopped after twice the time the firmware's own waits take for the subnet.")
+EVERY_PORT_NOTE = ("Probe every port is on: the scan sends an HTTP request to every silent open "
+                   "port, and a network printer on 9100 to 9107 prints it.")
 PORTS_NOTE = ("The board tries all 65,535 TCP ports of the address, one after the other. That "
               "can take hours. The address has to be in the board's own list, which a ping "
               "sweep or an ARP sweep fills.")
@@ -145,7 +147,8 @@ def _builtin_options(raw: object) -> builtin_scan.BuiltinOptions:
         raw = {}
     if not isinstance(raw, dict):
         raise _invalid("options", "The options must be an object.")
-    known = {"ports", "discovery", "services", "names", "timeout_s", "concurrency"}
+    known = {"ports", "discovery", "services", "names", "timeout_s", "concurrency",
+             "probe_every_port"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise _invalid("options", f"Unknown option: {unknown[0]}.")
@@ -155,7 +158,7 @@ def _builtin_options(raw: object) -> builtin_scan.BuiltinOptions:
             if not isinstance(raw["ports"], str) or len(raw["ports"]) > _MAX_TEXT:
                 raise ValueError("The ports must be text such as 22,80,8000-8100.")
             values["ports"] = builtin_scan.parse_ports(raw["ports"])
-        for key in ("discovery", "services", "names"):
+        for key in ("discovery", "services", "names", "probe_every_port"):
             if key in raw:
                 if type(raw[key]) is not bool:
                     raise ValueError(f"The {key} option must be true or false.")
@@ -269,6 +272,8 @@ def _plan(data: object, *, starting: bool, made_here: bool) -> _Plan:
         raise _invalid("targets", str(error)) from None
     options = _builtin_options(data.get("options"))
     estimate = builtin_scan.estimate(target_set, options)
+    if options.probe_every_port:
+        notes.append(EVERY_PORT_NOTE)
     if estimate > _LARGE_SCAN:
         notes.append(f"This scan makes about {estimate:,} connection attempts and will take a "
                      "long time.")
