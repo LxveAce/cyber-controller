@@ -15,7 +15,8 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
         expected = {
             "history": "device", "sensing": "ruview", "followers": "hunt", "incidents": "hunt",
             "graph": "hunt", "survey": "scanners",
-            "missions": None, "recovery": None, "targets": None, "rules": None,
+            "recovery": "crack", "targets": "hunt", "rules": "device",
+            "missions": None,
         }
         assert boot["legacyPages"] == expected
         assert not expected.keys() & set(boot["disconnected"])
@@ -37,13 +38,15 @@ def test_production_command_and_table_each_take_precedence_over_a_preview():
         boot = bootstrap(client)[1]
         assert "missions" in boot["readOnlyTables"]
         assert "missions" not in boot["legacyPages"]
-        assert dispatch.OLDER_VIEW["macros"] == "operate"
+        assert routes.PAGES["macros"][1]["legacy"] == "operate"
         assert "macros" not in boot["legacyPages"]
 
 
-def test_older_views_are_reform_navigation_anchors():
+def test_every_older_view_a_page_names_is_one_the_router_can_open():
     template = Path(dispatch.__file__).parents[2] / "templates" / "reform.html"
     anchors = set(re.findall(r'class="navitem(?: on)?" data-view="([^"]+)"',
                              template.read_text(encoding="utf-8")))
-    destinations = set(dispatch.OLDER_VIEW.values()) - {None}
-    assert destinations <= anchors & routes.MANIFEST["anchors"].keys()
+    manifest = routes.MANIFEST
+    known = (anchors & manifest["anchors"].keys()) | manifest["aliases"].keys() | {manifest["restricted"]}
+    destinations = {page.get("legacy") for _, page in routes.PAGES.values()} - {None}
+    assert destinations <= known

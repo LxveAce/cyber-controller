@@ -28,22 +28,6 @@ from .routes import PAGES
 OPEN = 4
 CLOSED = 4
 
-# Until a preview has a live command or table, open its older view or show the
-# unbuilt state when there is no direct destination.
-OLDER_VIEW: dict[str, str | None] = {
-    "history": "device",
-    "sensing": "ruview",
-    "followers": "hunt",
-    "incidents": "hunt",
-    "graph": "hunt",
-    "macros": "operate",
-    "survey": "scanners",
-    "missions": None,
-    "recovery": None,
-    "targets": None,
-    "rules": None,
-}
-
 
 class Closed(Conflict):
     """The page's document was closed because newer pages were opened."""
@@ -182,8 +166,10 @@ def _failure(call, error):
 def register(app, bp, book, services, requires_auth, authorize):
     bound = book.bind(services)
     connected = {book.owners[name] for name in bound.keys() | book.browser}.union(services.table_pages)
-    previews = book.fixture_only - connected
-    legacy = {slug: anchor for slug, anchor in OLDER_VIEW.items() if slug in previews}
+    # A page with nothing but previews opens the older view its manifest entry names. One
+    # without such a view says it is not built, so sample data is never shown as the app's own.
+    previews = (book.fixture_only - connected) & PAGES.keys()
+    legacy = {slug: PAGES[slug][1].get("legacy") for slug in sorted(previews)}
     disconnected = sorted(PAGES.keys() - connected - legacy.keys())
     # Indexing only previews local files. READ also covers actions such as connecting a board.
     actions = {book.owners[name] for name in bound if name != "library.index"}

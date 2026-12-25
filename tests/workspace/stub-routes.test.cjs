@@ -23,18 +23,19 @@ test("workspace navigation replaces fixture-only pages", async t => {
   const views = [
     ["Graph", "analyze/graph", "hunt", "graph"],
     ["Survey", "operate/survey", "scanners", "plan"],
+    ["Recovery", "analyze/recovery", "crack"],
+    ["Targets", "scan/targets", "hunt"],
+    ["Rules", "operate/rules", "device"],
   ];
   const unbuilt = [
     ["Missions", "operate/missions"],
-    ["Recovery", "analyze/recovery"],
-    ["Targets", "scan/targets"],
-    ["Rules", "operate/rules"],
   ];
   for (const [name, path, anchor, tab] of views) {
     await t.test(name + " opens the older view", async () => {
       await page.goto("/work/" + path);
       await page.waitForURL("**" + existing + "#" + anchor, {timeout: 15000});
-      assert.equal(await page.locator("#subtab-" + anchor + "-" + tab).count(), 1);
+      assert.equal(await page.locator(".navitem[data-view=" + anchor + "]").count(), 1);
+      if (tab) assert.equal(await page.locator("#subtab-" + anchor + "-" + tab).count(), 1);
     });
   }
   await t.test("Macros keeps its workspace route while it owns Start Macro", async () => {
