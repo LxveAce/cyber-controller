@@ -1379,6 +1379,63 @@ def test_the_feed_is_shut_with_what_is_left_of_the_ingestors_one_deadline(
     assert asked == [left]
 
 
+@pytest.mark.parametrize("mailbox", [{}, {"queue": 4, "at_close": AtClose.DROP}],
+                         ids=["on the reader's thread", "on a mailbox's thread"])
+def test_a_close_of_the_hub_from_inside_a_handler_of_the_feed_is_refused_before_it_fences(
+        mailbox, monkeypatch):
+    """The hub fences its ingestor before it closes it, so the ingestor's own refusal would
+    come with the fences closed. The hub refuses first: it still routes a line of a board it
+    has and takes a new board, the feed is up, and a close from outside still works."""
+    monkeypatch.setattr("src.protocols.get_protocol", lambda name: Says(
+        {"said": Stopped(word="said"), AP_LINE: ap_event}))
+    manager = DeviceManager()
+    hub = CrossCommHub(manager)
+    answers = []
+
+    def closer(event, heard):
+        try:
+            hub.close()
+        except RuntimeError as refusal:
+            answers.append(str(refusal))
+        else:
+            answers.append("closed")
+
+    try:
+        hub.feed.on(closer, Stopped, name="a handler that closes", **mailbox)
+        box = drain(hub.feed)
+        first, second = FakeConnection("COM_W"), FakeConnection("COM_X")
+        manager.attach_connection(Device(port="COM_W", name="A board", firmware="marauder"),
+                                  first)
+        first.feed("said")
+        settle(hub.feed)
+        first.feed(AP_LINE)
+        manager.attach_connection(Device(port="COM_X", name="Another", firmware="marauder"),
+                                  second)
+        second.feed("said")
+        settle(hub.feed)
+
+        assert [target.mac.upper() for target in hub.pool.all()] == ["DE:AD:BE:EF:00:11"], (
+            "a refused close stopped the hub's route")
+        assert [(heard.port, heard.seq) for heard in box.heards] == [
+            ("COM_W", 1), ("COM_W", 2), ("COM_X", 1)], "a refused close fenced the hub"
+        assert answers == ["a handler cannot close the hub from inside its own call"] * 2
+        assert hub.ingestor.feed_closing is None
+        listen(hub.feed)
+    finally:
+        hub.close()
+
+    assert_shut(hub.feed)
+    assert hub.ingestor.feed_closing is not None and hub.ingestor.feed_closing.wait(PATIENCE)
+
+
+def test_a_hub_that_never_started_has_no_feed_to_ask_and_still_closes():
+    hub = CrossCommHub(DeviceManager(), defer=True)
+
+    hub.close()
+
+    assert hub.ingestor is None
+
+
 def test_the_hub_gives_the_ingestors_own_feed():
     manager = DeviceManager()
     hub = CrossCommHub(manager)

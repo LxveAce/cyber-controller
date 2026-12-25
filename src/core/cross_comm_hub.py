@@ -176,7 +176,15 @@ class CrossCommHub:
                 service.fence()
 
     def close(self, timeout: float | None = 5.0) -> None:
-        """Remove this hub's subscriptions without closing shared devices or connections."""
+        """Remove this hub's subscriptions without closing shared devices or connections.
+
+        A handler of the feed cannot ask from inside its own call, which the ingestor's close
+        would wait for. It is refused with a ``RuntimeError`` before anything has changed."""
+        # Asked before the fence below, which closes the ingestor's too. The ingestor's own
+        # refusal would come after it, with no line read any more and the feed still up.
+        # A hub that never finished starting has no ingestor, and so no feed to ask.
+        if self.ingestor is not None and self.feed.in_handler():
+            raise RuntimeError("a handler cannot close the hub from inside its own call")
         self.fence()
         self._callbacks.close(timeout)
         for service in (self.ingestor, self.router, self.correlator):
