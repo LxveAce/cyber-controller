@@ -21,7 +21,7 @@ from src.core.ble_fact_projection import (
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
 from src.core.node_link import NodeLink
 from src.core.observe.bridge import OldView, typed
-from src.core.observe.feed import Closing, EventFeed, Heard, Link
+from src.core.observe.feed import Closing, EventFeed, Heard, Link, _raised_at
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
@@ -69,6 +69,12 @@ _DEVICE_UPDATES = {
     "snapshot": "apply_snapshot",
     "link_state": "apply_link_state",
 }
+
+
+def _fault(error: BaseException) -> str:
+    """A fault as the log may hold it: its kind and where it rose. Its own words may quote a
+    line or a record's field, and so may a traceback, so neither is given."""
+    return f"{type(error).__name__} at {_raised_at(error)}"
 
 
 def _link_of(conn: Any) -> Link:
@@ -247,8 +253,8 @@ class TargetIngestor:
                 # The reader marks a line it cut at its cap by its class, and a mailbox keeps
                 # the object it is handed. It is handed the text and nothing of the reader's.
                 self.feed.publish(event, heard, line if type(line) is str else str.__str__(line))
-            except Exception:
-                log.exception("TargetIngestor: feed error on %s", port)
+            except Exception as error:
+                log.error("TargetIngestor: feed error on %s: %s", port, _fault(error))
 
         def on_line(line: str) -> None:
             # A firmware that prints some records with no line end hands several over in one
@@ -284,8 +290,8 @@ class TargetIngestor:
                 try:
                     if ev.event_type != "ble_observation":
                         snapshot = typed(ev.event_type, ev.data)
-                except Exception:
-                    log.exception("TargetIngestor: record error on %s", port)
+                except Exception as error:
+                    log.error("TargetIngestor: record error on %s: %s", port, _fault(error))
             else:
                 # A record the parser made goes out before the old route, so that what a
                 # board says of itself never waits for it. The feed's own check of the
@@ -296,8 +302,8 @@ class TargetIngestor:
                 publish(ev, heard, line)
                 try:
                     ev = OldView(ev, heard, line)
-                except Exception:
-                    log.exception("TargetIngestor: record error on %s", port)
+                except Exception as error:
+                    log.error("TargetIngestor: record error on %s: %s", port, _fault(error))
                     return
             # A routing exception can stop the serial reader and lose later lines on this
             # port. Isolate downstream failures just as we do parser failures.
@@ -322,8 +328,9 @@ class TargetIngestor:
                             try:
                                 snapshot = typed(eligible_kind, ev.data,
                                                  int(retained["scan_epoch"]))
-                            except Exception:
-                                log.exception("TargetIngestor: record error on %s", port)
+                            except Exception as error:
+                                log.error("TargetIngestor: record error on %s: %s", port,
+                                          _fault(error))
                     elif eligible_kind == "ble_found" and self._journal is not None:
                         addressed_fact = project_addressed(ev.data, source_ctx)
                     self._route(ev, port)

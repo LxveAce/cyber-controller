@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 import threading
 from typing import Annotated, NamedTuple
 
@@ -261,10 +262,23 @@ def ap_record() -> ApSeen:
     return ApSeen(**{**AP_FIELDS, "auth": "WPA2"})
 
 
-def faults(caplog) -> list:
-    """What each error the ingestor logged was handed beside its words."""
-    return [entry.args for entry in caplog.records
-            if entry.name == target_ingest.__name__ and entry.levelno >= logging.ERROR]
+#: What the ingestor logs of a fault beside a record: its kind and where it rose. A fault's
+#: own words may quote the line or a field, and so may a traceback.
+RECORD_FAULT = (rf"TargetIngestor: record error on {PORT}: RuntimeError at "
+                r"test_feed_tap\.py:\d+ in broken")
+FEED_FAULT = RECORD_FAULT.replace("record error", "feed error")
+
+
+def logged(caplog, level: int = logging.ERROR) -> list[str]:
+    """Each thing the ingestor logged from *level* up, as a log file holds it: the words with
+    their values in place, and under them whatever the logging system adds of an error."""
+    whole = logging.Formatter("%(message)s")
+    return [whole.format(entry) for entry in caplog.records
+            if entry.name == target_ingest.__name__ and entry.levelno >= level]
+
+
+def holds_nothing_of(texts: list[str], *private: str) -> bool:
+    return not any(value in text for text in texts for value in private)
 
 
 def drain(feed: EventFeed) -> Inbox:
@@ -987,7 +1001,7 @@ def test_what_a_board_says_of_itself_reaches_its_handler_before_the_old_observer
 def test_a_record_the_old_route_cannot_read_costs_that_route_the_record_and_not_the_reader(
         rig, monkeypatch, caplog):
     def broken(event, heard, raw):
-        raise RuntimeError("no old view of MyLab")
+        raise RuntimeError(f"no old view of {event!r} from {raw!r}")
 
     monkeypatch.setattr(target_ingest, "OldView", broken)
     ingestor, connection = rig.wire(Says({"new": ap_record(), "old": ap_event}))
@@ -1002,7 +1016,9 @@ def test_a_record_the_old_route_cannot_read_costs_that_route_the_record_and_not_
 
     assert [heard.seq for heard in inbox.heards] == [1, 2], "the record was not published first"
     assert routed == ["ap_found"], "the reader stopped with the record"
-    assert faults(caplog) == [(PORT,)]
+    (said,) = logged(caplog)
+    assert re.fullmatch(RECORD_FAULT, said), said
+    assert holds_nothing_of([said], "MyLab", "DE:AD:BE:EF:00:11", "no old view")
 
 
 def test_a_records_stamps_are_the_readers_where_the_connection_has_one(rig, monkeypatch):
@@ -1046,7 +1062,7 @@ def test_reading_lines_starts_no_thread_while_no_mailbox_is_registered(rig):
 def test_a_fault_in_making_a_record_costs_the_record_and_not_the_old_route(
         rig, monkeypatch, caplog):
     def broken(*given):
-        raise RuntimeError("no record of MyLab")
+        raise RuntimeError(f"no record of {given!r}")
 
     monkeypatch.setattr(target_ingest, "typed", broken)
     ingestor, connection = rig.wire()
@@ -1062,12 +1078,14 @@ def test_a_fault_in_making_a_record_costs_the_record_and_not_the_old_route(
     assert routed == ["ap_found", "ble_observation"], "the old route stopped with the record"
     assert rig.pool.count == 1 and len(ingestor.ble_observations()) == 1
     assert inbox.got == []
-    assert faults(caplog) == [(PORT,), (PORT,)]
+    said = logged(caplog)
+    assert len(said) == 2 and all(re.fullmatch(RECORD_FAULT, each) for each in said), said
+    assert holds_nothing_of(said, "MyLab", "DE:AD:BE:EF:00:11", "Watch", "no record of")
 
 
 def test_a_fault_in_the_feed_costs_the_record_and_not_the_reader(rig, monkeypatch, caplog):
     def broken(event, heard, raw):
-        raise RuntimeError("the feed broke on MyLab")
+        raise RuntimeError(f"the feed broke on {event!r} from {raw!r}")
 
     ingestor, connection = rig.wire(Says({"old": ap_event(), "new": ap_record()}))
     monkeypatch.setattr(ingestor.feed, "publish", broken)
@@ -1079,7 +1097,9 @@ def test_a_fault_in_the_feed_costs_the_record_and_not_the_reader(rig, monkeypatc
         connection.feed("new")
 
     assert routed == ["ap_found", "ap_found"], "the reader stopped with the feed"
-    assert faults(caplog) == [(PORT,), (PORT,)]
+    said = logged(caplog)
+    assert len(said) == 2 and all(re.fullmatch(FEED_FAULT, each) for each in said), said
+    assert holds_nothing_of(said, "MyLab", "DE:AD:BE:EF:00:11", "the feed broke")
 
 
 def test_an_observer_that_rewrites_the_event_during_the_route_does_not_change_the_record(rig):
