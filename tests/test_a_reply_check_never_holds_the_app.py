@@ -320,3 +320,47 @@ def test_a_stop_during_a_reply_check_ends_the_run_by_the_stop_path(tmp_path):
     [(ok, message)] = ended
     assert ok is False and message.startswith("Stopped at step 1/3")
     assert "did not match" not in message
+
+
+@pytest.mark.parametrize("reply, when", [("nothing here", "on its last look"),
+                                         ("Scan started", "after it answered")],
+                         ids=["no match, stop on the search's last look",
+                              "a match, stop right after the search answered"])
+def test_a_stop_that_comes_as_a_reply_check_ends_wins_over_its_answer(tmp_path, monkeypatch,
+                                                                     reply, when):
+    from src.core.macro_recorder import Macro, MacroRecorder, MacroStep, ReplyPattern
+    from tests.support.macro_runs import NO_BOARD
+
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    search = ReplyPattern.search
+
+    def search_then_stop(self, text, stopped=None):
+        looks = [0]
+
+        def last_look():
+            looks[0] += 1
+            if when == "on its last look" and looks[0] == len(text) + 1:
+                recorder.stop_playback()
+                return False
+            return stopped()
+        found = search(self, text, last_look)
+        assert found is not None
+        if when == "after it answered":
+            recorder.stop_playback()
+        return found
+
+    monkeypatch.setattr(ReplyPattern, "search", search_then_stop)
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap", 0, "Scan started"), MacroStep("sniffbeacon"), MacroStep("stopscan")])
+    sent: list[str] = []
+    ended: list[tuple[bool, str]] = []
+
+    recorder.play(macro, sent.append, armed=True, async_=False,
+                  read_response=lambda _timeout: reply,
+                  complete_callback=lambda ok, message: ended.append((ok, message)),
+                  **{**NO_BOARD, "firmware": "marauder"})
+
+    assert sent == ["scanap", "stopscan"]
+    [(ok, message)] = ended
+    assert ok is False and message.startswith("Stopped at step 1/3")
+    assert "did not match" not in message

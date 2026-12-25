@@ -1441,7 +1441,9 @@ class MacroRecorder:
                                     return
                                 found = step.expect.search(resp[-REPLY_SEARCHED:],
                                                            stopped.is_set)
-                                if found is None:
+                                # A stop that came while the check answered wins over its
+                                # answer, a match as much as none.
+                                if found is None or stopped.is_set():
                                     log.info("Macro playback stopped at step %d/%d", i + 1, total)
                                     ended_early(i + 1, f"Stopped at step {i + 1}/{total}")
                                     return
