@@ -49,3 +49,31 @@ def test_revisions_change_for_new_evidence_and_renewal_only():
     assert renewed.revision > failed.revision
     clock.return_value += 15
     assert snapshot(sources).safety.at > renewed.safety.at
+
+
+def test_missing_sources_never_prove_zero_and_other_readings_survive():
+    from src.ui.web.workspace.kit.status import Count, Sources, snapshot
+
+    safe = {"sure": True, "still_running": [{"port": "A"}, {"port": "A"}], "not_known": []}
+    drive = Mock()
+    drive.running.return_value = False
+    sender = Mock()
+    sender.running.side_effect = OSError("private")
+    services = {"drive": drive, "lora_sender": sender}
+    sources = Sources(lambda: safe, service=services.get, work=lambda: (), macro=lambda: True)
+    partial = snapshot(sources)
+    assert partial.transmitting.value == Count(1, False)
+    assert partial.recordings.value == Count(1, False)
+    assert partial.drive.value.active is False
+    assert partial.safety.value == safe
+    assert "lora_sender" in [failure.name for failure in partial.failures]
+    assert "private" not in str(partial)
+    sender.running.side_effect = None
+    sender.running.return_value = False
+    assert snapshot(sources).transmitting.value == Count(1, True)
+    sources.safety = lambda: {"sure": False, "not_known": [{}], "still_running": []}
+    assert snapshot(sources).transmitting.value == Count(0, False)
+    drive.running.side_effect = OSError("private")
+    broken = snapshot(sources)
+    assert broken.drive.value is None and "drive" in broken.drive.unknown_because
+    assert broken.jobs.value is not None and broken.safety.value is not None

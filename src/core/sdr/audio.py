@@ -370,6 +370,16 @@ class ListenService:
         if session.stuck:
             raise RuntimeError(session.stream.failure)
 
+    def recording_count(self) -> int:
+        with self._lock:
+            sessions = tuple(self._sessions.values())
+        count = 0
+        for session in sessions:
+            with session.lock:
+                if session.writer and not session.writer.done.is_set():
+                    count += 1
+        return count
+
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
         return bool(self._sessions)

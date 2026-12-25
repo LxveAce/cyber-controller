@@ -140,6 +140,11 @@ class FieldContext:
             self._services[name] = instance
             return instance
 
+    def loaded_service(self, name: str) -> object | None:
+        """Observe activity without starting a service or recovering its files."""
+        with self._lock:
+            return self._services.get(name)
+
     def stop_all(self) -> None:
         self._before_uploads = object()
         with self._lock:

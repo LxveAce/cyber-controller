@@ -95,3 +95,32 @@ test("a pending command and its review survive live readings", async t => {
   await page.clock.fastForward(31000);
   assert.equal(await lamp.textContent(), "NOT SURE");
 });
+
+test("partial counts and each reading expire without a document change", async t => {
+  const page = await feed(t);
+  await page.evaluate(() => {
+    const at = Date.now() / 1000;
+    const count = (n, complete, good_for) => ({value: {n, complete}, at, good_for});
+    pushStatus(7, {armed: false, sure: true}, {
+      transmitting: count(1, false, 2), recordings: count(2, false, 9),
+      jobs: {value: [{kind: "flash"}], at, good_for: 4}
+    });
+  });
+  const activity = page.locator("#activity");
+  assert.equal(await page.locator("#tx").textContent(), "TX 1+");
+  assert.match(await activity.innerText(), /2\+ recording.*1 running.*TX 1\+/);
+  await page.clock.fastForward(3000);
+  assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
+  assert.match(await activity.innerText(), /2\+ recording/);
+  await page.clock.fastForward(8000);
+  assert.match(await activity.innerText(), /Unknown recording.*Unknown running.*TX Unknown/);
+  await page.evaluate(() => {
+    const at = Date.now() / 1000;
+    pushStatus(8, {}, {
+      transmitting: {value: {n: 0, complete: false}, at, good_for: 10},
+      recordings: {value: {n: 0, complete: true}, at, good_for: 10}
+    });
+  });
+  assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
+  assert.match(await activity.innerText(), /0 recording/);
+});

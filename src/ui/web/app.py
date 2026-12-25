@@ -3967,6 +3967,7 @@ def create_app(
                         **boards}
 
     app.extensions["cc_safety_state"] = safety_state
+    app.extensions["cc_macro_recording"] = lambda: macro_recorder.is_recording
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth

@@ -5,6 +5,18 @@
   const count = value => Number.isSafeInteger(value) && value >= 0 ? value : "Unknown";
   const list = value => Array.isArray(value) ? value : [];
 
+  function current(reading, now) {
+    const age = now - reading?.at * 1000;
+    return Number.isFinite(reading?.at) && age >= 0 && age < reading.good_for * 1000
+      ? reading.value : null;
+  }
+
+  function total(value) {
+    const n = count(value?.n);
+    if (value?.complete === true) return n;
+    return n > 0 ? n + "+" : "Unknown";
+  }
+
   function lamp(state, consent = false) {
     const reasons = [];
     if (consent) reasons.push("Broadcast or macro consent is active on this page.");
@@ -261,7 +273,8 @@
     let online = false;
     const waiting = {reason: "Waiting for a current safety reading."};
     let evidence = {...waiting};
-    let statusRevision = -1;
+    let status;
+    let activityTimer;
     let pendingRead;
     let readAgain = false;
     let expiry;
@@ -300,8 +313,9 @@
 
     function setStatus(next) {
       if (life.signal.aborted || !online || !Number.isSafeInteger(next?.revision)
-          || next.revision <= statusRevision) return false;
-      statusRevision = next.revision;
+          || next.revision <= (status?.revision ?? -1)) return false;
+      status = next;
+      drawActivity();
       const reading = next.safety;
       if (reading?.value && Number.isFinite(reading.at) && reading.good_for > 0) {
         setEvidence({value: reading.value, at: new Date(reading.at * 1000),
@@ -576,16 +590,7 @@
       get("breadcrumb").textContent = snapshot.breadcrumb || "Devices / Inventory";
       get("page-name").textContent = snapshot.page || "Inventory";
       drawDevices();
-      get("warnings").textContent = count(snapshot.warnings) + " warnings";
-      get("warnings").className = snapshot.warnings === 0 ? "" : "warning";
-      const drive = get("drive");
-      drive.hidden = !snapshot.drive;
-      if (snapshot.drive) {
-        drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
-          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
-        drive.className = snapshot.drive.storageWarning ? "warning" : "";
-      }
-      get("field-banner-root").textContent = snapshot.alert || "";
+      if (!status) drawSummary(snapshot);
       get("firmware-announcement").textContent = snapshot.firmwareNotice || "";
       get("command-announcement").textContent = snapshot.notice || "";
       if (!online) {
@@ -600,6 +605,19 @@
         refreshSafety();
       }
       if (online && next.owed_stops) log.updateOwed(next.owed_stops);
+    }
+
+    function drawSummary(snapshot) {
+      get("warnings").textContent = count(snapshot.warnings) + " warnings";
+      get("warnings").className = snapshot.warnings === 0 ? "" : "warning";
+      const drive = get("drive");
+      drive.hidden = !snapshot.drive;
+      if (snapshot.drive) {
+        drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
+          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
+        drive.className = snapshot.drive.storageWarning ? "warning" : "";
+      }
+      get("field-banner-root").textContent = snapshot.alert || "";
     }
 
     // The shell's board list, when it has one, fills the picker. It changes without a new
@@ -641,21 +659,41 @@
         get("device-list").append(button);
       }
       picker.value = device?.id || "";
-      const { running, tx } = jobCounts(online ? snapshot.jobs : null);
-      const txLabel = "TX " + count(tx);
-      get("tx").textContent = txLabel;
+      drawActivity();
       const data = snapshot.document || {};
       get("document-status").textContent = [
         data.file || data.run || snapshot.page || "Inventory",
         count(data.shown) + "/" + count(data.total) + " shown",
         count(data.selected) + " selected", count(data.dropped) + " dropped", data.field,
       ].filter(Boolean).join(" · ");
+    }
+
+    function drawActivity() {
+      clearTimeout(activityTimer);
+      const {devices, currentDevice} = picked();
+      const device = list(devices).find(item => item.id === currentDevice);
       const link = online ? device?.link || "Link unknown" : "Disconnected";
+      const time = +now();
+      const read = name => online ? current(status?.[name], time) : null;
+      const legacy = status ? null : jobCounts(online ? snapshot.jobs : null);
+      const txLabel = "TX " + (status ? total(read("transmitting")) : count(legacy.tx));
+      const recording = status ? total(read("recordings")) : count(online ? snapshot.recordings : null);
+      const running = status ? read("jobs")?.length : legacy.running;
+      const age = status ? Math.floor(time / 1000 - status.at) : snapshot.age;
+      get("tx").textContent = txLabel;
       get("activity").textContent = [
-        "Live", count(online ? snapshot.recordings : null) + " recording",
-        count(running) + " running", txLabel, device ? (device.label || device.id) + " " + link : link,
-        online && count(snapshot.age) !== "Unknown" ? snapshot.age + " s ago" : "Age unknown",
+        "Live", recording + " recording", count(running) + " running", txLabel,
+        device ? (device.label || device.id) + " " + link : link,
+        online && count(age) !== "Unknown" ? age + " s ago" : "Age unknown",
       ].join(" · ");
+      if (!status) return;
+      const warnings = read("warnings");
+      const drive = read("drive");
+      drawSummary({warnings: warnings?.length, alert: read("alerts")?.[0]?.message,
+        drive: drive && {label: drive.active ? "Drive " + drive.state : "Drive",
+          waiting: read("uploads")?.waiting?.length, storageWarning: drive.warnings?.includes("storage")}});
+      get("warnings").title = list(warnings).map(row => row.message).join("\n");
+      if (online) activityTimer = setTimeout(drawActivity, 1000);
     }
 
     function disabled(button, reason) {
@@ -678,18 +716,12 @@
       menu.setAttribute("aria-expanded", "true");
       popup.replaceChildren();
       popup.setAttribute("aria-label", button.textContent);
-      const actions = [
-        ...config.stubs.filter(item => item.menu === button.textContent),
-        ...config.commands.filter(item => item.menuPath[0] === button.textContent),
-      ];
+      const actions = config.commands.filter(item => item.menuPath[0] === button.textContent);
       for (const action of actions) {
         const item = make("button", action.label);
         item.setAttribute("role", "menuitem");
         item.tabIndex = -1;
-        if (action.reason) {
-          disabled(item, action.reason);
-          item.append(make("span", action.reason));
-        } else if (action.id === "stop-all") {
+        if (action.id === "stop-all") {
           item.className = "danger";
           item.append(make("span", action.shortcut));
           item.addEventListener("click", requestStop);
@@ -713,7 +745,7 @@
     }
 
     const menus = get("menus");
-    for (const name of adapters.invoke ? [] : config.menus) {
+    for (const name of adapters.invoke ? [] : new Set(config.commands.map(item => item.menuPath[0]))) {
       const button = make("button", name);
       button.setAttribute("role", "menuitem");
       button.setAttribute("aria-haspopup", "menu");
@@ -725,17 +757,10 @@
       button.addEventListener("click", () => menu === button ? closeMenu(true) : openMenu(button));
       menus.append(button);
     }
-    for (const id of adapters.invoke ? [] : config.toolbar) {
-      const action = config.stubs.find(item => item.id === id);
-      const button = make("button", action.label);
-      button.prepend(icon(id));
-      disabled(button, action.reason);
-      get("tools").append(button);
-    }
     doc.querySelector(".stage").prepend(icon("devices"));
     if (!adapters.invoke) {
       get("settings").prepend(icon("settings"));
-      disabled(get("settings"), config.stubs.find(item => item.id === "settings").reason);
+      disabled(get("settings"), "Settings unavailable");
     }
     for (const button of doc.querySelectorAll(".emergency")) {
       button.prepend(icon("emergency"));
@@ -907,6 +932,7 @@
       destroy() {
         life.abort();
         clearTimeout(expiry);
+        clearTimeout(activityTimer);
         if (dialog.open) closeDialog();
         menus.replaceChildren();
         get("tools").replaceChildren();
@@ -1159,7 +1185,7 @@
     };
   }
 
-  const api = { lamp, jobCounts, readSafety, receipt, stopLog, mount, APP_WORK };
+  const api = { current, lamp, jobCounts, readSafety, receipt, stopLog, mount, APP_WORK };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;
