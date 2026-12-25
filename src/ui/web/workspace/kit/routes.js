@@ -185,6 +185,7 @@
 
   function createRouter(manifest, {
     nonce,
+    legacyPages = {},
     authorize = (_, refs) => Object.keys(refs).length === 0,
     resolvePort = () => null,
     available = manifest.modules?.map(item => item.slug)
@@ -275,8 +276,10 @@
       const component = page.panes?.[refs.pane];
       const dock = component === null ? refs.pane : undefined;
       let fallback;
-      if (installed && (!installed.has(slug) || (component && !installed.has(component)))) {
-        const anchor = subtab ? subtab.split("-")[0] : dock || page.legacy;
+      const missing = installed && (!installed.has(slug) || (component && !installed.has(component)));
+      const older = legacyPages[slug];
+      if (older || (missing && older === undefined)) {
+        const anchor = older || (subtab ? subtab.split("-")[0] : dock || page.legacy);
         if (anchor === manifest.restricted) fallback = anchor;
         else if (aliases.has(anchor)) fallback = anchor + "?workspace=legacy";
         else if (anchor === "xcomm") fallback = "/reform?workspace=legacy#device";
@@ -665,9 +668,9 @@
     const fileHref = ref => "/work/analyze/packets?file=" + encodeURIComponent(ref);
     const allowedFiles = new Set((initial.openFiles || []).map(fileHref));
     const nonce = doc.querySelector("script[nonce]")?.nonce;
-    const legacy = new Set(initial.legacyPages);
+    const {legacyPages = {}} = initial;
     const router = createRouter(catalog, {
-      available: catalog.modules.filter(item => !legacy.has(item.slug)).map(item => item.slug),
+      legacyPages,
       nonce,
       authorize: (slug, refs) => !Object.keys(refs).length ||
         (slug === "packets" && Object.keys(refs).length === 1 &&
@@ -681,7 +684,7 @@
         return;
       }
     }
-    if (legacy.has(route.slug)) {
+    if (legacyPages[route.slug]) {
       win.location.replace(router.resolve(route.href).fallback);
       return;
     }
@@ -1573,6 +1576,15 @@
     }
 
     function mountOwnPage() {
+      if (legacyPages[route.slug] === null) {
+        const message = add(pageHost, "div");
+        message.className = "ws-unconnected-notice";
+        add(message, "h2", page.label);
+        add(message, "p", "Not built in this version.");
+        add(message, "a", "Open the existing pages").href = "/reform?workspace=legacy";
+        doc.body.dataset.component = "none";
+        return;
+      }
       const name = /^CC\w+\.mount$/.test(owner?.entry || "") ? owner.entry.slice(0, -6) :
         "CC" + initial.scope.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join("");
       const caps = snapshot.capabilities;
