@@ -230,6 +230,12 @@ test("an operator sees missing support instead of an access warning on disconnec
     const text = await page.locator("#document").innerText();
     messages[path] = text.split("\n").find(line => /Access denied|not connected|No installed handler/i.test(line));
   }
+  // The limited installation has no device discovery for the legacy landing page.
+  await page.route("**/reform?workspace=legacy", route => route.fulfill({body: "Existing pages"}));
+  for (const [path, view] of [["scan/targets?pane=actions", "hunt"], ["operate/survey", "scanners"]]) {
+    await page.goto("/work/" + path);
+    await page.waitForURL("**/reform?workspace=legacy#" + view);
+  }
   for (const [path, message] of Object.entries(messages)) {
     assert.match(message || "", /not connected|No installed handler/i, path + " " + JSON.stringify(messages));
   }
@@ -396,15 +402,18 @@ test("BLE start receipt explains where reports arrive and how to stop", async t 
   assert.match(await receipt.innerText(), /COM7.*reports here.*Stop survey/);
 });
 
-test("Quiet explains when alerts are unavailable", async t => {
+test("Alerts explains unavailable readings without offering Quiet", async t => {
   const page = await workspace(t);
   if (!page) return;
+  await page.route("**/api/work/status", route => route.fulfill({json: {
+    instance: "offline", revision: 1, at: Date.now() / 1000,
+    alerts: {value: null, at: null, good_for: 30, unknown_because: "Alerts unavailable."}
+  }}));
   await page.goto("/work/devices/inventory");
   await page.locator("#warnings").click();
-  const quiet = page.getByRole("button", {name: "Quiet 10 min"});
-  await quiet.waitFor();
-  assert.equal(await quiet.isDisabled(), true);
-  assert.match(await quiet.getAttribute("title"), /Alerts unavailable/);
+  const alerts = page.locator("#dock-tab-alerts-pane");
+  await alerts.getByText("Alerts unavailable.").waitFor();
+  assert.equal(await alerts.getByRole("button", {name: "Quiet 10 min"}).count(), 0);
 });
 
 test("Raw explains an empty result and identifies the pane it opens", async t => {

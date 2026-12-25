@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
@@ -24,7 +25,7 @@ async function page({menus} = {}) {
     if (tag === "dialog") dialogs.push(el);
     return el;
   }
-  const doc = {body: element("body"), createElement: element,
+  const doc = {head: element("head"), body: element("body"), createElement: element,
     getElementById: id => nodes[id] ||= element(id), querySelector: () => element("div"),
     querySelectorAll: () => dialogs.filter(d => d.open),
     addEventListener(type, fn) {listeners[type] = fn;}, dispatchEvent() {}};
@@ -34,7 +35,7 @@ async function page({menus} = {}) {
   const registry = {commands: [command], reason: () => "", revision: "fresh",
     resolve: e => kinds[e.id] ? {...command, id: e.id, dangerClass: [kinds[e.id][0]],
       confirmation: kinds[e.id][1]} : {...command, id: e.id}};
-  const win = {document: doc, navigator: {onLine: true}, addEventListener() {},
+  const win = {document: doc, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
     location: {reload() {reloads++;}},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {
@@ -44,12 +45,12 @@ async function page({menus} = {}) {
     }, mount: () => ({})},
     CCWorkspacePalette: {mount: () => ({})},
     CCWorkspaceTokens: {symbol: () => element("svg")},
-    CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
+    CCDock: {mount: () => ({setStatus() {}, find() {}, update() {}, destroy() {}})},
     sessionStorage: {getItem: () => null, setItem() {}},
     // As the real frame does, STOP ALL first drops what is still waiting for a review.
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
-      return frame = {updateOwed() {}, update() {}, destroy() {},
+      return frame = {setStatus() {}, updateOwed() {}, update() {}, destroy() {},
         reads: 0, refreshSafety() {this.reads++;},
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
@@ -57,6 +58,7 @@ async function page({menus} = {}) {
       }};
     }},
     async fetch(url, options) {
+      if (url === "/api/work/status") return Response.json(status());
       if (url === "/api/work/commands") return Response.json({registry: {}, document: {
         revision: 2, documentId: "doc", capabilities: {}}});
       const body = JSON.parse(options.body);

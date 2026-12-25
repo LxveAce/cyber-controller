@@ -7,6 +7,7 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const {chromium} = require("playwright-core");
 const {fakeDocument, tagged, button} = require("../fake_dom.cjs");
+const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {createGrid} = require("../../src/ui/web/workspace/kit/grid.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
@@ -74,11 +75,11 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
   let snapshot, log;
   const held = new Map();
   const win = {
-    document: doc, location: {}, addEventListener() {}, navigator: {onLine: true},
+    document: doc, location: {}, addEventListener() {}, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {},
     CustomEvent: class {constructor(type, {detail}) {Object.assign(this, {type, detail});}},
     CCMenus: {load: async () => registry, mount(node, context) {snapshot = context; return {destroy() {}};}},
     CCWorkspaceTokens: {symbol: () => doc.createElement("svg")},
-    CCDock: {mount: () => ({destroy() {}})},
+    CCDock: {mount: () => ({setStatus() {}, destroy() {}})},
     CCGrid: {mount(node, options) {
       const grid = createGrid(options);
       grid.root = doc.createElement("section");
@@ -91,12 +92,13 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
     CCWorkspacePalette: {mount: () => ({destroy() {}})},
     WorkspaceFrame: {mount(doc, adapters) {
       log = stopLog(adapters);
-      return {destroy() {}, compose: () => ({followStart() {}, update() {}, destroy() {}}), requestStop() {
+      return {setStatus() {}, destroy() {}, compose: () => ({followStart() {}, update() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");
         return log.press();
       }};
     }},
     async fetch(url, options) {
+      if (url === "/api/work/status") return Response.json(status());
       const data = options.body ? JSON.parse(options.body) : {};
       requests.push({url, options, data});
       if (url === "/api/work/query") {
