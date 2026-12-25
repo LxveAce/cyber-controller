@@ -208,6 +208,22 @@ def test_parts_match_finished_files_and_wigle_slices(tmp_path, make):
         assert indexes == [None, 0, None, 1]
 
 
+def test_recorder_part_counts_preceding_wigle_rows(tmp_path):
+    path = drives.clean_full(tmp_path)
+    store = SessionStore(tmp_path)
+    session = store.load(path.name)
+    first, second = session.parts
+    session = replace(session, parts=(replace(first, kind=FileKind.WIGLE), second))
+    store.save(session)
+    folder = read_folder(path)
+    select = part_of(folder)
+    selected = [json.loads(line.text) for line in file_lines(folder, "observations")
+                if select(line) == second.index]
+    expected = store.read(path.name, "observations", first.rows, second.rows)
+    assert [row["seq"] for row in selected] == [row["seq"] for row in expected.rows]
+    assert selected == expected.rows
+
+
 def test_mixed_parts_count_placed_rows_even_under_recorder_parts(tmp_path):
     path = drives.imported_wigle(tmp_path)
     store = SessionStore(tmp_path)
@@ -251,6 +267,38 @@ def test_boards_require_matching_session_ports_and_valid_counts(tmp_path, bad):
     folder = read_folder(path)
     assert folder.boards == tuple(saved_boards(SessionStore(tmp_path), folder.manifest)) == ()
     assert recovered_rows(folder, "aircraft") == ()
+
+
+@pytest.mark.parametrize(("origin", "state", "interrupted"), [
+    ("import", "running", False),
+    ("live", "stopping", True),
+    ("live", "waiting", True),
+])
+def test_interruption_matches_recovery(tmp_path, origin, state, interrupted):
+    path = drives.crash_after_journal(tmp_path)
+    store = SessionStore(tmp_path)
+    store.save(replace(store.load(path.name), origin=origin, state=state))
+    folder = read_folder(path)
+    copy, expected = _copy_and_recover(path)
+    assert folder.interrupted == interrupted
+    assert recovered_manifest(folder, now=NOW) == expected
+    for name in RECOVERED:
+        assert old_page(folder, name, 0, 10) == copy.read(path.name, name, 0, 10)
+
+
+def test_empty_alerts_still_require_a_cursor(tmp_path):
+    path = drives.crash_after_journal(tmp_path)
+    file = path / "journal.json"
+    record = json.loads(file.read_bytes())
+    record["alerts"] = []
+    del record["cursors"]["alerts"]
+    file.write_text(json.dumps(record))
+    folder = read_folder(path)
+    copy, expected = _copy_and_recover(path)
+    assert [len(recovered_rows(folder, name)) for name in RECOVERED] == [1, 0, 0, 0]
+    assert recovered_manifest(folder, now=NOW) == expected
+    for name in RECOVERED:
+        assert old_page(folder, name, 0, 10) == copy.read(path.name, name, 0, 10)
 
 
 @pytest.mark.parametrize("bad", ["missing", "session", "other", "import", "stream", "row",
