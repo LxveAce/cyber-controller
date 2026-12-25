@@ -36,17 +36,20 @@ def _run(name: str, pattern: re.Pattern[str], text: str) -> None:
         pattern.search(text)
 
 
-def _best(name: str, pattern: re.Pattern[str], text: str) -> float:
-    started = time.perf_counter()
-    _run(name, pattern, text)
-    pilot = time.perf_counter() - started
-    repeats = 1 if pilot >= 0.01 else min(1000, max(1, int(0.01 / max(pilot, 1e-6))))
+def _best(name: str, pattern: re.Pattern[str], text: str, floor: float) -> float:
+    # Each measure runs until the clock shows *floor* seconds of work. A count taken from one
+    # first run is too small whenever that run was slow, and the measure is then noise.
     measures = []
     for _ in range(3):
+        runs = 0
         started = time.perf_counter()
-        for _ in range(repeats):
+        while True:
             _run(name, pattern, text)
-        measures.append((time.perf_counter() - started) / repeats)
+            runs += 1
+            spent = time.perf_counter() - started
+            if spent >= floor:
+                break
+        measures.append(spent / runs)
     return min(measures)
 
 
@@ -58,21 +61,26 @@ def test_compiled_report_patterns_grow_less_than_threefold_per_doubling() -> Non
     patterns.extend((name, inspect.getclosurevars(rule).nonlocals["pattern"])
                     for name, rule in (("_HOME_CONFIG", redaction._home(("C:/Users/Example",))),
                                        ("_PORTS_CONFIG", redaction._ports((), {}))))
+    # Threefold for each doubling, over the whole span. Work that grows with the text is
+    # fourfold from the shortest sample to the longest and work that grows with its square is
+    # sixteenfold. The ends are compared, since one slow measure of a middle sample then makes
+    # one step look steep and the next flat, and says nothing about the pattern.
+    limit = 3.0 ** (len(SIZES) - 1)
     worst = (0.0, "", "")
     for name, pattern in patterns:
         for label, unit in SHAPES:
             samples = [(unit * (size // len(unit) + 1))[:size] for size in SIZES]
-            for _ in range(3):
-                times = [_best(name, pattern, sample) for sample in samples]
-                ratios = [times[1] / times[0], times[2] / times[1]]
-                ratio = max(ratios)
-                if ratio < 3:
+            # A span that looks steep is measured again over more work before it counts.
+            for floor in (0.01, 0.03, 0.1):
+                times = [_best(name, pattern, sample, floor) for sample in samples]
+                growth = times[-1] / times[0]
+                if growth < limit:
                     break
-            if ratio > worst[0]:
-                worst = (ratio, name, repr(label))
-            if ratio >= 3:
+            if growth > worst[0]:
+                worst = (growth, name, repr(label))
+            if growth >= limit:
                 measurements = (name, repr(label), *(round(t, 6) for t in times),
-                                *(round(r, 2) for r in ratios))
+                                round(growth, 2))
                 pytest.fail(f"nonlinear={measurements}", pytrace=False)
     print(f"patterns={len(patterns)} shapes={len(SHAPES)} worst={worst}")
 
