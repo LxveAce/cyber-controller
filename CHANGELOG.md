@@ -66,6 +66,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Listen, changing the frequency or mode clears the notice acknowledgement and says why beside it. The tick used to stay set.
 - Starting, tuning and recording in Listen each need the notice acknowledged for the frequency and mode in use, also after another page retuned the receiver. Tuning and recording used to have no such check.
 - Listen commands in the menus and the command palette point to the notice when it needs acknowledging. They used to give a general message about command input.
+- Live readings on Drive, Listen, Bluetooth, Hosts, Spectrum and Wi-Fi keep updating while a confirmation opened from another panel, a menu, the command palette or a key is on screen. They used to stop behind any open dialog. A panel may still hold its own reading while its own command is being confirmed.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

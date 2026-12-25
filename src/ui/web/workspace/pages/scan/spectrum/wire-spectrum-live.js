@@ -308,7 +308,7 @@ WorkspaceRoutes.registerExtension("spectrum", "wire-spectrum-live", (root, initi
     if (detail.kind === "sweepSnapshot") showSnapshot(detail);
   }, { signal });
 
-  // A READ during the review would invalidate it. Radio returns bins only after releasing USB.
+  // The radio returns bins only after it releases USB, so following starts on the confirmation.
   doc.addEventListener("close", event => {
     if (event.target.returnValue === "confirm" &&
         event.target.querySelector("h2")?.textContent === "Start sweep") schedule(true);
