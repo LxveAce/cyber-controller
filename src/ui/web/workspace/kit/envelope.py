@@ -31,7 +31,6 @@ WHY = {
     "rate": 429,         # the limiter
     "closed": 410,       # the document was closed
     "unavailable": 503,  # a service the command needs is absent; nothing ran
-    "duplicate": 409,    # this user already sent an act under this request id; nothing ran
 }
 
 Outcome = Literal["done", "refused", "unknown"]
@@ -103,8 +102,9 @@ def after_invoke(response):
     return response
 
 
-@dataclass(frozen=True)
+@dataclass
 class Entry:
+    """Changed in place under the Outcomes lock, so an act's finish lands in its own entry."""
     request_id: str
     user: str
     document_id: str
@@ -138,15 +138,20 @@ class Outcomes:
     an accepted review. A request refused before that never started and is not listed. Reads
     are not listed. STOP ALL does not pass through a handler and is not listed.
 
-    Bounds: PER_DOCUMENT entries for one document and PER_USER for one user. When full, the
-    oldest seen entry goes first. If none is seen, the oldest unseen one goes and `dropped`
-    for that user rises by one, so the loss is counted and can be shown.
+    Bounds: PER_DOCUMENT ended entries for one document and PER_USER for one user. When
+    full, the oldest seen entry goes first. If none is seen, the oldest unseen one goes and
+    `dropped` for that user rises by one, so the loss is counted and can be shown. A running
+    entry is never taken and does not count; how many run at once is bounded by the server.
+
+    A request id names one act: while its act runs, and while its entry is kept, the same
+    user's id is refused.
     """
 
     def __init__(self, now: Callable[[], float]):
         self._now = now
         self._lock = threading.Lock()
         self._entries: dict[tuple[str, str], Entry] = {}
+        self._running: set[tuple[str, str]] = set()
         self._dropped: dict[str, int] = {}
 
     def recording(self, handler: Callable, lane_of: Callable[[dict], str]) -> Callable:
@@ -155,34 +160,37 @@ class Outcomes:
         refused with its description, anything else is unknown."""
         return _Recorded(self, handler, lane_of)
 
-    def _start(self, invocation, lane) -> tuple[str, str]:
-        """Make the entry, or refuse an id this user's entries already hold: a request id
-        names one act, so nothing is replaced and nothing runs twice."""
+    def _start(self, invocation, lane) -> tuple[tuple[str, str], Entry]:
+        """Reserve the id and make its entry, or refuse an id this user has running or kept:
+        nothing is replaced and nothing runs twice. `_stop` gives the id back."""
         key = (invocation.user, request_id())
         entry = Entry(key[1], invocation.user, invocation.document_id,
                       invocation.command["id"], invocation.command["label"], lane, "running",
                       self._now(), None, None, False)
         with self._lock:
-            if key in self._entries:
-                attach({"code": "duplicate"})
+            if key in self._running or key in self._entries:
+                attach({"code": "conflict"})
                 raise Duplicate()
+            self._running.add(key)
             self._make_room(invocation.user, invocation.document_id)
             self._entries[key] = entry
-        return key
+        return key, entry
 
-    def _finish(self, key, state, reason) -> None:
+    def _finish(self, entry, state, reason) -> None:
         with self._lock:
-            entry = self._entries.get(key)
-            if entry is not None:
-                self._entries[key] = replace(entry, state=state, finished=self._now(),
-                                             reason=reason)
+            entry.state, entry.finished, entry.reason = state, self._now(), reason
+
+    def _stop(self, key) -> None:
+        with self._lock:
+            self._running.discard(key)
 
     def _make_room(self, user: str, document_id: str) -> None:
         for bound, held in (
             (PER_DOCUMENT, lambda e: e.user == user and e.document_id == document_id),
             (PER_USER, lambda e: e.user == user),
         ):
-            keys = [key for key, entry in self._entries.items() if held(entry)]
+            keys = [key for key, entry in self._entries.items()
+                    if held(entry) and entry.state != "running"]
             while len(keys) >= bound:
                 seen = [key for key in keys if self._entries[key].seen]
                 victim = seen[0] if seen else keys[0]
@@ -195,7 +203,7 @@ class Outcomes:
         """Entries of this user that no page has acknowledged, oldest first, across all of
         the user's documents, since the next page may have another document id."""
         with self._lock:
-            return tuple(entry for entry in self._entries.values()
+            return tuple(replace(entry) for entry in self._entries.values()
                          if entry.user == user and not entry.seen)
 
     def dropped(self, user: str) -> int:
@@ -210,7 +218,7 @@ class Outcomes:
             for request_id in dict.fromkeys(request_ids):
                 entry = self._entries.get((user, request_id))
                 if entry is not None and not entry.seen:
-                    self._entries[(user, request_id)] = replace(entry, seen=True)
+                    entry.seen = True
                     marked.append(request_id)
         return marked
 
@@ -239,20 +247,24 @@ class _Recorded:
         if lane == "read":
             return self._handler(invocation)
         outcomes = self._outcomes
-        key = outcomes._start(invocation, lane)
+        key, entry = outcomes._start(invocation, lane)
         try:
             result = self._handler(invocation)
         except HTTPException as error:
             # A declared command's reason may hold its request's text: it leaves withheld.
             withhold = getattr(self._handler, "__dict__", {}).get("withhold")
             reason = error.description
-            outcomes._finish(key, "refused", withhold(reason, invocation) if withhold else reason)
+            outcomes._finish(entry, "refused",
+                             withhold(reason, invocation) if withhold else reason)
             raise
         except Exception:
-            outcomes._finish(key, "unknown", UNKNOWN)
+            outcomes._finish(entry, "unknown", UNKNOWN)
             raise
-        outcomes._finish(key, "done", None)
-        return result
+        else:
+            outcomes._finish(entry, "done", None)
+            return result
+        finally:
+            outcomes._stop(key)
 
 
 def wrap_all(bound: dict[str, Callable], outcomes: Outcomes, lane_of: Any) -> dict[str, Callable]:

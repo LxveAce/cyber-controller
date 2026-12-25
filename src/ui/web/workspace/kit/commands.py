@@ -244,9 +244,11 @@ def withhold(value: Any, held: Iterable[str]) -> Any:
     is FLOOR characters or longer, else wherever no letter, digit or underscore touches it
     on either side. *held* is what `held_of` gives for the request being answered.
 
-    It replaces exact values only. A handler that trims, changes the case of, encodes or
-    splits a line before echoing it defeats it, and so does a refusal the core raises outside
-    a declared entry point. So a handler never echoes a Line or a Secret in any form."""
+    It replaces exact values only: a line trimmed, recased, encoded or split before it is
+    echoed gets past it, and so does a refusal the core raises outside a declared entry
+    point. So a handler must not echo a Line or a Secret in any form. A short value counts as
+    a whole token only when the characters beside it are not word characters as Unicode
+    defines them, so a short line followed by a letter-like mark such as `ª` is left."""
     held = sorted(held, key=len, reverse=True)
     if not held:
         return value

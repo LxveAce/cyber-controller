@@ -193,7 +193,7 @@ def test_a_request_id_sent_again_after_its_act_ended_is_refused(app):
     assert bench.send("specimen.note", note="once", request_id="same-act-0001").state == "done"
     again = bench.send("specimen.note", note="once", request_id="same-act-0001")
     assert (again.state, again.code, again.reason, again.status) == (
-        "refused", "duplicate", DUPLICATE, 409)
+        "refused", "conflict", DUPLICATE, 409)
     assert sum(map(len, specimen.NOTES.values())) == 1
     (entry,) = bench.unseen()
     assert (entry["requestId"], entry["state"]) == ("same-act-0001", "done")
@@ -216,8 +216,59 @@ def test_a_request_id_may_be_used_again_once_its_entry_is_gone(app, monkeypatch)
     monkeypatch.setattr(envelope, "PER_DOCUMENT", 2)
     bench = signed_in(app, "broadcast")
     assert bench.send("specimen.stop", request_id="first-act-01").state == "done"
-    assert bench.send("specimen.stop", request_id="first-act-01").code == "duplicate"
+    assert bench.send("specimen.stop", request_id="first-act-01").reason == DUPLICATE
     assert bench.acknowledge("first-act-01") == ["first-act-01"]
     for name in ("second-act-1", "third-act-01"):
         assert bench.send("specimen.stop", request_id=name).state == "done"
     assert bench.send("specimen.stop", request_id="first-act-01").state == "done"
+
+
+def act(wrapped, user, sent, document="doc"):
+    """One call of *wrapped* in a request of its own carrying the request id *sent*."""
+    with Flask(__name__).test_request_context(headers={envelope.REQUEST_HEADER: sent}):
+        try:
+            return wrapped(invocation(user, document))
+        except Exception as error:
+            return error
+
+
+def test_a_running_act_is_never_evicted_and_keeps_its_id(monkeypatch):
+    monkeypatch.setattr(envelope, "PER_DOCUMENT", 2)
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    plain = outcomes.recording(lambda call: {}, commands.lane_of)
+    held = {}
+
+    def first(call):
+        for index in range(4):
+            act(plain, "ace", f"other-act-{index}")
+        held["states"] = {entry.request_id: entry.state for entry in outcomes.unseen("ace")}
+        held["again"] = act(wrapped, "ace", "held-act-01")
+        return {}
+
+    wrapped = outcomes.recording(first, commands.lane_of)
+    assert act(wrapped, "ace", "held-act-01") == {}
+    assert held["states"] == {"held-act-01": "running", "other-act-2": "done",
+                              "other-act-3": "done"}
+    assert isinstance(held["again"], Conflict) and held["again"].description == DUPLICATE
+    states = {entry.request_id: entry.state for entry in outcomes.unseen("ace")}
+    assert states == {"held-act-01": "done", "other-act-2": "done", "other-act-3": "done"}
+    assert outcomes.dropped("ace") == 2
+
+
+def test_a_running_id_is_refused_even_once_its_entry_is_gone():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    runs, held = [], {}
+
+    def first(call):
+        runs.append(call)
+        if len(runs) > 1:
+            return {}
+        outcomes._entries.clear()
+        held["again"] = act(wrapped, "ace", "held-act-02")
+        return {}
+
+    wrapped = outcomes.recording(first, commands.lane_of)
+    act(wrapped, "ace", "held-act-02")
+    assert len(runs) == 1 and isinstance(held["again"], Conflict)
+    assert outcomes.unseen("ace") == ()
+    assert act(wrapped, "ace", "held-act-02") == {} and len(runs) == 2

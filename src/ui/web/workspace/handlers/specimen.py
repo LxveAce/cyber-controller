@@ -312,7 +312,7 @@ def stop(call, request: Empty) -> Stopped:
 @dataclass(frozen=True)
 class RefuseAsk:
     code: Literal["invalid", "denied", "missing", "stale", "conflict", "regraded", "rate",
-                  "closed", "unavailable", "duplicate"]
+                  "closed", "unavailable"]
 
 
 @specimen.query("specimen.refuse", label="Refuse", menu=MENU, needs=FIXTURE)
