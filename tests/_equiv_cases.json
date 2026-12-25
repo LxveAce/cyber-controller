@@ -22,20 +22,288 @@
         "name": "README.txt"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "AirTag Scanner ESP32-AirTag-Scanner",
+          "merged": true,
+          "name": "ESP32-AirTag-Scanner.bin",
+          "offset": "0x0",
+          "url": "https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner/releases/download/v1.2.0/ESP32-AirTag-Scanner.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "AirTag Scanner ESP32-S3-AirTag-Scanner",
+          "merged": true,
+          "name": "ESP32-S3-AirTag-Scanner.bin",
+          "offset": "0x0",
+          "url": "https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner/releases/download/v1.2.0/ESP32-S3-AirTag-Scanner.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "AirTag Scanner CYD-AirTag-Scanner",
+          "merged": true,
+          "name": "CYD-AirTag-Scanner.bin",
+          "offset": "0x0",
+          "url": "https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner/releases/download/v1.2.0/CYD-AirTag-Scanner.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "ESP32-AirTag-Scanner.bin",
+          "support": null,
+          "variants": [
+            "ESP32-AirTag-Scanner.bin",
+            "CYD-AirTag-Scanner.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "ESP32-S3-AirTag-Scanner.bin",
+          "support": null,
+          "variants": [
+            "ESP32-S3-AirTag-Scanner.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "airtag-scanner",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.2.0"
+    },
     "json_file": "airtag_scanner.json",
-    "oracle_class": "AirTagScannerProfile",
     "tag": "v1.2.0"
   },
   "bluejammer-bw16": {
     "assets": [],
+    "expected": {
+      "assets": [
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BlueJammer-V2 BW16 bundle [LAB-ONLY / illegal to operate]",
+          "name": "km0_boot_all.bin",
+          "sha256": "453c880307fc389009aa8a39c63da3d715b207ad797206c896cc691426daaa64",
+          "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/km0_boot_all.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BlueJammer-V2 BW16 bundle [LAB-ONLY / illegal to operate]",
+          "name": "km4_boot_all.bin",
+          "sha256": "05fbf808d43113eaf7c11b75091c986b817135f0c52eb9fa94bb9fe9f34b062c",
+          "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/km4_boot_all.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BlueJammer-V2 BW16 bundle [LAB-ONLY / illegal to operate]",
+          "name": "km0_km4_image2.bin",
+          "sha256": "615c382d48b89e1faceeba0ac586538894a21d4eeb4dc0c64027fcb271a84ef9",
+          "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/km0_km4_image2.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "AmebaD SRAM loader (shared with rtl8720)",
+          "name": "imgtool_flashloader_amebad.bin",
+          "sha256": "9307121385cb390dfd2da64da2c6c515f17b5a9556b3d04021487c9b9f220b55",
+          "url": "https://raw.githubusercontent.com/vampel/vampel.github.io/main/imgtool_flashloader_amebad.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        }
+      },
+      "danger": "illegal-tx",
+      "id": "bluejammer-bw16",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v0.2"
+    },
     "json_file": "bluejammer_bw16.json",
-    "oracle_class": "BlueJammerBw16Profile",
     "tag": "v0.2"
   },
   "bluejammer-esp32": {
     "assets": [],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "BlueJammer-V2 ESP32 app image [LAB-ONLY / illegal to operate]",
+          "merged": false,
+          "name": "BlueJammer-V2.ino.bin",
+          "offset": "0x10000",
+          "sha256": "6c77188ceb44a8a66126b87d51947403492d064f26e5596e21196626fd600a5b",
+          "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x10000",
+          "default": "BlueJammer-V2.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000"
+          ],
+          "variants": [
+            "BlueJammer-V2.ino.bin"
+          ]
+        }
+      },
+      "danger": "illegal-tx",
+      "id": "bluejammer-esp32",
+      "image_model": "multi-file-offsets",
+      "supports_suicide": false,
+      "tag": "v0.2"
+    },
     "json_file": "bluejammer_esp32.json",
-    "oracle_class": "BlueJammerEsp32Profile",
     "tag": "v0.2"
   },
   "bruce": {
@@ -69,14 +337,169 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "Bruce esp32",
+          "launcher": false,
+          "merged": true,
+          "name": "Bruce-esp32.bin",
+          "offset": "0x0",
+          "url": "https://example/Bruce-esp32.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "Bruce esp32 [LAUNCHER loader]",
+          "launcher": true,
+          "merged": true,
+          "name": "Bruce-LAUNCHER_esp32.bin",
+          "offset": "0x0",
+          "url": "https://example/Bruce-LAUNCHER_esp32.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Bruce esp32-s3-devkitc",
+          "launcher": false,
+          "merged": true,
+          "name": "Bruce-esp32-s3-devkitc.bin",
+          "offset": "0x0",
+          "url": "https://example/s3.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Bruce m5stack-cardputer",
+          "launcher": false,
+          "merged": true,
+          "name": "Bruce-m5stack-cardputer.bin",
+          "offset": "0x0",
+          "url": "https://example/card.bin"
+        },
+        {
+          "chip": "esp32c5",
+          "label": "Bruce esp32-c5",
+          "launcher": false,
+          "merged": true,
+          "name": "Bruce-esp32-c5.bin",
+          "offset": "0x0",
+          "url": "https://example/c5.bin"
+        },
+        {
+          "chip": "esp32c6",
+          "label": "Bruce esp32-c6",
+          "launcher": false,
+          "merged": true,
+          "name": "Bruce-esp32-c6.bin",
+          "offset": "0x0",
+          "url": "https://example/c6.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "Bruce-esp32.bin",
+          "support": null,
+          "variants": [
+            "Bruce-esp32.bin",
+            "Bruce-LAUNCHER_esp32.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "Bruce-esp32-c5.bin",
+          "support": null,
+          "variants": [
+            "Bruce-esp32-c5.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "Bruce-esp32-c6.bin",
+          "support": null,
+          "variants": [
+            "Bruce-esp32-c6.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "Bruce-esp32-s3-devkitc.bin",
+          "support": null,
+          "variants": [
+            "Bruce-esp32-s3-devkitc.bin",
+            "Bruce-m5stack-cardputer.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "bruce",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "1.15"
+    },
     "json_file": "bruce.json",
-    "oracle_class": "BruceProfile",
     "tag": "1.15"
   },
   "custom": {
     "assets": [],
+    "expected": {
+      "assets": [],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        }
+      },
+      "danger": "",
+      "id": "custom",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "local"
+    },
     "json_file": "custom.json",
-    "oracle_class": "CustomLocalProfile",
     "tag": "local"
   },
   "cyt-ng": {
@@ -98,8 +521,73 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "CYT-NG ChasingYourTailNG",
+          "merged": true,
+          "name": "ChasingYourTailNG.bin",
+          "offset": "0x0",
+          "url": "https://example/ChasingYourTailNG.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "CYT-NG CYT-NG-firmware-v1.2.0",
+          "merged": true,
+          "name": "CYT-NG-firmware-v1.2.0.bin",
+          "offset": "0x0",
+          "url": "https://example/CYT-NG-firmware-v1.2.0.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "ChasingYourTailNG.bin",
+          "support": null,
+          "variants": [
+            "ChasingYourTailNG.bin",
+            "CYT-NG-firmware-v1.2.0.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        }
+      },
+      "danger": "",
+      "id": "cyt-ng",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v2.0"
+    },
     "json_file": "cyt_ng.json",
-    "oracle_class": "CytNgProfile",
     "tag": "v2.0"
   },
   "esp32-div": {
@@ -117,8 +605,104 @@
         "name": "ESP32-DIV.ino"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32s3",
+          "label": "ESP32-DIV app image (ESP32-DIV.ino.bin)",
+          "merged": false,
+          "name": "ESP32-DIV.ino.bin",
+          "offset": "0x10000",
+          "url": "https://github.com/cifertech/ESP32-DIV/releases/download/v1.6.0/ESP32-DIV.ino.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "ESP32-DIV app image (ESP32-DIV-s3.bin)",
+          "merged": false,
+          "name": "ESP32-DIV-s3.bin",
+          "offset": "0x10000",
+          "url": "https://github.com/cifertech/ESP32-DIV/releases/download/v1.6.0/ESP32-DIV-s3.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": [
+            "0x1000",
+            "0x8000",
+            "0xe000"
+          ],
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": {
+            "error": "RuntimeError"
+          },
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": {
+            "error": "RuntimeError"
+          },
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": {
+            "error": "RuntimeError"
+          },
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": {
+            "error": "RuntimeError"
+          },
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x10000",
+          "default": "ESP32-DIV.ino.bin",
+          "support": [
+            "0x0",
+            "0x8000",
+            "0xe000"
+          ],
+          "variants": [
+            "ESP32-DIV.ino.bin",
+            "ESP32-DIV-s3.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "esp32-div",
+      "image_model": "multi-file-offsets",
+      "supports_suicide": true,
+      "tag": "v1.6.0"
+    },
     "json_file": "esp32_div.json",
-    "oracle_class": "Esp32DivProfile",
     "tag": "v1.6.0"
   },
   "flock-you": {
@@ -140,8 +724,74 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "Flock-You flock-you-esp32",
+          "merged": true,
+          "name": "flock-you-esp32.bin",
+          "offset": "0x0",
+          "url": "https://github.com/colonelpanichacks/flock-you/releases/download/v1.4/flock-you-esp32.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Flock-You flock-you-esp32-s3",
+          "merged": true,
+          "name": "flock-you-esp32-s3.bin",
+          "offset": "0x0",
+          "url": "https://github.com/colonelpanichacks/flock-you/releases/download/v1.4/flock-you-esp32-s3.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "flock-you-esp32.bin",
+          "support": null,
+          "variants": [
+            "flock-you-esp32.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "flock-you-esp32-s3.bin",
+          "support": null,
+          "variants": [
+            "flock-you-esp32-s3.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "flock-you",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.4"
+    },
     "json_file": "flock_you.json",
-    "oracle_class": "FlockYouProfile",
     "tag": "v1.4"
   },
   "ghostesp": {
@@ -187,8 +837,137 @@
         "name": "release-notes.txt"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "GhostESP esp32-generic",
+          "merged": true,
+          "name": "esp32-generic.zip",
+          "offset": "0x0",
+          "url": "https://example/esp32-generic.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "GhostESP esp32s3-generic",
+          "merged": true,
+          "name": "esp32s3-generic.zip",
+          "offset": "0x0",
+          "url": "https://example/esp32s3-generic.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "GhostESP ESP32-S3-DevKitC-1",
+          "merged": true,
+          "name": "ESP32-S3-DevKitC-1.zip",
+          "offset": "0x0",
+          "url": "https://example/ESP32-S3-DevKitC-1.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "GhostESP Cardputer",
+          "merged": true,
+          "name": "Cardputer.zip",
+          "offset": "0x0",
+          "url": "https://example/Cardputer.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "GhostESP CYD-2432S028",
+          "merged": true,
+          "name": "CYD-2432S028.zip",
+          "offset": "0x0",
+          "url": "https://example/CYD-2432S028.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32c5",
+          "label": "GhostESP ESP32-C5-DevKitC-1",
+          "merged": true,
+          "name": "ESP32-C5-DevKitC-1.zip",
+          "offset": "0x0",
+          "url": "https://example/ESP32-C5-DevKitC-1.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32c6",
+          "label": "GhostESP esp32c6-generic",
+          "merged": true,
+          "name": "esp32c6-generic.zip",
+          "offset": "0x0",
+          "url": "https://example/esp32c6-generic.zip",
+          "zip_member": "merged.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "GhostESP esp32-legacy",
+          "merged": true,
+          "name": "esp32-legacy.bin",
+          "offset": "0x0",
+          "url": "https://example/esp32-legacy.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "esp32-generic.zip",
+          "support": null,
+          "variants": [
+            "esp32-generic.zip",
+            "CYD-2432S028.zip",
+            "esp32-legacy.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "ESP32-C5-DevKitC-1.zip",
+          "support": null,
+          "variants": [
+            "ESP32-C5-DevKitC-1.zip"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "esp32c6-generic.zip",
+          "support": null,
+          "variants": [
+            "esp32c6-generic.zip"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "esp32s3-generic.zip",
+          "support": null,
+          "variants": [
+            "esp32s3-generic.zip",
+            "ESP32-S3-DevKitC-1.zip",
+            "Cardputer.zip"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "ghostesp",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.9.10"
+    },
     "json_file": "ghost_esp.json",
-    "oracle_class": "GhostEspProfile",
     "tag": "v1.9.10"
   },
   "halehound": {
@@ -210,8 +989,73 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "HaleHound CYD (merged full)",
+          "merged": true,
+          "name": "HaleHound-CYD-FULL.bin",
+          "offset": "0x0",
+          "url": "https://example/full.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "HaleHound CYD",
+          "merged": true,
+          "name": "HaleHound-CYD.bin",
+          "offset": "0x0",
+          "url": "https://example/base.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "HaleHound-CYD-FULL.bin",
+          "support": null,
+          "variants": [
+            "HaleHound-CYD-FULL.bin",
+            "HaleHound-CYD.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        }
+      },
+      "danger": "",
+      "id": "halehound",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.0"
+    },
     "json_file": "halehound.json",
-    "oracle_class": "HaleHoundProfile",
     "tag": "v1.0"
   },
   "marauder": {
@@ -257,8 +1101,139 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "Generic ESP32 / original v4 hardware (ILI9341)",
+          "name": "esp32_marauder_v8_old_hardware.bin",
+          "url": "https://example/esp32_marauder_v8_old_hardware.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "Generic ESP32 dev board, no display (LDDB/NodeMCU/Wemos)",
+          "name": "esp32_marauder_lddb.bin",
+          "url": "https://example/esp32_marauder_lddb.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "Official Marauder v6",
+          "name": "esp32_marauder_v6.bin",
+          "url": "https://example/esp32_marauder_v6.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Flipper MultiBoard / ESP32-S3",
+          "name": "esp32_marauder_multiboardS3.bin",
+          "url": "https://example/esp32_marauder_multiboardS3.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "M5Cardputer (ESP32-S3)",
+          "name": "esp32_marauder_m5cardputer.bin",
+          "url": "https://example/esp32_marauder_m5cardputer.bin"
+        },
+        {
+          "chip": "esp32s2",
+          "label": "Flipper Zero WiFi Dev Board (ESP32-S2)",
+          "name": "esp32_marauder_flipper.bin",
+          "url": "https://example/esp32_marauder_flipper.bin"
+        },
+        {
+          "chip": "esp32s2",
+          "label": "Rev Feather (ESP32-S2)",
+          "name": "esp32_marauder_rev_feather.bin",
+          "url": "https://example/esp32_marauder_rev_feather.bin"
+        },
+        {
+          "chip": "esp32c5",
+          "label": "Marauder Mini v3 (ESP32-C5)",
+          "name": "esp32_marauder_mini_v3.bin",
+          "url": "https://example/esp32_marauder_mini_v3.bin"
+        },
+        {
+          "chip": "esp32c5",
+          "label": "ESP32-C5-DevKitC-1 (BFFB v2)",
+          "name": "esp32_marauder_esp32c5devkitc1.bin",
+          "url": "https://example/esp32_marauder_esp32c5devkitc1.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x10000",
+          "default": "esp32_marauder_v8_old_hardware.bin",
+          "support": [
+            "0x1000",
+            "0x8000",
+            "0xe000"
+          ],
+          "variants": [
+            "esp32_marauder_v8_old_hardware.bin",
+            "esp32_marauder_lddb.bin",
+            "esp32_marauder_v6.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x10000",
+          "default": null,
+          "support": {
+            "error": "RuntimeError"
+          },
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x10000",
+          "default": "esp32_marauder_esp32c5devkitc1.bin",
+          "support": {
+            "error": "Refused"
+          },
+          "variants": [
+            "esp32_marauder_mini_v3.bin",
+            "esp32_marauder_esp32c5devkitc1.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x10000",
+          "default": null,
+          "support": {
+            "error": "Refused"
+          },
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x10000",
+          "default": "esp32_marauder_flipper.bin",
+          "support": [
+            "0x1000",
+            "0x8000",
+            "0xe000"
+          ],
+          "variants": [
+            "esp32_marauder_flipper.bin",
+            "esp32_marauder_rev_feather.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x10000",
+          "default": "esp32_marauder_multiboardS3.bin",
+          "support": [
+            "0x0",
+            "0x8000",
+            "0xe000"
+          ],
+          "variants": [
+            "esp32_marauder_multiboardS3.bin",
+            "esp32_marauder_m5cardputer.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "marauder",
+      "image_model": "multi-file-offsets",
+      "supports_suicide": true,
+      "tag": "v1.5.0"
+    },
     "json_file": "marauder.json",
-    "oracle_class": "MarauderProfile",
     "tag": "v1.5.0"
   },
   "meshtastic": {
@@ -296,8 +1271,366 @@
         "name": "device-install.sh"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32",
+          "label": "Meshtastic tbeam",
+          "merged": true,
+          "name": "meshtastic-tbeam-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tbeam-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32",
+          "label": "Meshtastic tlora-v2-1-1_6",
+          "merged": true,
+          "name": "meshtastic-tlora-v2-1-1_6-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tlora-v2-1-1_6-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32",
+          "label": "Meshtastic rak11200",
+          "merged": true,
+          "name": "meshtastic-rak11200-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-rak11200-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32",
+          "label": "Meshtastic station-g1",
+          "merged": true,
+          "name": "meshtastic-station-g1-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-station-g1-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32",
+          "label": "Meshtastic nano-g1",
+          "merged": true,
+          "name": "meshtastic-nano-g1-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-nano-g1-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32",
+          "label": "Meshtastic m5stack-coreink",
+          "merged": true,
+          "name": "meshtastic-m5stack-coreink-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32-2.7.15.abc1234.zip",
+          "zip_member": "firmware-m5stack-coreink-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic heltec-v3",
+          "merged": true,
+          "name": "meshtastic-heltec-v3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-v3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic heltec-v4",
+          "merged": true,
+          "name": "meshtastic-heltec-v4-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-v4-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic heltec-wireless-tracker",
+          "merged": true,
+          "name": "meshtastic-heltec-wireless-tracker-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-wireless-tracker-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic heltec-wireless-tracker-v2",
+          "merged": true,
+          "name": "meshtastic-heltec-wireless-tracker-v2-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-wireless-tracker-v2-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic heltec-wsl-v3",
+          "merged": true,
+          "name": "meshtastic-heltec-wsl-v3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-wsl-v3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic tbeam-s3-core",
+          "merged": true,
+          "name": "meshtastic-tbeam-s3-core-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tbeam-s3-core-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic t-deck",
+          "merged": true,
+          "name": "meshtastic-t-deck-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-t-deck-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic t-deck-pro",
+          "merged": true,
+          "name": "meshtastic-t-deck-pro-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-t-deck-pro-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic t-watch-s3",
+          "merged": true,
+          "name": "meshtastic-t-watch-s3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-t-watch-s3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic t-eth-elite",
+          "merged": true,
+          "name": "meshtastic-t-eth-elite-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-t-eth-elite-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic seeed-xiao-s3",
+          "merged": true,
+          "name": "meshtastic-seeed-xiao-s3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-seeed-xiao-s3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic station-g2",
+          "merged": true,
+          "name": "meshtastic-station-g2-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-station-g2-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic station-g3",
+          "merged": true,
+          "name": "meshtastic-station-g3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-station-g3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic tlora-t3s3-v1",
+          "merged": true,
+          "name": "meshtastic-tlora-t3s3-v1-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tlora-t3s3-v1-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic tlora-pager",
+          "merged": true,
+          "name": "meshtastic-tlora-pager-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tlora-pager-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic m5stack-cores3",
+          "merged": true,
+          "name": "meshtastic-m5stack-cores3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-m5stack-cores3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic picomputer-s3",
+          "merged": true,
+          "name": "meshtastic-picomputer-s3-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-picomputer-s3-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "Meshtastic unphone",
+          "merged": true,
+          "name": "meshtastic-unphone-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32s3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-unphone-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32s3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32c3",
+          "label": "Meshtastic heltec-hru-3601",
+          "merged": true,
+          "name": "meshtastic-heltec-hru-3601-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32c3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-hru-3601-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32c3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32c3",
+          "label": "Meshtastic heltec-ht62-esp32c3-sx1262",
+          "merged": true,
+          "name": "meshtastic-heltec-ht62-esp32c3-sx1262-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32c3-2.7.15.abc1234.zip",
+          "zip_member": "firmware-heltec-ht62-esp32c3-sx1262-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32c3-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32c6",
+          "label": "Meshtastic m5stack-unitc6l",
+          "merged": true,
+          "name": "meshtastic-m5stack-unitc6l-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32c6-2.7.15.abc1234.zip",
+          "zip_member": "firmware-m5stack-unitc6l-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32c6-2.7.15.abc1234.zip"
+        },
+        {
+          "chip": "esp32c6",
+          "label": "Meshtastic tlora-c6",
+          "merged": true,
+          "name": "meshtastic-tlora-c6-2.7.15.abc1234",
+          "offset": "0x0",
+          "url": "https://github.com/meshtastic/firmware/releases/download/v2.7.15/firmware-esp32c6-2.7.15.abc1234.zip",
+          "zip_member": "firmware-tlora-c6-2.7.15.abc1234.factory.bin",
+          "zip_name": "firmware-esp32c6-2.7.15.abc1234.zip"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "meshtastic-tbeam-2.7.15.abc1234",
+          "support": null,
+          "variants": [
+            "meshtastic-tbeam-2.7.15.abc1234",
+            "meshtastic-tlora-v2-1-1_6-2.7.15.abc1234",
+            "meshtastic-rak11200-2.7.15.abc1234",
+            "meshtastic-station-g1-2.7.15.abc1234",
+            "meshtastic-nano-g1-2.7.15.abc1234",
+            "meshtastic-m5stack-coreink-2.7.15.abc1234"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "meshtastic-heltec-hru-3601-2.7.15.abc1234",
+          "support": null,
+          "variants": [
+            "meshtastic-heltec-hru-3601-2.7.15.abc1234",
+            "meshtastic-heltec-ht62-esp32c3-sx1262-2.7.15.abc1234"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "meshtastic-m5stack-unitc6l-2.7.15.abc1234",
+          "support": null,
+          "variants": [
+            "meshtastic-m5stack-unitc6l-2.7.15.abc1234",
+            "meshtastic-tlora-c6-2.7.15.abc1234"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "meshtastic-heltec-v3-2.7.15.abc1234",
+          "support": null,
+          "variants": [
+            "meshtastic-heltec-v3-2.7.15.abc1234",
+            "meshtastic-heltec-v4-2.7.15.abc1234",
+            "meshtastic-heltec-wireless-tracker-2.7.15.abc1234",
+            "meshtastic-heltec-wireless-tracker-v2-2.7.15.abc1234",
+            "meshtastic-heltec-wsl-v3-2.7.15.abc1234",
+            "meshtastic-tbeam-s3-core-2.7.15.abc1234",
+            "meshtastic-t-deck-2.7.15.abc1234",
+            "meshtastic-t-deck-pro-2.7.15.abc1234",
+            "meshtastic-t-watch-s3-2.7.15.abc1234",
+            "meshtastic-t-eth-elite-2.7.15.abc1234",
+            "meshtastic-seeed-xiao-s3-2.7.15.abc1234",
+            "meshtastic-station-g2-2.7.15.abc1234",
+            "meshtastic-station-g3-2.7.15.abc1234",
+            "meshtastic-tlora-t3s3-v1-2.7.15.abc1234",
+            "meshtastic-tlora-pager-2.7.15.abc1234",
+            "meshtastic-m5stack-cores3-2.7.15.abc1234",
+            "meshtastic-picomputer-s3-2.7.15.abc1234",
+            "meshtastic-unphone-2.7.15.abc1234"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "meshtastic",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v2.7.15"
+    },
     "json_file": "meshtastic.json",
-    "oracle_class": "MeshtasticProfile",
     "tag": "v2.7.15"
   },
   "minigotchi-v3": {
@@ -335,8 +1668,138 @@
         "name": "minigotchi-source.tar.gz"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32s3",
+          "label": "MinigotchiV3 minigotchi-v3-cardputer.bin",
+          "merged": true,
+          "name": "minigotchi-v3-cardputer.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-v3-cardputer.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "MinigotchiV3 minigotchi-generic-s3.bin",
+          "merged": true,
+          "name": "minigotchi-generic-s3.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-generic-s3.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "MinigotchiV3 minigotchi-v3-cyd.bin",
+          "merged": true,
+          "name": "minigotchi-v3-cyd.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-v3-cyd.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "MinigotchiV3 minigotchi-wroom32.bin",
+          "merged": true,
+          "name": "minigotchi-wroom32.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-wroom32.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "MinigotchiV3 minigotchi-v3-esp32.bin",
+          "merged": true,
+          "name": "minigotchi-v3-esp32.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-v3-esp32.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "MinigotchiV3 minigotchi-v3.bin",
+          "merged": true,
+          "name": "minigotchi-v3.bin",
+          "offset": "0x0",
+          "url": "https://example/minigotchi-v3.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cyd.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cyd.bin",
+            "minigotchi-wroom32.bin",
+            "minigotchi-v3-esp32.bin",
+            "minigotchi-v3.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cardputer.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cardputer.bin",
+            "minigotchi-generic-s3.bin",
+            "minigotchi-v3-cyd.bin",
+            "minigotchi-wroom32.bin",
+            "minigotchi-v3-esp32.bin",
+            "minigotchi-v3.bin"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cardputer.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cardputer.bin",
+            "minigotchi-generic-s3.bin",
+            "minigotchi-v3-cyd.bin",
+            "minigotchi-wroom32.bin",
+            "minigotchi-v3-esp32.bin",
+            "minigotchi-v3.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cardputer.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cardputer.bin",
+            "minigotchi-generic-s3.bin",
+            "minigotchi-v3-cyd.bin",
+            "minigotchi-wroom32.bin",
+            "minigotchi-v3-esp32.bin",
+            "minigotchi-v3.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cardputer.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cardputer.bin",
+            "minigotchi-generic-s3.bin",
+            "minigotchi-v3-cyd.bin",
+            "minigotchi-wroom32.bin",
+            "minigotchi-v3-esp32.bin",
+            "minigotchi-v3.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "minigotchi-v3-cardputer.bin",
+          "support": null,
+          "variants": [
+            "minigotchi-v3-cardputer.bin",
+            "minigotchi-generic-s3.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "minigotchi-v3",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v3.1.0"
+    },
     "json_file": "minigotchi.json",
-    "oracle_class": "MinigotchiV3Profile",
     "tag": "v3.1.0"
   },
   "momentum": {
@@ -362,8 +1825,90 @@
         "name": "flipper-z-f7-full-mntm-009.dfu"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "flipper",
+          "flash_method": "qflipper",
+          "label": "Momentum flipper-z-f7-update-mntm-009.tgz",
+          "merged": true,
+          "name": "flipper-z-f7-update-mntm-009.tgz",
+          "offset": "0x0",
+          "url": "https://example.com/a.tgz"
+        },
+        {
+          "chip": "flipper",
+          "flash_method": "qflipper",
+          "label": "Momentum flipper-z-f7-update-mntm-009.tar.gz",
+          "merged": true,
+          "name": "flipper-z-f7-update-mntm-009.tar.gz",
+          "offset": "0x0",
+          "url": "https://example.com/b.tar.gz"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-mntm-009.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-mntm-009.tgz",
+            "flipper-z-f7-update-mntm-009.tar.gz"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "momentum",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "mntm-009"
+    },
     "json_file": "flipper_momentum.json",
-    "oracle_class": "MomentumProfile",
     "tag": "mntm-009"
   },
   "oui-spy": {
@@ -389,14 +1934,196 @@
         "name": "README.md"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32s3",
+          "label": "OUI-Spy oui-spy-unified-blue",
+          "merged": true,
+          "name": "oui-spy-unified-blue.bin",
+          "offset": "0x0",
+          "url": "https://github.com/colonelpanichacks/oui-spy-unified-blue/releases/download/v1.4.0/oui-spy-unified-blue.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "OUI-Spy oui-spy-tdisplay-s3",
+          "merged": true,
+          "name": "oui-spy-tdisplay-s3.bin",
+          "offset": "0x0",
+          "url": "https://github.com/colonelpanichacks/oui-spy-unified-blue/releases/download/v1.4.0/oui-spy-tdisplay-s3.bin"
+        },
+        {
+          "chip": "esp32s3",
+          "label": "OUI-Spy oui-spy-xiao-s3",
+          "merged": true,
+          "name": "oui-spy-xiao-s3.bin",
+          "offset": "0x0",
+          "url": "https://github.com/colonelpanichacks/oui-spy-unified-blue/releases/download/v1.4.0/oui-spy-xiao-s3.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "oui-spy-unified-blue.bin",
+          "support": null,
+          "variants": [
+            "oui-spy-unified-blue.bin",
+            "oui-spy-tdisplay-s3.bin",
+            "oui-spy-xiao-s3.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "oui-spy",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.4.0"
+    },
     "json_file": "oui_spy.json",
-    "oracle_class": "OuiSpyProfile",
     "tag": "v1.4.0"
   },
   "rtl8720": {
     "assets": [],
+    "expected": {
+      "assets": [
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BW16 Vampire Deauther bundle (dual-band 2.4/5 GHz)",
+          "name": "km0_boot_all.bin",
+          "sha256": "453c880307fc389009aa8a39c63da3d715b207ad797206c896cc691426daaa64",
+          "url": "https://raw.githubusercontent.com/vampel/vampel.github.io/main/km0_boot_all.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BW16 Vampire Deauther bundle (dual-band 2.4/5 GHz)",
+          "name": "km4_boot_all.bin",
+          "sha256": "05fbf808d43113eaf7c11b75091c986b817135f0c52eb9fa94bb9fe9f34b062c",
+          "url": "https://raw.githubusercontent.com/vampel/vampel.github.io/main/km4_boot_all.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BW16 Vampire Deauther bundle (dual-band 2.4/5 GHz)",
+          "name": "km0_km4_image2.bin",
+          "sha256": "6f6b12511d3f16e2dff3b136dcc6d6f5a6d48051d848ea5d3bbffe97c19e2e13",
+          "url": "https://raw.githubusercontent.com/vampel/vampel.github.io/main/km0_km4_image2.bin"
+        },
+        {
+          "bundle": true,
+          "chip": "rtl8720",
+          "label": "BW16 Vampire Deauther bundle (dual-band 2.4/5 GHz)",
+          "name": "imgtool_flashloader_amebad.bin",
+          "sha256": "9307121385cb390dfd2da64da2c6c515f17b5a9556b3d04021487c9b9f220b55",
+          "url": "https://raw.githubusercontent.com/vampel/vampel.github.io/main/imgtool_flashloader_amebad.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "km0_boot_all.bin",
+          "support": null,
+          "variants": [
+            "km0_boot_all.bin",
+            "km4_boot_all.bin",
+            "km0_km4_image2.bin",
+            "imgtool_flashloader_amebad.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "rtl8720",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "vampire"
+    },
     "json_file": "rtl8720.json",
-    "oracle_class": "RtlAmeba8720Profile",
     "tag": "vampire"
   },
   "sky-spy": {
@@ -418,8 +2145,74 @@
         "name": "source.tar.gz"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "esp32s3",
+          "label": "Sky-Spy Sky-Spy_esp32s3",
+          "merged": true,
+          "name": "Sky-Spy_esp32s3.bin",
+          "offset": "0x0",
+          "url": "https://example.com/Sky-Spy_esp32s3.bin"
+        },
+        {
+          "chip": "esp32",
+          "label": "Sky-Spy Sky-Spy_wroom32",
+          "merged": true,
+          "name": "Sky-Spy_wroom32.bin",
+          "offset": "0x0",
+          "url": "https://example.com/Sky-Spy_wroom32.bin"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "Sky-Spy_wroom32.bin",
+          "support": null,
+          "variants": [
+            "Sky-Spy_wroom32.bin"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": null,
+          "support": null,
+          "variants": []
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "Sky-Spy_esp32s3.bin",
+          "support": null,
+          "variants": [
+            "Sky-Spy_esp32s3.bin"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "sky-spy",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "v1.4"
+    },
     "json_file": "sky_spy.json",
-    "oracle_class": "SkySpyProfile",
     "tag": "v1.4"
   },
   "unleashed": {
@@ -445,8 +2238,90 @@
         "name": "flipper-z-f7-full-unlshd-079.dfu"
       }
     ],
+    "expected": {
+      "assets": [
+        {
+          "chip": "flipper",
+          "flash_method": "qflipper",
+          "label": "Unleashed flipper-z-f7-update-unlshd-079.tgz",
+          "merged": true,
+          "name": "flipper-z-f7-update-unlshd-079.tgz",
+          "offset": "0x0",
+          "url": "https://github.com/DarkFlippers/unleashed-firmware/releases/download/unlshd-079/flipper-z-f7-update-unlshd-079.tgz"
+        },
+        {
+          "chip": "flipper",
+          "flash_method": "qflipper",
+          "label": "Unleashed flipper-z-f7-update-unlshd-079.tar.gz",
+          "merged": true,
+          "name": "flipper-z-f7-update-unlshd-079.tar.gz",
+          "offset": "0x0",
+          "url": "https://github.com/DarkFlippers/unleashed-firmware/releases/download/unlshd-079/flipper-z-f7-update-unlshd-079.tar.gz"
+        }
+      ],
+      "chips": {
+        "esp32": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        },
+        "esp32c3": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        },
+        "esp32c5": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        },
+        "esp32c6": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        },
+        "esp32s2": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        },
+        "esp32s3": {
+          "app_offset": "0x0",
+          "default": "flipper-z-f7-update-unlshd-079.tgz",
+          "support": null,
+          "variants": [
+            "flipper-z-f7-update-unlshd-079.tgz",
+            "flipper-z-f7-update-unlshd-079.tar.gz"
+          ]
+        }
+      },
+      "danger": "",
+      "id": "unleashed",
+      "image_model": "merged-single-bin",
+      "supports_suicide": false,
+      "tag": "unlshd-079"
+    },
     "json_file": "flipper_unleashed.json",
-    "oracle_class": "UnleashedProfile",
     "tag": "unlshd-079"
   }
 }
