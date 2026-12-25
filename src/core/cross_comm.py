@@ -434,20 +434,20 @@ class AutoRouter:
                 with self._lock:
                     self._trying.discard(cooldown_key)
 
-    def _refuse(self, rule: RoutingRule, target_key: str, reason: str, kind: str) -> None:
+    def _refuse(self, rule: RoutingRule, target_key: str, reason: str, kind: str) -> bool:
         """Record that *rule* did not fire for *target_key*, unless the same refusal was recorded
         within :data:`REFUSAL_QUIET_SECONDS`: a board reports a target in range many times a
         minute, and the rules' history must keep room for what rules sent. *kind* is
         :data:`_STANDING` for a refusal of what the rule would send, which holds until the
         rule changes, or :data:`_PASSING` for one of the moment, such as a busy port, which is
-        tried again on the next sighting."""
+        tried again on the next sighting. Gives whether it was recorded."""
         now = time.monotonic()
         key = (rule.name, target_key)
         with self._lock:
             earlier = self._refused.get(key)
             if earlier is not None and earlier[1:] == (kind, reason) and (
                     now - earlier[0] < REFUSAL_QUIET_SECONDS):
-                return
+                return False
             self._refused[key] = (now, kind, reason)
             if len(self._refused) > 4096:
                 self._refused = {k: t for k, t in self._refused.items()
@@ -455,6 +455,7 @@ class AutoRouter:
         log.warning("AutoRouter: rule %r did not fire for %s: %s", rule.name, target_key, reason)
         self._bus.publish("route.refused", {
             "rule": rule.name, "port": rule.device_port, "reason": reason})
+        return True
 
     def _stamp(self, cooldown_key: tuple[str, str], now: float) -> None:
         """Start the cooldown of a fire that went out, or may have."""
@@ -476,7 +477,9 @@ class AutoRouter:
         # Some devices use the mac field for a frequency, UID or scan index. Only a MAC
         # placeholder requires an address. _safe_render still sanitizes every value.
         if "{mac}" in rule.command_template and mac and not _MAC_RE.match(str(mac)):
-            self._refuse(rule, target_key, "the target's address is not a MAC address", _STANDING)
+            if self._refuse(rule, target_key, "the target's address is not a MAC address",
+                            _STANDING):
+                log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)
             return False
         cmd = _safe_render(rule.command_template, mac, ssid, channel)
         refusal = self._refusal(rule, ssid, cmd)

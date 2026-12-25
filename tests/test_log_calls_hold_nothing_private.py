@@ -48,7 +48,7 @@ ALLOWED = [
      "what it could not use."),
     ('src/core/cross_comm.py',
      'log.warning("AutoRouter: rule %r did not fire for %s: %s", rule.name, target_key, '
-     'refusal)',
+     'reason)',
      "Names the target a rule did not fire for: for a Wi-Fi target its MAC, which a report "
      "takes out (diagnostics.redact). A person who set the rule needs to see which one."),
     ('src/core/cross_comm.py',
