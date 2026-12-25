@@ -1168,7 +1168,7 @@ def test_a_scan_started_between_the_parse_and_the_lists_read_gives_record_and_ro
     assert inbox.only()[0].run == int(row["scan_epoch"])
 
 
-def test_closing_the_ingestor_shuts_its_feed_to_new_handlers_and_to_later_lines(rig):
+def test_closing_the_ingestor_shuts_its_feed_to_new_handlers_and_to_later_lines(rig, caplog):
     ingestor, connection = rig.wire()
     inbox = listen(ingestor.feed)
     callback = connection.callbacks[0]
@@ -1176,13 +1176,148 @@ def test_closing_the_ingestor_shuts_its_feed_to_new_handlers_and_to_later_lines(
     settle(ingestor.feed)
     assert len(inbox.got) == 1
 
-    ingestor.close()
+    assert ingestor.feed_closing is None
+    with caplog.at_level(logging.DEBUG, logger=target_ingest.__name__):
+        ingestor.close()
 
-    with pytest.raises(RuntimeError, match="shut down"):
-        ingestor.feed.on(Inbox(), name="a late mailbox", queue=1, at_close=AtClose.DROP)
+    assert_shut(ingestor.feed)
     callback(AP_LINE)
     assert len(inbox.got) == 1
     assert ingestor.feed.handlers() == ()
+    left = ingestor.feed_closing
+    assert (left.lost, left.in_flight, left.resolved, left.names) == (0, 0, True, ())
+    assert logged(caplog, logging.WARNING) == [], "a clean shutdown was logged as a loss"
+
+
+def assert_shut(feed: EventFeed) -> None:
+    with pytest.raises(RuntimeError, match="shut down"):
+        feed.on(Inbox(), name="a late mailbox", queue=1, at_close=AtClose.DROP)
+
+
+def test_a_close_that_runs_out_of_time_on_a_running_callback_still_shuts_the_feed(rig):
+    parsing, go_on = threading.Event(), threading.Event()
+
+    def slow():
+        parsing.set()
+        assert go_on.wait(PATIENCE)
+        return ap_event()
+
+    ingestor, connection = rig.wire(Says({"slow": slow}))
+    inbox = listen(ingestor.feed)
+    reader = threading.Thread(target=connection.feed, args=("slow",), daemon=True)
+    reader.start()
+    assert parsing.wait(PATIENCE)
+
+    with pytest.raises(TimeoutError, match="callbacks did not finish"):
+        ingestor.close(timeout=0.05)
+
+    assert_shut(ingestor.feed)
+    assert ingestor.feed_closing.wait(PATIENCE)
+    go_on.set()
+    reader.join(PATIENCE)
+    assert not reader.is_alive() and inbox.got == []
+
+
+def test_a_close_that_a_connection_would_not_let_go_of_still_shuts_the_feed(rig):
+    ingestor, _ = rig.wire(connection=StuckOnce())
+
+    with pytest.raises(RuntimeError, match="would not let go"):
+        ingestor.close()
+
+    assert_shut(ingestor.feed)
+    assert ingestor.feed_closing.wait(PATIENCE)
+
+
+def test_a_close_refused_from_inside_a_line_callback_leaves_the_feed_up(rig):
+    """A callback cannot close its own scope. The close is refused before anything is
+    fenced, lines are still read afterwards, and so their records are still published."""
+    ingestor, connection = rig.wire()
+    refused = []
+
+    def close(event, port):
+        with pytest.raises(RuntimeError, match="its own active callback"):
+            ingestor.close()
+        refused.append(port)
+
+    ingestor.add_event_observer(close)
+    inbox = listen(ingestor.feed)
+
+    connection.feed(AP_LINE)
+    connection.feed(AP_LINE)
+    settle(ingestor.feed)
+
+    assert refused == [PORT, PORT] and ingestor.feed_closing is None
+    assert [heard.seq for heard in inbox.heards] == [1, 2], "a refused close shut the feed"
+
+
+def test_a_second_close_does_not_log_the_first_ones_loss_again(rig, caplog):
+    inside, free = threading.Event(), threading.Event()
+
+    def slow(event, heard):
+        inside.set()
+        assert free.wait(PATIENCE)
+
+    ingestor, connection = rig.wire()
+    ingestor.feed.on(slow, name="a slow drain", queue=8, at_close=AtClose.DRAIN)
+    connection.feed(AP_LINE)
+    assert inside.wait(PATIENCE)
+    connection.feed(AP_LINE)
+
+    with caplog.at_level(logging.DEBUG, logger=target_ingest.__name__):
+        ingestor.close(timeout=0.05)
+        left = ingestor.feed_closing
+        ingestor.close(timeout=0.05)
+
+    assert ingestor.feed_closing is left and left.lost == 1
+    assert len(logged(caplog, logging.WARNING)) == 1
+    free.set()
+    assert left.wait(PATIENCE)
+
+
+def test_a_fault_in_shutting_the_feed_does_not_take_the_place_of_the_closes_own(
+        rig, monkeypatch):
+    def broken(deadline_s):
+        raise ValueError("the feed would not shut")
+
+    ingestor, _ = rig.wire(connection=StuckOnce())
+    with monkeypatch.context() as patched:
+        patched.setattr(ingestor.feed, "shutdown", broken)
+
+        with pytest.raises(RuntimeError, match="would not let go") as raised:
+            ingestor.close()
+
+    assert type(raised.value.__cause__) is ValueError
+    assert ingestor.feed_closing is None
+
+
+def test_what_shutting_the_feed_lost_is_kept_and_logged_by_its_counts_and_handler_names(
+        rig, caplog):
+    inside, free, handed = threading.Event(), threading.Event(), []
+
+    def slow(event, heard):
+        handed.append(heard.seq)
+        inside.set()
+        assert free.wait(PATIENCE)
+
+    ingestor, connection = rig.wire()
+    ingestor.feed.on(slow, name="a slow drain", queue=8, at_close=AtClose.DRAIN)
+    connection.feed(AP_LINE)
+    assert inside.wait(PATIENCE)
+    connection.feed(AP_LINE)
+    connection.feed(CLIENT_LINE)
+
+    with caplog.at_level(logging.DEBUG, logger=target_ingest.__name__):
+        ingestor.close(timeout=0.2)
+
+    left = ingestor.feed_closing
+    assert (left.lost, left.in_flight, left.resolved, left.names) == (
+        2, 1, False, ("a slow drain",))
+    said = logged(caplog, logging.WARNING)
+    assert said == ["TargetIngestor: the feed shut down with 2 records lost and 1 calls "
+                    "still running, not resolved: a slow drain"]
+    assert holds_nothing_of(said, "MyLab", "DE:AD:BE:EF:00:11", "11:22:33:44:55:66")
+    free.set()
+    assert left.wait(PATIENCE) and handed == [1]
 
 
 @pytest.mark.parametrize("timeout, left", [(None, 5.0), (2.0, 1.25), (0.5, 0.0)],

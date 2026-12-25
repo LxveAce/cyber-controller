@@ -131,6 +131,9 @@ class TargetIngestor:
         # Each sighting is also published here once, as a record, beside the route the
         # observers are on. It starts no thread until a reader registers a mailbox.
         self.feed = EventFeed()
+        #: What shutting the feed down left behind, once ``close`` has shut it: the records
+        #: it lost and the calls still running. None until then.
+        self.feed_closing: Closing | None = None
 
     def attach(self, conn: Any, protocol: Any) -> Callable[[str], None]:
         """Register an on_line handler on *conn* that parses each line with *protocol* and adds any
@@ -405,19 +408,44 @@ class TargetIngestor:
     def close(self, timeout: float | None = 5.0) -> None:
         """Fence pending line callbacks, detach each connection owned by this ingestor, then
         shut its feed down. *timeout* is one deadline for all of it: a mailbox that drains is
-        given what is left of it by then."""
+        given what is left of it by then. The feed is shut down on every way out, and an
+        error from an earlier step is the one that leaves."""
         began = time.monotonic()
-        self._callbacks.close(timeout)
-        with self._ble_lock:
-            connections = [session[2] for session in self._ble_sessions.values()]
-        for conn in connections:
-            self.detach(conn, strict=True)
-        with self._attachment_lock:
-            for entry in list(self._pending_removals):
-                self._remove_pending(entry)
-        self._event_observers.clear()
+        try:
+            self._callbacks.close(timeout)
+            with self._ble_lock:
+                connections = [session[2] for session in self._ble_sessions.values()]
+            for conn in connections:
+                self.detach(conn, strict=True)
+            with self._attachment_lock:
+                for entry in list(self._pending_removals):
+                    self._remove_pending(entry)
+            self._event_observers.clear()
+        except BaseException as original:
+            # A close refused outright leaves the fence open and lines still read, and the
+            # feed stays up with them. Once the fence has closed no line is read again.
+            if self._callbacks.closed:
+                try:
+                    self._shut_feed(began, timeout)
+                except BaseException as shut_error:
+                    raise original from shut_error
+            raise
+        self._shut_feed(began, timeout)
+
+    def _shut_feed(self, began: float, timeout: float | None) -> None:
+        """Shut the feed down with what is left of a close's deadline, and keep what that
+        left behind. A loss is logged once, by its counts and the names the listenings
+        were registered under, which hold nothing of a record."""
         left = 5.0 if timeout is None else max(0.0, timeout - (time.monotonic() - began))
-        self.feed.shutdown(deadline_s=left)
+        closing = self.feed.shutdown(deadline_s=left)
+        if self.feed_closing is not None:
+            return
+        self.feed_closing = closing
+        lost, running, names = closing.lost, closing.in_flight, closing.names
+        if lost or names:
+            log.warning("TargetIngestor: the feed shut down with %d records lost and %d calls "
+                        "still running, not resolved: %s", lost, running,
+                        ", ".join(names) or "none")
 
     def ble_observations(self) -> list[dict]:
         """Detached oldest-to-newest snapshot of the BLE observations the list keeps.
