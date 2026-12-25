@@ -1,0 +1,491 @@
+"""The bridge reads an old name and its dict into a record, and gives a record back to the old
+route as a name, a dict and the line. It is the one place that knows the old keys, and it never
+raises for what a board gave.
+"""
+from __future__ import annotations
+
+import collections
+import dataclasses
+
+import pytest
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.observe.bridge import OldView, typed
+from src.core.observe.feed import Heard, Link
+from src.core.target_ingest import TargetIngestor
+from src.protocols.base import ParsedEvent
+from src.protocols.events import (
+    ApListed,
+    ApSeen,
+    BleReport,
+    BleSeen,
+    ClientSeen,
+    LineKind,
+    Mac,
+    ReportForm,
+    TextLine,
+)
+
+AP = Mac("AA:BB:CC:DD:EE:FF")
+STATION = Mac("11:22:33:44:55:66")
+
+
+def fields(made) -> dict:
+    return dataclasses.asdict(made)
+
+
+def test_an_access_point_is_read_field_by_field():
+    given = {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", "channel": 6, "rssi": -42,
+             "encryption": "WPA2", "band": "2.4", "run": 3, "index": 7, "name_incomplete": True}
+
+    made = typed("ap_found", given)
+
+    assert type(made) is ApSeen
+    assert fields(made) == dict(address=AP, name="Home", name_incomplete=True, channel=6,
+                                rssi=-42, auth="WPA2", band="2.4", rogue=False, run=3, number=7)
+
+
+def test_an_access_point_with_little_said_has_none_where_nothing_was_given():
+    made = typed("ap_found", {"bssid": "AA-BB-CC-DD-EE-FF"})
+
+    assert fields(made) == dict(address=AP, name=None, name_incomplete=False, channel=None,
+                                rssi=None, auth="", band="", rogue=False, run=None, number=None)
+
+
+def test_a_rogue_access_point_is_an_access_point_marked_rogue():
+    made = typed("rogue_ap", {"bssid": "aabbccddeeff", "ssid": "Evil Twin", "rssi": "-30"})
+
+    assert type(made) is ApSeen and made.rogue is True and made.event_type == "rogue_ap"
+    assert (made.address, made.name, made.rssi) == (AP, "Evil Twin", -30)
+    assert typed("rogue_ap", {"ssid": "Evil Twin", "index": 1, "run": 1}) is None
+
+
+def test_an_access_point_with_a_number_a_run_and_no_address_is_listed():
+    given = {"ssid": "Listed", "index": 4, "run": 2, "said_bssid": "aa:bb", "channel": 11,
+             "rssi": -70, "doubt": "address"}
+
+    made = typed("ap_found", given)
+
+    assert type(made) is ApListed
+    assert fields(made) == dict(run=2, number=4, name="Listed", name_incomplete=False,
+                                said_address="aa:bb", channel=11, rssi=-70)
+    assert fields(typed("ap_found", {"index": 0, "run": 0})) == dict(
+        run=0, number=0, name="", name_incomplete=False, said_address="", channel=None,
+        rssi=None)
+
+
+@pytest.mark.parametrize("given", [
+    {"ssid": "Listed", "index": 4}, {"ssid": "Listed", "run": 2},
+    {"ssid": "Listed", "index": 4, "run": None}, {"ssid": "Listed", "index": True, "run": 2},
+    {"ssid": "Listed", "index": 4, "run": -1}, {"ssid": "Listed"}, {},
+    {"bssid": "aa:bb:cc:dd:ee", "ssid": "Short address"},
+    {"bssid": "", "index": 4, "run": 2.5},
+], ids=repr)
+def test_an_access_point_with_no_address_and_not_both_numbers_is_nothing(given):
+    assert typed("ap_found", given) is None
+
+
+def test_an_access_point_with_an_address_a_number_and_no_run_has_neither():
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "index": 5})
+    other = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "run": 5, "index": "x"})
+
+    assert type(made) is ApSeen and (made.run, made.number) == (None, None)
+    assert type(other) is ApSeen and (other.run, other.number) == (None, None)
+
+
+def test_a_station_is_read_field_by_field():
+    given = {"client_mac": "11:22:33:44:55:66", "ap_mac": "aa:bb:cc:dd:ee:ff", "channel": 1,
+             "rssi": -55, "run": 2, "index": 9, "station_index": 4, "vendor": "Someone"}
+
+    made = typed("client_found", given)
+
+    assert type(made) is ClientSeen
+    assert fields(made) == dict(address=STATION, ap=AP, channel=1, rssi=-55, run=2, number=9)
+
+
+@pytest.mark.parametrize("given, address, ap", [
+    ({"mac": "11-22-33-44-55-66"}, STATION, None),
+    ({"client_mac": "", "mac": "112233445566"}, STATION, None),
+    ({"client_mac": "  ", "mac": "11:22:33:44:55:66", "bssid": "aa:bb:cc:dd:ee:ff"}, STATION, AP),
+    ({"mac": "11:22:33:44:55:66", "ap_mac": "none", "ap": "AABBCCDDEEFF"}, STATION, AP),
+    ({"mac": "11:22:33:44:55:66", "ap_mac": "", "bssid": None, "ap": 5}, STATION, None),
+], ids=["mac", "an empty client_mac", "a blank client_mac", "the first ap that reads", "no ap"])
+def test_a_station_is_found_under_each_of_its_old_keys(given, address, ap):
+    made = typed("client_found", given)
+
+    assert (made.address, made.ap) == (address, ap)
+    assert (made.channel, made.rssi, made.run, made.number) == (None, None, None, None)
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"client_mac": "not an address", "mac": "11:22:33:44:55:66"}, {"mac": 17},
+    {"ap_mac": "aa:bb:cc:dd:ee:ff"}, {"mac": "11:22:33:44:55"},
+], ids=repr)
+def test_a_station_with_no_address_is_nothing(given):
+    assert typed("client_found", given) is None
+
+
+def test_a_bluetooth_device_is_read_field_by_field():
+    given = {"mac": "aa:bb:cc:dd:ee:ff", "address_type": "random", "name": "Tag", "label": "L",
+             "rssi": -61, "mfgr_id": "0x004C", "appr": 512, "kind": " airtag ", "tracker": 1,
+             "fp": 99, "total": 3}
+
+    made = typed("ble_found", given)
+
+    assert type(made) is BleSeen
+    assert fields(made) == dict(address=AP, address_type="random", name="Tag", label="L",
+                                rssi=-61, company=76, appearance=512, seen_as="airtag",
+                                tracker=True)
+
+
+def test_a_bluetooth_device_with_little_said_has_none_where_nothing_was_given():
+    assert fields(typed("ble_found", {"addr": "AABBCCDDEEFF"})) == dict(
+        address=AP, address_type="", name=None, label="", rssi=None, company=None,
+        appearance=None, seen_as="", tracker=False)
+
+
+@pytest.mark.parametrize("given, field, expected", [
+    ({"address": "aa-bb-cc-dd-ee-ff"}, "address", AP),
+    ({"mac": "", "addr": " aa:bb:cc:dd:ee:ff "}, "address", AP),
+    ({"type": "public"}, "address_type", "public"),
+    ({"address_type": "", "type": "random"}, "address_type", "random"),
+    ({"type": "x" * 33}, "address_type", ""),
+    ({"type": "two\nlines"}, "address_type", ""),
+    ({"type": 1}, "address_type", ""),
+    ({"name": "n" * 70}, "name", "n" * 64),
+    ({"name": ""}, "name", ""),
+    ({"name": 5}, "name", None),
+    ({"label": "l" * 70}, "label", "l" * 64),
+    ({"label": None}, "label", ""),
+    ({"company": 76}, "company", 76),
+    ({"company": "76"}, "company", 76),
+    ({"company": "004c"}, "company", 76),
+    ({"mfgr_id": "junk", "company": 6}, "company", 6),
+    ({"company": 65536}, "company", None),
+    ({"company": True}, "company", None),
+    ({"appr": "64"}, "appearance", 64),
+    ({"appr": 65535}, "appearance", 65535),
+    ({"appr": 65536}, "appearance", None),
+    ({"appr": 64.5}, "appearance", None),
+    ({"kind": "flipper"}, "seen_as", "flipper"),
+    ({"kind": "k" * 33}, "seen_as", ""),
+    ({"kind": "bell\x07"}, "seen_as", ""),
+    ({"kind": ["airtag"]}, "seen_as", ""),
+    ({"tracker": True}, "tracker", True),
+    ({"tracker": "yes"}, "tracker", True),
+    ({"tracker": " ON "}, "tracker", True),
+    ({"tracker": 2.0}, "tracker", True),
+    ({"tracker": 0}, "tracker", False),
+    ({"tracker": "no"}, "tracker", False),
+    ({"tracker": [1]}, "tracker", False),
+    ({"rssi": -61.0}, "rssi", -61),
+    ({"rssi": 0}, "rssi", 0),
+    ({"rssi": -200}, "rssi", None),
+    ({"rssi": True}, "rssi", None),
+], ids=repr)
+def test_each_bluetooth_field_is_read_by_its_rule(given, field, expected):
+    made = typed("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", **given})
+
+    assert getattr(made, field) == expected and type(getattr(made, field)) is type(expected)
+
+
+@pytest.mark.parametrize("given, field, expected", [
+    ({"ch": 11}, "channel", 11),
+    ({"channel": "junk", "ch": "36"}, "channel", 36),
+    ({"channel": 0, "ch": 0}, "channel", None),
+    ({"channel": 6.5}, "channel", None),
+    ({"rssi": "-42"}, "rssi", -42),
+    ({"rssi": "-42dBm"}, "rssi", None),
+    ({"rssi": 0}, "rssi", 0),
+    ({"enc": "WEP"}, "auth", "WEP"),
+    ({"encryption": "", "enc": "", "auth": " WPA3 "}, "auth", " WPA3 "),
+    ({"encryption": 3}, "auth", "3"),
+    ({"encryption": 0, "auth": "OPEN"}, "auth", "OPEN"),
+    ({"encryption": ["WPA2"], "auth": True}, "auth", ""),
+    ({"encryption": ["WPA2"], "enc": 2.5, "auth": "WPA2"}, "auth", "WPA2"),
+    ({"band": 5}, "band", ""),
+    ({"ssid": ""}, "name", ""),
+    ({"ssid": "s" * 70}, "name", "s" * 64),
+    ({"ssid": 5}, "name", None),
+    ({"name_incomplete": 0}, "name_incomplete", False),
+    ({"name_incomplete": 1}, "name_incomplete", True),
+    ({"run": "3", "index": 4.0}, "number", 4),
+    ({"run": 3, "index": 1_000_000_000}, "run", None),
+], ids=repr)
+def test_each_access_point_field_is_read_by_its_rule(given, field, expected):
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", **given})
+
+    assert getattr(made, field) == expected and type(getattr(made, field)) is type(expected)
+
+
+def test_a_value_a_field_cannot_leave_out_and_refuses_makes_no_record():
+    assert typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "auth": "x" * 65537}) is None
+    assert typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "band": "x" * 65537}) is None
+
+
+def test_what_typed_gives_holds_nothing_of_the_dict_it_read():
+    class Text(str):
+        """Text a reader hands on that is more than a str, as a line past its cap is."""
+
+    given = {"bssid": Text("aa:bb:cc:dd:ee:ff"), "ssid": Text("Home"), "encryption": Text("WPA2"),
+             "band": Text("5")}
+
+    made = typed("ap_found", given)
+    given.clear()
+
+    assert (made.name, made.auth, made.band) == ("Home", "WPA2", "5")
+    assert {type(value) for value in (made.name, made.auth, made.band)} == {str}
+    assert type(made.address) is Mac
+
+
+@pytest.mark.parametrize("name", ["ap_found", "rogue_ap", "client_found", "ble_found",
+                                  "ble_observation"])
+@pytest.mark.parametrize("data", [
+    None, "a line", 5, [], [("bssid", "aa:bb:cc:dd:ee:ff")], ("mac",), b"bytes", object(),
+], ids=repr)
+def test_data_that_is_not_a_dict_gives_nothing(name, data):
+    assert typed(name, data, report_run=1) is None
+
+
+@pytest.mark.parametrize("name", [
+    "info", "status", "warning", "error", "alpr_found", "subghz_found", "nfc_found", "rfid_found",
+    "probe_request", "", "AP_FOUND", "ap_found ", None, 5, ("ap_found",), ["ap_found"],
+], ids=repr)
+def test_any_other_name_gives_nothing(name):
+    assert typed(name, {"bssid": "aa:bb:cc:dd:ee:ff", "mac": "aa:bb:cc:dd:ee:ff"}) is None
+
+
+JUNK = [None, True, False, 0, -1, 2 ** 70, 1.5, float("nan"), float("inf"), "", "  ", "x" * 70000,
+        b"\xff", [], [1], {}, {"a": 1}, (), object(), "aa:bb:cc:dd:ee:ff", "٣", "\x00"]
+KEYS = ["bssid", "ssid", "channel", "ch", "rssi", "encryption", "enc", "auth", "band", "run",
+        "index", "name_incomplete", "said_bssid", "client_mac", "mac", "ap_mac", "ap", "addr",
+        "address", "address_type", "type", "name", "label", "mfgr_id", "company", "appr", "kind",
+        "tracker", "format", "reported_index", "label_truncated", "addressable"]
+
+
+@pytest.mark.parametrize("name", ["ap_found", "rogue_ap", "client_found", "ble_found",
+                                  "ble_observation"])
+def test_typed_never_raises_for_what_a_board_gave(name):
+    good = {"bssid": "aa:bb:cc:dd:ee:ff", "mac": "aa:bb:cc:dd:ee:ff", "label": "Watch",
+            "rssi": -60, "format": "live", "addressable": False}
+    for key in KEYS:
+        for value in JUNK:
+            made = typed(name, {**good, key: value}, report_run=1)
+            assert made is None or made.event_type == name
+            made = typed(name, {key: value}, report_run=1)
+            assert made is None or made.event_type == name
+    assert typed(name, {key: object() for key in KEYS}, report_run=1) is None
+
+
+def records():
+    return [
+        ApSeen(address=AP, name="Home", name_incomplete=True, channel=6, rssi=-42, auth="WPA2",
+               band="5", run=3, number=7),
+        ApSeen(address=AP, name=None, channel=None, rssi=None, auth="", band="", run=None,
+               number=None),
+        ApSeen(address=AP, name="", channel=1, rssi=0, auth="OPEN", band="", rogue=True,
+               run=None, number=None),
+        ApListed(run=2, number=4, name="Listed", name_incomplete=True, said_address="aa:bb",
+                 channel=11, rssi=-70),
+        ApListed(run=0, number=0, name="", said_address="", channel=None, rssi=None),
+        ClientSeen(address=STATION, ap=AP, channel=1, rssi=-55, run=2, number=9),
+        ClientSeen(address=STATION, ap=None, channel=None, rssi=None, run=None, number=None),
+        BleSeen(address=AP, address_type="random", name="Tag", label="L", rssi=-61, company=76,
+                appearance=512, seen_as="airtag", tracker=True),
+        BleSeen(address=AP, address_type="", name=None, label="", rssi=None, company=None,
+                appearance=None, seen_as=""),
+        BleSeen(address=AP, address_type="public", name="", label="", rssi=0, company=0,
+                appearance=0, seen_as=""),
+        BleReport(label="Watch", rssi=-60, form=ReportForm.LIVE, run=None, number=None,
+                  label_truncated=False),
+        BleReport(label="x" * 256, rssi=127, form=ReportForm.LIST, run=8, number=0,
+                  label_truncated=True),
+    ]
+
+
+@pytest.mark.parametrize("made", records(), ids=lambda made: type(made).__name__)
+def test_a_records_own_old_name_and_data_give_back_an_equal_record(made):
+    run = made.run if isinstance(made, BleReport) else None
+
+    again = typed(made.event_type, made.data, report_run=run)
+
+    assert again == made and again is not made and type(again) is type(made)
+
+
+def test_every_bridged_old_name_is_given_back():
+    assert {made.event_type for made in records()} == {
+        "ap_found", "rogue_ap", "client_found", "ble_found", "ble_observation"}
+
+
+GOOD_REPORT = {"label": "Label", "rssi": -60, "reported_index": None, "format": "live",
+               "label_truncated": False, "addressable": False}
+LISTED = {**GOOD_REPORT, "format": "list", "reported_index": 3}
+
+
+def _without(data: dict, key: str) -> dict:
+    return {name: value for name, value in data.items() if name != key}
+
+
+#: A report dict and whether today's check of a report keeps it, one for each part of the check.
+REPORTS = [
+    ("a live report", GOOD_REPORT, True),
+    ("a listed report", LISTED, True),
+    ("the longest label", {**GOOD_REPORT, "label": "x" * 256}, True),
+    ("the weakest signal", {**GOOD_REPORT, "rssi": -128}, True),
+    ("the strongest signal", {**GOOD_REPORT, "rssi": 127}, True),
+    ("a truncated label", {**GOOD_REPORT, "label_truncated": True}, True),
+    ("no word on truncation", _without(GOOD_REPORT, "label_truncated"), True),
+    ("no index in a live report", _without(GOOD_REPORT, "reported_index"), True),
+    ("the first place in a list", {**LISTED, "reported_index": 0}, True),
+    ("the last place in a list", {**LISTED, "reported_index": 999_999_999}, True),
+    ("a label that looks like an address", {**GOOD_REPORT, "label": "02:00:00:00:00:01"}, True),
+    ("keys it does not know", {**GOOD_REPORT, "mac": "aa:bb:cc:dd:ee:ff", "more": 1}, True),
+    ("a label that is no text", {**GOOD_REPORT, "label": []}, False),
+    ("a label that is bytes", {**GOOD_REPORT, "label": b"Label"}, False),
+    ("no label", _without(GOOD_REPORT, "label"), False),
+    ("an empty label", {**GOOD_REPORT, "label": ""}, False),
+    ("a label too long", {**GOOD_REPORT, "label": "x" * 257}, False),
+    ("a signal that is a flag", {**GOOD_REPORT, "rssi": True}, False),
+    ("a signal in text", {**GOOD_REPORT, "rssi": "-60"}, False),
+    ("a signal as a whole float", {**GOOD_REPORT, "rssi": -60.0}, False),
+    ("a signal that is not a number", {**GOOD_REPORT, "rssi": float("nan")}, False),
+    ("no signal", _without(GOOD_REPORT, "rssi"), False),
+    ("a signal too weak", {**GOOD_REPORT, "rssi": -129}, False),
+    ("a signal too strong", {**GOOD_REPORT, "rssi": 128}, False),
+    ("truncation as a number", {**GOOD_REPORT, "label_truncated": 1}, False),
+    ("truncation as nothing", {**GOOD_REPORT, "label_truncated": None}, False),
+    ("addressable as a number", {**GOOD_REPORT, "addressable": 0}, False),
+    ("addressable", {**GOOD_REPORT, "addressable": True}, False),
+    ("no word on being addressable", _without(GOOD_REPORT, "addressable"), False),
+    ("another form", {**GOOD_REPORT, "format": "other"}, False),
+    ("a form in capitals", {**GOOD_REPORT, "format": "LIVE"}, False),
+    ("a form that is no text", {**GOOD_REPORT, "format": 1}, False),
+    ("a form that is a list", {**GOOD_REPORT, "format": ["live"]}, False),
+    ("no form", _without(GOOD_REPORT, "format"), False),
+    ("an index that is a flag", {**LISTED, "reported_index": True}, False),
+    ("an index in text", {**LISTED, "reported_index": "3"}, False),
+    ("an index as a whole float", {**LISTED, "reported_index": 3.0}, False),
+    ("an index below nought", {**LISTED, "reported_index": -1}, False),
+    ("an index too high", {**LISTED, "reported_index": 1_000_000_000}, False),
+    ("a live report with an index", {**GOOD_REPORT, "reported_index": 0}, False),
+    ("a listed report with no index", {**LISTED, "reported_index": None}, False),
+    ("a dict of another class", collections.OrderedDict(GOOD_REPORT), False),
+]
+
+
+class FakeConnection:
+    def __init__(self, port):
+        self.port = port
+        self.callbacks = []
+
+    def on_line(self, callback):
+        self.callbacks.append(callback)
+
+    def remove_line_callback(self, callback):
+        self.callbacks.remove(callback)
+
+    def feed(self, line):
+        for callback in list(self.callbacks):
+            callback(line)
+
+
+def kept_by_an_ingestor(data) -> bool:
+    """Whether today's ingestor keeps a report a parser gave as *data*."""
+    ingestor = TargetIngestor(TargetPool(EventBus()))
+    connection = FakeConnection("SYNTHETIC_A")
+
+    class FixtureProtocol:
+        def parse_line(self, line):
+            return ParsedEvent("ble_observation", data)
+
+    ingestor.attach(connection, FixtureProtocol())
+    connection.feed("synthetic input")
+    return ingestor.ble_observations() != []
+
+
+@pytest.mark.parametrize("data, kept", [(data, kept) for _, data, kept in REPORTS],
+                         ids=[said for said, _, _ in REPORTS])
+def test_a_report_is_typed_exactly_where_an_ingestor_keeps_it(data, kept):
+    before = repr(data)
+
+    made = typed("ble_observation", data, report_run=4)
+
+    assert repr(data) == before, "the dict a parser gave was changed"
+    assert kept_by_an_ingestor(data) is kept
+    assert (made is not None) is kept
+
+
+def test_a_report_is_read_field_by_field():
+    live = typed("ble_observation", GOOD_REPORT, report_run=4)
+    listed = typed("ble_observation", {**LISTED, "label_truncated": True}, report_run=4)
+
+    assert type(live) is BleReport
+    assert fields(live) == dict(label="Label", rssi=-60, form=ReportForm.LIVE, run=None,
+                                number=None, label_truncated=False)
+    assert fields(listed) == dict(label="Label", rssi=-60, form=ReportForm.LIST, run=4,
+                                  number=3, label_truncated=True)
+    assert typed("ble_observation", GOOD_REPORT) == live, "a live report needs no run"
+
+
+def test_a_listed_report_with_no_run_is_the_callers_omission():
+    with pytest.raises(ValueError, match="report_run"):
+        typed("ble_observation", LISTED)
+    with pytest.raises(ValueError, match="report_run"):
+        typed("ble_observation", LISTED, report_run=None)
+
+    assert typed("ble_observation", {**LISTED, "label": ""}) is None, "the board's fault is first"
+    for wrong in (-1, 1_000_000_000):
+        with pytest.raises(ValueError):
+            typed("ble_observation", LISTED, report_run=wrong)
+    for wrong in (True, "4", 4.0):
+        with pytest.raises(TypeError):
+            typed("ble_observation", LISTED, report_run=wrong)
+
+
+def heard() -> Heard:
+    return Heard(session=1, seq=1, port="PORT_A", firmware="marauder", link=Link.WIRED, at=0.0,
+                 wall=0.0)
+
+
+def test_an_old_view_gives_the_old_name_the_old_keys_and_the_line():
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", "ch": 6})
+    where = heard()
+
+    view = OldView(made, where, "the line as read")
+
+    assert (view.event, view.heard, view.raw) == (made, where, "the line as read")
+    assert view.event is made and view.heard is where
+    assert view.event_type == "ap_found"
+    assert view.data == {"bssid": "AA:BB:CC:DD:EE:FF", "ssid": "Home", "name_incomplete": False,
+                         "channel": 6, "encryption": "", "band": ""}
+    assert not isinstance(view.data["bssid"], Mac)
+
+
+def test_a_change_to_an_old_views_data_does_not_reach_the_record():
+    made = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", "rssi": -42})
+    view = OldView(made, heard(), "the line")
+    before = fields(made)
+
+    view.data["ssid"] = "Changed"
+    view.data["more"] = [1]
+    view.event_type = "rogue_ap"
+    view.raw = "another line"
+    del view.data["rssi"]
+
+    assert fields(made) == before and made.event_type == "ap_found"
+    assert made.data["ssid"] == "Home" and made.data["rssi"] == -42
+    assert view.data == {"bssid": "AA:BB:CC:DD:EE:FF", "ssid": "Changed", "more": [1],
+                         "name_incomplete": False, "encryption": "", "band": ""}
+    assert (view.event_type, view.raw) == ("rogue_ap", "another line")
+
+
+def test_an_old_view_reads_the_record_once():
+    made = TextLine(text="hello", kind=LineKind.WARNING)
+    view = OldView(made, heard(), "hello")
+
+    assert view.data is view.data, "the view keeps one dict, as the old event did"
+    assert (view.event_type, view.data) == ("warning", {"message": "hello"})
+    rogue = OldView(typed("rogue_ap", {"bssid": "aa:bb:cc:dd:ee:ff"}), heard(), "")
+    assert rogue.event_type == "rogue_ap"
+    report = OldView(typed("ble_observation", GOOD_REPORT), heard(), "")
+    assert report.data["addressable"] is False and report.data["format"] == "live"
