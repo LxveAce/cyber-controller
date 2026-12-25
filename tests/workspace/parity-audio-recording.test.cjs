@@ -96,6 +96,12 @@ async function mount(t, hz) {
     assert.equal(calls.findLast(c => c.id === "listen." + id).status, 409);
   }
   await see(String(hz));
+  const field = live.getByLabel("Frequency (Hz)");
+  await field.fill(String(hz + 100000));
+  assert.ok(await button(begin).isDisabled());
+  await field.fill(String(hz));
+  assert.ok(await button(begin).isDisabled());
+  await live.getByLabel("I understand", { exact: false }).check();
   return { page, pane, calls, errors, send, see, dialog, press, button, confirm, refuse };
 }
 

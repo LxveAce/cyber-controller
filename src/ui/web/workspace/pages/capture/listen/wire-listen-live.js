@@ -113,14 +113,23 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     ["time_utc", "UTC (epoch s)"], ["frequency_hz", "Frequency (Hz)"], ["rssi_db", "RSSI (dB)"],
     ["snr_db", "SNR (dB)"]]);
 
+  // The recording panels ask here so the acknowledged pair is compared in one place only.
+  function recordable(hz) {
+    return !!run && !run.decoder && accept.checked && hz === acknowledgedHz &&
+      latest?.mode === acknowledgedMode;
+  }
+
   function publish() {
     const requests = context.requests;
     const hz = frequency.valueAsNumber;
     if (accept.checked && (!Object.is(hz, acknowledgedHz) || mode.value !== acknowledgedMode)) {
       accept.checked = false;
-      withdrawn.textContent = "Frequency or mode changed. Acknowledge the notice again to start.";
+      withdrawn.textContent = "Frequency or mode changed. Acknowledge the notice again to start, tune or record.";
     }
-    if (accept.checked) withdrawn.textContent = "";
+    if (accept.checked) {
+      withdrawn.textContent = run && !run.decoder && !recordable(latest.freq_hz) ?
+        "This acknowledgement is for " + acknowledgedHz + " Hz. Tune there before recording." : "";
+    }
     const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";
@@ -145,7 +154,8 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       (!receiver.value && "Refresh and choose a free receiver.") ||
       (!accept.checked && "Acknowledge the notice first."));
     bind(tune, "listen.retune", { runId: run?.runId, freq_hz: hz }, wait || invalid ||
-      (!run || run.decoder ? "Start audio to tune." : ""));
+      (!run || run.decoder ? "Start audio to tune." : "") ||
+      (!accept.checked && "Acknowledge the notice first."));
     bind(stop, "listen.halt", run, run ? "" : "No active receiver.");
     gate.hidden = !run || !gated;
     bind(gate, "listen.gate", {runId: run?.runId, squelch: threshold},
@@ -153,13 +163,15 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       (latest?.squelch === threshold && "This threshold is already active."));
     if (run) requests["listen.follow"] = run;
     else delete requests["listen.follow"];
-    receiver.disabled = mode.disabled = accept.disabled = serial.disabled = !!run || !!pending;
+    receiver.disabled = mode.disabled = serial.disabled = !!run || !!pending;
+    accept.disabled = !!pending;
     gain.disabled = receiver.disabled || decoder;
     squelch.disabled = !gated || !!pending;
     squelch.title = gated ? "" : "Squelch applies to AM and narrow FM only.";
     volume.disabled = mute.disabled = decoder;
     frequency.disabled = !!pending || !!run?.decoder;
-    host.dispatchEvent(new CustomEvent("listen-controls", {detail: {frequency, mode, publish}}));
+    host.dispatchEvent(new CustomEvent("listen-controls",
+      {detail: {frequency, mode, publish, recordable}}));
   }
 
   function adjust() {

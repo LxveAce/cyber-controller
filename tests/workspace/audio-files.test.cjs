@@ -99,6 +99,12 @@ for (const [hz, blocks] of [[99500000, 2], [100100000, 4]]) {
     await live.getByRole("button", {name: "Start receiver · WRITES"}).click();
     await confirm();
     await pane.getByText("Ready at " + hz + " Hz", {exact: false}).waitFor();
+    const field = live.getByLabel("Frequency (Hz)");
+    await field.fill(String(hz + 100000));
+    assert.ok(await button(begin).isDisabled());
+    await field.fill(String(hz));
+    assert.ok(await button(begin).isDisabled());
+    await live.getByLabel("I understand", {exact: false}).check();
     await refuse(begin, "listen.logAudio");
     await press(begin);
     await dialog.waitFor();

@@ -7,6 +7,8 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 const {chromium} = require("playwright-core");
 
+const changed = "Frequency or mode changed. Acknowledge the notice again to start, tune or record.";
+
 async function workspace(t) {
   const server = spawn("py", ["-3.12", "-m", "tests.workspace.test_listen_tuning"],
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
@@ -106,7 +108,7 @@ test("MHz, numbered channels and rapid fractional steps preview before starting"
   assert.ok(await start.isEnabled());
   await mhz.fill("162.55");
   await preview("Channel 7 of 7");
-  await live.getByText("Frequency or mode changed. Acknowledge the notice again to start.").waitFor();
+  await live.getByText(changed).waitFor();
   assert.ok(!await accept.isChecked());
   assert.ok(await start.isDisabled());
   assert.equal(await start.getAttribute("title"), "Acknowledge the notice first.");
@@ -150,7 +152,7 @@ test("MHz, numbered channels and rapid fractional steps preview before starting"
 
 test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and release", async t => {
   const {page, live, prefs, visible, start, stop, tune, dialog, confirm, status, preview, mhz,
-    button, gain, squelch, accept, responses} = await workspace(t);
+    button, gain, squelch, accept, commands, responses} = await workspace(t);
   const serial = live.getByLabel("Match serial locally");
   const receiver = live.getByRole("combobox", {name: "Receiver", exact: true});
   await serial.fill("missing");
@@ -212,15 +214,38 @@ test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and r
   await live.getByText(/Gate open.*Squelch 0/).waitFor();
   await mhz.fill("119");
   await preview("119000000 Hz");
+  await live.getByText(changed).waitFor();
+  assert.ok(await tune.isDisabled());
+  assert.equal(await tune.getAttribute("title"), "Acknowledge the notice first.");
+  assert.ok(!commands.some(c => c.id === "listen.retune"));
+  await accept.check();
   await tune.click();
   await dialog.getByText("Cancel", {exact: true}).click();
   assert.ok(!responses.some(reply => reply.result?.tuned));
   await mhz.fill("121.5");
   await preview("121500000 Hz");
+  assert.ok(await tune.isDisabled());
+  await accept.check();
   await tune.click();
   await confirm();
   await status("Requested 121500000 Hz");
   await live.getByText(/Overload/).waitFor();
+  const recording = page.getByRole("region", {name: "Audio recording", exact: true});
+  const record = recording.getByRole("button", {name: "Start recording · WRITES", exact: true});
+  await record.and(page.locator(":enabled")).waitFor();
+  await mhz.fill("119");
+  await preview("119000000 Hz");
+  assert.ok(await record.isDisabled());
+  await accept.check();
+  await live.getByText("This acknowledgement is for 119000000 Hz. Tune there before recording.").waitFor();
+  assert.ok(await record.isDisabled());
+  await mhz.fill("121.5");
+  await preview("121500000 Hz");
+  await live.getByText(changed).waitFor();
+  assert.ok(await record.isDisabled());
+  await accept.check();
+  await record.and(page.locator(":enabled")).waitFor();
+  assert.ok(!commands.some(c => c.id === "listen.beginAudio"));
   await stop.click();
   await status("Receiver released.");
   assert.equal(await page.evaluate(() => window.audioOutput.context.state), "closed");

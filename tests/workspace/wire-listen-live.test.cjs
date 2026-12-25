@@ -71,6 +71,7 @@ test("Listen plays audio, retunes, shows decoder rows and handles STOP ALL", asy
   await confirm();
   await page.waitForFunction(() => window.played === 24000);
   await panel.getByLabel("Frequency (Hz)").fill("99600000");
+  await panel.getByLabel("I understand", { exact: false }).check();
   await click("Tune · WRITES");
   await confirm();
   await panel.getByRole("status").filter({ hasText: "99600000" }).waitFor();

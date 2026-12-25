@@ -8,6 +8,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   const labels = { recording: "Recording", finishing: "Finishing", partial: "Partial",
     closed: "Closed", removed: "Removed" };
   let context = initial, run = "", frequency, busy = false, rows = [], unavailable = 0;
+  let recordable = () => false, allowed = false;
 
   function add(parent, tag, text, cls = "") {
     const node = doc.createElement(tag);
@@ -50,8 +51,10 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
       else context.requests[id] = request;
     }
     bind(list, { runId: run });
+    allowed = !!run && !!frequency && recordable(frequency);
     bind(begin, { runId: run, freq_hz: frequency }, !run || !frequency ?
-      "Start an audio receiver first." : active && "Finish the current recording first.");
+      "Start an audio receiver first." : active ? "Finish the current recording first." :
+        !allowed && "Acknowledge the listening notice for this frequency first.");
     bind(finish, target, row?.state !== "recording" && "Select an active recording.");
     bind(remove, target, row?.state !== "closed" && "Only a completed file can be removed.");
     bind(undo, target, row?.state !== "removed" && "Select a removed file to restore.");
@@ -141,7 +144,12 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
     context.emit("cancelConfirmation");
     publish();
   };
-  root.closest("#document").addEventListener("result", heard, { signal: life.signal });
+  const host = root.closest("#document");
+  host.addEventListener("result", heard, { signal: life.signal });
+  host.addEventListener("listen-controls", ({ detail }) => {
+    recordable = detail.recordable;
+    if (!busy && allowed !== (!!run && !!frequency && recordable(frequency))) publish();
+  }, { signal: life.signal });
   function update(next) {
     context = next;
     busy = false;
