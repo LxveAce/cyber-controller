@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -18,9 +19,13 @@ from src.core.ble_fact_projection import (
     project_report,
 )
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
+from src.core.node_link import NodeLink
+from src.core.observe.bridge import OldView, typed
+from src.core.observe.feed import EventFeed, Heard, Link
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
+from src.protocols.events import Event
 
 # Only look up vendors for IEEE MACs. A hexadecimal tag serial or frequency could match an
 # unrelated manufacturer. ALPR already supplies a vendor.
@@ -64,6 +69,11 @@ _DEVICE_UPDATES = {
     "snapshot": "apply_snapshot",
     "link_state": "apply_link_state",
 }
+
+
+def _link_of(conn: Any) -> Link:
+    """How the board behind *conn* is reached: through a node, or on its own cable."""
+    return Link.NODE if isinstance(conn, NodeLink) else Link.WIRED
 
 
 class TargetIngestor:
@@ -112,6 +122,9 @@ class TargetIngestor:
         self._journal_submit_exceptions = 0
         self._journal_receipts = {name: 0 for name in (*SUBMIT_RECEIPTS, RECEIPT_UNKNOWN)}
         self._journal_last_result: str | None = None
+        # Each sighting is also published here once, as a record, beside the route the
+        # observers are on. It starts no thread until a reader registers a mailbox.
+        self.feed = EventFeed()
 
     def attach(self, conn: Any, protocol: Any) -> Callable[[str], None]:
         """Register an on_line handler on *conn* that parses each line with *protocol* and adds any
@@ -119,8 +132,9 @@ class TargetIngestor:
         | None`` (e.g. ``src.protocols.marauder.MarauderProtocol``). Returns the callback (for detach)."""
         with self._callbacks.activity():
             with self._attachment_lock:
-                callback = self._attach(conn, protocol)
+                callback, replaced = self._attach(conn, protocol)
             self._forget_numbers(getattr(conn, "port", "?"))
+            self._end_session(replaced)
             return callback
 
     def reconcile(self, conn: Any, protocol: Any, *, is_current: Callable[[], bool]) -> Any:
@@ -136,9 +150,17 @@ class TargetIngestor:
                         and type(self._parsers.get(port)) is type(protocol)
                         and (previous_check is None or previous_check())):
                     return self._attached[port]
-                callback = self._attach(conn, protocol, is_current=is_current)
+                callback, replaced = self._attach(conn, protocol, is_current=is_current)
             self._forget_numbers(port)
+            self._end_session(replaced)
             return callback
+
+    def _end_session(self, session: int | None) -> None:
+        """Close the feed's session of an attachment that is gone. Its caller has released
+        the shared lock: the feed waits here for a handler that runs on a reader's thread,
+        and that handler may be waiting for the shared lock."""
+        if session is not None:
+            self.feed.close(session)
 
     def _remove_pending(self, entry: tuple[Any, Callable]) -> None:
         conn, callback = entry
@@ -147,7 +169,10 @@ class TargetIngestor:
             remove(callback)
         self._pending_removals.remove(entry)
 
-    def _attach(self, conn: Any, protocol: Any, *, is_current=None) -> Callable[[str], None] | None:
+    def _attach(self, conn: Any, protocol: Any, *,
+                is_current=None) -> tuple[Callable[[str], None] | None, int | None]:
+        """Attach *conn* and give its callback with the session it replaced on the port, each
+        None where there is none. The caller closes that session once the lock is released."""
         port = getattr(conn, "port", "?")
         prev = self._attached.get(port)
         with self._ble_lock:
@@ -197,6 +222,32 @@ class TargetIngestor:
             return (wire is not None and wire.epoch == bound.epoch
                     and wire.answered_on == bound.epoch)
 
+        link = _link_of(conn)
+        counting = threading.Lock()
+        published = 0
+
+        def heard_now() -> Heard:
+            """Where and when the next record of this attachment was heard, with its number."""
+            nonlocal published
+            with counting:
+                published += 1
+                seq = published
+            at = getattr(conn, "heard_at", None)
+            if isinstance(at, bool) or not isinstance(at, (int, float)):
+                at = time.monotonic()
+            return Heard(session=connection_epoch, seq=seq, port=port, firmware=firmware,
+                         link=link, at=float(at), wall=time.time())
+
+        def publish(event: Event, heard: Heard, line: str) -> None:
+            # An error that escapes here stops the reader and loses every later line on the
+            # port, so a fault in the feed costs this one record.
+            try:
+                # The reader marks a line it cut at its cap by its class, and a mailbox keeps
+                # the object it is handed. It is handed the text and nothing of the reader's.
+                self.feed.publish(event, heard, line if type(line) is str else str.__str__(line))
+            except Exception:
+                log.exception("TargetIngestor: feed error on %s", port)
+
         def on_line(line: str) -> None:
             # A firmware that prints some records with no line end hands several over in one
             # line. Its protocol tells them apart, and each is then read as a line of its own.
@@ -223,6 +274,27 @@ class TargetIngestor:
                 return
             if ev is None:
                 return
+            snapshot = None
+            bridged = not isinstance(ev, Event)
+            if bridged:
+                # The route's callbacks can change the event, so its record is made before
+                # them. A report waits for its row in the list below, which holds its run.
+                try:
+                    if ev.event_type != "ble_observation":
+                        snapshot = typed(ev.event_type, ev.data)
+                except Exception:
+                    log.exception("TargetIngestor: record error on %s", port)
+            else:
+                # A record the parser made goes out before the old route, so that what a
+                # board says of itself never waits for it. The feed's own check of the
+                # session stands in for the second check of the attachment below.
+                heard = heard_now()
+                publish(ev, heard, line)
+                try:
+                    ev = OldView(ev, heard, line)
+                except Exception:
+                    log.exception("TargetIngestor: record error on %s", port)
+                    return
             # A routing exception can stop the serial reader and lose later lines on this
             # port. Isolate downstream failures just as we do parser failures.
             with self._attachment_lock:
@@ -239,6 +311,15 @@ class TargetIngestor:
                         retained = self._retain_ble_observation(ev, port, connection_epoch)
                         if not retained:
                             return
+                        # The list read the scan's number when it kept the row, and that is
+                        # the only read of it: the record's run is its row's, whenever a new
+                        # scan is written. A fault here must not keep the route from running.
+                        if bridged:
+                            try:
+                                snapshot = typed(eligible_kind, ev.data,
+                                                 int(retained["scan_epoch"]))
+                            except Exception:
+                                log.exception("TargetIngestor: record error on %s", port)
                     elif eligible_kind == "ble_found" and self._journal is not None:
                         addressed_fact = project_addressed(ev.data, source_ctx)
                     self._route(ev, port)
@@ -253,6 +334,10 @@ class TargetIngestor:
                     log.exception("TargetIngestor: routing error on %s", port)
                 # Observer failures remain isolated from routing and from other observers.
                 self._notify_observers(ev, port)
+            # The old route still decides for a sighting, so its record goes out last, and
+            # with the lock released: no handler and no full mailbox is ever met inside it.
+            if snapshot is not None:
+                publish(snapshot, heard_now(), line)
 
         on_line = self._callbacks.guard(on_line)
         # Install before retiring the prior parser. Until the commit below, a new callback
@@ -263,7 +348,10 @@ class TargetIngestor:
             conn.on_line(on_line)
             if is_current is not None and not is_current():
                 self._remove_pending(pending)
-                return None
+                return None, None
+            # Opened last, where nothing after it can fail before the commit below. No line
+            # is published for the session earlier, since the new callback is inert until then.
+            self.feed.open(connection_epoch)
         except BaseException as original:
             try:
                 self._remove_pending(pending)
@@ -289,7 +377,7 @@ class TargetIngestor:
             except Exception:
                 log.exception("TargetIngestor: retired callback cleanup will be retried on close")
         log.info("TargetIngestor attached to %s via %s", port, type(protocol).__name__)
-        return on_line
+        return on_line, None if previous_session is None else previous_session[0]
 
     def fence(self) -> None:
         self._callbacks.fence()
@@ -453,27 +541,36 @@ class TargetIngestor:
     def detach(self, conn: Any, *, strict: bool = False) -> None:
         """Best-effort removal of the on_line handler for *conn*."""
         port = getattr(conn, "port", "?")
-        with self._attachment_lock:
-            with self._ble_lock:
-                current = self._ble_sessions.get(port)
-                if current is not None and current[2] is not conn:
+        ended = None
+        try:
+            with self._attachment_lock:
+                with self._ble_lock:
+                    current = self._ble_sessions.get(port)
+                    if current is not None and current[2] is not conn:
+                        return
+                    self._ble_sessions.pop(port, None)
+                if current is not None:
+                    ended = current[0]
+                cb = self._attached.pop(port, None)
+                self._parsers.pop(port, None)
+                self._records.pop(port, None)
+                self._current_checks.pop(port, None)
+                self._recent_capture.pop(port, None)
+                if cb is None:
                     return
-                self._ble_sessions.pop(port, None)
-            cb = self._attached.pop(port, None)
-            self._parsers.pop(port, None)
-            self._records.pop(port, None)
-            self._current_checks.pop(port, None)
-            self._recent_capture.pop(port, None)
-            if cb is None:
-                return
-            pending = (conn, cb)
-            self._pending_removals.append(pending)
-            try:
-                self._remove_pending(pending)
-            except Exception:
-                if strict:
-                    raise
-                log.exception("TargetIngestor: detached callback cleanup will be retried on close")
+                pending = (conn, cb)
+                self._pending_removals.append(pending)
+                try:
+                    self._remove_pending(pending)
+                except Exception:
+                    if strict:
+                        raise
+                    log.exception(
+                        "TargetIngestor: detached callback cleanup will be retried on close")
+        finally:
+            # Once the session was popped it is gone from the port on every way out, also
+            # when a cleanup raised. So it is closed on each of them, with the lock released.
+            self._end_session(ended)
 
     def parser_for(self, port: str) -> Any:
         """The protocol/parser instance the ingestor attached for *port* (or None). Lets the command

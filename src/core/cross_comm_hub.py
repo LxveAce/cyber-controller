@@ -17,6 +17,7 @@ from src.core.cross_comm import AutoRouter, EventBus, EventHistory, RouteUncerta
 from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.node_link import NodeLink
+from src.core.observe.feed import EventFeed
 from src.core.sensing_model import SensingModel
 from src.core.target_ingest import TargetIngestor
 
@@ -161,6 +162,11 @@ class CrossCommHub:
             log.info("ActionResolver initialized")
         except Exception:  # noqa: BLE001 — optional layer; app runs without it
             log.warning("ActionResolver unavailable — actions disabled", exc_info=True)
+
+    @property
+    def feed(self) -> EventFeed:
+        """The feed of typed records. It is the ingestor's own, and the hub keeps none."""
+        return self.ingestor.feed
 
     def fence(self) -> None:
         """Stop admitting new callbacks before runtime teardown waits for committed work."""
