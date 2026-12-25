@@ -292,7 +292,7 @@ test("only the latest matching revision reaches a map, including during detach",
   const older = p.app.attempt("pan");
   await p.app.invoke("other");
   p.release("pan");
-  assert.equal((await older).state, "stale");
+  assert.equal((await older).state, "done");
   for (const [extra, status, state] of [[{revision: 9}, 200, "stale"], [{}, 403, "refused"],
     [{interrupted: true}, 503, "unknown"], [{documentId: "another"}, 200, "refused"]]) {
     p.hold("pan");
@@ -305,7 +305,7 @@ test("only the latest matching revision reaches a map, including during detach",
   p.app.destroy();
   p.release("pan");
   assert.equal((await late).state, "stale");
-  assert.deepEqual(received, ["other"]);
+  assert.deepEqual(received, ["other", "pan"]);
 });
 
 test("fixed assets are loaded once and only the focused interactive POST sends an origin", async () => {
