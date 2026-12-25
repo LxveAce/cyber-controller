@@ -372,7 +372,8 @@ def register(app, bp, book, services, requires_auth, authorize):
                 notes = getattr(handler, "review", None)
                 if callable(notes):
                     text += "\n\n" + notes(selected)
-                return jsonify(decision=decisions.issue(key), consequences=text), 428
+                return jsonify(decision=decisions.issue(key), consequences=text,
+                               withheld=list(getattr(handler, "secret_fields", ()))), 428
             if (request.headers.get("X-Workspace-Confirm") != "true"
                     or not decisions.accepts(challenge, key)):
                 return refused(call, "Decision expired or changed.")

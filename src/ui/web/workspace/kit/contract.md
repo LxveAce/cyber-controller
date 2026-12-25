@@ -112,6 +112,10 @@ refuse unresolved targets. Use `call.subjects` and the service's own start
 and ownership checks when starting work. Keep the start guard short.
 A reviewed command may attach `review(call)` returning plain text that names
 its targets and warnings. The review shows it after the class consequences.
+The reply that asks for a review names in `withheld` the request fields the
+command declares as a `Secret`. The review shows `[withheld]` in their place,
+as it does for the names in the command's `redact`, and shows a typed line in
+full. A hand-written command names its secret fields in `redact`.
 
 Reviewed commands need a fresh snapshot. Live READ and STOP commands use
 current access, schema and scope even when a board has changed. A stale

@@ -1037,41 +1037,20 @@
       host.replaceChildren();
       get("navigation").replaceChildren();
     }
-    // The request fields a declared command types as secret, or null when its description
-    // cannot be read and every field is withheld. A line stays shown: the person confirms it.
-    async function secretsOf(command) {
-      const slug = command.page;
-      const module = catalog.modules.find(item => item.slug === slug && item.page === slug);
-      if (!module?.panels?.some(panel => panel.described)) return new Set();
-      const description = descriptions.get(slug) || await describe(slug, true);
-      if (!description) return null;
-      const found = new Set();
-      const walk = fields => {
-        for (const field of fields) {
-          if (field.type === "secret") found.add(field.name);
-          if (Array.isArray(field.of)) walk(field.of);
-        }
-      };
-      for (const panel of description.panels) {
-        for (const item of panel.commands) if (item.id === command.id) walk(item.request);
-      }
-      return found;
-    }
 
-    async function review(command, data, consequences) {
-      if (command.id === "withdraw") {
-        pending?.close();
-        return frame.confirmWithdrawal(data, consequences);
-      }
-      const secret = await secretsOf(command);
+    // Opens the dialog before it returns, so nothing can end the act between the check that
+    // it is still wanted and the question.
+    function review(command, data, {consequences, withheld: secrets}) {
       pending?.close();
+      if (command.id === "withdraw") return frame.confirmWithdrawal(data, consequences);
       const dialog = pending = add(doc.body, "dialog");
       add(dialog, "h2", command.label);
       add(dialog, "p", [...command.dangerClass, ...command.qualifiers].join(" · "));
       add(dialog, "pre", consequences);
       const withheld = new Set(command.outputs.flatMap(output => output.redact));
+      for (const name of Array.isArray(secrets) ? secrets : []) withheld.add(name);
       add(dialog, "pre", JSON.stringify(data, (key, value) =>
-        key && (withheld.has(key) || !secret || secret.has(key)) ? "[withheld]" : value, 2));
+        withheld.has(key) ? "[withheld]" : value, 2));
       const cancel = add(dialog, "button", "Cancel");
       const accept = add(dialog, "button", "Confirm");
       const stop = add(dialog, "button", "STOP ALL");
@@ -1577,7 +1556,7 @@
         if (reviewed && response.status === 428 && reply.decision) {
           if (!current()) return finish(REFUSED, undefined, superseded);
           act.reviewing();
-          if (!await review(command, event.request, reply.consequences)) {
+          if (!await review(command, event.request, reply)) {
             return finish(REFUSED, undefined, current() ? {state: "lost", why: "cancelled"} : superseded);
           }
           if (!current()) return finish(REFUSED, undefined, superseded);

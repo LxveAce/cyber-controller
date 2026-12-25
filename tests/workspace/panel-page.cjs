@@ -3,6 +3,10 @@
 // Opens the signed-in Broadcast page of tests/workspace/panel_shell.py in headless Chrome.
 // Every request goes to that app; nothing is answered here but the status feed. Each invoke
 // is recorded with its request id, and a test can hold one reply back until it releases it.
+//
+// `second` adds the described panel of second_panel.py. `view.describe` is what becomes of a
+// description on its way: null leaves it alone, "fail" answers 500, "hold" keeps it until
+// `view.letDescribe()`, and a function gives the one to send in its place.
 
 const assert = require("node:assert/strict");
 const {spawn} = require("node:child_process");
@@ -11,7 +15,7 @@ const {createInterface} = require("node:readline");
 
 const origin = "https://workspace.invalid";
 
-async function open(t, {path = "/work/operate/broadcast", init = null} = {}) {
+async function open(t, {path = "/work/operate/broadcast", init = null, second = false, describe = null} = {}) {
   let chromium;
   try {
     ({chromium} = require("playwright-core"));
@@ -21,7 +25,8 @@ async function open(t, {path = "/work/operate/broadcast", init = null} = {}) {
   }
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const child = spawn("py", ["-3.12", "-m", "tests.workspace.panel_shell"], {
+  const child = spawn("py", ["-3.12", "-m", "tests.workspace.panel_shell",
+    ...(second ? ["--second"] : [])], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
   const exit = once(child, "exit");
@@ -37,6 +42,9 @@ async function open(t, {path = "/work/operate/broadcast", init = null} = {}) {
   const invokes = [];
   const errors = [];
   const holds = [];
+  const waiting = [];
+  const view = {origin, page, invokes, errors, hold, describe, described: 0,
+    letDescribe() { for (const go of waiting.splice(0)) go(); }};
   page.on("pageerror", error => errors.push(error.message));
   const consoled = [];
   page.on("console", message => {
@@ -55,12 +63,21 @@ async function open(t, {path = "/work/operate/broadcast", init = null} = {}) {
     const line = await lines.next();
     assert.ok(!line.done, "Flask client closed");
     const response = JSON.parse(line.value);
+    if (url.pathname === "/api/work/describe") {
+      view.described++;
+      if (view.describe === "fail") return route.fulfill({status: 500, body: "{}"});
+      if (view.describe === "hold") await new Promise(resolve => waiting.push(resolve));
+      if (typeof view.describe === "function") {
+        response.body = JSON.stringify(view.describe(JSON.parse(response.body)));
+      }
+    }
     if (url.pathname === "/api/work/invoke") {
       const event = JSON.parse(body);
       const headers = request.headers();
       const reply = (() => { try { return JSON.parse(response.body); } catch { return {}; } })();
-      const entry = {id: event.id, request: event.request, requestId: headers["x-workspace-request"],
-        decision: headers["x-workspace-decision"] || null, status: response.status, reply};
+      const entry = {id: event.id, request: event.request, documentId: event.documentId,
+        requestId: headers["x-workspace-request"], decision: headers["x-workspace-decision"] || null,
+        status: response.status, reply};
       invokes.push(entry);
       const hold = holds.findIndex(item => item.match(entry));
       if (hold >= 0) {
@@ -84,8 +101,8 @@ async function open(t, {path = "/work/operate/broadcast", init = null} = {}) {
 
   if (init) await page.addInitScript(init);
   await page.goto(origin + path);
-  await page.waitForFunction(() => !!window.workspace);
-  return {page, origin, invokes, errors, consoled, hold};
+  await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+  return Object.assign(view, {consoled});
 }
 
 module.exports = {open, origin};

@@ -45,13 +45,15 @@ Outcome = Literal["done", "refused", "unknown"]
 #
 #   done      200  id, documentId, revision, outputs, result
 #                  and requestId, type, again?, expires?
-#   review    428  decision, consequences
+#   review    428  decision, consequences, withheld
 #                  and requestId
 #   refused   4xx  error, refused, reopen?
 #                  and requestId, code, field?
 #   unknown   503  error, interrupted
 #                  and requestId
 #
+# `withheld` in a review names the request fields the command declares as a Secret, which the
+# page leaves out of the review it draws. It is empty for a command that declares none.
 # `revision` in a done reply is the server's document revision, the one the core put there.
 # `requestId` is the request header echoed back, or a server-made id when the header was
 # absent or malformed, so a page built before this change loses nothing.
@@ -146,7 +148,7 @@ PER_USER = 256
 UNKNOWN = "The command may have run. Check its result before trying again."
 WITHHELD = "[withheld]"
 # The attributes the core reads from a bound callable.
-CARRIED = ("classify", "subjects", "review", "classification_error")
+CARRIED = ("classify", "subjects", "review", "classification_error", "secret_fields")
 
 
 class Outcomes:
@@ -292,9 +294,9 @@ class Duplicate(Conflict):
 
 
 class _Recorded:
-    """A bound callable as Outcomes.recording gives it. `classify`, `subjects`, `review` and
-    `classification_error` are read from the wrapped callable when the core asks, so one set
-    on it after binding is still seen."""
+    """A bound callable as Outcomes.recording gives it. The attributes in CARRIED are read
+    from the wrapped callable when the core asks, so one set on it after binding is still
+    seen."""
 
     def __init__(self, outcomes: Outcomes, handler: Callable, lane_of: Callable[[dict], str]):
         self._outcomes = outcomes

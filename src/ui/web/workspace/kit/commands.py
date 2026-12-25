@@ -290,6 +290,13 @@ def held_of(declared: Declared, raw: Any, *, strict: bool = True) -> tuple[str, 
     return tuple(held)
 
 
+def secret_fields(declared: Declared) -> tuple[str, ...]:
+    """The wire names of the request's own fields that hold a Secret, for the review to
+    withhold. `_check_request` lets a Secret be only a direct field. A list or a record that
+    held one would be named whole."""
+    return tuple(wire for _, wire, hint in _fields_of(declared.request) if _holds(hint, (Secret,)))
+
+
 @dataclass(frozen=True)
 class Need:
     capability: str
@@ -692,6 +699,7 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
         run.subjects = subjects
     if declared.review:
         run.review = review
+    run.secret_fields = secret_fields(declared)
     run.withhold = lambda value, invocation: withhold(
         value, held_of(declared, invocation.request, strict=False))
     return run
