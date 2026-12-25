@@ -11,7 +11,9 @@ of each field that had one.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import re
+import threading
 import types
 import typing
 from collections.abc import Callable, Mapping
@@ -22,6 +24,12 @@ __all__ = [
     "Length", "LineKind", "Mac", "NfcSeen", "Range", "ReportForm", "RfidSeen", "Sighting",
     "SubGhzSeen", "TextLine", "channel_of", "number_of", "record", "rssi_of",
 ]
+
+log = logging.getLogger(__name__)
+
+#: Each refusal already logged, by who built the record and what it said.
+_told: set[tuple[str, str]] = set()
+_telling = threading.Lock()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -133,8 +141,9 @@ class ReportForm(Enum):
 
 #: What a value is refused with, or None when the field takes it.
 _Refusal = Callable[[object], "tuple[type[Exception], str] | None"]
-#: Names a field cannot take: the old view's, and the method the record rule calls.
-_NOT_A_FIELD = frozenset({"data", "event_type", "raw", "OLD", "OLD_KEYS", "check"})
+#: Names a field cannot take: the old view's, the method the record rule calls and the one
+#: every record is built through.
+_NOT_A_FIELD = frozenset({"data", "event_type", "raw", "OLD", "OLD_KEYS", "check", "of"})
 
 
 def _old_data(event: Event) -> dict:
@@ -176,6 +185,27 @@ class Event:
         if check is not None:
             check(self)
 
+    @classmethod
+    def of(cls, source: str, /, **fields: object) -> typing.Self | None:
+        """The record these fields make, or None when the record refuses them.
+
+        Whatever reads a board's values into a record builds it here. A value past a bound
+        then costs that one row, where building the class itself would raise in the thread
+        that reads the port. A refusal is logged as an error once for each thing it can say,
+        with *source*, the builder's own name for itself. It names the class, the field and
+        the bound, and never the value.
+        """
+        try:
+            return cls(**fields)
+        except (TypeError, ValueError) as refused:
+            told = (source, str(refused))
+            with _telling:
+                new = told not in _told
+                _told.add(told)
+            if new:
+                log.error("%s gave no %s: %s", source, cls.__name__, refused)
+            return None
+
     @property
     def event_type(self) -> str:
         """The name the old route knows this record by."""
@@ -213,7 +243,8 @@ def _exactly(kind: type, bound: Range | Length | None) -> _Refusal:
         if isinstance(bound, Range) and not bound.lo <= value <= bound.hi:
             return ValueError, f"is outside {bound.lo} to {bound.hi}"
         if isinstance(bound, Length) and not bound.lo <= len(value) <= bound.hi:
-            return ValueError, f"is {len(value)} long, outside {bound.lo} to {bound.hi}"
+            # The length is left out: a refusal is logged once for each thing it can say.
+            return ValueError, f"is not {bound.lo} to {bound.hi} characters long"
         return None
     return refusal
 

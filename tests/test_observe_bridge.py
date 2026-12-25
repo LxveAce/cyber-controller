@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import logging
 
 import pytest
 
 from src.core.cross_comm import EventBus, TargetPool
+from src.core.observe import bridge
 from src.core.observe.bridge import OldView, typed
 from src.core.observe.feed import Heard, Link
 from src.core.target_ingest import TargetIngestor
+from src.protocols import events
 from src.protocols.base import ParsedEvent
 from src.protocols.events import (
     ApListed,
@@ -32,6 +35,30 @@ STATION = Mac("11:22:33:44:55:66")
 
 def fields(made) -> dict:
     return dataclasses.asdict(made)
+
+
+class Refusals:
+    """What the records module has logged as refused while a test ran."""
+
+    def __init__(self, caplog) -> None:
+        self._caplog = caplog
+        #: Set by the test that makes a record refuse on purpose.
+        self.meant = False
+
+    def __call__(self) -> list[str]:
+        return [entry.getMessage() for entry in self._caplog.get_records("call")
+                if entry.name == events.__name__]
+
+
+@pytest.fixture(autouse=True)
+def refusals(monkeypatch, caplog):
+    """The refusals logged in this test alone. A reader that hands a record what it refuses
+    has missed a bound, so every test here but the one that means it ends with none."""
+    monkeypatch.setattr(events, "_told", set())
+    caplog.set_level(logging.ERROR, logger=events.__name__)
+    said = Refusals(caplog)
+    yield said
+    assert said.meant or said() == [], "a reader handed a record a value it refuses"
 
 
 def test_an_access_point_is_read_field_by_field():
@@ -448,7 +475,7 @@ KEYS = ["bssid", "ssid", "channel", "ch", "rssi", "encryption", "enc", "auth", "
 
 @pytest.mark.parametrize("name", ["ap_found", "rogue_ap", "client_found", "ble_found",
                                   "ble_observation"])
-def test_typed_never_raises_for_what_a_board_gave(name):
+def test_typed_never_raises_for_what_a_board_gave(name, refusals):
     good = {"bssid": "aa:bb:cc:dd:ee:ff", "mac": "aa:bb:cc:dd:ee:ff", "label": "Watch",
             "rssi": -60, "format": "live", "addressable": False}
     for key in KEYS:
@@ -458,6 +485,27 @@ def test_typed_never_raises_for_what_a_board_gave(name):
             made = typed(name, {key: value}, report_run=1)
             assert made is None or made.event_type == name
     assert typed(name, {key: object() for key in KEYS}, report_run=1) is None
+    assert refusals() == [], "a reader let a value past a bound its record holds"
+
+
+def test_a_record_that_refuses_what_a_reader_handed_it_costs_that_row_and_is_said_once(
+        monkeypatch, refusals, caplog):
+    refusals.meant = True
+    monkeypatch.setattr(bridge, "_NAME", 100)
+    long = {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Secret Marker " * 5}
+
+    assert typed("ap_found", long) is None
+    said = refusals()
+    assert len(said) == 1 and "ap_found" in said[0] and "ApSeen.name" in said[0]
+
+    assert typed("ap_found", {**long, "ssid": "n" * 80, "rssi": -40}) is None
+    assert refusals() == said, "a board that repeats one line filled the log"
+    assert typed("rogue_ap", long) is None
+    assert typed("ap_found", {"index": 1, "run": 1, "ssid": "Secret Marker " * 5}) is None
+    assert typed("ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "label": "Secret Marker " * 5}) is None
+    assert len(refusals()) == 4
+    assert "Secret" not in caplog.text
+    assert type(typed("ap_found", {**long, "ssid": "Home"})) is ApSeen, "the next row is read"
 
 
 def records():

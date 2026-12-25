@@ -5,6 +5,7 @@ a dict, an unknown reading as 0, or a number that means nothing without its list
 from __future__ import annotations
 
 import dataclasses
+import logging
 from collections.abc import Mapping
 from enum import Enum
 from typing import Annotated, Any, ClassVar, get_args, get_type_hints
@@ -224,7 +225,7 @@ def test_a_class_with_a_field_named_data_fails_when_it_is_declared():
             data: Annotated[str, Length(0, 8)]
 
 
-@pytest.mark.parametrize("name", ["event_type", "raw", "OLD", "OLD_KEYS", "check"])
+@pytest.mark.parametrize("name", ["event_type", "raw", "OLD", "OLD_KEYS", "check", "of"])
 def test_a_field_with_a_name_the_old_view_or_the_rule_uses_fails(name):
     namespace = {"__annotations__": {name: "int"}, "__module__": __name__}
     with pytest.raises(TypeError, match=rf"Named\.{name}"):
@@ -429,6 +430,69 @@ def test_what_a_refusal_says_holds_nothing_of_the_value():
         with pytest.raises((TypeError, ValueError)) as refused:
             ap(**given)
         assert "Secret" not in str(refused.value) and "4242" not in str(refused.value)
+    said = set()
+    for name in ("n" * 65, "n" * 6500):
+        with pytest.raises(ValueError) as refused:
+            ap(name=name)
+        said.add(str(refused.value))
+    assert len(said) == 1, "what a refusal says changes with the value it refuses"
+
+
+class Refusals:
+    """What the records module has logged as refused while a test ran."""
+
+    def __init__(self, caplog) -> None:
+        self._caplog = caplog
+        #: Set by the test that makes a record refuse on purpose.
+        self.meant = False
+
+    def __call__(self) -> list[str]:
+        return [entry.getMessage() for entry in self._caplog.get_records("call")
+                if entry.name == events.__name__]
+
+
+@pytest.fixture
+def refusals(monkeypatch, caplog):
+    """The refusals logged in this test alone: none counts as already said."""
+    monkeypatch.setattr(events, "_told", set())
+    caplog.set_level(logging.ERROR, logger=events.__name__)
+    return Refusals(caplog)
+
+
+@pytest.mark.parametrize("kind", [ApSeen, ApListed, ClientSeen, BleSeen, BleReport, TextLine])
+def test_of_gives_the_record_its_class_builds_and_logs_nothing(kind, refusals):
+    made = kind.of("a parser", **GOOD[kind])
+
+    assert type(made) is kind and made == kind(**GOOD[kind])
+    assert refusals() == []
+
+
+def test_of_gives_none_for_what_a_record_refuses_and_says_each_refusal_once(refusals, caplog):
+    long = {**GOOD[ApSeen], "name": "Secret Marker " * 5}
+
+    assert ApSeen.of("ap_found", **long) is None
+    assert ApSeen.of("ap_found", **{**long, "name": "another name " * 9}) is None
+    said = refusals()
+    assert len(said) == 1, "a board that repeats one line filled the log"
+    assert "ap_found" in said[0] and "ApSeen.name" in said[0]
+
+    assert ApSeen.of("rogue_ap", **long) is None, "another builder says it for itself"
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "auth": ["Secret Marker"]}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "rssi": 4242}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "run": 4}) is None
+    assert ApSeen.of("ap_found", **{**GOOD[ApSeen], "run": 5}) is None
+    assert [line.partition(": ")[2].split()[0] for line in refusals()] == [
+        "ApSeen.name", "ApSeen.name", "ApSeen.auth", "ApSeen.rssi", "ApSeen"]
+    assert all(entry.levelno == logging.ERROR for entry in caplog.records)
+    assert "Secret" not in caplog.text and "4242" not in caplog.text
+
+
+def test_of_gives_none_for_a_class_no_record_can_be_built_of_and_for_a_field_it_lacks(refusals):
+    assert Sighting.of("a parser") is None
+    assert ApSeen.of("a parser", **GOOD[ApSeen], colour="Secret Marker") is None
+    assert ApSeen.of("a parser") is None
+
+    assert len(refusals()) == 3 and not any("Secret" in line for line in refusals())
 
 
 def test_an_unknown_reading_is_none_and_never_a_stand_in():

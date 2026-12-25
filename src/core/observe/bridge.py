@@ -144,14 +144,16 @@ def _access_point(name: str, data: dict) -> ApSeen | ApListed | None:
     incomplete = cut or bool(data.get("name_incomplete"))
     channel, rssi = _channel(data), rssi_of(data.get("rssi"))
     if address is not None:
-        return ApSeen(address=address, name=said, name_incomplete=incomplete, channel=channel,
-                      rssi=rssi, auth=_auth(data), band=_said(data.get("band")),
-                      rogue=name == "rogue_ap", run=run, number=number)
+        return ApSeen.of(name, address=address, name=said, name_incomplete=incomplete,
+                         channel=channel, rssi=rssi, auth=_auth(data),
+                         band=_said(data.get("band")), rogue=name == "rogue_ap", run=run,
+                         number=number)
     # With no address, the run and the place are all that tell one listed row from another.
     if name == "rogue_ap" or run is None:
         return None
-    return ApListed(run=run, number=number, name=said or "", name_incomplete=incomplete,
-                    said_address=_word(data.get("said_bssid")), channel=channel, rssi=rssi)
+    return ApListed.of(name, run=run, number=number, name=said or "",
+                       name_incomplete=incomplete, said_address=_word(data.get("said_bssid")),
+                       channel=channel, rssi=rssi)
 
 
 def _station(name: str, data: dict) -> ClientSeen | None:
@@ -159,9 +161,9 @@ def _station(name: str, data: dict) -> ClientSeen | None:
     if address is None:
         return None
     run, number = _place(data)
-    return ClientSeen(address=address, ap=_address(data, "ap_mac", "bssid", "ap"),
-                      channel=_channel(data), rssi=rssi_of(data.get("rssi")), run=run,
-                      number=number)
+    return ClientSeen.of(name, address=address, ap=_address(data, "ap_mac", "bssid", "ap"),
+                         channel=_channel(data), rssi=rssi_of(data.get("rssi")), run=run,
+                         number=number)
 
 
 def _bluetooth(name: str, data: dict) -> BleSeen | None:
@@ -172,16 +174,16 @@ def _bluetooth(name: str, data: dict) -> BleSeen | None:
     kind = data.get("kind")
     said, said_cut = _name(data.get("name"))
     label, label_cut = _name(data.get("label"))
-    return BleSeen(address=address,
-                   address_type=_word(data.get("address_type")) or _word(data.get("type")),
-                   name=said, name_incomplete=said_cut or bool(data.get("name_incomplete")),
-                   label=label or "",
-                   label_incomplete=label_cut or bool(data.get("label_incomplete")),
-                   rssi=rssi_of(data.get("rssi")), company=_company(data),
-                   appearance=appearance if appearance is not None and appearance <= 65535
-                   else None,
-                   seen_as=_word(kind.strip()) if isinstance(kind, str) else "",
-                   tracker=_flag(data.get("tracker")))
+    return BleSeen.of(name, address=address,
+                      address_type=_word(data.get("address_type")) or _word(data.get("type")),
+                      name=said, name_incomplete=said_cut or bool(data.get("name_incomplete")),
+                      label=label or "",
+                      label_incomplete=label_cut or bool(data.get("label_incomplete")),
+                      rssi=rssi_of(data.get("rssi")), company=_company(data),
+                      appearance=appearance if appearance is not None and appearance <= 65535
+                      else None,
+                      seen_as=_word(kind.strip()) if isinstance(kind, str) else "",
+                      tracker=_flag(data.get("tracker")))
 
 
 def _report(data: dict[str, object], report_run: int | None) -> BleReport | None:
@@ -200,11 +202,18 @@ def _report(data: dict[str, object], report_run: int | None) -> BleReport | None
             or (form == "list") is (number is None)):
         return None
     listed = form == "list"
-    if listed and report_run is None:
-        raise ValueError("a listed report needs report_run, the run of the list it was read in")
-    return BleReport(label=label, rssi=rssi, form=ReportForm(form),
-                     run=report_run if listed else None, number=number,
-                     label_truncated=truncated)
+    if listed:
+        # The caller gave the run, so a run no record takes is the caller's to hear of.
+        if report_run is None:
+            raise ValueError("a listed report needs report_run, the run of the list it was "
+                             "read in")
+        if type(report_run) is not int:
+            raise TypeError("report_run is a whole number")
+        if number_of(report_run) is None:
+            raise ValueError("report_run is outside the runs a record takes")
+    return BleReport.of("ble_observation", label=label, rssi=rssi, form=ReportForm(form),
+                        run=report_run if listed else None, number=number,
+                        label_truncated=truncated)
 
 
 _READERS: dict[str, Callable[[str, dict], Event | None]] = {
@@ -230,9 +239,14 @@ def typed(name: str, data: object, report_run: int | None = None) -> Event | Non
     Args:
         report_run: The run of the board's list a listed ``ble_observation`` was read in.
 
+    Nothing a board gave raises. Each reader bounds what it hands its record, and builds
+    it through ``Event.of``: should a record refuse a value all the same, that row is None
+    and the refusal is logged once.
+
     Raises:
-        ValueError: A listed report came with no *report_run*. That is the caller's
-            omission. Nothing a board gave raises.
+        ValueError: A listed report came with no *report_run*, or one outside the runs a
+            record takes. That is the caller's omission.
+        TypeError: *report_run* is no whole number.
     """
     if type(name) is not str or type(data) is not dict:
         return None
