@@ -4,11 +4,14 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+### Added
+
+- Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
+
 ### Fixed
 
 - Evidence keeps the list visible when an export is refused. If the reply is lost after confirmation, it tells you where to check for the file.
 - Evidence shows a log reference if it cannot read a history file. If another file takes the export name, Evidence discards its temporary copy.
-- Drive announces a device first heard during quiet hours the next time it is heard after they end. Drive and Notifications show when quiet hours end, and Notifications lets you replace unreadable schedules and lists.
 - Deep scan records a protected network as protected. It used to save every network it heard as open.
 - Deep scan reads captures on Windows. Every reader used to stop at once with "OSError".
 - The evil twin alert fires for an open copy of a protected network heard by the host Wi-Fi sweep, deep scan or a scanner node, not only by a board. A network whose security is unknown is never counted as open.
