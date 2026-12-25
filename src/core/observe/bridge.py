@@ -32,27 +32,47 @@ _NAME, _WORD, _SAID = 64, 32, 65_536
 _MOST = 999_999_999
 
 
+def _held(data: dict) -> dict[str, object]:
+    """What *data* holds under its text keys. The entries are taken in one step, so a writer
+    on another thread is not met part way, and a key of another class is never compared."""
+    return {key: value for key, value in tuple(data.items()) if type(key) is str}
+
+
+def _plain(data: dict) -> dict[str, object]:
+    """What *data* holds under its text keys as text, a number or a flag.
+
+    A parser gives values of exactly those classes. One of any other, a class under them
+    included, is read as not given, so no method of its own is ever called. Every reader
+    below is handed this and never the dict itself.
+    """
+    plain = {}
+    for key, value in _held(data).items():
+        kind = type(value)
+        if kind is str or kind is int or kind is float or kind is bool:
+            plain[key] = value
+    return plain
+
+
 def _name(value: object) -> tuple[str | None, bool]:
     """A name as far as a record keeps one, and whether that is short of the name given. Two
-    names that differ only past that length would else arrive as one whole name. A reader
-    may hand on a subclass of ``str``, and a record keeps the plain text of it."""
+    names that differ only past that length would else arrive as one whole name."""
     if not isinstance(value, str):
         return None, False
-    return str.__str__(value)[:_NAME], len(value) > _NAME
+    return value[:_NAME], len(value) > _NAME
 
 
 def _word(value: object) -> str:
     """*value* when it is printable text of at most 32 characters, else empty. The start of a
     longer one would read as another word."""
     if isinstance(value, str) and len(value) <= _WORD and value.isprintable():
-        return str.__str__(value)
+        return value
     return ""
 
 
 def _said(value: object) -> str:
     """Text a board gave in its own words, whole, or empty when it is no text or more than a
     record keeps."""
-    return str.__str__(value) if isinstance(value, str) and len(value) <= _SAID else ""
+    return value if isinstance(value, str) and len(value) <= _SAID else ""
 
 
 def _given(data: dict, *keys: str) -> object:
@@ -164,12 +184,10 @@ def _bluetooth(name: str, data: dict) -> BleSeen | None:
                    tracker=_flag(data.get("tracker")))
 
 
-def _report(data: object, report_run: int | None) -> BleReport | None:
+def _report(data: dict[str, object], report_run: int | None) -> BleReport | None:
     """A report the board could not address. It is read by the checks the list of reports
     makes before it keeps one (``TargetIngestor._retain_ble_observation``), which take a
     number only as an ``int`` and a flag only as a ``bool``, so the two agree on every dict."""
-    if type(data) is not dict:
-        return None
     label, rssi = data.get("label"), data.get("rssi")
     number, form = data.get("reported_index"), data.get("format")
     truncated = data.get("label_truncated", False)
@@ -205,6 +223,10 @@ def typed(name: str, data: object, report_run: int | None = None) -> Event | Non
     or a label longer than a record keeps is cut, and its record says so. A row with no
     usable identity is None.
 
+    A parser gives a ``str`` for the name, a ``dict`` for the data and text, numbers and
+    flags in it, each of exactly that class. Anything of a class under one of those is read
+    as not given, a name or a dict included, and none of its methods is called.
+
     Args:
         report_run: The run of the board's list a listed ``ble_observation`` was read in.
 
@@ -212,14 +234,12 @@ def typed(name: str, data: object, report_run: int | None = None) -> Event | Non
         ValueError: A listed report came with no *report_run*. That is the caller's
             omission. Nothing a board gave raises.
     """
-    if not isinstance(name, str):
+    if type(name) is not str or type(data) is not dict:
         return None
     if name == "ble_observation":
-        return _report(data, report_run)
+        return _report(_held(data), report_run)
     read = _READERS.get(name)
-    if read is None or not isinstance(data, dict):
-        return None
-    return read(name, data)
+    return None if read is None else read(name, _plain(data))
 
 
 class OldView:

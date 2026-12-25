@@ -66,8 +66,11 @@ class Mac(str):
     @classmethod
     def of(cls, value: object) -> Mac | None:
         """The address *value* spells, with colons, with dashes or bare, in either case and
-        with spaces around it. None for anything else."""
-        if not isinstance(value, str):
+        with spaces around it. None for anything else. Text of a class under ``str`` other
+        than this one is not read, so no method of its own is called."""
+        if type(value) is Mac:
+            return value
+        if type(value) is not str:
             return None
         text = value.strip()
         if _SPELLED.fullmatch(text) is None:
@@ -84,16 +87,17 @@ _WHOLE = re.compile(r"[+-]?[0-9]{1,32}")
 
 
 def _whole(value: object, within: Range) -> int | None:
-    """*value* as a whole number inside *within*, or None. A fraction is not cut down to one."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        number = int(value)
-    elif isinstance(value, float):
+    """*value* as a whole number inside *within*, or None. A fraction is not cut down to one.
+    A value of a class under ``int``, ``float`` or ``str`` is not read, so no method of its
+    own is called. A bool is one of those."""
+    kind = type(value)
+    if kind is int:
+        number = value
+    elif kind is float:
         if not value.is_integer():
             return None
         number = int(value)
-    elif isinstance(value, str) and _WHOLE.fullmatch(value.strip()):
+    elif kind is str and _WHOLE.fullmatch(value.strip()):
         number = int(value)
     else:
         return None

@@ -533,6 +533,36 @@ def test_a_bool_a_fraction_other_text_and_a_value_out_of_range_read_as_none(read
     assert read(value) is None
 
 
+def _refuses(*args, **kwargs):
+    raise RuntimeError("a method of the value's own class was called")
+
+
+def odd(base: type, *methods: str) -> type:
+    """A class under *base* whose *methods* raise, with the comparisons and the ways of
+    reading one as text, as a number or as a flag raising too."""
+    always = ("__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__bool__", "__str__",
+              "__repr__", "__format__", "__int__", "__index__", "__float__", "__len__")
+    return type("Odd" + base.__name__.title(), (base,), dict.fromkeys(always + methods, _refuses))
+
+
+OddText = odd(str, "strip", "lower", "upper", "replace", "isprintable", "__getitem__",
+              "__iter__", "__contains__")
+OddWhole = odd(int, "__abs__", "__neg__", "__trunc__")
+OddFraction = odd(float, "is_integer", "__abs__", "__neg__", "__trunc__")
+
+
+@pytest.mark.parametrize("read", [Mac.of, rssi_of, channel_of, number_of],
+                         ids=["Mac.of", "rssi_of", "channel_of", "number_of"])
+@pytest.mark.parametrize("make", [
+    lambda: OddText("AA:BB:CC:DD:EE:FF"), lambda: OddText("7"), lambda: OddWhole(7),
+    lambda: OddFraction(7.0),
+], ids=["an address of its own class", "text of its own class", "a number of its own class",
+        "a fraction of its own class"])
+def test_a_value_of_a_class_of_its_own_reads_as_none_and_none_of_its_methods_is_called(
+        read, make):
+    assert read(make()) is None
+
+
 def test_the_old_view_gives_each_field_with_an_old_key_under_it():
     seen = ap(run=2, number=5, name_incomplete=True)
 

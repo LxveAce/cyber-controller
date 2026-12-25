@@ -301,19 +301,122 @@ def test_text_where_an_address_goes_is_kept_whole_or_not_at_all(said, expected):
     assert type(made) is ApListed and made.said_address == expected
 
 
-def test_what_typed_gives_holds_nothing_of_the_dict_it_read():
-    class Text(str):
-        """Text a reader hands on that is more than a str, as a line past its cap is."""
+def _refuses(*args, **kwargs):
+    raise RuntimeError("a method of the value's own class was called")
 
-    given = {"bssid": Text("aa:bb:cc:dd:ee:ff"), "ssid": Text("Home"), "encryption": Text("WPA2"),
+
+def odd(base: type, *methods: str) -> type:
+    """A class under *base* whose *methods* raise, with the comparisons and the ways of
+    reading one as text, as a number or as a flag raising too."""
+    always = ("__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__", "__bool__", "__str__",
+              "__repr__", "__format__", "__int__", "__index__", "__float__", "__len__")
+    return type("Odd" + base.__name__.title(), (base,), dict.fromkeys(always + methods, _refuses))
+
+
+OddText = odd(str, "strip", "lower", "upper", "replace", "isprintable", "__getitem__",
+              "__iter__", "__contains__")
+OddWhole = odd(int, "__abs__", "__neg__", "__trunc__")
+OddFraction = odd(float, "is_integer", "__abs__", "__neg__", "__trunc__")
+
+
+class OddDict(dict):
+    get = items = keys = values = __getitem__ = __iter__ = __contains__ = __len__ = _refuses
+
+
+class OddKey:
+    """A key that lands where *text* does in a dict and raises when it is compared there."""
+
+    compared = False
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __hash__(self) -> int:
+        return hash(self.text)
+
+    def __eq__(self, other: object) -> bool:
+        if OddKey.compared:
+            raise RuntimeError("a key of another class was compared")
+        return False
+
+
+ODD = {"text": lambda: OddText("aa:bb:cc:dd:ee:ff"), "a number": lambda: OddWhole(1),
+       "a fraction": lambda: OddFraction(1.0), "a thing": odd(object)}
+# Every key each reader reads, with a value it takes.
+READ = {
+    "an access point": ("ap_found", {
+        "bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Home", "name_incomplete": True, "channel": 6,
+        "ch": 11, "rssi": -42, "encryption": "WPA2", "enc": "WEP", "auth": "OPEN", "band": "5",
+        "run": 3, "index": 7}),
+    "a rogue one": ("rogue_ap", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": "Evil", "channel": 6,
+                                 "rssi": -42, "encryption": 3}),
+    "a listed one": ("ap_found", {
+        "run": 3, "index": 7, "ssid": "Listed", "name_incomplete": True, "said_bssid": "aa:bb",
+        "channel": 6, "ch": 11, "rssi": -70}),
+    "a station": ("client_found", {
+        "client_mac": "11:22:33:44:55:66", "mac": "11:22:33:44:55:77",
+        "ap_mac": "aa:bb:cc:dd:ee:ff", "bssid": "aa:bb:cc:dd:ee:01", "ap": "aa:bb:cc:dd:ee:02",
+        "channel": 6, "ch": 11, "rssi": -55, "run": 2, "index": 9}),
+    "a bluetooth device": ("ble_found", {
+        "mac": "aa:bb:cc:dd:ee:ff", "addr": "aa:bb:cc:dd:ee:01", "address": "aa:bb:cc:dd:ee:02",
+        "address_type": "random", "type": "public", "name": "Tag", "name_incomplete": True,
+        "label": "L", "label_incomplete": True, "rssi": -61, "mfgr_id": "0x004C", "company": 6,
+        "appr": 512, "kind": "airtag", "tracker": True}),
+}
+
+
+@pytest.mark.parametrize("reader", READ)
+@pytest.mark.parametrize("kind", ODD)
+def test_a_value_of_a_class_of_its_own_reads_as_one_not_given(reader, kind):
+    name, good = READ[reader]
+
+    for key in good:
+        without = typed(name, {k: v for k, v in good.items() if k != key})
+        assert typed(name, {**good, key: ODD[kind]()}) == without, key
+        assert typed(name, {key: ODD[kind]()}) == typed(name, {}), key
+    assert typed(name, good) is not None
+
+
+@pytest.mark.parametrize("kind", ODD)
+def test_a_report_with_a_value_of_a_class_of_its_own_is_refused_and_never_asked(kind):
+    for key in GOOD_REPORT:
+        assert typed("ble_observation", {**GOOD_REPORT, key: ODD[kind]()}, report_run=1) is None
+
+
+@pytest.mark.parametrize("reader", READ)
+def test_a_name_or_a_dict_of_a_class_of_its_own_gives_nothing_and_is_never_asked(reader):
+    name, good = READ[reader]
+
+    assert typed(OddText(name), good) is None
+    assert typed(name, OddDict(good)) is None
+    assert typed("ble_observation", OddDict(GOOD_REPORT), report_run=1) is None
+    assert typed(OddText("ble_observation"), GOOD_REPORT, report_run=1) is None
+
+
+@pytest.mark.parametrize("reader", READ)
+def test_a_key_that_is_no_text_is_never_compared(reader, monkeypatch):
+    name, good = READ[reader]
+    given = {**{OddKey(key): "junk" for key in good}, **good}
+    report = {**{OddKey(key): "junk" for key in GOOD_REPORT}, **GOOD_REPORT}
+    monkeypatch.setattr(OddKey, "compared", True)
+
+    assert typed(name, given) == typed(name, good)
+    assert typed("ble_observation", report, report_run=1) == typed(
+        "ble_observation", GOOD_REPORT, report_run=1)
+
+
+def test_text_of_a_class_under_str_reads_as_not_given_however_plain_it_is():
+    class Text(str):
+        """Text that is more than a str. No reader puts one in a dict."""
+
+    given = {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": Text("Home"), "encryption": Text("WPA2"),
              "band": Text("5")}
 
     made = typed("ap_found", given)
     given.clear()
 
-    assert (made.name, made.auth, made.band) == ("Home", "WPA2", "5")
-    assert {type(value) for value in (made.name, made.auth, made.band)} == {str}
-    assert type(made.address) is Mac
+    assert (made.name, made.auth, made.band) == (None, "", "")
+    assert typed("ap_found", {"bssid": Text("aa:bb:cc:dd:ee:ff")}) is None
 
 
 @pytest.mark.parametrize("name", ["ap_found", "rogue_ap", "client_found", "ble_found",
