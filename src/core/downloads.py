@@ -746,13 +746,27 @@ def _arrive(answer, out, name: str, listed: Optional[int], most: int, room: int,
     return come, digest.hexdigest()
 
 
+def read_into(source: Callable, out, name: str, most: int,
+              on_line: Callable[[str], None]) -> Tuple[int, str]:
+    """Write what *source* opens into *out*, a file the caller owns, as it arrives, and give
+    its length and its SHA-256. Nothing is kept in the store and no record is written.
+
+    It may have *most* bytes, and the length it declares; more is refused (``Refused``), and
+    no more than one byte over is read. A download that slows below the least pace is refused
+    too. Every few seconds *on_line* is told how much has come, under *name*. For work bound
+    by ``for_work``, a stop is heard before and after each piece, and a read the server leaves
+    waiting is cut within ``_READ_WAIT_SECONDS`` (``_answer``); it leaves by ``Cancelled``."""
+    with _answer(source) as answer:
+        arrived = _arrive(answer, out, name, None, most, most, on_line)
+    _check_stop()
+    return arrived
+
+
 def whole(source: Callable, name: str, most: int) -> bytes:
     """A small answer, whole: what *source* opens, when it has *most* bytes at most. A larger
     one is refused, and no more than one byte over *most* is read of it."""
     out = io.BytesIO()
-    with _answer(source) as answer:
-        _arrive(answer, out, name, None, most, most, lambda _line: None)
-    _check_stop()
+    read_into(source, out, name, most, lambda _line: None)
     return out.getvalue()
 
 
