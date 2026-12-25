@@ -260,7 +260,8 @@
     let boards = null;
     let online = false;
     const waiting = {reason: "Waiting for a current safety reading."};
-    let evidence;
+    let evidence = {...waiting};
+    let statusRevision = -1;
     let pendingRead;
     let readAgain = false;
     let expiry;
@@ -297,14 +298,29 @@
       drawLamp();
     }
 
+    function setStatus(next) {
+      if (life.signal.aborted || !online || !Number.isSafeInteger(next?.revision)
+          || next.revision <= statusRevision) return false;
+      statusRevision = next.revision;
+      const reading = next.safety;
+      if (reading?.value && Number.isFinite(reading.at) && reading.good_for > 0) {
+        setEvidence({value: reading.value, at: new Date(reading.at * 1000),
+          lifetime: reading.good_for * 1000, source: "Workspace status"});
+      } else {
+        setEvidence({reason: reading?.unknown_because || "No safety reading."});
+      }
+      return true;
+    }
+
     function drawLamp() {
       clearTimeout(expiry);
       const elapsed = now() - evidence.at;
+      const lifetime = evidence.lifetime ?? safetyLifetime;
       if (evidence.at) {
-        if (elapsed >= 0 && elapsed < safetyLifetime) {
-          expiry = setTimeout(drawLamp, safetyLifetime - elapsed);
+        if (elapsed >= 0 && elapsed < lifetime) {
+          expiry = setTimeout(drawLamp, lifetime - elapsed);
         } else {
-          evidence = {reason: elapsed >= safetyLifetime ? "Safety reading expired." : "Reading time unknown."};
+          evidence = {reason: elapsed >= lifetime ? "Safety reading expired. Status feed lost." : "Reading time unknown."};
         }
       }
       const safety = evidence.value;
@@ -312,7 +328,7 @@
         || doc.querySelector("#bc-consent:checked, #macro-consent:checked") !== null);
       const age = Math.floor(elapsed / 1000);
       const origin = evidence.reason || evidence.source + " · " +
-        age + " s ago · valid for " + safetyLifetime / 1000 + " s";
+        age + " s ago · valid for " + lifetime / 1000 + " s";
       const button = get("lamp");
       button.textContent = reading.label;
       button.dataset.state = reading.label;
@@ -330,6 +346,7 @@
 
     function refreshSafety() {
       if (life.signal.aborted || !online) return;
+      if (adapters.refreshStatus) return adapters.refreshStatus();
       if (evidence !== waiting) setEvidence(waiting);
       if (pendingRead) readAgain = true;
       else pendingRead = readLatest();
@@ -573,6 +590,9 @@
       get("command-announcement").textContent = snapshot.notice || "";
       if (!online) {
         setEvidence({reason: "Offline. No current safety reading."});
+      } else if (adapters.refreshStatus) {
+        drawLamp();
+        if (!initial) refreshSafety();
       } else if (next.safety != null && (initial || !adapters.fetch)) {
         setEvidence({value: next.safety, source: "Workspace snapshot",
           at: next.readAt == null ? now() : new Date(next.readAt)});
@@ -882,7 +902,7 @@
         if (!event.defaultPrevented && event.reason?.name !== "AbortError") recover("Rejection");
       });
     }
-    return { update, setDevices, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
+    return { update, setDevices, setStatus, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
       compose: options => compose(doc, {...options, pressed}, adapters.fetch),
       destroy() {
         life.abort();

@@ -591,6 +591,11 @@
 
     return {
       state, choose, refresh, subscribe, door: lineDoor(win.document),
+      requestStatus() {
+        if (!socket?.connected) return false;
+        socket.emit("watch_workspace_status");
+        return true;
+      },
       on(events) {
         subscriptions.add(events);
         if (socket) {
@@ -658,6 +663,41 @@
         return ("Not read. " + why()).trim();
       }
     };
+  }
+
+  function statusFeed(win, live, headers, signal, show) {
+    let generation = 0;
+    let polling = false;
+    function receive(status) {
+      if (signal.aborted) return;
+      ++generation;
+      show(status);
+    }
+    async function read() {
+      const request = ++generation;
+      try {
+        const response = await win.fetch("/api/work/status",
+          {credentials: "same-origin", cache: "no-store", headers, signal});
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const next = await response.json();
+        if (request === generation) receive(next);
+      } catch (error) {
+        if (!signal.aborted) win.console.warn("Workspace status unavailable.", error);
+      }
+    }
+    async function tick() {
+      if (signal.aborted || win.document.hidden || live.requestStatus() || polling) return;
+      polling = true;
+      try { await read(); }
+      finally { polling = false; }
+    }
+    const off = live.on({workspace_status: receive, safety_changed: read,
+      connect: tick, disconnect: tick});
+    const timer = win.setInterval(tick, 5000);
+    win.document.addEventListener("visibilitychange", tick, {signal});
+    signal.addEventListener("abort", () => { win.clearInterval(timer); off(); }, {once: true});
+    tick();
+    return read;
   }
 
   async function boot(win, initial, catalog) {
@@ -791,7 +831,9 @@
     }, {signal});
     // The frame says a page failed right after its cancelConfirmation, before any reply can come.
     doc.addEventListener("workspacePageFailed", () => reads.retireAll(), {signal});
+    let refreshStatus;
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal,
+      refreshStatus: () => refreshStatus?.(),
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
     function drawBoards({boards: listed, board}) {
@@ -1800,6 +1842,7 @@
     views.push(composed);
     dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
     views.push(dock);
+    refreshStatus = statusFeed(win, live, headers, signal, next => frame.setStatus(next));
     let tabs;
     if (win.CCDocuments) {
       tabs = openTabs();

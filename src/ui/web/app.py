@@ -3948,6 +3948,9 @@ def create_app(
         or was not answered before its connection ended, with what a person is told, whether
         or not the port is connected or gated now. ``can_dismiss`` marks the one a person can
         put aside."""
+        return jsonify(safety_state())
+
+    def safety_state():
         armed_rules = _armed_rules()
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
@@ -3955,13 +3958,15 @@ def create_app(
         sure = not boards["not_known"]
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
-        return jsonify({"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+        return {"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
                         "unlocks_not_known": [
                             {"port": port, "words": _unlock_words(port, how),
                              **({"can_dismiss": True}
                                 if how is UnlockNotKnown.NO_ANSWER else {})}
                             for port, how in device_manager.unlocks_not_known().items()],
-                        **boards})
+                        **boards}
+
+    app.extensions["cc_safety_state"] = safety_state
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
@@ -4793,6 +4798,13 @@ def create_app(
     def _socket_authed() -> bool:
         # Check every event so a stale socket can't act while revocation is in progress.
         return bool(session.get("authenticated")) and _session_generation_ok()
+
+    @socketio.on("watch_workspace_status")
+    def watch_workspace_status():
+        if _socket_authed():
+            status = app.extensions["cc_status_push"]()
+            if status is not None and _socket_authed():
+                emit("workspace_status", status)
 
     @socketio.on("connect")
     def on_ws_connect(auth=None):

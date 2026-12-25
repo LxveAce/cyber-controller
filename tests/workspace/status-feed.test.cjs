@@ -1,0 +1,97 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {workspace} = require("./served.cjs");
+
+const path = "/work/settings/notifications";
+const ready = page => page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+
+test("safety reads on arrival and on a page refresh", async t => {
+  const page = await workspace(t);
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const mount = CCCalculator.mount;
+      CCCalculator.mount = (host, context) => {
+        window.context = context;
+        return mount(host, context);
+      };
+    });
+  });
+  let reads = 0;
+  await page.route(/\/api\/(safety-state|work\/status)$/, route => {
+    const value = ++reads === 1 ? {armed: false, sure: true} : {armed_rules: ["test"]};
+    const safety = {value, at: Date.now() / 1000, good_for: 30};
+    return route.fulfill({json: route.request().url().endsWith("status")
+      ? {revision: reads, safety} : value});
+  });
+  await page.goto("/work/operate/calculator");
+  await ready(page);
+  const lamp = page.locator("#lamp");
+  await lamp.filter({hasText: "SAFE"}).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  await page.evaluate(() => context.emit({type: "refreshSafety"}));
+  assert.equal(await lamp.textContent(), "ARMED");
+});
+
+async function feed(t) {
+  const page = await workspace(t);
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const handlers = {};
+    window.io = options => ({
+      connected: false, on(event, fn) { (handlers[event] ??= []).push(fn); },
+      off() {}, emit() {}, disconnect() {}
+    });
+    window.eventForTest = (name, data) => {
+      for (const fn of handlers[name] || []) fn(data);
+    };
+    window.pushStatus = (revision, value, fields = {}) => {
+      const at = Date.now() / 1000;
+      eventForTest("workspace_status", {revision, at, safety: {at, good_for: 30, value}, ...fields});
+    };
+  });
+  await page.route("**/api/work/status", route => route.fulfill({json: {
+    revision: 1, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
+  }}));
+  await page.goto(path);
+  await ready(page);
+  return page;
+}
+
+test("a pending command and its review survive live readings", async t => {
+  const page = await feed(t);
+  const lamp = page.locator("#lamp");
+  await lamp.filter({hasText: "SAFE"}).waitFor();
+  let release, started;
+  const hold = new Promise(resolve => { release = resolve; });
+  const sent = new Promise(resolve => { started = resolve; });
+  await page.route("**/api/work/invoke", async route => {
+    if (route.request().postDataJSON().id !== "driveNotices.apply") return route.continue();
+    if (!route.request().headers()["x-workspace-confirm"]) {
+      return route.fulfill({status: 428, json: {decision: "review", consequences: "Check notices."}});
+    }
+    started();
+    await hold;
+    return route.fulfill({status: 409, json: {}});
+  });
+  await page.evaluate(() => {
+    window.command = workspace.attempt("driveNotices.apply", {mode: "quiet", stamp: "test"});
+  });
+  const review = page.locator("body > dialog[open]").filter({hasText: "Check notices."});
+  await review.waitFor();
+  await page.evaluate(() => {
+    for (let revision = 2; revision <= 4; ++revision) pushStatus(revision, {armed_rules: ["test"]});
+    pushStatus(4, {armed: false, sure: true});
+    pushStatus(2, {armed: false, sure: true});
+  });
+  assert.equal(await lamp.textContent(), "ARMED");
+  await review.getByText("Confirm", {exact: true}).click();
+  await sent;
+  await page.evaluate(() => pushStatus(5, {armed: false, sure: true}));
+  assert.equal(await lamp.textContent(), "SAFE");
+  release();
+  await page.evaluate(() => window.command);
+  await page.clock.fastForward(31000);
+  assert.equal(await lamp.textContent(), "NOT SURE");
+});

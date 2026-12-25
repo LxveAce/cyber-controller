@@ -255,12 +255,13 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
         extend(bp)
     open_document = None
     if services is not None or "cc_field" in app.extensions:
-        from . import bindings, dispatch
+        from . import bindings, dispatch, status
 
         services = services or dispatch.Services(app.extensions["cc_field"])
         book = bindings.catalogue(root, required=services.required)
         modules = book.modules
         open_document = dispatch.register(app, bp, book, services, requires_auth, authorize)
+        status.register(app, bp, services, requires_auth, enabled)
     else:
         modules = discover(root)
     catalog = {**MANIFEST, "modules": modules}
