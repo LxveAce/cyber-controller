@@ -57,7 +57,7 @@ def desktop(root):
           patch.object(net, "sys", SimpleNamespace(platform="win32")),
           patch.object(net, "os", SimpleNamespace(startfile=os_stub.open)),
           patch.object(net, "shutil", SimpleNamespace(which=lambda name: name)),
-          patch.object(net, "tool_process", SimpleNamespace(capture=os_stub.capture)),
+          patch.object(net.tool_process, "capture", os_stub.capture),
           patch.object(net, "psutil", SimpleNamespace(
               net_if_addrs=os_stub.addresses,
               net_if_stats=lambda: {"Wireless": SimpleNamespace(isup=True)})),

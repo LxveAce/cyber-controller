@@ -250,8 +250,9 @@ def _nvs_generator_interface_error(selection) -> str | None:
             )
 
         output_parts: list[str] = []
-        probe = tool_process.capture(command, whole=5,
-                                     on_line=lambda line, _is_error: output_parts.append(line))
+        probe = tool_process.capture(
+            tool_process.Command(command, tool_process.Touch.COMPUTER), whole=5,
+            on_line=lambda line, _is_error: output_parts.append(line))
         if isinstance(probe.code, tool_process.Cut) or not probe.seen_gone:
             end = flash_core.tool_ended(probe.code, command[0], seen_gone=probe.seen_gone,
                                         whole=5, on_port=False, writes_board=False)

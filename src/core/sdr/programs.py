@@ -35,7 +35,8 @@ def _probe(candidate: Path, name: str) -> ProgramInfo:
     if not candidate.is_file():
         raise ValueError(f"Choose the path to the installed {name} program.")
     flag = "--version" if name in ("rtl_433", "readsb") else "--help"
-    result = tool_process.capture([str(candidate), flag], whole=3)
+    result = tool_process.capture(
+        tool_process.Command([str(candidate), flag], tool_process.Touch.COMPUTER), whole=3)
     banner = result.stdout + "\n" + result.stderr
     # Several rtl utilities print usage to stderr and return 1 for help.
     expected = name.removesuffix("-fa")

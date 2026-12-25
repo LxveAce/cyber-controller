@@ -23,7 +23,9 @@ def _ps(command: str, timeout: float = 20.0) -> tuple[int, str]:
     """Run a NON-elevated PowerShell command; return (returncode, stdout). Never raises."""
     try:
         r = tool_process.capture(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            tool_process.Command(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                tool_process.Touch.COMPUTER),
             whole=timeout)
         if isinstance(r.code, tool_process.Cut) or not r.seen_gone:
             return 1, ""
@@ -98,7 +100,8 @@ def add_exclusion_elevated(path: str, timeout: float = 180.0) -> bool:
 def exe_runs(exe_path: str, timeout: float = 10.0) -> bool | None:
     """True if the tool ran, False if it could not start, None if the run did not complete."""
     try:
-        result = tool_process.capture([exe_path, "--help"], whole=timeout)
+        result = tool_process.capture(
+            tool_process.Command([exe_path, "--help"], tool_process.Touch.COMPUTER), whole=timeout)
         if result.code is tool_process.NOT_STARTED:
             return False
         if isinstance(result.code, tool_process.Cut) or not result.seen_gone:

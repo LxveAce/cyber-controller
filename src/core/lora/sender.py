@@ -3,15 +3,14 @@
 import shutil
 import sys
 import time
-from hashlib import sha256
 from dataclasses import replace
+from hashlib import sha256
 from threading import Event, RLock
 
 from .. import safety, tool_process
 from ..field.files import BoundedTable, LiveRing
 from ..field.mesh import MeshMessage
 from . import frames_out, identity, plans
-
 
 _BUDGET = {"US": 360, "CA": 360, "MX": 360, "AU": 360,
            "NZ": 360, "BR": 360, "GB": 180, "DE": 180, "FR": 180,
@@ -157,7 +156,9 @@ class Sender:
             return None
         if sys.platform.startswith("linux") and shutil.which("timedatectl"):
             result = tool_process.capture(
-                ["timedatectl", "show", "-p", "NTPSynchronized", "--value"], whole=1)
+                tool_process.Command(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                                     tool_process.Touch.COMPUTER),
+                whole=1)
             if result.code is not tool_process.Cut.NOT_STARTED and result.stdout.strip() == "yes":
                 return int(now)
         return None

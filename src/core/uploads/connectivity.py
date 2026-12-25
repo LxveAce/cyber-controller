@@ -51,7 +51,8 @@ def open_setup() -> bool:
 
 
 def _read(program, *args):
-    result = tool_process.capture([program, *args], whole=5)
+    result = tool_process.capture(
+        tool_process.Command([program, *args], tool_process.Touch.COMPUTER), whole=5)
     return result.stdout if result.code == 0 else None
 
 

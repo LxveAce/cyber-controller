@@ -314,8 +314,10 @@ def verify_gpg_detached(target_path: str, sig_path: str, fingerprint: Optional[s
         on_line("[os] gpg not found — skipping signature check (SHA-256 will be used instead).")
         return None
     try:
-        proc = tool_process.capture([gpg, "--status-fd", "1", "--verify", sig_path, target_path],
-                                    whole=120)
+        proc = tool_process.capture(
+            tool_process.Command([gpg, "--status-fd", "1", "--verify", sig_path, target_path],
+                                 tool_process.Touch.COMPUTER),
+            whole=120)
     except OSError as exc:
         on_line(f"[os] gpg verify error: {exc}")
         return None
@@ -381,8 +383,10 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
         on_line("[os] no pinned key fingerprint — a clearsigned hashes file can't establish authenticity.")
         return None
     try:
-        proc = tool_process.capture([gpg, "--status-fd", "1", "--verify", clearsigned_path],
-                                    whole=120)
+        proc = tool_process.capture(
+            tool_process.Command([gpg, "--status-fd", "1", "--verify", clearsigned_path],
+                                 tool_process.Touch.COMPUTER),
+            whole=120)
     except OSError as exc:
         on_line(f"[os] gpg clearsign verify error: {exc}")
         return None

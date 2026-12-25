@@ -36,8 +36,9 @@ def _version(path: str, backend: str) -> tuple[str, str]:
     timer.start()
     try:
         with tool_process.for_work(stop), tool_process.off_the_port():
-            code = tool_process.run([path, "--version"], heard, echo="$ --version",
-                                    name=name, silence=3)
+            code = tool_process.run(
+                tool_process.Command([path, "--version"], tool_process.Touch.COMPUTER),
+                heard, echo="$ --version", name=name, silence=3)
     finally:
         timer.cancel()
     if any(tool_process.NOT_SEEN_END in line for line in lines):

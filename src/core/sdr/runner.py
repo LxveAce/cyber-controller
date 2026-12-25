@@ -33,7 +33,8 @@ def run_program(argv, *, on_line, on_bytes=None, should_cancel,
     if cancelled():
         return ending(tool_process.CANCELLED, True)
     try:
-        tree = start_tree(argv, None, split=on_bytes is not None)
+        tree = start_tree(tool_process.Command(argv, tool_process.Touch.COMPUTER), None,
+                          split=on_bytes is not None)
     except OSError:
         return ending(tool_process.NOT_STARTED, True)
 

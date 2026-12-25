@@ -67,7 +67,8 @@ def _is_tshark(path):
             or program.name.lower() not in ("tshark", "tshark.exe")
             or not program.is_file()):
         return False
-    probe = tool_process.capture([path, "--version"], whole=3)
+    probe = tool_process.capture(
+        tool_process.Command([path, "--version"], tool_process.Touch.COMPUTER), whole=3)
     return (probe.code == 0 and probe.seen_gone
             and re.search(r"^TShark (?:\(Wireshark\) )?\d+\.", probe.stdout, re.I) is not None)
 

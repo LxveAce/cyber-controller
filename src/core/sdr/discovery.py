@@ -11,7 +11,6 @@ from src.core.field.sdr import Receiver
 
 from . import programs
 
-
 _USB = Path("/sys/bus/usb/devices")
 _TV_DRIVERS = {"dvb_usb_rtl28xxu", "dvb_usb_v2", "rtl2832", "rtl2832_sdr"}
 _RTL_ROW = re.compile(r"^[ \t]*(\d{1,5}):[ \t]*(.*?)(?:,[ \t]*SN:[ \t]*(.*))?$", re.M)
@@ -76,7 +75,9 @@ def _rtl_receivers():
     program = programs.find("rtl_test")
     if program:
         # Ask for an absent index so the tool lists its own order without sampling.
-        result = tool_process.capture([program.path, "-d", "2147483647"], whole=3)
+        result = tool_process.capture(
+            tool_process.Command([program.path, "-d", "2147483647"], tool_process.Touch.COMPUTER),
+            whole=3)
         if result.seen_gone and not isinstance(result.code, tool_process.Cut):
             rows = list(_rtl_rows(result.stderr + "\n" + result.stdout))
     from_usb = not rows
@@ -119,7 +120,8 @@ def list_receivers() -> list[Receiver]:
     receivers = list(_rtl_receivers())
     program = programs.find("hackrf_info")
     if program:
-        result = tool_process.capture([program.path], whole=3)
+        result = tool_process.capture(
+            tool_process.Command([program.path], tool_process.Touch.COMPUTER), whole=3)
         if result.seen_gone and result.code == 0:
             receivers.extend(_hackrfs(result.stdout + "\n" + result.stderr))
     return receivers
@@ -204,7 +206,8 @@ def check(receiver: Receiver) -> dict:
     program = programs.find(name)
     if not program:
         return _report(False, f"{name} is unavailable.")
-    result = tool_process.capture([program.path, *args], whole=5)
+    result = tool_process.capture(
+        tool_process.Command([program.path, *args], tool_process.Touch.COMPUTER), whole=5)
     if not result.seen_gone:
         return _report(False, "The check may still be running.")
     if result.code is tool_process.NOT_STARTED:

@@ -10,7 +10,6 @@ from pathlib import Path
 from .. import tool_process
 from ..field.radio_units import band_of
 
-
 _NET = Path("/sys/class/net")
 _USB = Path("/sys/bus/usb/devices")
 _BANDS = ("2.4", "5", "6")
@@ -70,7 +69,9 @@ def _phy_info(phy, driver, usb_id, device):
     if until <= now:
         iw = shutil.which("iw")
         if iw:
-            result = tool_process.capture([iw, "phy", phy, "info"], whole=5)
+            result = tool_process.capture(
+                tool_process.Command([iw, "phy", phy, "info"], tool_process.Touch.COMPUTER),
+                whole=5)
             if not result.code and "MHz" in result.stdout:
                 bands, monitor = parse_phy(result.stdout)
         _capabilities[key] = now + 60, bands, monitor
@@ -157,10 +158,14 @@ def _windows():
     netsh = shutil.which("netsh")
     if not netsh:
         return []
-    interfaces = tool_process.capture([netsh, "wlan", "show", "interfaces"], whole=5)
+    interfaces = tool_process.capture(
+        tool_process.Command([netsh, "wlan", "show", "interfaces"], tool_process.Touch.COMPUTER),
+        whole=5)
     if interfaces.code or not interfaces.stdout.strip():
         return []
-    drivers = tool_process.capture([netsh, "wlan", "show", "drivers"], whole=5)
+    drivers = tool_process.capture(
+        tool_process.Command([netsh, "wlan", "show", "drivers"], tool_process.Touch.COMPUTER),
+        whole=5)
     return parse_interfaces(interfaces.stdout, drivers.stdout if not drivers.code else "")
 
 
