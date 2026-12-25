@@ -14,8 +14,16 @@ async function mount(t) {
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_audio_recording"],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
   const closed = once(app, "close");
+  let browser, page;
+  // The page asks the receiver for its state until it closes. A request in flight gets its
+  // reply before the client is told to end.
   t.after(async () => {
-    app.stdin.end();
+    try {
+      if (page && !page.isClosed()) await page.unrouteAll({ behavior: "wait" });
+      if (browser) await browser.close();
+    } finally {
+      app.stdin.end();
+    }
     assert.equal((await closed)[0], 0);
   });
   const lines = createInterface({ input: app.stdout })[Symbol.asyncIterator]();
@@ -34,10 +42,9 @@ async function mount(t) {
     return queue;
   }
 
-  const browser = await chromium.launch({ channel: "chrome", headless: true, args: [
+  browser = await chromium.launch({ channel: "chrome", headless: true, args: [
     "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"] });
-  const page = await browser.newPage({ serviceWorkers: "block" });
-  t.after(() => browser.close());
+  page = await browser.newPage({ serviceWorkers: "block" });
   // A receiver refresh supersedes pending workspace reviews. Advance it between commands.
   await page.clock.install({ time: 1799999900000 });
   await page.clock.pauseAt(1800000000000);
