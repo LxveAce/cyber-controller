@@ -1891,8 +1891,8 @@ class FlashEngine:
                                  chip=chip, mode=mode)
 
         if getattr(core, "backend", "") == "qflipper":
-            return self._flipper_from_esptool(core_id, app_path, name, scratch, progress,
-                                              on_line, chip, done)
+            return self._flipper_from_esptool(app_path, name, scratch, progress, on_line, chip,
+                                              done)
         app_offset = variant.get("offset") or core.app_offset(chip)
 
         # An oversized merged image can verify and still boot-loop. Refuse before writing when
@@ -1967,14 +1967,14 @@ class FlashEngine:
         return FlashOutcome(ended.ok, message=ended.message, wrote=ended.wrote,
                             stopped=ended.stopped)
 
-    def _flipper_from_esptool(self, core_id: str, package: str, name: str, scratch: str,
+    def _flipper_from_esptool(self, package: str, name: str, scratch: str,
                               progress: ProgressCallback | None,
                               on_line: Callable[[str], None], chip: str,
                               done: str) -> FlashOutcome:
-        """The end of a flash the esptool way of a firmware whose core *core_id* writes with
-        qFlipper-cli: the CLI found or fetched and the firmware taken out of *package*, then
-        the one Flipper write (``_flipper_writes``). *chip* is the one esptool read, and *done*
-        the last word of a good end, as on the esptool write."""
+        """The end of a flash the esptool way of a firmware whose core writes with qFlipper-cli:
+        the CLI found or fetched and the firmware taken out of *package*, then the one Flipper
+        write (``_flipper_writes``). *chip* is the one esptool read, and *done* the last word
+        of a good end, as on the esptool write."""
         cli = self._qflipper_cli(progress, on_line, chip)
         if isinstance(cli, FlashOutcome):
             return cli
