@@ -143,3 +143,54 @@ def test_a_hold_that_gives_no_stop_keeps_the_port_and_the_stop_is_owed(bench):
     assert not any("stopscan" in line for line in _wire(board))
     leave.set()
     worker.join(WAIT)
+
+
+def test_a_run_that_takes_the_port_while_the_last_holder_is_told_is_told_too(bench):
+    from src.core.device_manager import PortRunning
+
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    inside_one, leave_one = threading.Event(), threading.Event()
+    inside_two, leave_two = threading.Event(), threading.Event()
+    told_two: list[int] = []
+
+    def run_one():
+        with bench.dm.hold("COM3", bound, on_stop=leave_one.set):
+            inside_one.set()
+            leave_one.wait(WAIT)
+
+    def run_two():
+        def stop_two():
+            told_two.append(1)
+            leave_two.set()
+        with bench.dm.hold("COM3", bound, wait=WAIT, on_stop=stop_two):
+            inside_two.set()
+            leave_two.wait(WAIT)
+
+    one = threading.Thread(target=run_one)
+    one.start()
+    assert inside_one.wait(WAIT)
+    two = threading.Thread(target=run_two)
+
+    def told_one():
+        # The first run lets go and a second takes the port after the first was picked to be
+        # told and before it was.
+        leave_one.set()
+        one.join(WAIT)
+        two.start()
+        assert inside_two.wait(WAIT)
+
+    with bench.dm._released:
+        made, _ = bench.dm._hold_on_stop["COM3"]
+        bench.dm._hold_on_stop["COM3"] = (made, told_one)
+    try:
+        with bench.dm.preparing_owed_stop("COM3", bound, "marauder", ("stopscan",), {}):
+            with bench.dm.hold("COM3", bound, wait=WAIT):
+                pass
+    except PortRunning:
+        pass
+    finally:
+        leave_two.set()
+        two.join(WAIT)
+
+    assert told_two == [1]

@@ -33,6 +33,9 @@ from src.models.device import BoardType, Device
 
 log = logging.getLogger(__name__)
 
+#: How many runs, one after another on a port, one STOP ALL tells to stop.
+_TOLD_AT_MOST = 8
+
 DeviceCallback = Callable[[Device], None]
 # Check immediately before delivery and return the callback for a completed write.
 BeforeWrite = Callable[[], Callable[[], None]]
@@ -624,8 +627,10 @@ class DeviceManager:
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
         self._hold_owner: dict[str, int] = {}
-        # What a run holding a port is told when STOP ALL comes for that port, by port.
-        self._hold_on_stop: dict[str, Callable[[], None]] = {}
+        # What a run holding a port is told when STOP ALL comes for that port, by port, with the
+        # number of its hold, so a run that took the port after another is told on its own.
+        self._hold_on_stop: dict[str, tuple[int, Callable[[], None]]] = {}
+        self._holds_made = 0
         self._owed_stops: dict[str, dict] = {}
         self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
@@ -1520,12 +1525,17 @@ class DeviceManager:
         owed_event = None
         candidate = getattr(self._stop_request, "candidate", None)
         if candidate is not None and candidate[0] == port:
-            with self._released:
-                holder_stop = (self._hold_on_stop.pop(port, None)
-                               if self._hold_owner.get(port, owner) != owner else None)
-            if holder_stop is not None:
+            # A run told to stop can let go and another take the port before the telling is
+            # done, so whoever holds it afterwards is told too, each run once.
+            for _ in range(_TOLD_AT_MOST):
+                with self._released:
+                    if self._hold_owner.get(port, owner) == owner:
+                        break
+                    told = self._hold_on_stop.pop(port, None)
+                if told is None:
+                    break
                 try:
-                    holder_stop()
+                    told[1]()
                 except Exception:
                     log.exception("The run holding %s could not be told to stop", port)
         with self._released:
@@ -1564,11 +1574,14 @@ class DeviceManager:
                     self._stop_request.owed_id = stop["owed_id"]
             nested = (not busy and self._hold_owner.get(port) == owner
                       and getattr(self._owed_owner, "port", None) == port)
+            made = None
             if not busy and not nested:
                 self._held.add(port)
                 self._hold_owner[port] = owner
                 if on_stop is not None:
-                    self._hold_on_stop[port] = on_stop
+                    self._holds_made += 1
+                    made = self._holds_made
+                    self._hold_on_stop[port] = (made, on_stop)
         if busy:
             if owed_event is not None:
                 try:
@@ -1590,7 +1603,8 @@ class DeviceManager:
                 with self._released:
                     self._held.discard(port)
                     self._hold_owner.pop(port, None)
-                    self._hold_on_stop.pop(port, None)
+                    if made is not None and self._hold_on_stop.get(port, (None,))[0] == made:
+                        self._hold_on_stop.pop(port)
                     self._released.notify_all()
 
     def set_owed_stop_sender(self, sender: Callable[[dict], dict]) -> None:
