@@ -25,8 +25,9 @@
 
   // What became of one command. Only "done" carries the service result. "refused" means it did
   // not run: it was never sent, its review was cancelled, a newer request replaced it before it
-  // could run, or the server refused it. "unknown" means it may have run and no readable reply
-  // came back.
+  // could run, or the server refused it. A refusal that tells the person why carries the same
+  // words as "reason", so whoever asked need not read them back from a line every other command
+  // also writes. "unknown" means it may have run and no readable reply came back.
   const REFUSED = Object.freeze({state: "refused"});
   const UNKNOWN = Object.freeze({state: "unknown"});
 
@@ -968,7 +969,7 @@
       composed.files(restoreFiles());
       tabs?.recheck();
       for (const view of views) view.update?.(snapshot);
-      status.textContent = "Refused. The page changed. Check the updated selection and try again.";
+      return refuse("The page changed. Check the updated selection and try again.", "Refused. ");
     }
 
     async function requestWithdrawal(data) {
@@ -1263,11 +1264,21 @@
       return UNKNOWN;
     }
 
+    function refusedFor(reason) {
+      return Object.freeze({state: "refused", reason});
+    }
+
+    function refuse(reason, lead = "") {
+      status.textContent = lead + reason;
+      return refusedFor(reason);
+    }
+
     function offerReopen(reason) {
       status.textContent = "Refused. " + reason + " ";
       const reopen = add(status, "button", "Reopen page");
       reopen.type = "button";
       reopen.onclick = () => emit("reconnect");
+      return refusedFor(reason);
     }
 
     function canSend(command) {
@@ -1280,8 +1291,11 @@
       if (loopback && local() && route.slug === "map" && command.page === "map" &&
           command.id === "map.coverage" && command.dangerClass.length === 1 &&
           command.dangerClass[0] === "READ") return true;
-      status.textContent = "Offline. Command was not sent.";
       return false;
+    }
+
+    function offline() {
+      return refuse("Offline. Command was not sent.");
     }
 
     async function settle(event, quiet = false, own = false, access = snapshot, onResult = outcomes.shown) {
@@ -1297,12 +1311,10 @@
         command = access.registry.resolve(event, access);
       } catch {
         command = access.registry.commands?.find(item => item.id === event.id);
-        if (!mapCommand) {
-          status.textContent = access.registry.reason(event.id, access) ||
-            "Check the command inputs and reopen the menu.";
-        }
+        const told = mapCommand ? REFUSED : refuse(access.registry.reason(event.id, access) ||
+          "Check the command inputs and reopen the menu.");
         refreshAfter(command);
-        return REFUSED;
+        return told;
       }
       try {
         return await runCommand(event, command, mapCommand, quiet, own, onResult);
@@ -1327,16 +1339,13 @@
       if (command.id === "detach" || command.id === "redock") {
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
-      if (!canSend(command)) return REFUSED;
+      if (!canSend(command)) return offline();
       const panel = askedBy.get(event) || "shell";
       const lane = CCTickets.laneOf(command);
       if (lane === "stop") gate.advance("stop");
       const ticket = lane === "read" ? reads.take(panel, command.id) : null;
       const act = lane === "act" ? gate.begin(command, panel) : null;
-      if (act?.refused) {
-        status.textContent = act.refused;
-        return REFUSED;
-      }
+      if (act?.refused) return refuse(act.refused);
       let outcome = UNKNOWN;
       try {
         const result = await exchange(event, command, quiet, own, ticket, act);
@@ -1399,17 +1408,16 @@
           if (!current()) return finish(REFUSED);
           act.reviewing();
           if (!await review(command, event.request, reply.consequences) ||
-              !current() || !canSend(command)) return finish(REFUSED);
+              !current()) return finish(REFUSED);
+          if (!canSend(command)) return finish(offline());
           act.commit();
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));
         }
       } catch {
         if (ran()) return finish(interrupted());
-        if (current()) {
-          status.textContent = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
-        }
-        return finish(REFUSED);
+        return finish(!current() ? REFUSED :
+          refuse(reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown."));
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
       if (!ran() && !current()) return finish(REFUSED);
@@ -1427,19 +1435,16 @@
           return finish(interrupted(), reply);
         }
         const reason = given || "Command unavailable.";
-        if (reply?.reopen) {
-          offerReopen(reason);
-          return finish(REFUSED, reply);
-        }
-        status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
+        if (reply?.reopen) return finish(offerReopen(reason), reply);
+        let told = refuse(reason, reply?.interrupted ? "" : "Refused. ");
         if (response.status === 409 && reply?.stale && reviewed) {
-          try { await refresh(current); }
+          try { told = await refresh(current) || told; }
           catch (error) {
-            if (current()) status.textContent = error?.older === true ? "Refused. " + error.message :
-              "Refused. Could not refresh the command list.";
+            if (current()) told = refuse(error?.older === true ? error.message :
+              "Could not refresh the command list.", "Refused. ");
           }
         }
-        return finish(REFUSED, reply);
+        return finish(told, reply);
       }
       if (reply?.documentId !== event.documentId || reply.id !== event.id ||
           (reviewed && reply.revision !== revision)) return finish(ran() ? interrupted() : REFUSED);

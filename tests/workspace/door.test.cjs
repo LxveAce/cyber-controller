@@ -31,16 +31,22 @@ async function page({menus} = {}) {
     addEventListener(type, fn) {listeners[type] = fn;}, dispatchEvent() {}};
   const command = {id: "review", label: "Review", shortcut: "F5", confirmation: "required",
     dangerClass: ["WRITES"], qualifiers: [], outputs: [{redact: ["password"]}]};
-  const kinds = {stop: ["STOP", "none"], look: ["READ", "none"]};
+  const kinds = {stop: ["STOP", "none"], look: ["READ", "none"], glance: ["READ", "none"]};
   const registry = {commands: [command], reason: () => "", revision: "fresh",
-    resolve: e => kinds[e.id] ? {...command, id: e.id, dangerClass: [kinds[e.id][0]],
-      confirmation: kinds[e.id][1]} : {...command, id: e.id}};
+    resolve: e => {
+      if (e.id === "unlisted") throw Error("Unknown command");
+      return kinds[e.id] ? {...command, id: e.id, dangerClass: [kinds[e.id][0]],
+        confirmation: kinds[e.id][1]} : {...command, id: e.id};
+    }};
   const win = {document: doc, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
     location: {reload() {reloads++;}},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {
       if (menus === "reject") throw Error("Command list refused");
-      if (++loads > 1) await request("/api/work/commands", {});
+      if (++loads > 1) {
+        if (menus instanceof Error) throw menus;
+        await request("/api/work/commands", {});
+      }
       return registry;
     }, mount: () => ({})},
     CCWorkspacePalette: {mount: () => ({})},
@@ -76,7 +82,7 @@ async function page({menus} = {}) {
       if (body.id === "evicted") return new Response("Gone", {status: 409});
       if (body.id === "closed") return Response.json({error: "This page was closed because " +
         "newer pages were opened. Reopen it to continue.", refused: true, reopen: true}, {status: 409});
-      if (body.id === "broken" || key === "lost confirmed") throw Error("lost");
+      if (["broken", "glance"].includes(body.id) || key === "lost confirmed") throw Error("lost");
       return Response.json({decision: "challenge", consequences: "Write"}, {status: 428});
     }};
   const initial = {route: {slug: "nodes", stage: "devices", refs: {}},
@@ -182,7 +188,8 @@ test("offline, a command still goes to the app on this computer and only there",
   const p = await page();
   p.win.navigator.onLine = false;
   p.win.location.hostname = "203.0.113.5";
-  assert.deepEqual(await p.app.attempt("look", {}), {state: "refused"});
+  assert.deepEqual(await p.app.attempt("look", {}),
+    {state: "refused", reason: "Offline. Command was not sent."});
   assert.equal(p.nodes["command-announcement"].textContent, "Offline. Command was not sent.");
   assert.equal(p.requests.length, 0);
   for (const [sent, hostname] of ["127.0.0.1", "localhost", "[::1]"].entries()) {
@@ -240,7 +247,8 @@ test("a lost reply after the review is unknown, never refused", async () => {
   assert.equal(p.nodes["command-announcement"].textContent,
     "Interrupted. State unknown. Check the log before trying again.");
   // A reviewed command cannot run before its review, so a lost request for the review is not sent.
-  assert.deepEqual(await p.app.attempt("broken", {}), {state: "refused"});
+  assert.deepEqual(await p.app.attempt("broken", {}),
+    {state: "refused", reason: "Not sent. Check the connection."});
   assert.equal(p.nodes["command-announcement"].textContent, "Not sent. Check the connection.");
 });
 
@@ -261,9 +269,71 @@ test("after the review, only the door's refusal is refused and any other failure
     const pending = p.app.attempt(id, {});
     await p.confirm();
     await p.release(id + " confirmed", reply, status);
-    assert.deepEqual(await pending, {state}, id);
+    assert.deepEqual(await pending, said ? {state, reason: reply.error} : {state}, id);
     assert.equal(p.nodes["command-announcement"].textContent,
       said ?? "Interrupted. State unknown. Check the log before trying again.");
+  }
+});
+
+test("a refusal that says why returns the same words, and a silent one returns none", async () => {
+  const p = await page();
+  const said = () => p.nodes["command-announcement"].textContent;
+  p.hold("stop");
+  for (const [reply, status, reason] of [
+    [{error: "Survey already ended.", refused: true}, 409, "Survey already ended."],
+    [{refused: true}, 403, "Command unavailable."]]) {
+    const asked = p.requests.length;
+    const stopped = p.app.attempt("stop", {});
+    while (p.requests.length === asked) await p.tick();
+    await p.release("stop", reply, status);
+    assert.deepEqual(await stopped, {state: "refused", reason});
+    assert.equal(said(), "Refused. " + reason);
+  }
+  assert.deepEqual(await p.app.attempt("unlisted", {}),
+    {state: "refused", reason: "Check the command inputs and reopen the menu."});
+  assert.equal(said(), "Check the command inputs and reopen the menu.");
+  p.hold("review");
+  const first = p.app.attempt("review", {});
+  while (!p.requests.some(([, body]) => body.id === "review")) await p.tick();
+  const waiting = "Still waiting for Review. Reload the page if no result comes.";
+  assert.deepEqual(await p.app.attempt("second", {}), {state: "refused", reason: waiting});
+  assert.equal(said(), waiting);
+  await p.release("review", {decision: "challenge", consequences: "Write"}, 428);
+  while (!p.dialogs.some(d => d.open)) await p.tick();
+  p.dialogs.find(d => d.open).children.find(node => node.textContent === "Cancel").onclick();
+  assert.deepEqual(await first, {state: "refused"});
+  const sent = p.requests.length;
+  const offline = p.app.attempt("write", {});
+  while (!p.dialogs.some(d => d.open)) await p.tick();
+  p.win.navigator.onLine = false;
+  await p.confirm();
+  assert.deepEqual(await offline, {state: "refused", reason: "Offline. Command was not sent."});
+  assert.equal(said(), "Offline. Command was not sent.");
+  assert.equal(p.requests.length, sent + 1);
+});
+
+test("a read that did not run gives the words announced for it", async () => {
+  const p = await page();
+  const said = () => p.nodes["command-announcement"].textContent;
+  assert.deepEqual(await p.app.attempt("glance", {}),
+    {state: "refused", reason: "Interrupted. State unknown."});
+  assert.equal(said(), "Interrupted. State unknown.");
+  p.hold("look");
+  const read = p.app.attempt("look", {});
+  await p.release("look", {error: "The app is restarting.", interrupted: true}, 503);
+  assert.deepEqual(await read, {state: "refused", reason: "The app is restarting."});
+  assert.equal(said(), "The app is restarting.");
+});
+
+test("a stale command's refusal gives the last reason announced", async () => {
+  const older = Object.assign(Error("This page is older than the app."), {older: true});
+  for (const [menus, reason] of [
+    [undefined, "The page changed. Check the updated selection and try again."],
+    [Error("down"), "Could not refresh the command list."],
+    [older, "This page is older than the app."]]) {
+    const p = await page({menus});
+    assert.deepEqual(await p.app.attempt("stale", {}), {state: "refused", reason});
+    assert.equal(p.nodes["command-announcement"].textContent, "Refused. " + reason);
   }
 });
 
@@ -281,7 +351,8 @@ test("a review asked for before STOP ALL is never opened after it", async () => 
 
 test("a page closed by newer pages says how to reopen it", async () => {
   const p = await page();
-  assert.deepEqual(await p.app.attempt("closed", {}), {state: "refused"});
+  assert.deepEqual(await p.app.attempt("closed", {}), {state: "refused",
+    reason: "This page was closed because newer pages were opened. Reopen it to continue."});
   const said = p.nodes["command-announcement"];
   assert.match(said.textContent, /closed because newer pages were opened\. Reopen it/);
   const reopen = said.children.find(node => node.textContent === "Reopen page");

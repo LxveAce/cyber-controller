@@ -839,8 +839,8 @@
     const stopLines = new Map();
     const stopKey = stop => JSON.stringify([stop.id, stop.request]);
 
-    function sayStop(key, text) {
-      stops.set(key, text);
+    function sayStop(key, text, fleeting = false) {
+      stops.set(key, {text, fleeting});
       const line = stopLines.get(key);
       if (line) line.textContent = text;
     }
@@ -857,12 +857,12 @@
         outcome = {state: "unknown"};
       }
       if (!stops.has(key)) return;
-      // The shell says why it refused a command in its announcement line.
-      const why = (doc.getElementById("command-announcement")?.textContent || "")
-        .replace(/^Refused\.\s*/, "");
-      sayStop(key, outcome.state === "done" ? "Stop sent. Waiting for the task to end."
-        : outcome.state === "refused" ? ("Stop not sent. " + why).trim()
-        : "Stop outcome unknown. It may have run. Check the task before sending it again.");
+      const sent = outcome.state === "done";
+      // A stop with an empty request names no run, so its sent line is not kept for a later list.
+      sayStop(key, sent ? "Stop sent. Waiting for the task to end."
+        : outcome.state === "refused" ? ("Stop not sent. " + (outcome.reason || "")).trim()
+        : "Stop outcome unknown. It may have run. Check the task before sending it again.",
+        sent && !Object.keys(stop.request || {}).length);
     }
 
     function setStatus(next) {
@@ -870,6 +870,16 @@
       // Another run of the app never received the stops this page sent.
       if (status?.instance !== next.instance) stops.clear();
       status = next;
+      // The task a later whole list shows under a stop that names no run may be a run started
+      // since, which was sent no stop. Only a line that errs on the safe side passes onto it.
+      if (next.jobs?.complete && doc.defaultView.WorkspaceFrame.current(next.jobs, Date.now())) {
+        for (const [key, said] of stops) {
+          if (!said.fleeting) continue;
+          stops.delete(key);
+          const line = stopLines.get(key);
+          if (line) line.textContent = "";
+        }
+      }
       summaries(changed);
       return true;
     }
@@ -920,7 +930,7 @@
         }
         // A stop that was pressed keeps its line even when the command list drops its button.
         if (stop) {
-          const line = add(row, "span", stops.get(stopKey(stop)) || "");
+          const line = add(row, "span", stops.get(stopKey(stop))?.text || "");
           line.setAttribute("role", "status");
           stopLines.set(stopKey(stop), line);
         }

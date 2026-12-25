@@ -191,49 +191,128 @@ test("dock readings expire and a task stop uses the page command and receipt", a
 test("a dock stop keeps what it came to after the page's next reply", async t => {
   const page = await feed(t, "/work/scan/wifi");
   const tasks = page.locator("#dock-tab-tasks-pane");
-  const lamp = page.locator("#lamp");
-  const announced = text => page.waitForFunction(
-    words => document.getElementById("command-announcement").textContent === words, text);
+  const told = () => page.evaluate(() => document.getElementById("command-announcement").textContent);
+  const kept = () => tasks.getByRole("status").allTextContents();
+  // The page reads once as it opens and, with no survey of its own running, not again unasked.
   await rawHas(page, "wifiSurvey");
-  // After a command the feed takes no push until its own read is answered. That read gets the
-  // revision already shown, so the lamp turns SAFE again once pushes are taken.
-  await page.route("**/api/work/status", route => route.fulfill({json: {
-    instance: "a", at: Date.now() / 1000, revision: 9, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
-  }}));
-  const show = (revision, listed) => page.evaluate(([revision, listed]) => {
-    const survey = {kind: "survey", label: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}};
-    pushStatus(revision, {armed: false, sure: true},
-      {jobs: {value: listed ? [survey] : [], at: Date.now() / 1000, good_for: 30, complete: true}});
-  }, [revision, listed]);
-  await show(9, true);
+  await page.evaluate(() => pushStatus(9, {armed: false, sure: true}, {jobs: {
+    value: [{kind: "survey", label: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}}],
+    at: Date.now() / 1000, good_for: 30, complete: true}}));
   await page.locator("#dock-tab-tasks").click();
-  const answers = [
-    route => route.fulfill({status: 409, json: {error: "Survey already ended.", refused: true}}),
-    route => route.abort()
-  ];
-  await page.route("**/api/work/invoke", route =>
-    route.request().postDataJSON().id === "wifi.stop" ? answers.shift()(route) : route.continue());
+  // Every command's reply waits here until the test sends it, so nothing can change what a
+  // step below is waiting to see.
+  const arrived = [];
+  const wanted = [];
+  await page.route("**/api/work/invoke", route => {
+    const next = wanted.shift();
+    if (next) next(route);
+    else arrived.push(route);
+  });
+  const asked = async id => {
+    const route = arrived.shift() || await new Promise(resolve => wanted.push(resolve));
+    assert.equal(route.request().postDataJSON().id, id);
+    return route;
+  };
   const refresh = page.locator("#document").getByRole("button", {name: "Refresh surveys", exact: true});
   const outcomes = [
-    ["Refused. Survey already ended.", "Stop not sent. Survey already ended."],
-    ["Interrupted. State unknown. Check the log before trying again.",
+    [route => route.fulfill({status: 409, json: {error: "Survey already ended.", refused: true}}),
+      "Refused. Survey already ended.", "Stop not sent. Survey already ended."],
+    [route => route.abort(), "Interrupted. State unknown. Check the log before trying again.",
       "Stop outcome unknown. It may have run. Check the task before sending it again."]
   ];
-  for (const [told, kept] of outcomes) {
+  for (const [answer, announced, line] of outcomes) {
     await tasks.getByRole("button", {name: "Stop Survey"}).click();
-    await announced(told);
-    // The page's own read answers next and clears the announcement.
+    const stop = await asked("wifi.stop");
+    assert.deepEqual(await kept(), ["Waiting for a reply."]);
+    await answer(stop);
+    await tasks.getByRole("status").filter({hasText: line}).waitFor();
+    assert.equal(await told(), announced);
     await refresh.click();
-    await announced("");
-    assert.deepEqual(await tasks.getByRole("status").allTextContents(), [kept]);
+    const read = await asked("wifi.refresh");
+    assert.equal(await told(), announced);
+    // The page's own read is answered and the shell clears the announcement for it.
+    await read.continue();
+    await page.waitForFunction(() => !document.getElementById("command-announcement").textContent);
+    assert.deepEqual(await kept(), [line]);
   }
-  await lamp.filter({hasText: "SAFE"}).waitFor();
-  await show(10, true);
-  assert.deepEqual(await tasks.getByRole("status").allTextContents(), [outcomes[1][1]]);
-  await show(11, false);
-  assert.equal(await tasks.textContent(), "No tasks");
-  await show(12, true);
-  assert.equal(await tasks.textContent(), "SurveyRunningStop Survey");
+  assert.equal(arrived.length, 0);
+});
+
+// A dock of its own with two tasks, one whose stop names its run and one whose stop names none.
+// Each stop is answered by hand, and each list is a new revision unless it is the same one again.
+const probe = page => page.evaluate(() => {
+  const root = document.createElement("div");
+  root.id = "probe";
+  document.body.append(root);
+  window.answers = {};
+  const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [],
+    registry: {commands: [{id: "halt", dangerClass: ["STOP"]}], reason: () => null},
+    attempt: (id, request) => new Promise(resolve => { answers[request.runId || "hub"] = resolve; })});
+  const pane = root.querySelector("#probe-tab-tasks-pane");
+  const rows = [{kind: "survey", label: "Survey", stop: {id: "halt", request: {runId: "sample"}}},
+    {kind: "hub", label: "Hub", stop: {id: "halt", request: {}}}];
+  let revision = 0;
+  window.list = ({again = false, age = 0, value = rows, ...fields} = {}) => {
+    const at = Date.now() / 1000 - age;
+    if (!again) revision++;
+    dock.setStatus({instance: "test", at, revision, jobs: {at, good_for: 10, complete: true, value, ...fields}});
+  };
+  window.press = label => [...pane.querySelectorAll("button")]
+    .find(button => button.textContent === "Stop " + label).click();
+  window.lines = () => [...pane.querySelectorAll("[role=status]")].map(line => line.textContent);
+  window.hub = rows.slice(1);
+  list();
+});
+
+test("a dock stop row gives its own outcome's reason, whatever is announced", async t => {
+  const page = await feed(t);
+  await probe(page);
+  for (const [outcome, line] of [
+    [{state: "refused", reason: "Survey already ended."}, "Stop not sent. Survey already ended."],
+    [{state: "refused"}, "Stop not sent."]]) {
+    await page.evaluate(outcome => {
+      press("Survey");
+      // Another command is refused, and announced, before the stop's own outcome arrives.
+      document.getElementById("command-announcement").textContent = "Refused. Board busy.";
+      answers.sample(outcome);
+    }, outcome);
+    assert.deepEqual(await page.evaluate(() => lines()), [line, ""]);
+  }
+});
+
+test("a dock stop that names no run loses its sent line at the next whole task list", async t => {
+  const page = await feed(t);
+  await probe(page);
+  const waiting = "Waiting for a reply.";
+  const sent = "Stop sent. Waiting for the task to end.";
+  const unknown = "Stop outcome unknown. It may have run. Check the task before sending it again.";
+  const notSent = "Stop not sent. Hub is not running.";
+  const after = (step, value) => page.evaluate(step, value).then(() => page.evaluate(() => lines()));
+  assert.deepEqual(await after(() => { press("Survey"); press("Hub"); }), [waiting, waiting]);
+  assert.deepEqual(await after(() => list()), [waiting, waiting]);
+  assert.deepEqual(await after(() => { answers.sample({state: "done"}); answers.hub({state: "done"}); }),
+    [sent, sent]);
+  // A partial list, and one too old to be current, do not show which run is listed.
+  assert.deepEqual(await after(() => list({complete: false})), [sent, sent]);
+  assert.deepEqual(await after(() => list({age: 11})), []);
+  assert.deepEqual(await after(() => list({complete: false})), [sent, sent]);
+  assert.deepEqual(await after(() => list()), [sent, ""]);
+  // The list already shown, delivered again, is as much a later list: its hub may be a new one.
+  assert.deepEqual(await after(() => press("Hub")), [sent, waiting]);
+  assert.deepEqual(await after(() => answers.hub({state: "done"})), [sent, sent]);
+  assert.deepEqual(await after(() => list({again: true})), [sent, ""]);
+  // What errs on the safe side stays on the hub's row across whole lists.
+  for (const [outcome, line] of [[{state: "unknown"}, unknown],
+    [{state: "refused", reason: "Hub is not running."}, notSent]]) {
+    assert.deepEqual(await after(() => press("Hub")), [sent, waiting]);
+    assert.deepEqual(await after(() => list()), [sent, waiting]);
+    assert.deepEqual(await after(outcome => answers.hub(outcome), outcome), [sent, line]);
+    assert.deepEqual(await after(() => list()), [sent, line]);
+    assert.deepEqual(await after(() => list({again: true})), [sent, line]);
+  }
+  // A task that left a whole list starts clean when one like it is listed again.
+  assert.deepEqual(await after(() => list({value: hub})), [notSent]);
+  assert.deepEqual(await after(() => list()), ["", notSent]);
 });
 
 test("a newer poll survives a push and polling resumes on disconnect", async t => {

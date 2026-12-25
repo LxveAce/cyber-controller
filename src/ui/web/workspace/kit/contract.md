@@ -97,8 +97,11 @@ the service result. The latest result is also in `context.document.result`.
 A panel that sends, starts or stops work uses `context.attempt(id, request)`.
 It resolves to `{state, result}`: `done` with the service result, `refused`
 when the command did not run, or `unknown` when it may have run and no
-readable reply came back. Say "not sent" only for `refused`. The kit keeps
-the reply of every command that may have run, whatever is pressed meanwhile.
+readable reply came back. Say "not sent" only for `refused`. A refusal that
+told the person why carries the same words as `reason`. Take them from the
+outcome: the announcement line may already hold another command's. The kit
+keeps the reply of every command that may have run, whatever is pressed
+meanwhile.
 
 A command goes one of three ways, decided by `CCTickets.laneOf` in
 `kit/tickets.js`. A READ that sends nothing to a board is a read: a newer
