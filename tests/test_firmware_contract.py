@@ -1,8 +1,10 @@
 """Who under ``src`` names a way to write a board or a drive that asks for no pass, and who may
 make a pass or spend one (``src/core/admission.py``).
 
-This stops an import made by accident. It is review pressure and not a type: a name built with
-``getattr`` is not seen, and neither is a call through a name that a listed module hands on.
+This stops an import made by accident. It is review pressure and not a type. A name built with
+``getattr`` is not seen, and neither is a call through a value that a listed module hands on. An
+old writer is not seen either where its module goes by a second name (``core = flash_core``):
+its own name, like ``erase``, is too common to be looked for alone.
 Each list is what the source has today, so a new caller fails here, and so does a row whose
 caller is gone.
 """
@@ -21,6 +23,8 @@ import pytest
 
 from tests.test_every_tool_start_is_listed import (
     Reference,
+    _dotted,
+    _module_names,
     _parsed,
     _places,
     named_as,
@@ -46,9 +50,10 @@ TAILS = "src/core/tails.py"
 
 Place = tuple[str, str]
 
-#: Who names the drive write that asks only for ``confirmed=True``, and the two makers of a mark:
-#: how many times each function does. These are the ways from before a write needed a pass. None
-#: is added: a new write goes through a door of ``admission.py``.
+#: Who names the drive write that asks only for ``confirmed=True``, the makers of a mark, and the
+#: functions that hand a mark on or write whatever arguments they are given under one: how many
+#: times each function does. These are the ways from before a write needed a pass. None is added:
+#: a new write goes through a door of ``admission.py``.
 OLD_DOORS = {
     (SD_BACKEND, "write_image"): {
         (SD_BACKEND, "flash_sd"): 1,
@@ -65,6 +70,28 @@ OLD_DOORS = {
     (PROCESS, "_write_mark"): {
         (ENGINE, "FlashEngine._writing"): 2,
         (LIFECYCLE, "WorkTracker.reserve_write"): 1,
+    },
+    (LIFECYCLE, "WorkTracker.reserve_write"): {
+        (APP, "create_app.api_qflipper_control"): 1,
+        (APP, "create_app.api_rayhunter_install"): 1,
+    },
+    (ENGINE, "FlashEngine._cancelled_at_the_write"): {
+        (ENGINE, "FlashEngine._tool_writes"): 1,
+        (ENGINE, "FlashEngine._flash_with_size_warning"): 1,
+        (ENGINE, "FlashEngine._flash_uf2"): 1,
+        (ENGINE, "FlashEngine._flash_rtl8720"): 1,
+    },
+    (ENGINE, "FlashEngine._flash_with_size_warning"): {
+        (ENGINE, "FlashEngine._flash_esptool"): 2,
+        (ENGINE, "FlashEngine._flash_esptool.write"): 1,
+        (ENGINE, "FlashEngine._flash_a_file.write"): 1,
+    },
+    (ENGINE, "FlashEngine._tool_writes"): {
+        (ENGINE, "FlashEngine._flipper_writes"): 1,
+        (ENGINE, "FlashEngine._flash_dfu"): 1,
+        (ENGINE, "FlashEngine._flash_cc2538_bsl"): 1,
+        (ENGINE, "FlashEngine._flash_hackrf_spiflash"): 1,
+        (ENGINE, "FlashEngine._flash_nrf_dfu"): 1,
     },
 }
 
@@ -94,8 +121,12 @@ NAMES_AN_OLD_WRITER = {
 #: Most of the writers are in it. They name each other, and come and go inside the file.
 NOT_LISTED_BY_NAME = CORE
 
-#: The functions that may make a pass and the doors that may spend one. A place that is not in
-#: the source yet is no fault.
+#: The functions that may make a pass and the doors that may spend one. Beside them, who may name
+#: what lies under a door: the raw drive writers, which leave it to their caller to look whether
+#: the drive is removable and no system disk, the key a mark is made with, and what each pass
+#: stands for. A place that is not in the source yet is no fault. These are looked for by the
+#: name alone, so another thing with a method ``enter`` that a second module calls is found here
+#: too, and needs a name of its own.
 MAY_NAME = {
     (ADMISSION, "_admit"): {
         ("src/core/firmware/pipeline.py", "_clear"),
@@ -104,6 +135,28 @@ MAY_NAME = {
         ("src/core/firmware/toolrun.py", "run_write"),
         ("src/core/firmware/backends/uf2.py", "copy"),
         (SD_BACKEND, "write_drive"),
+    },
+    (ADMISSION, "_passes"): {
+        (ADMISSION, "_admit"),
+        (ADMISSION, "enter"),
+    },
+    (PROCESS, "_KEY"): {
+        (PROCESS, "WriteMark.__init__"),
+        (PROCESS, "_write_mark"),
+    },
+    (SD_BACKEND, "_write_posix"): {
+        (SD_BACKEND, "write_image"),
+        (SD_BACKEND, "write_drive"),
+    },
+    (SD_BACKEND, "_write_direct"): {
+        (SD_BACKEND, "_write_posix"),
+    },
+    (SD_BACKEND, "_write_windows"): {
+        (SD_BACKEND, "write_image"),
+        (SD_BACKEND, "write_drive"),
+    },
+    (SD_BACKEND, "_write_windows_after_volume_locks"): {
+        (SD_BACKEND, "_write_windows"),
     },
 }
 
@@ -143,30 +196,89 @@ def kind_of(file: str, source: str, place: str) -> tuple:
     return named_as({file: source}, file, place)
 
 
+def beside_references(other: str, source: str, home: str, name: str,
+                      rare: bool) -> list[Reference]:
+    """Who names *name* of the module *home* in *other* in a way that ``references`` passes over:
+    by the whole path of the module, by a star import of it, or by an import that is not used,
+    since another module can take it from there.
+
+    A *rare* name is one that nothing else under ``src`` goes by. It is found whatever stands
+    before its dot and wherever it is imported from, because a module can have a second name or
+    be taken from another module. Only a module with a function of that name means its own."""
+    tree = _parsed(source)
+    modules = _module_names(tree, home)
+    whatever_the_module = rare and name not in {place.rpartition(".")[2]
+                                                for place in _places(tree)}
+    read = {node.id for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    bare = set()
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        from_home = (node.module or "").rpartition(".")[2] == home
+        for alias in node.names:
+            if alias.name == "*" and from_home:
+                bare.add(name)
+            elif alias.name == name and (from_home or rare):
+                known_as = alias.asname or name
+                if known_as not in read:
+                    found.append(Reference(other, "its imports", node.lineno, False))
+                elif not from_home:
+                    bare.add(known_as)
+
+    def names_it(node) -> bool:
+        if isinstance(node, ast.Name):
+            return isinstance(node.ctx, ast.Load) and node.id in bare
+        if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+                and node.attr == name):
+            return False
+        before = _dotted(node.value) or ""
+        return before not in modules and (
+            whatever_the_module or before.rpartition(".")[2] == home)
+
+    def walk(node, at: str):
+        for child in ast.iter_child_nodes(node):
+            inside = at
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                inside = child.name if at == "<module>" else f"{at}.{child.name}"
+            if names_it(child):
+                found.append(Reference(other, inside, child.lineno,
+                                       isinstance(node, ast.Call) and node.func is child))
+            walk(child, inside)
+
+    walk(tree, "<module>")
+    return found
+
+
 @lru_cache(maxsize=None)
-def naming_in(other: str, source: str, file: str, home: str, place: str) -> tuple[Reference, ...]:
+def naming_in(other: str, source: str, file: str, home: str, place: str,
+              rare: bool) -> tuple[Reference, ...]:
     """Who names the function *place* of *file* in the one module *other*. The answer is kept: a
     test that changes one module reads all the others again."""
     found = [ref for ref in references({file: home, other: source} if home else {other: source},
                                        file, place) if ref.file == other]
-    if not found and other != file and "." not in place:
-        found = [Reference(other, "its imports", node.lineno, False)
-                 for node in ast.walk(_parsed(source)) if isinstance(node, ast.ImportFrom)
-                 and (node.module or "").rsplit(".", 1)[-1] == Path(file).stem
-                 and any(alias.name == place for alias in node.names)]
+    if other != file and "." not in place:
+        found += beside_references(other, source, Path(file).stem, place, rare)
     return tuple(found)
 
 
-def naming(sources: Mapping[str, str], file: str, place: str) -> list[Reference]:
-    """Who names the function *place* of *file*. A module that imports it by its own name and
-    does not use it is found too, since another module can take it from there."""
+@lru_cache(maxsize=None)
+def has_the_word(source: str, word: str) -> bool:
+    return word in source and re.search(rf"\b{word}\b", source) is not None
+
+
+def naming(sources: Mapping[str, str], file: str, place: str, *,
+           rare: bool = True) -> list[Reference]:
+    """Who names the function *place* of *file*. *rare* says that nothing else goes by its name."""
     # Only a source with these words in it can name the function, and reading all of them for
     # each name takes seconds.
     inside = "." in place
-    words = (place.rpartition(".")[2],) if inside else (place, Path(file).stem)
+    words = [place.rpartition(".")[2]] if inside or rare else [place, Path(file).stem]
     return [ref for other, source in sources.items()
-            if other == file or all(word in source for word in words)
-            for ref in naming_in(other, source, file, sources[file] if inside else "", place)]
+            if other == file or all(has_the_word(source, word) for word in words)
+            for ref in naming_in(other, source, file, sources[file] if inside else "", place,
+                                 rare)]
 
 
 def counted(found: Iterable[Reference]) -> Counter[Place]:
@@ -230,7 +342,7 @@ def what_is_wrong(sources: Mapping[str, str]) -> list[Difference]:
     named: defaultdict[Place, list[Reference]] = defaultdict(list)
     for file, place in {kind_of(file, sources[file], place): (file, place)
                         for file, places in writers.items() for place in places}.values():
-        for ref in naming(sources, file, place):
+        for ref in naming(sources, file, place, rare=False):
             if ref.file != NOT_LISTED_BY_NAME:
                 named[ref.file, place.rpartition(".")[2]].append(ref)
     rows = Counter({(file, name): count for file, names in NAMES_AN_OLD_WRITER.items()
@@ -322,12 +434,35 @@ FAILS = {
     "write_image imported and not used": (
         added(NEW, "from src.core.backends.sd_backend import write_image\n"),
         [("OLD_DOORS", NEW, ("its imports",), "write_image", 1, 0)]),
+    "write_image imported by a module that calls it another way": (
+        added(TAILS, "from src.core.backends.sd_backend import write_image\n"),
+        [("OLD_DOORS", TAILS, ("its imports",), "write_image", 1, 0)]),
     "a listed call of write_image gone": (
         put(TAILS, THE_WRITE_IN_TAILS, "    rc = 0\n"),
         [("OLD_DOORS", TAILS, ("flash_local_image",), "write_image", 0, 1)]),
     "the engine's mark asked for in a new place": (
         added(NEW, "def go(engine):\n    return engine._writing()\n"),
         [("OLD_DOORS", NEW, ("go",), "FlashEngine._writing", 1, 0)]),
+    "a write of any arguments under the web's mark": (
+        added(APP, "def go(work, argv, on_line):\n"
+                   "    release, mark = work.reserve_write('a write', kind='a write', target='')\n"
+                   "    argv = tool_process.Command(argv, mark)\n"
+                   "    return flash_core._run_stream(argv, on_line)\n"),
+        [("OLD_DOORS", APP, ("go",), "WorkTracker.reserve_write", 1, 0)]),
+    "a write of any arguments under the engine's mark": (
+        added(ENGINE, "def go(engine, argv, on_line):\n"
+                      "    mark = engine._cancelled_at_the_write(None)\n"
+                      "    argv = tool_process.Command(argv, mark)\n"
+                      "    return flash_core._run_stream(argv, on_line)\n"),
+        [("OLD_DOORS", ENGINE, ("go",), "FlashEngine._cancelled_at_the_write", 1, 0)]),
+    "a function of its own handed the engine's mark": (
+        added(APP, "def go(engine, write, on_line):\n"
+                   "    return engine._flash_with_size_warning(None, on_line, None, write)\n"),
+        [("OLD_DOORS", APP, ("go",), "FlashEngine._flash_with_size_warning", 1, 0)]),
+    "arguments of its own handed to the engine to write": (
+        added(APP, "def go(engine, argv, on_line):\n"
+                   "    return engine._tool_writes('esptool', argv, on_line, None)\n"),
+        [("OLD_DOORS", APP, ("go",), "FlashEngine._tool_writes", 1, 0)]),
     "a mark made under another name": (
         added(NEW, "from src.core.tool_process import _write_mark as noted\n"
                    "def go():\n    return noted('a write', lambda: True)\n"),
@@ -372,6 +507,19 @@ FAILS = {
     "the maker of a pass imported and not used": (
         added(NEW, "from src.core.admission import _admit\n"),
         [("MAY_NAME", NEW, ("its imports",), "_admit", 1, 0)]),
+    "what a pass stands for named elsewhere": (
+        added(NEW, "from src.core import admission\n"
+                   "def go(given, made):\n    admission._passes[given] = made\n"),
+        [("MAY_NAME", NEW, ("go",), "_passes", 1, 0)]),
+    "a mark made with the key of its module": (
+        added(NEW, "from src.core import tool_process\n"
+                   "def go(live):\n"
+                   "    return tool_process.WriteMark(tool_process._KEY, 'a write', live)\n"),
+        [("MAY_NAME", NEW, ("go",), "_KEY", 1, 0)]),
+    "a raw drive writer called past the checks in its own module": (
+        added(SD_BACKEND, "def go(path, target):\n"
+                          "    return _write_direct(path, target.device, print, target=target)\n"),
+        [("MAY_NAME", SD_BACKEND, ("go",), "_write_direct", 1, 0)]),
     "another module of the app in admission.py": (
         put(ADMISSION, "from src.core.tool_process import WriteMark\n",
             "from src.core import flash_core\nfrom src.core.tool_process import WriteMark\n"),
@@ -389,6 +537,73 @@ def test_a_change_the_lists_do_not_hold_fails(sources, change, wrong):
     assert what_is_wrong({**sources, **change(sources)}) == wrong
 
 
+@pytest.mark.parametrize("name", [
+    "_write_direct", "_write_posix", "_write_windows", "_write_windows_after_volume_locks"])
+def test_a_raw_drive_writer_named_in_a_new_module_fails(sources, name):
+    source = (f"from src.core.backends import sd_backend\ndef go(*write):\n"
+              f"    return sd_backend.{name}(*write)\n")
+
+    assert what_is_wrong({**sources, NEW: source}) == [("MAY_NAME", NEW, ("go",), name, 1, 0)]
+
+
+#: A new module that calls a listed function in its ``go``, by a name that no import of the
+#: function or of its module gives, and what the lists then say of it.
+A_WRITE, A_PASS, AN_OLD_WRITER = (
+    [("OLD_DOORS", NEW, ("go",), "write_image", 1, 0)],
+    [("MAY_NAME", NEW, ("go",), "enter", 1, 0)],
+    [("NAMES_AN_OLD_WRITER", NEW, ("go",), "erase", 1, 0)])
+OTHER_NAMES = {
+    "the whole path of the module": (
+        "import src.core.backends.sd_backend\n"
+        "def go(*write):\n    return src.core.backends.sd_backend.write_image(*write)\n", A_WRITE),
+    "a star import": (
+        "from src.core.backends.sd_backend import *\n"
+        "def go(*write):\n    return write_image(*write)\n", A_WRITE),
+    "the package of the module": (
+        "from src.core import backends\n"
+        "def go(*write):\n    return backends.sd_backend.write_image(*write)\n", A_WRITE),
+    "a second name for the module": (
+        "from src.core.backends import sd_backend\n"
+        "def go(*write):\n    drives = sd_backend\n    return drives.write_image(*write)\n",
+        A_WRITE),
+    "the module kept on an object": (
+        "from src.core.backends import sd_backend\n"
+        "class Drives:\n    sd = sd_backend\n"
+        "def go(*write):\n    return Drives().sd.write_image(*write)\n", A_WRITE),
+    "the module as another module has it": (
+        "from src.core import tails\n"
+        "def go(*write):\n    return tails.sd.write_image(*write)\n", A_WRITE),
+    "the module imported from another module": (
+        "from src.core.tails import sd\n"
+        "def go(*write):\n    return sd.write_image(*write)\n", A_WRITE),
+    "the function imported from another module": (
+        "from src.core.tails import write_image as burn\n"
+        "def go(*write):\n    return burn(*write)\n", A_WRITE),
+    "a pass spent by the whole path": (
+        "import src.core.admission\n"
+        "def go(*asked):\n    return src.core.admission.enter(*asked)\n", A_PASS),
+    "a pass spent by a star import": (
+        "from src.core.admission import *\ndef go(*asked):\n    return enter(*asked)\n", A_PASS),
+    "a pass spent by a second name for the module": (
+        "from src.core import admission\n"
+        "def go(*asked):\n    door = admission\n    return door.enter(*asked)\n", A_PASS),
+    "an old writer by the whole path": (
+        "import src.core.flash_core\n"
+        "def go(*write):\n    return src.core.flash_core.erase(*write)\n", AN_OLD_WRITER),
+    "an old writer by a star import": (
+        "from src.core.flash_core import *\ndef go(*write):\n    return erase(*write)\n",
+        AN_OLD_WRITER),
+    "an old writer by the module another module has": (
+        "from src.core import flash_engine\n"
+        "def go(*write):\n    return flash_engine.flash_core.erase(*write)\n", AN_OLD_WRITER),
+}
+
+
+@pytest.mark.parametrize("source, wrong", OTHER_NAMES.values(), ids=OTHER_NAMES)
+def test_a_listed_function_called_by_another_name_is_found(sources, source, wrong):
+    assert what_is_wrong({**sources, NEW: source}) == wrong
+
+
 #: Changes that are no fault: writers cut out of a module that still has one, whether they are
 #: there today or gone already, and the places that may make a pass or spend one.
 HOLDS = {
@@ -403,7 +618,11 @@ HOLDS = {
     "the drive door spends one": added(
         SD_BACKEND, "from src.core import admission\n"
                     "def write_drive(given, disk):\n"
-                    "    return admission.enter(given, admission.Door.DRIVE, disk)\n"),
+                    "    entry = admission.enter(given, admission.Door.DRIVE, disk)\n"
+                    "    return entry, _write_windows, _write_posix\n"),
+    "another thing with a method of its own of a listed name": added(
+        NEW, "class Gate:\n    def enter(self):\n        return True\n"
+             "def go(gate: Gate):\n    return gate.enter()\n"),
 }
 
 
