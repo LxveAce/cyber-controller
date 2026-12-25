@@ -559,7 +559,8 @@ def test_a_secret_is_checked_and_never_echoed(bench, monkeypatch, caplog):
     monkeypatch.setattr(specimen, "_check", fails)
     failed = bench.send("specimen.secret", password="hunter2-battery")
     assert failed.state == "unknown" and failed.status == 503
-    assert "could not check" in caplog.text and "hunter2-battery" not in caplog.text
+    assert "could not check" not in caplog.text and "hunter2-battery" not in caplog.text
+    assert "src.ui.web.workspace.handlers.specimen:" in caplog.text
 
 
 LEAK = dict(command="scan the bay", password="hunter2-battery", port="USB-A")
@@ -599,13 +600,15 @@ def test_a_line_or_secret_never_leaves_a_declared_command(bench, caplog, echo, l
     for name, text in texts.items():
         assert not holds(text, line) and LEAK["password"] not in text, (name, text)
     marked = {"review", "audit"} | {"result": {"reply"}, "offer": {"reply"},
-                                    "refusal": {"reply", "outcome"}, "raise": {"log"}}[echo]
+                                    "refusal": {"reply", "outcome"}, "raise": set()}[echo]
     for name in marked:
         assert withheld_words(line) in texts[name], (name, texts[name])
     if echo == "offer":
         assert outcome.result["again"]["fixed"]["command"] == "[withheld]"
     if echo == "result":
         assert [args[0] for args, _ in entries][-1] == "specimen_leak [withheld]"
+    if echo == "raise":
+        assert "src.ui.web.workspace.handlers.specimen:" in texts["log"]
     assert outcome.state == {"refusal": "refused", "raise": "unknown"}.get(echo, "done")
 
 

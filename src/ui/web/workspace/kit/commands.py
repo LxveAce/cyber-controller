@@ -644,7 +644,9 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
                     raise
                 except Exception as error:
                     trace = "".join(traceback.format_exception(error))
-                    raise Failed(withhold(trace, held)) from None
+                    # The core's log writes where each chained exception was raised, never
+                    # a message, so the handler's own failure stays in the chain.
+                    raise Failed(withhold(trace, held)) from error
             return entered
         return wrap
 
