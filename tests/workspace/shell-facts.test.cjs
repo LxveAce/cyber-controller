@@ -34,7 +34,6 @@ test("served workspace", async t => {
     await page.route("**/api/broadcast/intent", route => route.fulfill({json: {results: []}}));
     await page.route("**/api/work/status", route => {
       if (++reads === 2) return held.then(() => route.fulfill({json: status()}));
-      if (reads === 3) return route.fulfill({status: 503, json: {}});
       return route.fulfill({json: status()});
     });
     await page.goto(calculator);
@@ -51,10 +50,24 @@ test("served workspace", async t => {
     await lamp.click();
     assert.match(await page.locator("#evidence").innerText(), /Workspace status.*\d+ s ago/);
     await page.keyboard.press("Escape");
-    await page.locator("#stop-all").click();
-    await lamp.filter({hasText: "NOT SURE"}).waitFor();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+    try {
+      const asked = await page.evaluate(async () => {
+        const fetch = window.fetch;
+        window.heldReads = [];
+        window.fetch = (url, options) => url === "/api/work/status"
+          ? new Promise(resolve => heldReads.push(resolve)) : fetch(url, options);
+        await workspace.attempt("stop-all");
+        return heldReads.length;
+      });
+      assert.equal(await lamp.textContent(), "NOT SURE");
+      assert.match(await lamp.getAttribute("title"), /Waiting for a current safety reading\./);
+      assert.equal(asked, 1);
+      await page.evaluate(() => heldReads[0](Response.json({}, {status: 503})));
+    } finally {
+      await page.clock.resume();
+    }
     await page.waitForFunction(() => document.querySelector("#lamp").title.includes("503"));
-    assert.equal(reads, 3);
     await lamp.click();
     assert.match(await page.locator("#evidence").innerText(), /Status read failed .*503/);
     await page.keyboard.press("Escape");
