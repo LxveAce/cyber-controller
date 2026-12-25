@@ -21,6 +21,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The safety lamp, the status line and the dock follow the app's readings every five seconds. After STOP ALL, or a command that can change what the app is doing, the lamp waits for a fresh reading before it shows SAFE.
 - A second command that needs review is refused while the first still waits for its result. The message names the waiting command.
 - The Wi-Fi analyzer now identifies open networks the same way as the rest of the app.
+- When you stop a drive, the recording counts missing board rows and warns if a row was still being saved.
 
 
 ### Fixed

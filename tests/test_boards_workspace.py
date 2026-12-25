@@ -53,7 +53,8 @@ def field(tmp_path, monkeypatch):
         ingestor.publish(kind, row, port, wall=now[0], firmware=firmware)
 
     yield SimpleNamespace(client=client, services=services, ctx=ctx, ports=ports, now=now,
-                          emit=emit, ingestor=ingestor, state=lambda: client.get("/api/drive/state").json)
+                          emit=emit, ingestor=ingestor,
+                          state=lambda: client.get("/api/drive/state").json)
     services["drive"].close()
     assert not ctx.hub.callback_errors
 

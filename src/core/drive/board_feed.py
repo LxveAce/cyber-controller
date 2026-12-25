@@ -1,6 +1,7 @@
 """Forward parsed board sightings to the field hub."""
 
-from threading import RLock
+from threading import Lock, RLock
+from time import monotonic
 
 from src.core.field.codec import identifier, sequence
 from src.core.field.observation import Observation
@@ -63,6 +64,11 @@ class _Run:
         self.session_id = session_id
         self.ports = ports
         self.dropped = 0
+        self.begun = self.done = 0
+        self.gate = Lock()
+        self.stop_lock = Lock()
+        self.lost = None
+        self.unsettled = False
         self.listening = feed.on(self.observe, ApSeen, ClientSeen, BleSeen, BleReport,
                                  name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN)
 
@@ -73,12 +79,47 @@ class _Run:
             return
         if isinstance(event, ApSeen) and event.rogue:
             return
+        self.begun += 1
         try:
             item = _observation(event, heard, self.session_id)
         except (ValueError, TypeError):
-            self.dropped += 1
-            return
-        self.hub.publish("observation", item)
+            item = None
+        with self.gate:
+            if self.lost is not None:
+                return
+            self.done += 1
+            if item is None:
+                self.dropped += 1
+            else:
+                self.hub.publish("observation", item)
+
+    def stop(self):
+        with self.stop_lock:
+            if self.lost is not None:
+                return
+            deadline = monotonic() + DRAIN_SECONDS
+            closing = self.listening.close(DRAIN_SECONDS)
+            lost = self.listening.state().dropped + closing.lost
+            if self.gate.acquire(timeout=max(0, deadline - monotonic())):
+                try:
+                    self.lost = lost + (self.begun - self.done)
+                finally:
+                    self.gate.release()
+            else:
+                # Only the recorder knows whether it accepted the row inside publish.
+                self.unsettled = True
+                self.lost = lost
+
+    def status(self, running):
+        lost = self.lost
+        if lost is None:
+            lost = self.listening.state().dropped
+        settling = self.unsettled and self.gate.locked()
+        return dict(ok=not settling,
+                    reason="A board row was still being saved." if settling else "",
+                    running=running, session_id=self.session_id if running else None,
+                    dropped=self.dropped, ports=self.ports if running else None,
+                    lost=lost, settling=settling)
 
 
 class BoardSource:
@@ -109,12 +150,13 @@ class BoardSource:
 
     def status(self) -> dict:
         with self._lock:
+            run = self._active or self._last
+            if run is not None:
+                return run.status(self._active is not None)
             available = self._ingestor is not None
-            run = self._active
-            last = run or self._last
             return dict(ok=available, reason="" if available else "Board input unavailable.",
-                        running=run is not None, session_id=run.session_id if run else None,
-                        dropped=last.dropped if last else 0, ports=run.ports if run else None)
+                        running=False, session_id=None, dropped=0, ports=None,
+                        lost=0, settling=False)
 
     def start(self, session_id: str | None, request: dict) -> dict:
         selected = selected_ports(request)
@@ -131,13 +173,14 @@ class BoardSource:
 
     def stop(self) -> dict:
         with self._lock:
-            run = self._active
-            if run is not None:
-                self._last = run
+            if self._active is not None:
+                self._last = self._active
                 self._active = None
-        if run is not None:
-            run.listening.close(DRAIN_SECONDS)
-        return self.status()
+            run = self._last
+            if run is None:
+                return self.status()
+        run.stop()
+        return run.status(False)
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""

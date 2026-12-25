@@ -1,16 +1,20 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from threading import Event
 from time import time
 from types import SimpleNamespace
 
 import pytest
 
-from src.core.drive import board_feed
+from src.core.drive import board_feed, service
+from src.core.drive.recorder import DriveRecorder
+from src.core.drive.store import SessionStore
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 from src.core.observe.bridge import typed
-from src.core.observe.feed import EventFeed, Heard, Link
+from src.core.observe.feed import AtClose, EventFeed, Heard, Link, Listening
 from src.protocols.dragon_detector import NAME as DRAGON
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
 
@@ -69,8 +73,10 @@ def road():
     hub = FieldHub()
     rows = []
     hub.subscribe("observation", rows.append)
-    source = board_feed.BoardSource(SimpleNamespace(feed=feed), hub,
-                                    SimpleNamespace(list_connected=lambda: [SimpleNamespace(port="board")]))
+    source = board_feed.BoardSource(
+        SimpleNamespace(feed=feed), hub,
+        SimpleNamespace(list_connected=lambda: [SimpleNamespace(port="board")]),
+    )
     yield SimpleNamespace(source=source, feed=feed, hub=hub, rows=rows)
     feed.shutdown()
 
@@ -114,7 +120,7 @@ def test_board_rows_keep_their_fields_and_use_the_readers_clock(road, kind, data
 ])
 def test_intended_change_from_the_dictionary_reader(road, kind, data, old, expected):
     rows = receive(road, kind, data)
-    assert expected != old
+    assert [replace(row, heard_at=100.0, received_at=100.0) for row in rows] != [old]
     if expected is None:
         assert rows == []
         assert road.source.status()["dropped"] == 1
@@ -135,6 +141,7 @@ def test_invalid_readings_and_truncated_reports_are_refusals(road):
         assert not receive(road, "ap_found", data)
     assert not receive(road, "ble_observation", dict(REPORT, label_truncated=True))
     assert road.source.status()["dropped"] == 3
+    assert road.source.stop() == dict(stopped(), dropped=3)
 
 
 def test_only_selected_board_sightings_reach_the_hub(road):
@@ -147,3 +154,195 @@ def test_only_selected_board_sightings_reach_the_hub(road):
     assert road.feed.idle(2)
     assert not road.rows and road.source.status()["dropped"] == 0
     assert road.feed.handlers()[0].failed == 0
+
+
+def test_listening_exists_only_while_running(road):
+    assert not road.feed.handlers()
+    assert road.source.stop() == stopped()
+    road.source.start("drive", {})
+    state, = road.feed.handlers()
+    assert (state.name, state.queue, state.at_close, state.raw) == (
+        "drive road", 2048, AtClose.DRAIN, False,
+    )
+    assert road.source.stop() == stopped()
+    assert not road.feed.handlers()
+
+
+def stopped(lost=0, settling=False):
+    return dict(ok=not settling, reason="A board row was still being saved." if settling else "",
+                running=False, session_id=None, dropped=0, ports=None, lost=lost, settling=settling)
+
+
+def send(road, count=1):
+    event = typed("ap_found", AP)
+    for i in range(count):
+        road.feed.publish(event, replace(HEARD, seq=i + 1), "")
+
+
+@contextmanager
+def held_reader(road):
+    entered, release = Event(), Event()
+
+    def hold(item):
+        entered.set()
+        assert release.wait(10)
+
+    road.hub.subscribe("observation", hold)
+    road.source.start("drive", {})
+    try:
+        send(road)
+        assert entered.wait(2)
+        yield release
+    finally:
+        release.set()
+        assert road.feed.idle(3)
+        assert not road.hub.callback_errors
+
+
+def test_publisher_can_fill_the_mailbox_while_a_reader_waits(road):
+    with held_reader(road):
+        send(road, 2049)
+        state, = road.feed.handlers()
+        assert state.waiting == 2048 and state.dropped == road.source.status()["lost"] == 1
+    assert road.source.stop() == stopped(1)
+    assert len(road.rows) == 2049
+
+
+def test_stop_drains_waiting_rows_to_the_recorder(road, tmp_path):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "test")
+    recorder = DriveRecorder(store, session, None, {"row_policy": "full"}, None)
+    road.source.start(session.id, {})
+    road.hub.subscribe("observation", recorder.on_observation)
+    try:
+        with ThreadPoolExecutor(1) as pool, held_reader(road) as release:
+            send(road, 5)
+            assert road.feed.handlers()[0].waiting == 5
+            result = pool.submit(road.source.stop)
+            release.set()
+            assert result.result(2) == stopped()
+            assert recorder.counters()["wifi"] == 6
+    finally:
+        saved = recorder.finish(True)
+    assert saved.counts["rows"] == 6 and not saved.warnings
+
+
+def test_full_mailbox_counts_evictions_and_unstarted_rows(road, monkeypatch):
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.05)
+    with held_reader(road):
+        send(road, 2051)
+        assert road.source.status()["lost"] == 3
+        assert road.source.stop() == stopped(2051, True)
+        assert road.feed.handlers()[0].lost == 2048
+    assert road.source.status() == stopped(2051)
+    assert road.source.start("next", {})["lost"] == 0
+    assert road.source.stop() == stopped()
+
+
+def test_stop_counts_and_fences_a_conversion_at_the_deadline(road, monkeypatch):
+    entered, release = Event(), Event()
+    convert = board_feed._observation
+
+    def hold(*args):
+        entered.set()
+        assert release.wait(10)
+        return convert(*args)
+
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.05)
+    monkeypatch.setattr(board_feed, "_observation", hold)
+    road.source.start("drive", {})
+    try:
+        send(road)
+        assert entered.wait(2)
+        assert road.source.stop() == stopped(1)
+        assert road.source.start("next", {})["lost"] == 0
+    finally:
+        release.set()
+    assert road.feed.idle(2)
+    assert not road.rows
+    assert road.source.stop() == stopped()
+
+
+def test_handoff_at_the_deadline_is_uncertain_and_status_stays_available(road, monkeypatch):
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.1)
+    with ThreadPoolExecutor(1) as pool, held_reader(road):
+        assert pool.submit(road.source.status).result(1)["running"]
+        assert pool.submit(road.source.stop).result(1) == stopped(settling=True)
+        assert pool.submit(road.source.status).result(1) == stopped(settling=True)
+    assert road.source.status() == stopped()
+
+
+def test_concurrent_stops_return_the_same_loss(road, monkeypatch):
+    entered = Event()
+    calls = []
+    close = Listening.close
+
+    def closing(*args, **kwargs):
+        entered.set()
+        calls.append(args[0])
+        return close(*args, **kwargs)
+
+    monkeypatch.setattr(Listening, "close", closing)
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.3)
+    with ThreadPoolExecutor(2) as pool, held_reader(road):
+        send(road, 3)
+        first = pool.submit(road.source.stop)
+        assert entered.wait(2) and not road.source.running()
+        second = pool.submit(road.source.stop)
+        assert first.result(2) == second.result(2) == stopped(3, True)
+    assert road.source.stop() == stopped(3)
+    assert len(calls) == 1
+
+
+def test_drain_delivers_while_another_thread_holds_source_lock(road):
+    with held_reader(road) as release:
+        send(road)
+        with road.source._lock:
+            release.set()
+            assert road.source.stop() == stopped()
+            assert len(road.rows) == 2
+
+
+def test_overlong_report_reaches_validation_without_a_partial_identity(road, monkeypatch):
+    submitted = []
+    validate = Observation.from_json
+
+    def read(row):
+        submitted.append((row["name"], row["label"]))
+        return validate(row)
+
+    monkeypatch.setattr(Observation, "from_json", read)
+    assert not receive(road, "ble_observation", dict(REPORT, label="x" * 65))
+    assert submitted == [("", None)]
+
+
+def test_a_late_handoff_cannot_change_the_finished_recording(road, tmp_path, monkeypatch):
+    entered, release = Event(), Event()
+
+    def hold(row):
+        entered.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.05)
+    road.hub.subscribe("observation", hold)
+    store = SessionStore(tmp_path)
+    watch = SimpleNamespace(start=lambda *_: None, stop=lambda: None)
+    services = dict(drive_store=store, boards=road.source, alert_watch=watch)
+    drive = service.build(SimpleNamespace(hub=road.hub, service=services.get,
+                                          load_settings=dict, health=None))
+    session = drive.start({"sources": ["boards"]})
+    try:
+        send(road)
+        assert entered.wait(2)
+        with pytest.raises(RuntimeError, match=r"^boards did not stop\.$"):
+            drive.stop(session.id, keep=False, confirm_discard=True)
+        saved = store.load(session.id)
+        assert saved.state == "stopped" and saved.counts["dropped"] == saved.counts["rows"] == 0
+        assert [w.text for w in saved.warnings] == ["Recording may be incomplete."]
+    finally:
+        release.set()
+        assert road.feed.idle(2)
+        drive.close()
+    assert not road.hub.callback_errors
+    assert road.source.status() == stopped()
+    assert store.load(session.id) == saved

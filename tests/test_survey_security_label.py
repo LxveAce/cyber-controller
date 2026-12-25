@@ -108,7 +108,8 @@ def test_recorder_keeps_the_protected_label_after_an_unlabelled_sighting():
 
 def board_label(word):
     with board_rows(None) as (inputs, rows):
-        inputs.publish("ap_found", dict(bssid="10:20:30:40:50:60", ssid="x", encryption=word), "COM5")
+        inputs.publish("ap_found", dict(bssid="10:20:30:40:50:60", ssid="x",
+                                       encryption=word), "COM5")
     return rows[0].auth
 
 
