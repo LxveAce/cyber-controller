@@ -19,6 +19,7 @@ from src.protocols.events import (
     Mac,
     ReportForm,
     channel_of,
+    name_hex_of,
     number_of,
     rssi_of,
 )
@@ -178,7 +179,7 @@ def _bluetooth(name: str, data: dict) -> BleSeen | None:
     return BleSeen.of(name, address=address,
                       address_type=_word(data.get("address_type")) or _word(data.get("type")),
                       name=said, name_incomplete=said_cut or bool(data.get("name_incomplete")),
-                      label=label or "",
+                      name_hex=name_hex_of(data.get("name_hex")), label=label or "",
                       label_incomplete=label_cut or bool(data.get("label_incomplete")),
                       rssi=rssi_of(data.get("rssi")), company=_company(data),
                       appearance=appearance if appearance is not None and appearance <= 65535

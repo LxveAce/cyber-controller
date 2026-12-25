@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core.alerts import finder
 from src.core.drive import board_feed, service
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
@@ -16,6 +17,7 @@ from src.core.field.source import SourceRef
 from src.core.observe.bridge import typed
 from src.core.observe.feed import AtClose, EventFeed, Heard, Link, Listening
 from src.protocols.dragon_detector import NAME as DRAGON
+from src.protocols.lxveos import LxveOSProtocol
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
 
 MAC = "02:00:00:00:00:AB"
@@ -346,3 +348,38 @@ def test_a_late_handoff_cannot_change_the_finished_recording(road, tmp_path, mon
     assert not road.hub.callback_errors
     assert road.source.status() == stopped()
     assert store.load(session.id) == saved
+
+
+def test_lxveos_name_bytes_survive_recording_and_keep_finder_on_the_first_device(
+        road, tmp_path, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(finder, "time", lambda: now)
+    first, second = "02:00:00:00:00:14", "02:00:00:00:00:15"
+    listener = finder.Finder(road.hub, SimpleNamespace(nearest=lambda _: None))
+    listener.start(first)
+    store = SessionStore(tmp_path)
+    session = store.create("live", "names")
+    recorder = DriveRecorder(store, session, None, {"row_policy": "full"}, None)
+    road.hub.subscribe("observation", recorder.on_observation)
+    road.source.start(session.id, {})
+    parser = LxveOSProtocol()
+    try:
+        for seq, (address, suffix, signal) in enumerate(
+                [(first, "ff", -55), (second, "fe", -54), (second, "fe", -53)], 1):
+            line = (f"LXVEOS/1 ble addr={address} type=random rssi={signal} "
+                    f"name=546167{suffix} company=76")
+            parsed = parser.parse_line(line)
+            heard = replace(HEARD, seq=seq, firmware=parser.protocol_name, wall=now)
+            road.feed.publish(typed(parsed.event_type, parsed.data), heard, line)
+            assert road.feed.idle(2)
+            now += 7 if seq == 1 else 1
+        result = listener.read()
+    finally:
+        road.source.stop()
+        recorder.finish(True)
+        listener.close()
+    assert not road.hub.callback_errors
+    rows = store.read(session.id, "observations", 0, 3).rows
+    assert [(row["name"], row["mfgr_id"]) for row in rows] == [("Tag\ufffd", 76)] * 3
+    assert [row["name_hex"] for row in rows] == ["546167ff", "546167fe", "546167fe"]
+    assert (result["address"], result["moves"]) == (first, 0)

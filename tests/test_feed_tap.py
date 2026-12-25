@@ -329,7 +329,7 @@ def ble_line(last: int) -> str:
      dict(address=Mac("11:22:33:44:55:66"), ap=Mac("AA:BB:CC:DD:EE:FF"), channel=None,
           rssi=None, run=None, number=None)),
     ("marauder", BLE_LINE, "ble_found", BleSeen,
-     dict(address=Mac("02:00:00:00:00:01"), address_type="", name="Watch",
+     dict(address=Mac("02:00:00:00:00:01"), address_type="", name="Watch", name_hex=None,
           name_incomplete=False, label="", label_incomplete=False, rssi=-60, company=None,
           appearance=None, seen_as="", tracker=False)),
     ("marauder", LIVE_LINE, "ble_observation", BleReport,
@@ -433,6 +433,7 @@ ROADS = {
     BleSeen: (
         Read("mac", ("mac", "addr", "address"), "address"),
         Read("type", ("address_type", "type"), "text"), Read("name", ("name",), "name"),
+        Read("name_hex", ("name_hex",), "bytes"),
         Read("name_incomplete", ("name_incomplete",), "flag", "name"),
         Read("label", ("label",), "label"),
         Read("label_incomplete", ("label_incomplete",), "flag", "label"),
@@ -473,7 +474,7 @@ def roads_agree(made, given: dict) -> None:
             assert data[read.key] == (value or "")[:64], where
         elif read.kind == "text":
             assert data[read.key] == (value or ""), where
-        elif read.kind == "number":
+        elif read.kind in ("number", "bytes"):
             assert data.get(read.key) == value, where
         elif read.kind == "place":
             assert data.get(read.key) == (None if None in place else value), where

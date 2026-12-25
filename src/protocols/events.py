@@ -22,7 +22,7 @@ from enum import Enum
 __all__ = [
     "AlprSeen", "ApListed", "ApSeen", "BleReport", "BleSeen", "BoardSaid", "ClientSeen", "Event",
     "Length", "LineKind", "Mac", "NfcSeen", "Range", "ReportForm", "RfidSeen", "Sighting",
-    "SubGhzSeen", "TextLine", "channel_of", "number_of", "record", "rssi_of",
+    "SubGhzSeen", "TextLine", "channel_of", "name_hex_of", "number_of", "record", "rssi_of",
 ]
 
 log = logging.getLogger(__name__)
@@ -565,6 +565,16 @@ class ClientSeen(Sighting):
         _run_and_number_together(self)
 
 
+_NAME_HEX = Length(0, 128)
+
+
+def name_hex_of(value: object) -> str | None:
+    if (type(value) is str and len(value) <= _NAME_HEX.hi
+            and re.fullmatch(r"(?:[0-9a-fA-F]{2})*", value)):
+        return value
+    return None
+
+
 @record
 class BleSeen(Sighting):
     """A Bluetooth device a board gave an address for."""
@@ -573,12 +583,13 @@ class BleSeen(Sighting):
     # The old readers of an address type and of a maker's number read these two keys
     # (core/target_ingest.py, core/ble_analyzer.py, core/ble_fact_projection.py).
     OLD_KEYS = {"address": "mac", "address_type": "type", "name": "name",
-                "name_incomplete": "name_incomplete", "label": "label",
+                "name_hex": "name_hex", "name_incomplete": "name_incomplete", "label": "label",
                 "label_incomplete": "label_incomplete", "rssi": "rssi", "company": "company",
                 "appearance": "appr", "seen_as": "kind", "tracker": "tracker"}
     address: Mac
     address_type: _Word
     name: _Name | None
+    name_hex: typing.Annotated[str, _NAME_HEX] | None
     #: The name or the label is as much of a longer one as a record keeps.
     name_incomplete: bool = False
     label: _Name
@@ -590,6 +601,10 @@ class BleSeen(Sighting):
     #: What the board's own detector took the device for, in its word.
     seen_as: _Word
     tracker: bool = False
+
+    def check(self) -> None:
+        if self.name_hex is not None and name_hex_of(self.name_hex) is None:
+            raise ValueError("expected whole hexadecimal bytes")
 
 
 @record

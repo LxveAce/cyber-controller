@@ -190,7 +190,7 @@ def test_a_bluetooth_device_is_read_field_by_field():
     made = typed("ble_found", given)
 
     assert type(made) is BleSeen
-    assert fields(made) == dict(address=AP, address_type="random", name="Tag",
+    assert fields(made) == dict(address=AP, address_type="random", name="Tag", name_hex=None,
                                 name_incomplete=False, label="L", label_incomplete=False,
                                 rssi=-61, company=76, appearance=512, seen_as="airtag",
                                 tracker=True)
@@ -198,7 +198,7 @@ def test_a_bluetooth_device_is_read_field_by_field():
 
 def test_a_bluetooth_device_with_little_said_has_none_where_nothing_was_given():
     assert fields(typed("ble_found", {"addr": "AABBCCDDEEFF"})) == dict(
-        address=AP, address_type="", name=None, name_incomplete=False, label="",
+        address=AP, address_type="", name=None, name_hex=None, name_incomplete=False, label="",
         label_incomplete=False, rssi=None, company=None, appearance=None, seen_as="",
         tracker=False)
 
@@ -235,6 +235,12 @@ def test_a_bluetooth_name_or_label_cut_to_its_bound_is_marked_incomplete():
     ({"name": ""}, "name", ""),
     ({"name": 5}, "name", None),
     ({"name": 5}, "name_incomplete", False),
+    ({"name_hex": "0aF1" * 32}, "name_hex", "0aF1" * 32),
+    ({"name_hex": "00" * 65}, "name_hex", None),
+    ({"name_hex": "ABC"}, "name_hex", None),
+    ({"name_hex": "0z"}, "name_hex", None),
+    ({"name_hex": "ff  ab"}, "name_hex", None),
+    ({"name_hex": 1234}, "name_hex", None),
     ({"label": "l" * 70}, "label", "l" * 64),
     ({"label": "l" * 64}, "label_incomplete", False),
     ({"label": "l", "label_incomplete": True}, "label_incomplete", True),
@@ -525,14 +531,14 @@ def records():
         ClientSeen(address=STATION, ap=AP, channel=1, rssi=-55, run=2, number=9),
         ClientSeen(address=STATION, ap=None, channel=None, rssi=None, run=None, number=None),
         BleSeen(address=AP, address_type="random", name="Tag", label="L", rssi=-61, company=76,
-                appearance=512, seen_as="airtag", tracker=True),
+                name_hex="546167", appearance=512, seen_as="airtag", tracker=True),
         BleSeen(address=AP, address_type="", name=None, label="", rssi=None, company=None,
-                appearance=None, seen_as=""),
+                name_hex=None, appearance=None, seen_as=""),
         BleSeen(address=AP, address_type="public", name="", label="", rssi=0, company=0,
-                appearance=0, seen_as=""),
+                name_hex=None, appearance=0, seen_as=""),
         BleSeen(address=AP, address_type="", name="n" * 64, name_incomplete=True,
                 label="l" * 64, label_incomplete=True, rssi=None, company=None,
-                appearance=None, seen_as=""),
+                name_hex=None, appearance=None, seen_as=""),
         BleReport(label="Watch", rssi=-60, form=ReportForm.LIVE, run=None, number=None,
                   label_truncated=False),
         BleReport(label="x" * 256, rssi=127, form=ReportForm.LIST, run=8, number=0,

@@ -58,7 +58,7 @@ GOOD = {
     ApListed: dict(run=1, number=4, name="Net", said_address="", channel=6, rssi=-42),
     ClientSeen: dict(address=ADDRESS, ap=None, channel=None, rssi=None, run=None, number=None),
     BleSeen: dict(address=ADDRESS, address_type="", name=None, label="", rssi=-55, company=None,
-                  appearance=None, seen_as=""),
+                  name_hex=None, appearance=None, seen_as=""),
     BleReport: dict(label="Watch", rssi=-60, form=ReportForm.LIVE, run=None, number=None,
                     label_truncated=False),
     AlprSeen: dict(address=ADDRESS, name="", method="", oui="", frequency="", channel=None,
@@ -855,7 +855,7 @@ def test_subghz_and_rfid_give_the_old_key_data():
 def test_the_other_first_records_give_their_old_names_and_keys():
     listed = ApListed(run=1, number=4, name="Net", said_address="aa:bb", channel=6, rssi=None)
     device = BleSeen(address=ADDRESS, address_type="random", name=None, label="", rssi=-55,
-                     company=76, appearance=64, seen_as="airtag", tracker=True)
+                     name_hex=None, company=76, appearance=64, seen_as="airtag", tracker=True)
     camera = AlprSeen(address=ADDRESS, name="Flock-1", method="oui", oui="B4:1E:52",
                       frequency="2412", channel=1, rssi=-70)
     tag = NfcSeen(uid="04AB", tag_type="NTAG215", atqa="0044", sak="00")
@@ -882,6 +882,12 @@ def test_only_the_stated_flags_have_a_default():
                         ("ApListed", "name_incomplete"): False,
                         ("BleSeen", "name_incomplete"): False,
                         ("BleSeen", "label_incomplete"): False, ("BleSeen", "tracker"): False}
+
+
+@pytest.mark.parametrize("value", ["0", "xy", "00 01", "ff" * 65])
+def test_bluetooth_name_bytes_must_be_whole_and_bounded(value):
+    with pytest.raises(ValueError):
+        build(BleSeen, name_hex=value)
 
 
 def test_a_bluetooth_device_says_when_its_name_or_its_label_is_not_whole():

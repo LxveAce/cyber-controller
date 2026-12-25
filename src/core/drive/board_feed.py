@@ -49,7 +49,7 @@ def _observation(event: ApSeen | ClientSeen | BleSeen | BleReport, heard: Heard,
         label = None if event.label_incomplete else event.label or None
         name = None if event.name_incomplete else event.name
         row.update(kind="ble", address=event.address, label=label, name=name or label or "",
-                   mfgr_id=event.company)
+                   name_hex=event.name_hex, mfgr_id=event.company)
         if event.address_type in ("public", "random"):
             row["address_type"] = event.address_type
     else:

@@ -1078,7 +1078,7 @@ HEAVIEST = [
     ClientSeen(address=ADDRESS, ap=ADDRESS, channel=MOST, rssi=-128, run=MOST, number=MOST),
     BleSeen(address=ADDRESS, address_type=WIDE * 32, name=WIDE * 64, name_incomplete=True,
             label=WIDE * 64, label_incomplete=True, rssi=-128, company=65535, appearance=65535,
-            seen_as=WIDE * 32, tracker=True),
+            name_hex="ff" * 64, seen_as=WIDE * 32, tracker=True),
     BleReport(label=WIDE * 256, rssi=-128, form=ReportForm.LIST, run=MOST, number=MOST,
               label_truncated=True),
 ]
