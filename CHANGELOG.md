@@ -65,6 +65,11 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 
 ### Fixed
 
+- Wrong web passwords from one machine lock out only that machine. Before, five of them refused every new sign-in, the owner's included, until the cooldown ended. Addresses that signed in before stay open while guessers fill the list.
+- Unlock answers sent at the same moment each count toward the cooldown before they are checked, so sending many at once gets no more tries.
+- A change of the access gate's settings that cannot take the lock it shares with the gate command in a terminal now fails with the reason instead of going ahead without it.
+- The Rayhunter card accepts only an Orbic address on a local network, and says why it refused any other before anything is fetched or the installer starts.
+- A firmware update offered from a version reading no longer ends with a server error when the version is read again at the same moment.
 - STOP ALL also stops network scans started from this app, and its receipt says how many it asked to stop.
 - A host scan confirmed just before STOP ALL no longer starts after it. Hosts & services says STOP ALL was pressed before the scan could start.
 - STOP ALL for the checked devices on the Broadcast page no longer stops this app's network scans, and its receipt says so. The STOP ALL button in the top bar still stops them, and its receipt on the existing pages now says how many it asked to stop.
