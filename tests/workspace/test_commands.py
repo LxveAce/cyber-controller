@@ -311,13 +311,38 @@ def test_a_direct_secret_or_line_still_loads(declare, kind):
         class Ask:
             port: Board
             value: {kind}
-            spare: {kind} | None
 
         @panel.action("specimen.x", "TX", label="X", menu=("Tools",),
                       classify=lambda call, request: ({{"TX"}}, set()))
         def x(call, request: Ask) -> Done: ...
     """)
-    assert commands.item_of(found, "specimen.x")["requestSchema"]["spare"] == "string?"
+    assert commands.item_of(found, "specimen.x")["requestSchema"]["value"] == "string"
+
+
+OPTIONAL = {
+    "X | None": "{kind} | None", "None | X": "None | {kind}", "Optional[X]": "Optional[{kind}]",
+    "Union[X, None]": "Union[{kind}, None]", "a default of None": "{kind} = None",
+    "annotated and optional": "Annotated[{kind}, Limit(high=9)] | None",
+}
+
+
+@pytest.mark.parametrize("kind", ["Secret", "Line"])
+@pytest.mark.parametrize("form", OPTIONAL.values(), ids=OPTIONAL)
+def test_a_secret_or_line_is_never_optional(declare, kind, form):
+    with pytest.raises(ValueError, match=r"^broken_specimen: specimen\.x: spare: a Line or Secret "
+                                         r"is never optional"):
+        declare(f"""
+            from typing import Optional, Union
+
+            @dataclass(frozen=True)
+            class Ask:
+                port: Board
+                spare: {form.format(kind=kind)}
+
+            @panel.action("specimen.x", "TX", label="X", menu=("Tools",),
+                          classify=lambda call, request: ({{"TX"}}, set()))
+            def x(call, request: Ask) -> Done: ...
+        """)
 
 
 def test_a_declared_classify_is_attached_without_free_text(declare):

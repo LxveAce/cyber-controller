@@ -723,16 +723,20 @@ def _check_request(cls, refuse, classify, *, top, where=""):
         if wires.count(wire) > 1:
             refuse(where + wire, "two fields share this wire name")
     has_board = any(_holds(hint, (Board,)) for _, _, hint in fields)
+    defaults = {field.name: field.default for field in dataclasses.fields(cls)}
     for name, wire, hint in fields:
         field = where + wire
         try:
             kind_of(hint)
-            base, metas, _ = _unwrap(hint)
+            base, metas, nullable = _unwrap(hint)
         except ValueError as error:
             refuse(field, str(error))
         # The core scrubs a failure's trace of the request's top-level strings only.
         if base not in (Line, Secret) and _holds(hint, (Line, Secret)):
             refuse(field, "a Line or Secret is only a direct field of the request")
+        # Withholding by value needs every Line and Secret present as text.
+        if base in (Line, Secret) and (nullable or defaults[name] is None):
+            refuse(field, "a Line or Secret is never optional")
         element = get_args(base)[0] if get_origin(base) is list else base
         element, element_metas, _ = _unwrap(element)
         if element is str:
