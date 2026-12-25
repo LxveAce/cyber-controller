@@ -5,6 +5,11 @@
       "counts": {"rmdir": 1, "unlink": 2},
       "why": "The operator confirms removal of one saved recording, and the app verifies its contents before removing the files and folder."
     },
+    "Recording.write_index": {
+      "reason": "WRITES_ITS_NEW_COPY",
+      "counts": {"replace": 1},
+      "why": "A recording's index is written whole to recording.tmp, synced to disk, and moved over the older index of the same recording."
+    },
     "Run.__init__": {
       "reason": "WORKING_STATE",
       "counts": {"maxlen": 1},
