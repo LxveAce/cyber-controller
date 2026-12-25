@@ -3,6 +3,7 @@ import json
 import shutil
 import stat
 import sys
+from copy import copy
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -580,3 +581,18 @@ def test_case_variant_manifest_is_missing(tmp_path):
         read_folder(path)
     _assert_private_error(exc.value)
     assert exc.value.reason == "session.json is missing or unreadable"
+
+
+@pytest.mark.parametrize("duplicate", [copy, replace])
+@pytest.mark.parametrize("read", [old_page, recovered_rows, recovered_manifest])
+def test_copied_snapshot_reports_how_to_reopen(tmp_path, duplicate, read):
+    folder = read_folder(drives.crash_after_journal(tmp_path))
+    other = duplicate(folder)
+    with pytest.raises(ValueError, match="copied snapshot.*read_folder"):
+        if read is old_page:
+            read(other, "observations", 0, 10)
+        elif read is recovered_rows:
+            read(other, "observations")
+        else:
+            read(other, now=NOW)
+    assert len(old_page(folder, "observations", 0, 10).rows) == 3

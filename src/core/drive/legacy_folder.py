@@ -226,8 +226,15 @@ class _Cache:
 _cache: dict[int, _Cache] = {}
 
 
+def _cache_for(folder: OldFolder) -> _Cache:
+    cache = _cache.get(id(folder))
+    if cache is None:
+        raise ValueError("Cannot use a copied snapshot. Call read_folder to reopen the folder.")
+    return cache
+
+
 def _physical(folder: OldFolder, name: str) -> tuple[str | None, ...]:
-    streams = _cache[id(folder)].streams
+    streams = _cache_for(folder).streams
     if name not in streams:
         streams[name] = tuple(line.text for line in file_lines(folder, name))
     return streams[name]
@@ -273,7 +280,7 @@ def _project(folder: OldFolder, journal: dict) -> tuple[DriveSession, dict[str, 
 
 
 def _recovery(folder: OldFolder) -> tuple[DriveSession, dict[str, tuple[str, ...]]]:
-    cache = _cache[id(folder)]
+    cache = _cache_for(folder)
     if cache.recovery is None:
         cache.recovery = _project(folder, cache.journal)
         cache.journal = {}
