@@ -7,11 +7,12 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
-async function shell({route, capabilities}) {
+async function shell({route, capabilities, frameStatus = () => {}, dockStatus = () => {}}) {
   const nodes = {};
   const listeners = {};
   const waiting = new Map();
@@ -28,7 +29,7 @@ async function shell({route, capabilities}) {
       querySelectorAll: () => []};
     return el;
   }
-  const doc = {body: element("body"), createElement: element, visibilityState: "visible",
+  const doc = {head: element("head"), body: element("body"), createElement: element, visibilityState: "visible",
     getElementById: id => nodes[id] ||= element(id), querySelector: () => element("div"),
     querySelectorAll: () => [], dispatchEvent() {},
     addEventListener(type, listener) { (listeners[type] ||= []).push(listener); }};
@@ -41,6 +42,7 @@ async function shell({route, capabilities}) {
   const registry = {commands: [], reason: () => "", revision: "fresh",
     resolve: event => command(event.id)};
   const win = {document: doc, navigator: {onLine: true}, location: {},
+    setTimeout() {}, clearTimeout() {},
     addEventListener(type, listener) { (windowListeners[type] ||= []).push(listener); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {
@@ -49,7 +51,7 @@ async function shell({route, capabilities}) {
     }, mount: () => ({update() {}, destroy() {}})},
     CCWorkspacePalette: {mount: () => ({update() {}, destroy() {}})},
     CCWorkspaceTokens: {symbol: () => element("svg")},
-    CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
+    CCDock: {mount: () => ({setStatus: dockStatus, find() {}, update() {}, destroy() {}})},
     sessionStorage: {getItem: key => stored.get(key) ?? null,
       setItem(key, value) {
         if (refuse.delete(key)) throw new DOMException("Storage is full.", "QuotaExceededError");
@@ -59,10 +61,12 @@ async function shell({route, capabilities}) {
     WorkspaceFrame: {mount(_, adapters) {
       frame = adapters;
       log = stopLog(adapters);
-      return {update() {}, destroy() {}, refreshSafety() {}, confirmWithdrawal: async () => true,
+      return {setStatus: frameStatus, statusFailed: assert.fail,
+        update() {}, destroy() {}, refreshSafety() {}, confirmWithdrawal: async () => true,
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}})};
     }},
     fetch(url, options) {
+      if (url === "/api/work/status") return Promise.resolve(Response.json(status()));
       if (url === "/api/work/commands") {
         return Promise.resolve(Response.json({registry: {}, document: {documentId: "doc",
           revision: 3, context: "owed", capabilities: {owed: true}}}));
@@ -115,6 +119,13 @@ async function shell({route, capabilities}) {
 
 const map = () => shell({route: {slug: "map", stage: "analyze"},
   capabilities: {local: true, "placeRead.map.tiles": true, "placeRead.map.trails": true}});
+
+test("boot requires status delivery to both the frame and dock", async () => {
+  const route = {slug: "map", stage: "analyze"};
+  for (const missing of ["frameStatus", "dockStatus"]) {
+    await assert.rejects(shell({route, capabilities: {}, [missing]: null}), /setStatus/);
+  }
+});
 
 test("a map read of another command does not cancel one already asked", async () => {
   const page = await map();

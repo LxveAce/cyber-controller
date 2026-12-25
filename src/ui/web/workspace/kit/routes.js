@@ -717,7 +717,7 @@
           receive(next);
         } catch (error) {
           if (!signal.aborted && !again && last === before) {
-            failed?.("Status read failed (" + error.message + ").");
+            failed("Status read failed (" + error.message + ").");
           }
         } finally {
           win.clearTimeout(timeout);
@@ -1896,12 +1896,13 @@
     views.push(composed);
     dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
     views.push(dock);
-    const statusViews = [frame, dock].filter(view => typeof view.setStatus === "function");
-    if (statusViews.length) {
-      refreshStatus = statusFeed(win, live, headers, signal, next => {
-        for (const view of statusViews) view.setStatus(next);
-      }, frame.statusFailed);
+    if (typeof frame.setStatus !== "function" || typeof dock.setStatus !== "function") {
+      throw new TypeError("The workspace frame and dock must both implement setStatus.");
     }
+    refreshStatus = statusFeed(win, live, headers, signal, next => {
+      frame.setStatus(next);
+      dock.setStatus(next);
+    }, frame.statusFailed);
     let tabs;
     if (win.CCDocuments) {
       tabs = openTabs();
