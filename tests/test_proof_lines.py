@@ -19,7 +19,8 @@ def save(path, value):
 
 
 @pytest.fixture
-def proof(tmp_path):
+def proof(tmp_path, monkeypatch):
+    monkeypatch.setitem(table.WRAPPERS, "demo", (RUN,))
     save(tmp_path / SOURCE, {
         "shape": 1, "tool": "demo", "version": "1.2.0", "repository": "example/demo",
         "tag": "v1.2.0", "commit": "a" * 40, "path": "send.py", "first": 5, "last": 8,
@@ -27,7 +28,7 @@ def proof(tmp_path):
     })
     save(tmp_path / SAID, {
         "shape": 1, "tool": "demo", "version": "1.2.0", "platform": "test",
-        "made_by": "Invented for this test", "argv": ["demo", "write", "P1"],
+        "made_by": "Invented for this test", "command": "write", "argv": ["demo", "write", "P1"],
         "board": "none", "end": 1, "gone": True, "shows": "not begun",
         "lines": ["No port P1"],
     })
@@ -77,6 +78,7 @@ def test_load_preserves_the_exact_evidence(tmp_path, proof):
     ),)
     assert version.stopped_before[0].said == (SAID,)
     recording, = table.recordings(tmp_path)
+    assert recording.command == "write"
     assert recording.lines == ("No port P1",)
     assert recording.argv == ("demo", "write", "P1")
 
@@ -139,6 +141,67 @@ def test_recording_has_the_exact_example(tmp_path, proof, values):
     refused(tmp_path, proof, 4, "no-port.json")
 
 
+@pytest.mark.parametrize("separator", ["\r", "\n"])
+def test_example_is_one_delivered_line(tmp_path, proof, version, separator):
+    line = version["writing"][0]
+    line.update(example=f"Block 1{separator} sent", pattern=r"Block 1\s+sent")
+    refused(tmp_path, proof, 4, "writing[0]")
+
+
+@pytest.mark.parametrize("separator", ["\r", "\n"])
+def test_recording_cannot_hide_a_write_inside_one_line(tmp_path, proof, separator):
+    change(tmp_path / SAID, lines=["No port P1", f"start{separator}Block 1 sent"])
+    refused(tmp_path, proof, 4, "no-port.json", "lines[1]")
+
+
+def test_other_separators_and_empty_output_lines_survive(tmp_path, proof, version):
+    example = "No port \v\f\x1c\x1d\x1e\x85\u2028\u2029"
+    version["stopped_before"][0]["example"] = example
+    change(tmp_path / SAID, lines=["", example])
+    read(tmp_path, proof)
+    assert table.recordings(tmp_path)[0].lines == ("", example)
+
+
+def test_recording_requires_command(tmp_path, proof):
+    path = tmp_path / SAID
+    data = json.loads(path.read_text())
+    del data["command"]
+    save(path, data)
+    refused(tmp_path, proof, 11, "command")
+
+
+@pytest.mark.parametrize("command", ["read", "", None, ["write"]])
+def test_command_belongs_to_version_even_if_uncited(tmp_path, proof, command):
+    other = (tmp_path / SAID).with_name("other.json")
+    save(other, json.loads((tmp_path / SAID).read_text()))
+    change(other, command=command)
+    refused(tmp_path, proof, 4, "other.json", "command")
+
+
+def test_each_command_needs_its_own_recording(tmp_path, proof, version):
+    version["commands"].append("erase")
+    version["writing"][0]["on"].append("erase")
+    version["writing"][0]["source"]["reading"]["erase"] = "after erase"
+    line = version["stopped_before"][0]
+    line["on"].append("erase")
+    refused(tmp_path, proof, 4, "erase", "stopped_before[0]")
+    other = (tmp_path / SAID).with_name("erase.json")
+    save(other, json.loads((tmp_path / SAID).read_text()))
+    change(other, command="erase", argv=["demo", "erase", "P1"])
+    line["said"].append(other.relative_to(tmp_path).as_posix())
+    assert read(tmp_path, proof).versions["1.2.0"].stopped_before[0].on == ("write", "erase")
+
+
+@pytest.mark.parametrize("reason", ["not reached", "Not reached by this command."])
+def test_unreached_reading_needs_a_recording(tmp_path, proof, version, reason):
+    line = version["writing"][0]
+    line["source"]["reading"]["write"] = reason
+    refused(tmp_path, proof, 4, "write", "writing[0]")
+    line["said"] = [SAID]
+    change(tmp_path / SAID, shows="not told", lines=["No port P1", line["example"]])
+    assert read(tmp_path, proof).versions["1.2.0"].writing[0].said == (SAID,)
+
+
 @pytest.mark.parametrize("values", [
     {"tool": "other"}, {"version": "1.2"}, {"commit": "a" * 39}, {"commit": "g" * 40},
     {"sha256": "f" * 63}, {"sha256": "z" * 64}, {"first": 9}, {"first": 0}, {"last": True},
@@ -187,7 +250,8 @@ def test_reading_even_for_a_command_that_cannot_reach_it(tmp_path, proof, versio
         "said": ["said/demo/1.2.0/clear.json"],
     })
     save(tmp_path / "said/demo/1.2.0/clear.json", json.loads((tmp_path / SAID).read_text()))
-    change(tmp_path / "said/demo/1.2.0/clear.json", shows="begun", lines=["Cleared"])
+    change(tmp_path / "said/demo/1.2.0/clear.json", command="erase", argv=["demo", "erase"],
+           shows="begun", lines=["Cleared"])
     refused(tmp_path, proof, 7, "erase")
     version["writing"][0]["source"]["reading"]["erase"] = "not reached by this command"
     assert len(read(tmp_path, proof).versions["1.2.0"].writing) == 2
@@ -221,6 +285,28 @@ def test_wrapper_must_be_in_the_source_tree(tmp_path, monkeypatch):
 def test_whole_unambiguous_pattern(tmp_path, proof, version, pattern):
     version["writing"][0]["pattern"] = pattern
     refused(tmp_path, proof, 9, "writing[0]")
+
+
+@pytest.mark.parametrize("group", ["before", "writing", "stopped_before"])
+def test_no_pattern_can_match_a_line_that_proves_nothing(tmp_path, proof, version, group):
+    if group == "before":
+        version["before"] = version.pop("stopped_before")
+        version["stopped_before"] = []
+    version["proves_nothing"] = ["Block 9 sent" if group == "writing" else "No port P2"]
+    refused(tmp_path, proof, 9, f"{group}[0]", "proves_nothing")
+
+
+def test_neutral_lines_use_whole_matches(tmp_path, proof, version):
+    assert read(tmp_path, proof).versions["1.2.0"].proves_nothing == ()
+    neutral = ["", "announcing Block 9 sent", "No port", "x\u2028y"]
+    version["proves_nothing"] = neutral
+    assert read(tmp_path, proof).versions["1.2.0"].proves_nothing == tuple(neutral)
+
+
+@pytest.mark.parametrize("bad", ["text", None, [1]])
+def test_neutral_lines_must_be_a_list_of_strings(tmp_path, proof, version, bad):
+    version["proves_nothing"] = bad
+    refused(tmp_path, proof, 11, "proves_nothing")
 
 
 def test_each_command_has_a_writing_line(tmp_path, proof, version):
@@ -326,6 +412,24 @@ def test_even_an_unreferenced_run_must_agree(tmp_path, proof, shows, lines):
     refused(tmp_path, proof, 13, "other.json")
 
 
+@pytest.mark.parametrize("values", [
+    {"shows": "begun", "lines": ["Block 4 sent", "No port P2"]},
+    {"gone": False}, {"end": "cut"},
+])
+def test_inconsistent_run_even_without_a_reference(tmp_path, proof, values):
+    other = (tmp_path / SAID).with_name("other.json")
+    save(other, json.loads((tmp_path / SAID).read_text()))
+    change(other, **values)
+    refused(tmp_path, proof, 13, "other.json")
+
+
+@pytest.mark.parametrize("code", [-1, 0, 7])
+def test_any_exit_code_can_mean_not_begun(tmp_path, proof, code):
+    change(tmp_path / SAID, end=code)
+    read(tmp_path, proof)
+    assert table.recordings(tmp_path)[0].end == code
+
+
 def test_recording_alone_can_support_a_line(tmp_path, proof, version):
     version["wrappers"] = {}
     line = version["writing"][0]
@@ -345,19 +449,63 @@ def test_missing_folders(tmp_path):
     assert table.recordings(tmp_path) == []
 
 
-def test_unreferenced_excerpt_is_read(tmp_path, proof):
-    change(tmp_path / SOURCE, sha256="short")
+@pytest.mark.parametrize("discover", [table.tables, table.recordings])
+def test_unreferenced_excerpt_is_read(tmp_path, proof, discover):
+    read(tmp_path, proof)
+    extra = (tmp_path / SOURCE).with_name("unused.json")
+    save(extra, json.loads((tmp_path / SOURCE).read_text()))
+    change(extra, sha256="short")
     with pytest.raises(table.BadTable, match="rule 5"):
-        table.tables(tmp_path)
+        discover(tmp_path)
 
 
-def test_discover_tables_and_recordings(tmp_path, proof, monkeypatch):
-    monkeypatch.setitem(table.WRAPPERS, "demo", (RUN,))
+def test_discover_tables_and_recordings(tmp_path, proof):
     expected = read(tmp_path, proof)
     assert table.tables(tmp_path) == {"demo": expected}
     change(tmp_path / SAID, shows="begun")
     with pytest.raises(table.BadTable, match="rule 13"):
         table.tables(tmp_path)
+
+
+@pytest.mark.parametrize("discover", [table.tables, table.recordings])
+@pytest.mark.parametrize("relative", [
+    "proofs/typo.js", "proofs/TABLE.PY", "proofs/nested/demo.json", "sources/demo/wrong.json",
+    "sources/demo/1.2.0/send.txt", "sources/demo/1.2.0/sub/missed.json",
+    "said/stray.json", "said/demo/1.2.0/run.json.bak", "said/demo/1.2.0/extra/run.json",
+])
+def test_discovery_names_every_misplaced_file(tmp_path, proof, relative, discover):
+    read(tmp_path, proof)
+    path = tmp_path / relative
+    save(path, {})
+    with pytest.raises(table.BadTable, match="rule 3") as caught:
+        discover(tmp_path)
+    assert str(path) in str(caught.value)
+
+
+@pytest.mark.parametrize("discover", [table.tables, table.recordings])
+@pytest.mark.parametrize("folder", ["sources", "said"])
+def test_unknown_tool_folder(tmp_path, folder, discover):
+    path = tmp_path / folder / "unknown"
+    path.mkdir(parents=True)
+    with pytest.raises(table.BadTable, match="rule 12") as caught:
+        discover(tmp_path)
+    assert str(path) in str(caught.value)
+
+
+@pytest.mark.parametrize("discover", [table.tables, table.recordings])
+def test_recording_needs_a_version_to_check_its_command(tmp_path, proof, discover):
+    proof["versions"] = {}
+    read(tmp_path, proof)
+    with pytest.raises(table.BadTable, match="rule 4") as caught:
+        discover(tmp_path)
+    assert str(tmp_path / SAID) in str(caught.value)
+
+
+def test_discovery_skips_the_loader_and_bytecode(tmp_path):
+    save(tmp_path / "proofs/table.py", {})
+    save(tmp_path / "proofs/__pycache__/cached.pyc", {})
+    assert table.tables(tmp_path) == {}
+    assert table.recordings(tmp_path) == []
 
 
 def test_all_proofs():

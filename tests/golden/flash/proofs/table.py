@@ -65,6 +65,7 @@ class Version:
     before: tuple[Line, ...]
     writing: tuple[Line, ...]
     stopped_before: tuple[Line, ...]
+    proves_nothing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class Recording:
     version: str
     platform: str
     made_by: str
+    command: str
     argv: tuple[str, ...]
     board: str
     end: int | str
@@ -185,12 +187,28 @@ def _excerpt(path, tool, number, where):
     return prints
 
 
-def _recording(path, tool, number, where):
+def _delivered(text, where):
+    # The runner normalizes CR and LF, but preserves other Unicode separators.
+    if "\r" in text or "\n" in text:
+        raise BadTable(f"{where} rule 4 unexpected CR or LF")
+
+
+def _plain_lines(values, where):
+    if not isinstance(values, list) or not all(isinstance(s, str) for s in values):
+        raise BadTable(f"{where} rule 11 expected a list of lines")
+    for index, text in enumerate(values):
+        _delivered(text, f"{where}[{index}]")
+    return tuple(values)
+
+
+def _recording(path, tool, number, commands, where):
     where = f"{where} {path}"
     data = _object(_read(path, where), where, {field.name for field in fields(Recording)})
     _shape(data, where)
     if data["tool"] != tool or data["version"] != number:
         raise BadTable(f"{where} rule 4 recording belongs to another tool or version")
+    if data["command"] not in commands:
+        raise BadTable(f"{where} rule 4 unknown command {data['command']!r}")
     for key in ("platform", "made_by", "board"):
         if not _text(data[key]):
             raise BadTable(f"{where} rule 11 expected nonempty {key}")
@@ -198,10 +216,8 @@ def _recording(path, tool, number, where):
         raise BadTable(f"{where} rule 11 expected an exit code or reason")
     if type(data["gone"]) is not bool or data["shows"] not in ("not begun", "begun", "not told"):
         raise BadTable(f"{where} rule 11 invalid gone or shows")
-    lines = data["lines"]
-    if not isinstance(lines, list) or not all(isinstance(s, str) for s in lines):
-        raise BadTable(f"{where} rule 11 expected recorded lines")
-    return Recording(**(data | {"argv": _strings(data["argv"], where), "lines": tuple(lines)}))
+    lines = _plain_lines(data["lines"], f"{where} lines")
+    return Recording(**(data | {"argv": _strings(data["argv"], where), "lines": lines}))
 
 
 def _function_exists(name):
@@ -227,14 +243,17 @@ def _line(data, commands, root, tool, number, where):
         raise BadTable(f"{where} rule 11 expected commands of this version in on")
     if not isinstance(pattern, str) or not isinstance(example, str):
         raise BadTable(f"{where} rule 11 expected a pattern and example as strings")
+    _delivered(example, f"{where} example")
     said = _strings(data.get("said", []), where)
     if not said and "source" not in data:
         raise BadTable(f"{where} rule 2 no recording or source")
+    unproven = set(on)
     for ref in said:
         path = _evidence(root, ref, "said", tool, number, where)
-        recording = _recording(path, tool, number, where)
+        recording = _recording(path, tool, number, commands, where)
         if example not in recording.lines:
             raise BadTable(f"{where} rule 4 example absent from {ref}")
+        unproven.discard(recording.command)
     source = None
     if "source" in data:
         item = _object(data["source"], where, ("excerpt", "fixed", "reading"))
@@ -249,13 +268,17 @@ def _line(data, commands, root, tool, number, where):
         for command in commands:
             if not _text(reading.get(command)):
                 raise BadTable(f"{where} rule 7 no reading for {command}")
+            if not re.search(r"\bnot\s+reached\b", reading[command], re.IGNORECASE):
+                unproven.discard(command)
         if reading.keys() - set(commands):
             raise BadTable(f"{where} rule 11 unknown command in reading")
         source = SourceAt(ref, fixed, dict(reading))
+    if unproven:
+        raise BadTable(f"{where} rule 4 no evidence for commands {sorted(unproven)}")
     return Line(pattern, example, on, said, source)
 
 
-def _check_patterns(lines, where):
+def _check_patterns(lines, proves_nothing, where):
     for group, rows in lines.items():
         others = [line.example for key in lines if key != group for line in lines[key]]
         for index, line in enumerate(rows):
@@ -266,11 +289,27 @@ def _check_patterns(lines, where):
                 raise BadTable(f"{at} rule 9 invalid pattern: {error}") from error
             if not matches(line.example) or matches("") or any(map(matches, others)):
                 raise BadTable(f"{at} rule 9 ambiguous or unmatched pattern {line.pattern!r}")
+            for position, text in enumerate(proves_nothing):
+                if matches(text):
+                    raise BadTable(f"{at} rule 9 matches proves_nothing[{position}]")
+
+
+def _check_run(run, lines, where):
+    def heard(group):
+        return any(re.fullmatch(line.pattern, text)
+                   for line in lines[group] for text in run.lines)
+
+    if run.shows == "not begun" and (not run.gone or type(run.end) is not int):
+        raise BadTable(f"{where} rule 13 not begun requires a completed run and an exit code")
+    if run.shows == "begun" and heard("stopped_before"):
+        raise BadTable(f"{where} rule 13 stopped_before contradicts begun")
+    if run.shows != "not told" and heard("writing") != (run.shows == "begun"):
+        raise BadTable(f"{where} rule 13 writing contradicts {run.shows}")
 
 
 def _version(data, root, tool, number, required, where):
     groups = ("before", "writing", "stopped_before")
-    _object(data, where, ("commands", "wrappers", *groups))
+    _object(data, where, ("commands", "wrappers", *groups), ("proves_nothing",))
     commands = _strings(data["commands"], where)
     if not commands:
         raise BadTable(f"{where} rule 11 expected commands")
@@ -291,7 +330,8 @@ def _version(data, root, tool, number, required, where):
         if not _text(description) or not _function_exists(name):
             raise BadTable(f"{where} wrappers rule 8 missing function or reading for {name}")
 
-    _check_patterns(lines, where)
+    neutral = _plain_lines(data.get("proves_nothing", []), f"{where} proves_nothing")
+    _check_patterns(lines, neutral, where)
     uncovered = set(commands) - {cmd for line in lines["writing"] for cmd in line.on}
     if uncovered:
         raise BadTable(f"{where} commands rule 10 no writing line for {sorted(uncovered)}")
@@ -299,12 +339,9 @@ def _version(data, root, tool, number, required, where):
     folder = _under(root, ("said", tool, number), where)
     for path in sorted(folder.glob("*.json")):
         _under(folder, (path.name,), where)
-        run = _recording(path, tool, number, where)
-        observed = any(re.fullmatch(line.pattern, text)
-                       for line in lines["writing"] for text in run.lines)
-        if run.shows != "not told" and observed != (run.shows == "begun"):
-            raise BadTable(f"{where} writing rule 13 contradicts {path} ({run.shows})")
-    return Version(commands, dict(wrappers), **lines)
+        run = _recording(path, tool, number, commands, where)
+        _check_run(run, lines, f"{where} {path}")
+    return Version(commands, dict(wrappers), **lines, proves_nothing=neutral)
 
 
 def load(path: Path, *, root: Path = ROOT, wrappers=WRAPPERS) -> Table:
@@ -327,31 +364,56 @@ def load(path: Path, *, root: Path = ROOT, wrappers=WRAPPERS) -> Table:
     return Table(tool, result)
 
 
-def _evidence_files(root, folder):
-    base = _under(root, (folder,), f"{root / folder} version unknown line folder")
-    for program in sorted(base.glob("*")):
-        _under(base, (program.name,), f"{program} version unknown line folder")
-        for directory in sorted(program.glob("*")):
-            number = directory.name
-            where = f"{directory} version {number!r} line evidence"
-            _under(program, (number,), where)
-            for path in sorted(directory.glob("*.json")):
-                _exact(number, where)
-                _under(directory, (path.name,), where)
-                yield path, program.name, number, where
+def _files(root, folder):
+    where = f"{root / folder} version unknown line folder"
+    base = _under(root, (folder,), where)
+    if not base.exists():
+        return
+    depth = 1 if folder == "proofs" else 3
+
+    def walk(directory):
+        for path in sorted(directory.iterdir()):
+            _under(directory, (path.name,), where)
+            if path.is_dir():
+                if path.name == "__pycache__":
+                    continue
+                if directory == base and folder != "proofs" and path.name not in WRAPPERS:
+                    raise BadTable(f"{where} rule 12 unknown tool folder {path}")
+                yield from walk(path)
+            elif path.relative_to(root).as_posix() != "proofs/table.py":
+                if len(path.relative_to(base).parts) != depth or path.suffix != ".json":
+                    raise BadTable(f"{where} rule 3 misplaced file {path}")
+                yield path
+
+    yield from walk(base)
 
 
-def tables(root: Path = ROOT) -> dict[str, Table]:
+def _catalog(root):
     result = {}
-    folder = _under(root, ("proofs",), f"{root / 'proofs'} version unknown line folder")
-    for path in sorted(folder.glob("*.json")):
+    for path in _files(root, "proofs"):
         table = load(path, root=root)
         result[table.tool] = table
     # Even an excerpt no pattern cites yet must contain no program text.
-    for evidence in _evidence_files(root, "sources"):
-        _excerpt(*evidence)
-    return result
+    for path in _files(root, "sources"):
+        number = path.parent.name
+        where = f"{path} version {number!r} line evidence"
+        _exact(number, where)
+        _excerpt(path, path.parent.parent.name, number, where)
+    runs = []
+    for path in _files(root, "said"):
+        tool, number = path.parent.parent.name, path.parent.name
+        where = f"{path} version {number!r} line recording"
+        _exact(number, where)
+        if tool not in result or number not in result[tool].versions:
+            raise BadTable(f"{where} rule 4 no version to check the command")
+        commands = result[tool].versions[number].commands
+        runs.append(_recording(path, tool, number, commands, where))
+    return result, runs
+
+
+def tables(root: Path = ROOT) -> dict[str, Table]:
+    return _catalog(root)[0]
 
 
 def recordings(root: Path = ROOT) -> list[Recording]:
-    return [_recording(*evidence) for evidence in _evidence_files(root, "said")]
+    return _catalog(root)[1]
