@@ -133,7 +133,9 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   if (process.env.WIRE_FRAMES_PROOF) {
     await writeFile(process.env.WIRE_FRAMES_PROOF, await page.screenshot(), {flag: "wx"});
   }
-  await choose(Buffer.from("not a capture"), "unknown.pcapng");
+  const damaged = Buffer.from(multi);
+  damaged[damaged.length - 1] ^= 0xff;
+  await choose(damaged, "damaged.pcapng");
   await open.click();
   await page.getByText(/Cannot open this capture/, {exact: false}).last().waitFor();
   assert.equal(posts.length, 5);
