@@ -11,11 +11,7 @@ from conftest import reap_qt_workers  # noqa: E402  (the reaper under test)
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    return QApplication.instance() or QApplication([])
-
-
-
-def test_reaper_is_a_noop_without_worker_widgets(qapp):
+def test_reaper_is_a_noop_without_worker_widgets():
+    app = QApplication.instance() or QApplication([])
     reap_qt_workers()
+    assert QApplication.instance() is app

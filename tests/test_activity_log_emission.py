@@ -1,15 +1,7 @@
 from __future__ import annotations
 
-import pytest
-from PyQt5.QtWidgets import QApplication
 
-
-@pytest.fixture(scope="module")
-def qapp():
-    return QApplication.instance() or QApplication([])
-
-
-def test_activity_log_emit_shape_and_blank_drop(qapp):
+def test_activity_log_emit_shape_and_blank_drop():
     from src.core.activity_log import ActivityLog
     bus = ActivityLog()
     seen = []
