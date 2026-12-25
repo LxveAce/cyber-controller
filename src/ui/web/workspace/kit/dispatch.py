@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import secrets
+import sys
 import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -151,18 +152,29 @@ def redact(value, withheld):
 
 
 def _where(error):
-    """Where *error* and each exception it came from were raised: class, file, line, function.
+    """Where *error* and each exception it came from were raised, in names loaded modules define.
 
-    A file is named by its folder and name alone, so no folder of the person's is written."""
+    A frame is written as module:line in function only when its code is that loaded module's
+    own, and a class only when a loaded module defines it. Anything else gets a fixed label, so
+    no file path and no name made at run time is written."""
+    def frame_line(frame, line):
+        name = frame.f_globals.get("__name__")
+        module = sys.modules.get(name) if isinstance(name, str) else None
+        known = (module is not None and vars(module) is frame.f_globals
+                 and all(part.isidentifier() for part in name.split("."))
+                 and frame.f_code.co_name.strip("<>").isidentifier())
+        return f"  {name}:{line} in {frame.f_code.co_name}\n" if known else "  other code\n"
+
+    def class_name(kind):
+        module = sys.modules.get(kind.__module__) if isinstance(kind.__module__, str) else None
+        return kind.__name__ if getattr(module, kind.__name__, None) is kind else "an exception"
+
     parts = []
     while error is not None and len(parts) < 8:
-        frames = "".join(
-            f"  {'/'.join(Path(frame.f_code.co_filename).parts[-2:])}:{line}"
-            f" in {frame.f_code.co_name}\n"
-            for frame, line in traceback.walk_tb(error.__traceback__))
-        parts.append(f"{type(error).__name__}\n{frames}")
+        frames = "".join(frame_line(*item) for item in traceback.walk_tb(error.__traceback__))
+        parts.append(f"{class_name(type(error))}\n{frames}")
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
-    return "raised while handling\n".join(parts)
+    return "raised while handling\n".join(parts) + ("more omitted\n" if error is not None else "")
 
 
 def _failure(call, error):

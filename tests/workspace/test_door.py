@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import tomllib
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -13,7 +14,7 @@ from flask import g, request
 import build
 from src.models.device import Device
 from src.ui.web import activity_words
-from src.ui.web.workspace.kit import bindings, routes
+from src.ui.web.workspace.kit import bindings, dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, factory, sign_in
@@ -52,6 +53,33 @@ def test_stop_ignores_stale_or_missing_document(live):
             assert reply.status_code == 200
         assert calls == [("/api/broadcast/intent", {"verb": "stop_all"})] * 2
         field.limited.assert_not_called()
+
+
+def test_failure_log_names_only_what_a_loaded_module_defines():
+    scope = {}
+    exec(compile("def job():\n    raise ValueError('heard')\n",
+                 str(Path.home() / "job.py"), "exec"), scope)
+
+    def chain(depth):
+        try:
+            chain(depth - 1) if depth else scope["job"]()
+        except Exception as error:
+            raise type("HomeWiFi5G", (RuntimeError,), {})("heard") from error
+
+    def where(depth):
+        try:
+            chain(depth)
+        except Exception as error:
+            return dispatch._where(error)
+
+    name = re.escape(__name__)
+    assert re.fullmatch(
+        rf"an exception\n  {name}:\d+ in where\n  {name}:\d+ in chain\n"
+        rf"raised while handling\nValueError\n  {name}:\d+ in chain\n  other code\n", where(0))
+    deep = where(9)
+    assert deep.count("raised while handling") == 7 and deep.endswith("more omitted\n")
+    for held in ("heard", "HomeWiFi", "job", str(Path.home())):
+        assert held not in where(0) + deep
 
 
 def test_same_installed_file_under_alias():
@@ -260,8 +288,8 @@ def test_activity_and_start_guards(installed, caplog):  # noqa: F811
         assert not failed.json.get("interrupted") and b"read failed" not in failed.data
         logged = caplog.text
         assert logged.index("RuntimeError") < logged.index("ValueError")
-        assert logged.count("  workspace/test_door.py:") == 2 and logged.count(" in fail\n") == 2
-        assert str(Path.home()) not in logged and str(Path(__file__).parent) not in logged
+        assert logged.count(f"  {__name__}:") == 2 and logged.count(" in fail\n") == 2
+        assert str(Path.home()) not in logged and Path(__file__).name not in logged
         for held in ("read failed", "USB-A", "private", "Home WiFi", "invalid literal"):
             assert held not in logged
         actions = {entry.args[0] for entry in field.audit.call_args_list}
