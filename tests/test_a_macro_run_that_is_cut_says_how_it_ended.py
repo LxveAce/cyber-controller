@@ -13,7 +13,10 @@ from src.core.macro_recorder import NO_STOP_KNOWN, Macro, MacroRecorder, MacroSt
 from src.core.serial_handler import nothing_written
 from tests import test_web_macro_api as macro_api
 from tests.support.macro_runs import NO_BOARD
-from tests.test_a_macro_step_that_may_have_gone import JOIN_MAY_HAVE_GONE
+from tests.test_a_macro_step_that_may_have_gone import (
+    JOIN_MAY_HAVE_GONE,
+    JOIN_MAY_HAVE_GONE_THEN_STOP,
+)
 from tests.test_macro_catalog import macro
 from tests.test_macro_progress_shows_no_password import SECRET, finished_on_its_own_thread
 from tests.test_web_macro_api import create, events
@@ -128,7 +131,7 @@ def test_a_step_cut_while_it_was_sent_may_have_gone_and_the_cut_goes_on(tmp_path
 
     assert caught.value is raised
     assert player.sent == commands[:2]
-    assert player.ends == [(False, JOIN_MAY_HAVE_GONE)]
+    assert player.ends == [(False, f"{JOIN_MAY_HAVE_GONE} {NO_STOP_KNOWN}")]
     assert [text for text in [*messages, *(message for _ok, message in player.ends),
                               *logged(caplog)] if SECRET in text] == []
     assert not player.recorder.is_playing
@@ -159,7 +162,7 @@ def test_a_cut_step_whose_end_cannot_be_shown_still_lets_the_cut_go_on(tmp_path)
                     cut_at(player, 2, raised), complete)
 
     assert caught.value is raised
-    assert player.ends == [(False, JOIN_MAY_HAVE_GONE)]
+    assert player.ends == [(False, f"{JOIN_MAY_HAVE_GONE} {NO_STOP_KNOWN}")]
 
 
 def test_a_step_cut_while_it_was_sent_through_the_workspace_says_so_and_the_cut_goes_on(
@@ -188,8 +191,10 @@ def test_a_step_cut_while_it_was_sent_through_the_workspace_says_so_and_the_cut_
                                             "variables": {"PASSWORD": SECRET}, "confirm": True})
 
     assert response.status_code == 202
-    assert conn.wire == ["scanall\n", f"join -a 0 -p {SECRET}\n"]
-    assert done == [{"macro": "Join", "success": False, "message": JOIN_MAY_HAVE_GONE}]
+    # The cut step may have gone, so the board's stop goes before the cut goes on.
+    assert conn.wire == ["scanall\n", f"join -a 0 -p {SECRET}\n", "stopscan\n"]
+    assert done == [{"macro": "Join", "success": False,
+                     "message": JOIN_MAY_HAVE_GONE_THEN_STOP}]
     assert escaped == [raised]
     published = [*progress, *done, *(details for _action, details in web.audit.records)]
     assert [item for item in published if SECRET in json.dumps(item)] == []
@@ -258,7 +263,9 @@ def test_a_run_cut_between_sends_says_how_many_steps_were_sent_and_the_cut_goes_
 
     assert caught.value is raised
     assert player.sent == commands[:sent]
-    assert player.ends == [(False, interrupted(sent, 3, rest))]
+    # Nothing ran to its end, so the run says its board's stop is not known.
+    assert player.ends == [(False, f"{interrupted(sent, 3, rest)} {NO_STOP_KNOWN}"
+                            if rest else interrupted(sent, 3, rest))]
     assert not player.recorder.is_playing
     assert [text for text in logged(caplog) if SECRET in text] == []
 

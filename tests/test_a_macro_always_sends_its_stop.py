@@ -331,14 +331,17 @@ def test_an_error_between_two_sends_still_sends_the_stop_steps(tmp_path):
     (r"(?:x|(\d*)*)y", "repeat only one character"),
     (r"(a|aa)*b", "repeat only one character"),
     (r"(?:a|.)*b", "repeat only one character"),
-    (r".*.*.*X", "only one part of varying length"),
-    (r".*.*X", "only one part of varying length"),
-    (r"(?:.*a|.*b)X", "only one part of varying length"),
+    (r".*.*.*X", "more than one open-ended repeat"),
+    (r".*.*X", "more than one open-ended repeat"),
+    (r"\w*\w*-", "more than one open-ended repeat"),
+    ("(a|aa)" * 40 + "X", "too many ways"),
+    ("(a|aa)" * 5 + "X", "too many ways"),
+    ("a?" * 20 + "X", "too many ways"),
     (r"x{2000}", "at most 1000"),
     (r"a{99999999999}", "not a valid pattern"),
 ], ids=["too long", "backreference", "lookahead", "nested repeat", "nested repeat in a branch",
-        "repeated choice", "repeated choice with any", "three varying parts",
-        "two varying parts", "varying parts in two choices", "count",
+        "repeated choice", "repeated choice with any", "three open repeats", "two open repeats",
+        "two open word repeats", "forty choices", "five choices", "twenty optionals", "count",
         "count past any size"])
 def test_a_pattern_whose_search_has_no_bound_is_refused_at_load(tmp_path, pattern, rule):
     recorder = MacroRecorder(macros_dir=tmp_path)
@@ -449,8 +452,9 @@ def test_a_stop_picked_from_the_label_is_not_called_the_board_s_stop(tmp_path):
     assert "Stop step 3 was sent." in by_board[0][1] and STOP_FROM_LABEL not in by_board[0][1]
 
 
-@pytest.mark.parametrize("pattern", ["", "^OK$", "ready|done", r"\d+ dBm", ".*error.*",
-                                     r"\bOK\b", r"(?:a|b)*c"])
+@pytest.mark.parametrize("pattern", ["", "^OK$", "ready|done", r"rssi: -?\d+",
+                                     r"(OK|ready) \d+ dBm", r"\d+ dBm", ".*error.*",
+                                     "Scan.*done", r"\bOK\b", r"(?:a|b)*c"])
 def test_a_plain_pattern_is_accepted(pattern):
     from src.core.macro_recorder import pattern_refusal
 
@@ -466,17 +470,33 @@ def test_a_bad_pattern_in_one_macro_leaves_the_others_listed(tmp_path):
     assert [entry["name"] for entry in recorder.list_saved_macros()] == ["fine"]
 
 
-@pytest.mark.parametrize("pattern", [".*" + "a" * 240 + "X", ".*a{0,1000}", "a{0,1000}X.*",
-                                     ".*(?:" + "|".join("aaaaa" + c for c in "bcdefghijk") + ")"],
-                         ids=["one part then a long run", "varying at the end",
-                              "varying at both ends", "one part then many choices"])
-def test_the_slowest_accepted_patterns_search_a_full_reply_well_inside_a_second(pattern):
+WORST_ACCEPTED = {
+    "choices before an open repeat": "(a|b|c|d)(e|f|g|h).*[XY]",
+    "an open repeat then classes": ".*" + "[ab]" * 62 + "[XY]",
+    "an open repeat then letters": ".*" + "a" * 62 + "X",
+    "an optional then an open repeat": "[ab]?.*" + "[ab]" * 29 + "[XY]",
+    "sixteen ways": "(ab|a)(ab|a)(ab|a)(ab|a)[XY]",
+    "four ways then classes": "(ab|a)(ab|a).*" + "[ab]" * 8 + "[XY]",
+}
+
+
+@pytest.mark.parametrize("text", ["z", "ab", "a"], ids=["never matching", "its own letters",
+                                                        "one of its letters"])
+@pytest.mark.parametrize("pattern", WORST_ACCEPTED.values(), ids=WORST_ACCEPTED.keys())
+def test_the_slowest_accepted_patterns_search_a_full_reply_well_inside_a_second(pattern, text):
     import re
 
     from src.core.macro_recorder import MAX_PATTERN, REPLY_SEARCHED, pattern_refusal
 
     assert pattern_refusal(pattern) == "" and len(pattern) <= MAX_PATTERN
-    reply = "a" * REPLY_SEARCHED
+    reply = (text * REPLY_SEARCHED)[:REPLY_SEARCHED]
     began = time.perf_counter()
-    re.compile(pattern).search(reply)
+    assert re.compile(pattern).search(reply) is None
     assert time.perf_counter() - began < 0.5
+
+
+def test_a_pattern_with_too_much_after_its_open_repeat_is_refused():
+    from src.core.macro_recorder import pattern_refusal
+
+    assert "searched quickly" in pattern_refusal(".*" + "a" * 70 + "X")
+    assert "searched quickly" in pattern_refusal("[ab]{0,15}.*[XY]")

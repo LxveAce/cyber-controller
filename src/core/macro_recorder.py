@@ -355,15 +355,19 @@ def _speed_refusal(speed: object) -> str:
 
 
 #: The longest reply pattern a step may hold, and the end of a reply a pattern is searched in.
-#: Python's search cannot be cut short, so these, with :func:`pattern_refusal`, bound how long
-#: a check keeps a run, and the port it holds, busy. A search tries every start in the reply,
-#: so one part of varying length costs the reply's length squared and each more one another
-#: factor of it: over 1,024 characters one such part with 240 characters after it takes about
-#: 0.2 s, where two took a minute.
+#: Python's search holds the interpreter lock until it ends and cannot be cut short, so a slow
+#: one freezes every thread of the app, STOP ALL with them. These, with
+#: :func:`pattern_refusal`, bound what a search can cost: it tries every start in the reply, at
+#: each start at most :data:`MAX_WAYS` ways through the pattern and one open-ended repeat, and
+#: with such a repeat it tries each place the repeat can stop, so the ways times the characters
+#: the pattern holds stays at most :data:`MAX_WORK`. The worst pattern so allowed took 0.15 s
+#: over 1,024 characters made of its own letters.
 MAX_PATTERN = 256
 REPLY_SEARCHED = 1024
 MAX_COUNT = 1000
-MAX_VARYING = 1
+MAX_WAYS = 16
+MAX_OPEN = 1
+MAX_WORK = 64
 
 _C = _re_constants
 _ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
@@ -376,23 +380,27 @@ PATTERN_PARTS = ("A reply pattern may hold only characters, classes such as [a-z
 PATTERN_REPEATS_GROUP = ("A reply pattern may repeat only one character or class, not a group "
                          "or a choice.")
 PATTERN_COUNT = f"A repeat count in a reply pattern can be at most {MAX_COUNT}."
-PATTERN_VARYING = ("A reply pattern may hold only one part of varying length, such as .* or "
-                   "\\d+, before its end.")
+PATTERN_WAYS = "This pattern can match the same text in too many ways."
+PATTERN_OPEN = "This pattern has more than one open-ended repeat before its end."
+PATTERN_WORK = ("This pattern holds too many characters or choices around its open-ended "
+                "repeat to be searched quickly.")
 
 
 class _Refused(Exception):
     pass
 
 
-def _varying(items, tail: bool = True) -> int:
-    """How many parts of varying length *items* hold, in every choice together, refusing
-    whatever is not allowed by name. A part at the very end of the pattern (*tail*) is not
-    counted: nothing after it can fail and send the search back into it."""
-    count = 0
+def _cost(items, tail: bool = True) -> tuple[int, int, int]:
+    """The ways one attempt at *items* can branch, the open-ended repeats it can stack, and the
+    characters it can match one by one (a bounded repeat by its most, every choice together),
+    refusing whatever is not allowed by name. An open-ended repeat at the very end of the
+    pattern (*tail*) is not counted: nothing after it can fail and send the search back."""
+    ways, stacked, units = 1, 0, 0
     last = len(items) - 1
     for index, (op, av) in enumerate(items):
         at_end = tail and index == last
         if op in _ONE_CHARACTER:
+            units += 1
             continue
         if op is _C.AT:
             if av not in _ANCHORS:
@@ -404,30 +412,45 @@ def _varying(items, tail: bool = True) -> int:
                 raise _Refused(PATTERN_REPEATS_GROUP)
             if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
                 raise _Refused(PATTERN_COUNT)
-            count += low != high and not at_end
+            if high == _C.MAXREPEAT:
+                stacked += not at_end
+                units += 1
+            else:
+                ways *= high - low + 1
+                units += high
         elif op is _C.SUBPATTERN:
-            count += _varying(av[3], at_end)
+            part_ways, part_stacked, part_units = _cost(av[3], at_end)
+            ways, stacked, units = ways * part_ways, stacked + part_stacked, units + part_units
         elif op is _C.BRANCH:
-            # Every choice is tried at each place, so their parts add up.
-            count += sum(_varying(branch, at_end) for branch in av[1])
+            parts = [_cost(branch, at_end) for branch in av[1]]
+            ways *= sum(part[0] for part in parts)
+            stacked += max(part[1] for part in parts)
+            units += sum(part[2] for part in parts)
         else:
             raise _Refused(PATTERN_PARTS)
-    return count
+        if ways > MAX_WAYS:
+            raise _Refused(PATTERN_WAYS)
+    return ways, stacked, units
 
 
 def pattern_refusal(pattern: str, *, length: bool = True) -> str:
     """Why *pattern* may not be a step's expected reply, or ``""``. Only what is allowed by name
     passes: characters, classes, a repeat of one character or class, groups and choices with no
-    repeat on them, and the anchors ^, $ and \\b, with at most :data:`MAX_VARYING` parts of
-    varying length on one path. A pattern longer than :data:`MAX_PATTERN` (when *length*) is
-    refused. The words never quote the pattern, which can hold a password."""
+    repeat on them, and the anchors ^, $ and \\b. One attempt may branch at most
+    :data:`MAX_WAYS` ways and stack at most :data:`MAX_OPEN` open-ended repeat before the end,
+    and with one, its ways times its characters is at most :data:`MAX_WORK`.
+    A pattern longer than :data:`MAX_PATTERN` (when *length*) is refused. The words never quote
+    the pattern, which can hold a password."""
     if length and len(pattern) > MAX_PATTERN:
         return f"A reply pattern can be at most {MAX_PATTERN} characters."
     try:
         parsed = _re_parser.parse(pattern)
         re.compile(pattern)
-        if _varying(parsed) > MAX_VARYING:
-            return PATTERN_VARYING
+        ways, stacked, units = _cost(parsed)
+        if stacked > MAX_OPEN:
+            return PATTERN_OPEN
+        if stacked and ways * units > MAX_WORK:
+            return PATTERN_WORK
     except _Refused as refused:
         return str(refused)
     except (re.error, OverflowError, RecursionError, ValueError):
@@ -1145,7 +1168,7 @@ class MacroRecorder:
             went = bool(sent) or may_have_gone
             wound = self._send_stops(run, steps[last:], send_command, sent) if went else ""
             stops = wound
-            if went and stop_source is StopSource.NONE:
+            if went and stop_source is StopSource.NONE and last < total:
                 stops = f"{wound} {NO_STOP_KNOWN}".strip()
             elif wound and stop_source is StopSource.LABEL:
                 stops = f"{wound} {STOP_FROM_LABEL}"

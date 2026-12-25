@@ -200,9 +200,15 @@ def test_a_run_played_by_the_engine_shows_no_value(tmp_path, caplog, case):
         complete_callback=lambda ok, message: done.append((ok, message)), **NO_BOARD
     )
 
-    assert started and sent == case.sent
-    assert len(done) == 1 and done[0][0] is case.ended()[0]
-    assert done[0][1].startswith(case.ended()[1])
+    if case.label == "password with line end":
+        # A line break in a step's line would send a second line, so that step is not sent.
+        assert started and sent == case.resolved[:case.at - 1]
+        assert done[0][0] is False and done[0][1].startswith(
+            f"Step {case.at} of {len(case.commands)} was not sent")
+    else:
+        assert started and sent == case.sent
+        assert len(done) == 1 and done[0][0] is case.ended()[0]
+        assert done[0][1].startswith(case.ended()[1])
     assert pieces(case.values, done, logged(caplog)) == []
     assert pieces(case.values, progress) == []
 

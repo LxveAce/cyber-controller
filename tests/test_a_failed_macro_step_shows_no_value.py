@@ -68,7 +68,7 @@ def test_a_reply_that_does_not_match_ends_the_run_without_the_pattern(tmp_path, 
                                    read_response=lambda _timeout: "something else")
 
     assert sent == [JOIN]
-    assert ended == [(False, f"{NOT_MET} {NO_STOP_KNOWN}")]
+    assert ended == [(False, NOT_MET)]
     assert [record.getMessage() for record in caplog.records
             if "did not match" in record.getMessage()] == ["Macro step 1 response did not match"]
     assert pieces(messages, ended, logged(caplog)) == []
@@ -119,7 +119,7 @@ def errors(caplog):
 
 
 @pytest.mark.parametrize("failure, words", [
-    (lambda text: RuntimeError(f"transport refused {text}"), f"{MAY_HAVE_GONE} {NO_STOP_KNOWN}"),
+    (lambda text: RuntimeError(f"transport refused {text}"), MAY_HAVE_GONE),
     (lambda text: nothing_written(RuntimeError(f"port refused {text}"), len(text) + 1),
      "Send error at step 1: nothing was sent."),
 ], ids=["a write that may have gone", "a write that took none of its bytes"])
@@ -150,7 +150,7 @@ def test_a_read_error_that_repeats_the_step_says_its_kind_and_not_its_text(tmp_p
                                    read_response=read)
 
     assert sent == [JOIN]
-    assert ended == [(False, f"{NOT_READ} {NO_STOP_KNOWN}")]
+    assert ended == [(False, NOT_READ)]
     assert errors(caplog) == [("Macro playback read error at step 1: RuntimeError", False)]
     assert pieces(messages, ended, logged(caplog)) == []
 

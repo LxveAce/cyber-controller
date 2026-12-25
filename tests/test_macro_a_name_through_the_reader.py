@@ -7,7 +7,14 @@ from __future__ import annotations
 
 import pytest
 
-from src.core.macro_recorder import CHECK_MET_NOT_SURE, Macro, MacroRecorder, MacroStep, ReplyReader
+from src.core.macro_recorder import (
+    CHECK_MET_NOT_SURE,
+    STOP_FROM_LABEL,
+    Macro,
+    MacroRecorder,
+    MacroStep,
+    ReplyReader,
+)
 from tests.support.macro_runs import NO_BOARD
 from tests.test_recon_a_name_through_the_reader import Board, row
 
@@ -17,7 +24,7 @@ CHECK = MacroStep(command="scanap", expected_response=WANTED)
 THEN = MacroStep(command="stopscan")
 #: The run stops at the check, and the macro's stop step still goes.
 NOT_MET = ("Step 1 of 2: the reply did not match what this step expects. The macro stopped here. "
-           "Stop step 2 was sent.")
+           f"Stop step 2 was sent. {STOP_FROM_LABEL}")
 NAMES = {"inside its row": b"Tracker\n" + WANTED.encode() + b" and Stations\nx",
          "whole": b"\n" + WANTED.encode() + b"\n"}
 

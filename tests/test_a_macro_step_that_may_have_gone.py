@@ -83,7 +83,7 @@ def test_the_steps_after_one_that_may_have_gone_are_named_as_not_sent(tmp_path, 
     assert ended == [(False, (
         f"Step {fails_at} of 3 may have reached the board: {commands[fails_at - 1]}. Sending it "
         f"failed, so the app cannot tell whether the board got it. {rest}Check the board before "
-        f"you play the macro again. {NO_STOP_KNOWN}"))]
+        f"you play the macro again.{'' if fails_at == 3 else ' ' + NO_STOP_KNOWN}"))]
 
 
 @pytest.mark.parametrize("failure, words", [
