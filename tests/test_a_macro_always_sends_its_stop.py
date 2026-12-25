@@ -314,3 +314,43 @@ def test_an_error_between_two_sends_still_sends_the_stop_steps(tmp_path):
     assert started and sent == ["scanap", "stopscan"]
     assert ended[0][0] is False and ended[0][1].startswith("Playback error: the clock broke")
     assert "Stop step 3 was sent." in ended[0][1]
+
+
+@pytest.mark.parametrize("pattern, rule", [
+    ("a" * 257, "at most 256 characters"),
+    (r"(ok)\1", "refer back"),
+    (r"(a+)+b", "repeats itself"),
+    (r"(?:x|(\d*)*)y", "repeats itself"),
+], ids=["too long", "backreference", "nested repeat", "nested repeat in a branch"])
+def test_a_pattern_whose_search_has_no_bound_is_refused_at_load(tmp_path, pattern, rule):
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    path = _saved(tmp_path, "slow", [
+        {"command": "scanap", "delay_ms": 0, "expected_response": ""},
+        {"command": "info", "delay_ms": 0, "expected_response": pattern}])
+
+    with pytest.raises(MacroInvalid) as refused:
+        recorder.load_macro(path)
+
+    words = str(refused.value)
+    assert "slow.json" in words and "steps[1]" in words and rule in words
+    assert recorder.list_saved_macros() == []
+
+
+def test_a_handed_macro_with_a_nested_repeat_sends_nothing(tmp_path):
+    macro = Macro("m", device_protocol="marauder",
+                  steps=[MacroStep("scanap"), MacroStep("info", 0, "(a+)+b")])
+
+    started, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro)
+
+    assert (started, sent) == (False, [])
+    assert "repeats itself" in ended[0][1]
+
+
+def test_only_the_end_of_a_long_reply_is_searched(tmp_path):
+    macro = Macro("m", device_protocol="marauder", steps=[MacroStep("scanap", 0, "Scan started")])
+
+    _, sent, ended = _played(MacroRecorder(macros_dir=tmp_path), macro,
+                             reply="Scan started" + "." * 9000, firmware="marauder")
+
+    assert sent == ["scanap"]
+    assert ended[0][0] is False and "did not match" in ended[0][1]

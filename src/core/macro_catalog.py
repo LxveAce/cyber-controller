@@ -23,12 +23,14 @@ from typing import Any, Iterator
 from src.core.macro_recorder import (
     LEGACY_WARNING,
     MAX_DELAY_MS,
+    MAX_PATTERN,
     MAX_STEPS,
     Macro,
     MacroRecorder,
     file_stem,
     is_offensive_macro,
     missing_variables,
+    pattern_refusal,
 )
 
 log = logging.getLogger(__name__)
@@ -37,7 +39,7 @@ MAX_NAME = 64
 MAX_DESCRIPTION = 512
 MAX_PROTOCOL = 64
 MAX_COMMAND = 256
-MAX_EXPECTED = 256
+MAX_EXPECTED = MAX_PATTERN
 MAX_FILE_BYTES = 256 * 1024
 
 _ID = re.compile(r"(plain|secure):([\w\-]{1,200})")
@@ -141,11 +143,9 @@ def validate(data: object, *, stored: bool = False) -> dict[str, Any]:
                 f"The delay is a whole number of milliseconds from 0 to {MAX_DELAY_MS}.")
         expected = _text(step.get("expected_response", ""), f"{at}.expected_response",
                          MAX_EXPECTED)
-        try:
-            re.compile(expected)
-        except re.error:
-            raise MacroInvalid(f"{at}.expected_response",
-                               "This is not a valid pattern.") from None
+        refusal = pattern_refusal(expected)
+        if refusal:
+            raise MacroInvalid(f"{at}.expected_response", refusal)
         clean.append({"command": command, "delay_ms": delay, "expected_response": expected})
     return {"name": name, "description": description, "device_protocol": protocol, "steps": clean}
 

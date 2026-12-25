@@ -6,6 +6,8 @@ import json
 import logging
 import math
 import re
+import re._constants as _re_constants
+import re._parser as _re_parser
 import threading
 import time
 from contextlib import AbstractContextManager, ExitStack
@@ -329,6 +331,55 @@ def _speed_refusal(speed: object) -> str:
     return "" if MIN_SPEED <= speed <= MAX_SPEED else SPEED_REFUSED
 
 
+#: The longest reply pattern a step may hold, and the end of a reply a pattern is searched in.
+#: Python's search cannot be cut short, so these, with :func:`pattern_refusal`, bound how long
+#: a check keeps a run, and the port it holds, busy.
+MAX_PATTERN = 256
+REPLY_SEARCHED = 8192
+
+_REPEATS = (_re_constants.MAX_REPEAT, _re_constants.MIN_REPEAT,
+            _re_constants.POSSESSIVE_REPEAT)
+
+
+def pattern_refusal(pattern: str, *, length: bool = True) -> str:
+    """Why *pattern* may not be a step's expected reply, or ``""``. Refused: a pattern longer
+    than :data:`MAX_PATTERN` (when *length*), one that does not compile, one with a
+    backreference, and one with a repeat inside another repeat. The last two are what let a
+    search run for longer than any reply timeout. The words never quote the pattern, which
+    can hold a password."""
+    if length and len(pattern) > MAX_PATTERN:
+        return f"A reply pattern can be at most {MAX_PATTERN} characters."
+    try:
+        parsed = _re_parser.parse(pattern)
+        re.compile(pattern)
+    except re.error:
+        return "This is not a valid pattern."
+
+    def walk(items, in_repeat: bool) -> str:
+        for op, av in items:
+            if op in (_re_constants.GROUPREF, _re_constants.GROUPREF_EXISTS):
+                return "A reply pattern cannot refer back to a group it matched."
+            if op in _REPEATS:
+                if in_repeat:
+                    return "A reply pattern cannot repeat a part that repeats itself."
+                found = walk(av[2], True)
+            elif op is _re_constants.SUBPATTERN:
+                found = walk(av[3], in_repeat)
+            elif op is _re_constants.BRANCH:
+                found = next(filter(None, (walk(b, in_repeat) for b in av[1])), "")
+            elif op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
+                found = walk(av[1], in_repeat)
+            elif op is _re_constants.ATOMIC_GROUP:
+                found = walk(av, in_repeat)
+            else:
+                found = ""
+            if found:
+                return found
+        return ""
+
+    return walk(parsed, False)
+
+
 _ATTACK_SUFFIX = re.compile(r"[-_ ]attack$", re.IGNORECASE)
 
 #: Said at the end of a run that ended early after a line went, on a board whose stop line the
@@ -363,14 +414,15 @@ def play_steps(macro: Macro, speed: float, stops: frozenset[str]) -> list[PlaySt
     steps = []
     for number, step in enumerate(macro.steps, 1):
         pattern = (step.expected_response or "").strip()
-        try:
-            expect = re.compile(pattern) if pattern else None
-        except re.error:
+        # Filled-in values are escaped, so they add length but never a repeat or a group.
+        refusal = pattern_refusal(pattern, length=False) if pattern else ""
+        if refusal:
             # The pattern can hold a password, so the words name the step and not the pattern.
             raise MacroInvalid(
                 f"steps[{number - 1}].expected_response",
-                f"Step {number} of {len(macro.steps)}: the reply it expects is not a valid "
-                "pattern once its values are filled in. Nothing was sent.") from None
+                f"Step {number} of {len(macro.steps)}: the reply it expects, once its values "
+                f"are filled in, is refused. {refusal} Nothing was sent.")
+        expect = re.compile(pattern) if pattern else None
         if type(step.delay_ms) is not int or not 0 <= step.delay_ms <= MAX_DELAY_MS:
             raise MacroInvalid(
                 f"steps[{number - 1}].delay_ms",
@@ -1107,7 +1159,7 @@ class MacroRecorder:
                                               type(exc).__name__)
                                     ended_early(i + 1, REPLY_NOT_READ.format(step=i + 1, total=total))
                                     return
-                                if not step.expect.search(resp):
+                                if not step.expect.search(resp[-REPLY_SEARCHED:]):
                                     log.info("Macro step %d response did not match", i + 1)
                                     ended_early(i + 1, REPLY_NOT_MET.format(step=i + 1, total=total))
                                     return
