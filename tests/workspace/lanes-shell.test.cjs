@@ -8,6 +8,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
+const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
 async function shell({route, capabilities}) {
@@ -17,7 +18,8 @@ async function shell({route, capabilities}) {
   const sent = [];
   const stored = new Map();
   const refuse = new Set();
-  let frame, loads = 0;
+  const windowListeners = {};
+  let frame, log, loads = 0;
   function element(tag) {
     const el = {tag, children: [], events: [], dataset: {}, style: {},
       append(...items) { this.children.push(...items); }, prepend() {}, setAttribute() {},
@@ -38,13 +40,14 @@ async function shell({route, capabilities}) {
     outputs: id === "probe" ? [{type: "serial-line", redact: []}] : []});
   const registry = {commands: [], reason: () => "", revision: "fresh",
     resolve: event => command(event.id)};
-  const win = {document: doc, navigator: {onLine: true}, addEventListener() {}, location: {},
+  const win = {document: doc, navigator: {onLine: true}, location: {},
+    addEventListener(type, listener) { (windowListeners[type] ||= []).push(listener); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {
       if (++loads > 1) await request("/api/work/commands", {});
       return registry;
-    }, mount: () => ({})},
-    CCWorkspacePalette: {mount: () => ({})},
+    }, mount: () => ({update() {}, destroy() {}})},
+    CCWorkspacePalette: {mount: () => ({update() {}, destroy() {}})},
     CCWorkspaceTokens: {symbol: () => element("svg")},
     CCDock: {mount: () => ({find() {}, update() {}, destroy() {}})},
     sessionStorage: {getItem: key => stored.get(key) ?? null,
@@ -52,8 +55,10 @@ async function shell({route, capabilities}) {
         if (refuse.delete(key)) throw new DOMException("Storage is full.", "QuotaExceededError");
         stored.set(key, value);
       }},
+    // The frame's own stop log runs a withdrawal and keeps its drawn text.
     WorkspaceFrame: {mount(_, adapters) {
       frame = adapters;
+      log = stopLog(adapters);
       return {update() {}, destroy() {}, refreshSafety() {}, confirmWithdrawal: async () => true,
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}})};
     }},
@@ -73,8 +78,9 @@ async function shell({route, capabilities}) {
         state: "withdrawn"}, owed_stops: []}} : {id: body.id};
       return new Promise(resolve => {
         const queue = waiting.get(body.id) || [];
-        queue.push(() => resolve(Response.json({id: body.id, documentId: "doc",
-          revision: body.revision, result})));
+        queue.push(refused => resolve(refused
+          ? Response.json({error: "Refused here.", refused: true}, {status: 403})
+          : Response.json({id: body.id, documentId: "doc", revision: body.revision, result})));
         waiting.set(body.id, queue);
       });
     }};
@@ -82,12 +88,16 @@ async function shell({route, capabilities}) {
     documentId: "doc", scope: route.slug, revision: 3, receiptKey: "session"};
   const app = await boot(win, initial, {...catalog, modules: []});
   const tick = () => new Promise(setImmediate);
-  return {app, frame, sent, refuse,
+  return {app, frame, log, sent, refuse,
+    // What the browser does first when the page goes away.
+    leave() {
+      for (const listener of windowListeners.pagehide || []) listener({type: "pagehide"});
+    },
     announced: () => nodes["command-announcement"].textContent,
     // The labels a reload would show as sent with no result seen.
     unseen: () => JSON.parse(stored.get("workspace.unseen") ?? '{"items": []}').items
       .map(entry => entry.label),
-    drawn: () => nodes.document.events.filter(event => event.type === "workspace-map")
+    mapped: () => nodes.document.events.filter(event => event.type === "workspace-map")
       .map(event => event.detail.id),
     // What the frame does when a page script throws: drop what is unconfirmed, then say so.
     fail() {
@@ -97,9 +107,9 @@ async function shell({route, capabilities}) {
       }
     },
     stop() { frame.emit("cancelConfirmation", {}); },
-    async release(id) {
+    async release(id, refused = false) {
       while (!waiting.get(id)?.length) await tick();
-      waiting.get(id).shift()();
+      waiting.get(id).shift()(refused);
     }};
 }
 
@@ -113,7 +123,7 @@ test("a map read of another command does not cancel one already asked", async ()
   await page.release("map.trails");
   await page.release("map.tiles");
   assert.deepEqual([(await tiles).state, (await trails).state], ["done", "done"]);
-  assert.deepEqual(page.drawn(), ["map.trails", "map.tiles"]);
+  assert.deepEqual(page.mapped(), ["map.trails", "map.tiles"]);
 });
 
 test("a newer map read of the same command replaces the older, which is never drawn", async () => {
@@ -123,7 +133,7 @@ test("a newer map read of the same command replaces the older, which is never dr
   await page.release("map.tiles");
   await page.release("map.tiles");
   assert.deepEqual([(await older).state, (await newer).state], ["stale", "done"]);
-  assert.deepEqual(page.drawn(), ["map.tiles"]);
+  assert.deepEqual(page.mapped(), ["map.tiles"]);
 });
 
 test("a failed page drops the reads it still waits for", async () => {
@@ -144,18 +154,47 @@ test("STOP ALL keeps the reads it finds waiting", async () => {
 
 const nodesPage = () => shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});
 
-test("a withdrawal stays owed to the next page until the frame has taken its result",
+const settled = () => new Promise(resolve => setTimeout(resolve, 10));
+
+test("a withdrawal stays owed to the next page until the frame says it was shown",
   async () => {
     const page = await nodesPage();
     const asked = page.frame.requestWithdrawal({port: "COM7", owed_id: 4});
     await page.release("withdraw");
     const result = await asked;
+    assert.deepEqual([result.status, result.body.stop.state], [200, "withdrawn"]);
     assert.deepEqual(page.unseen(), ["Withdraw owed stop"], "a reload here shows the line");
-    // The frame reads the result and draws it in the same task.
-    const {status, body} = result;
-    assert.deepEqual([status, body.stop.state], [200, "withdrawn"]);
+    result.shown();
     assert.deepEqual(page.unseen(), []);
   });
+
+for (const leaving of [false, true]) {
+  const how = leaving ? "on a page going away keeps" : "drawn on a live page clears";
+  test("the frame's withdrawal " + how + " its entry", async () => {
+    const page = await nodesPage();
+    page.log.updateOwed([{port: "COM7", owed_id: 4, state: "owed"}]);
+    const withdrawal = page.log.withdraw({port: "COM7", owed_id: 4});
+    while (!page.sent.includes("withdraw")) await settled();
+    if (leaving) page.leave();
+    await page.release("withdraw");
+    await withdrawal;
+    assert.equal(page.log.withdrawal, "Withdrawn for COM7.");
+    assert.deepEqual(page.unseen(), leaving ? ["Withdraw owed stop"] : []);
+  });
+}
+
+for (const refused of [false, true]) {
+  const how = refused ? "refused" : "done";
+  test("an act " + how + " after its page began to go away keeps its entry", async () => {
+      const page = await nodesPage();
+      const outcome = page.app.attempt("probe", {});
+      await settled();
+      page.leave();
+      await page.release("probe", refused);
+      await outcome;
+      assert.deepEqual(page.unseen(), ["probe"]);
+    });
+}
 
 test("a refused write of the record is announced, and the act is still sent", async () => {
   const page = await nodesPage();

@@ -213,7 +213,7 @@
       withdrawal = "Withdrawal pending for " + port + ".";
       changed();
       const data = { port, owed_id };
-      const { status, body } = requestWithdrawal ? await requestWithdrawal(data)
+      const { status, body, shown } = requestWithdrawal ? await requestWithdrawal(data)
         : await post("/api/broadcast/owed/withdraw", data);
       pending.delete(owed_id);
       const ended = body?.stop;
@@ -224,6 +224,7 @@
       if (status === 200 || status === 409) {
         updateOwed([...(withdrawn ? [ended] : []), ...list(body?.owed_stops)]);
       } else changed();
+      shown?.();
     }
 
     return { presses, latest, pending, press, withdraw, updateOwed, get withdrawal() { return withdrawal; } };

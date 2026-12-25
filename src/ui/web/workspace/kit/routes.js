@@ -732,7 +732,6 @@
     let pending;
     const reads = CCTickets.createReads();
     const unseenKey = "workspace.unseen";
-    const handedOver = new WeakMap();
     let unseenSequence = 0;
     // Only the act that is asking or reviewing can be ended, and the open dialog is its own.
     const gate = CCTickets.createGate({ended: () => pending?.close()});
@@ -861,16 +860,13 @@
         const access = {...snapshot, ...state, registry, revision: snapshot.revision,
           prerequisites: state.capabilities};
         const event = {...addressed("withdraw", data), registryRevision: registry.revision};
+        // The frame draws this result, and says so by calling shown.
         const unseen = {};
-        handedOver.set(event, unseen);
-        const outcome = await settle(event, true, false, access);
-        const {status, body} = outcome.state === "done" ? outcome.result : outcome === UNKNOWN ?
-          {status: 0} : {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}};
-        // The frame reads the body and draws it in the same task, so no page change falls between.
-        return {status, get body() {
-          seen(unseen.key);
-          return body;
-        }};
+        const outcome = await settle(event, true, false, access, unseen);
+        const shown = () => seen(unseen.key);
+        if (outcome.state === "done") return {...outcome.result, shown};
+        if (outcome === UNKNOWN) return {status: 0, shown};
+        return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}, shown};
       } catch {
         return refused;
       }
@@ -1157,7 +1153,7 @@
       return false;
     }
 
-    async function settle(event, quiet = false, own = false, access = snapshot) {
+    async function settle(event, quiet = false, own = false, access = snapshot, unseen) {
       if (signal.aborted) return REFUSED;
       if (event.id === "stop-all") {
         gate.advance("stop");
@@ -1178,7 +1174,7 @@
         return REFUSED;
       }
       try {
-        return await runCommand(event, command, mapCommand, quiet, own);
+        return await runCommand(event, command, mapCommand, quiet, own, unseen);
       } finally {
         refreshAfter(command);
       }
@@ -1190,7 +1186,7 @@
       }
     }
 
-    async function runCommand(event, command, mapCommand, quiet, own) {
+    async function runCommand(event, command, mapCommand, quiet, own, drawnElsewhere) {
       if (mapCommand) {
         if (command.page !== route.slug || command.confirmation !== "none" ||
             command.dangerClass.length !== 1 || command.dangerClass[0] !== "READ") return REFUSED;
@@ -1211,15 +1207,14 @@
         return REFUSED;
       }
       let outcome = UNKNOWN;
-      // A quiet caller draws the outcome itself and crosses the entry out when it does.
-      const unseen = handedOver.get(event) || {};
+      // A caller that draws the outcome itself crosses the entry out once it has.
+      const unseen = drawnElsewhere || {};
       try {
         outcome = await exchange(event, command, quiet, own, ticket, act, unseen);
         return outcome;
       } finally {
         act?.settle(outcome);
-        // A page on its way out may see its request fail, but shows nothing of it.
-        if (!signal.aborted && !handedOver.has(event)) seen(unseen.key);
+        if (!drawnElsewhere) seen(unseen.key);
       }
     }
 
@@ -1243,8 +1238,11 @@
       return entry.key;
     }
 
+    // The only remover. Once the page is going away nothing it holds can be shown, so the entry
+    // stays for the next page however late its outcome arrives.
     function seen(key) {
-      if (key) save(unseenKey, readSaved(unseenKey).filter(entry => entry?.key !== key));
+      if (!key || signal.aborted) return;
+      save(unseenKey, readSaved(unseenKey).filter(entry => entry?.key !== key));
     }
 
     async function exchange(event, command, quiet, own, ticket, act, unseen) {
