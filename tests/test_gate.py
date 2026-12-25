@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -35,11 +36,13 @@ lanes = ["example"]
     return write
 
 
-def invoke(capsys, *args, expected=0):
+def invoke(capsys, *args, expected=0, console=()):
     if not args:
         args = ("--profile", "check")
     assert gate.main(["run", "--runs", "runs", *args]) == expected
     out = capsys.readouterr().out
+    for text in console:
+        assert text in out
     tag, verdict, path = out.splitlines()[-1].split(" ", 2)
     assert tag == "GATE"
     assert verdict == {0: "pass", 1: "fail", 3: "partial"}[expected]
@@ -121,6 +124,115 @@ select = { contains = "marker" }
 PER_FILE = 'mode = "per-file"\nfiles = ["tests/*.txt"]'
 
 
+def invalid_inventory(capsys, *names):
+    with pytest.raises(SystemExit) as exc:
+        gate.main(["run", "--profile", "check"])
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    for name in names:
+        assert name in error
+    assert not Path(".gate-runs").exists()
+
+
+def test_inventory_checks_lanes_outside_profile(repo, capsys):
+    repo("pass")
+    Path("tests/a.t").touch()
+    with Path("tests/lanes.toml").open("a") as stream:
+        stream.write('''
+[lane.unrequested]
+cmd = ["echo", "{files}"]
+files = ["tests/*.t", "tests/missing.t", "tests/*.absent"]
+''')
+    invalid_inventory(capsys, "tests/missing.t", "tests/*.absent")
+
+
+def test_inventory_reports_orphans_and_requires_exclusion_reasons(repo, capsys):
+    repo("pass", 'files = ["tests/*.t"]')
+    Path("tests/a.t").touch()
+    Path("tests/sub").mkdir()
+    names = ["tests/sub/orphan.t", "tests/orphan.test.cjs", "tests/sub/other.test.mjs",
+             "tests/test_a.py", "tests/sub/b_test.py"]
+    for name in names:
+        Path(name).touch()
+    invalid_inventory(capsys, *names)
+    path = Path("tests/lanes.toml")
+    with path.open("a") as stream:
+        stream.write("\n[excluded]\n")
+        for name in names:
+            stream.write(f'"{name}" = " "\n')
+    invalid_inventory(capsys, names[0])
+    path.write_text(path.read_text().replace('" "', '"loaded by tests/a.t"'))
+    _, lane = invoke(capsys)
+    assert lane["selected"] == ["tests/a.t"]
+
+
+def test_inventory_rejects_shared_tests(repo, capsys):
+    repo("pass", 'files = ["tests/*.py"]')
+    Path("tests/test_a.py").touch()
+    with Path("tests/lanes.toml").open("a") as stream:
+        stream.write('\n[lane.other]\nfiles = ["tests/test_a.py"]\ncmd = ["echo", "{files}"]')
+    invalid_inventory(capsys, "tests/test_a.py", "example", "other")
+
+
+def test_inventory_rejects_stale_flaky_entries(repo, capsys):
+    repo("pass", PER_FILE)
+    Path("tests/a.txt").touch()
+    Path("tests/flaky.toml").write_text(
+        '[flaky."tests/gone.txt"]\nreason = "intermittent"\nsince = 2025-01-01\n')
+    invalid_inventory(capsys, "tests/gone.txt")
+
+
+def test_run_drops_caller_options(repo, capsys, monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-k test_ok")
+    monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
+    monkeypatch.setenv("UNRELATED_SETTING", "inherited")
+    monkeypatch.setenv("NODE_PATH", "modules")
+    repo("import os; assert os.environ['NODE_PATH'] == 'modules'; "
+         "assert not {'PYTEST_ADDOPTS','NODE_OPTIONS','UNRELATED_SETTING'} & os.environ.keys()")
+    invoke(capsys)
+
+
+def test_compile_from_deep_folder(tmp_path, monkeypatch):
+    manifest = Path(gate.__file__).resolve().parents[1] / "tests/lanes.toml"
+    with manifest.open("rb") as stream:
+        cmd = tomllib.load(stream)["lane"]["compile"]["cmd"]
+    deep = tmp_path / ("n" * max(0, 120 - len(str(tmp_path))))
+    (deep / "tests").mkdir(parents=True)
+    (deep / "src").mkdir()
+    monkeypatch.chdir(deep)
+    Path("tests/lanes.toml").write_text(f"""
+[gate]
+worker_budget = 1
+mode = "once"
+workers = 1
+memory_mb = 128
+timeout_s = 60
+[lane.compile]
+cmd = {json.dumps(cmd)}
+[profile.quick]
+lanes = ["compile"]
+""")
+    source = Path("src/example.py")
+    source.write_text("x = 1")
+    assert gate.main(["run", "--profile", "quick"]) == 0
+    assert not list(deep.rglob("*.pyc"))
+    source.write_text("x =")
+    assert gate.main(["run", "--profile", "quick"]) == 1
+
+
+def test_once_names_failed_tests(repo, capsys):
+    repo("print('FAILED tests/test_b.py::TestCase::test_broken - assertion'); "
+         "print('ERROR tests/test_a.py::test_setup - fixture'); raise SystemExit(1)",
+         'files = ["tests/test_*.py"]')
+    Path("tests/test_a.py").touch()
+    Path("tests/test_b.py").touch()
+    names = ["tests/test_b.py::TestCase::test_broken", "tests/test_a.py::test_setup"]
+    _, lane = invoke(capsys, expected=1, console=names)
+    assert lane["selected"] == ["tests/test_a.py", "tests/test_b.py"]
+    assert [failure["test"] for failure in lane["failures"]] == names
+    assert lane["failures"][0]["file"] == "tests/test_b.py"
+
+
 def test_environment(repo, capsys, monkeypatch):
     for key in ("CC_LIVE_PORT", "CC_WEB_USER", "CC_WEB_PASS", "NODE_PATH"):
         monkeypatch.setenv(key, "inherited")
@@ -159,7 +271,9 @@ def test_retry_only_listed_files(repo, capsys):
     b.touch()
     Path("tests/flaky.toml").write_text(
         '[flaky."tests/a.txt"]\nreason = "intermittent"\nsince = 2025-01-01\n')
-    _, lane = invoke(capsys, "--lane", "example", "--only", "*/a.txt", expected=3)
+    _, lane = invoke(capsys, "--lane", "example", "--only", "*/a.txt", expected=3,
+                     console=["tests/a.txt", "retry"])
+    assert lane["selected"] == ["tests/a.txt"]
     assert lane["retried"] == ["tests/a.txt"]
     assert lane["passed"] == 1 and not lane["failed"]
     assert a.read_text() == "xx" and not b.read_text()
@@ -182,14 +296,16 @@ def test_timeout_kills_descendants(repo, capsys, monkeypatch):
     run = gate_proc.run
 
     def on_ready(*args):
-        return run(*args, clock=lambda: 61 if Path("ready").exists() else 0)
+        result = run(*args, clock=lambda: 61 if Path("ready").exists() else 0)
+        # Writing the report can hide a race between job termination and process teardown.
+        for path in ("parent", "ready"):
+            assert not gate_proc.alive(int(Path(path).read_text()))
+        return result
 
     monkeypatch.setattr(gate_proc, "run", on_ready)
     _, lane = invoke(capsys, expected=1)
     assert lane["failures"][0]["reason"] == "timeout"
     assert lane["failures"][0]["file"] == "tests/timeout.txt"
-    for path in ("parent", "ready"):
-        assert not gate_proc.alive(int(Path(path).read_text()))
 
 
 def test_memory_limit(repo, capsys):
