@@ -63,6 +63,26 @@ class Services:
     open_files: Callable = lambda: ()
     # Pages with a live table even in the absence of page commands.
     table_pages: tuple[str, ...] = ()
+    # The record of started acts. When it is set, every bound callable is recorded.
+    outcomes: object | None = None
+
+    def get(self, service):
+        """The app's extension *service* names, or a refusal saying it is unavailable."""
+        from .web_context import extension
+        return extension(service)
+
+    def boards_of(self, document):
+        """The connected boards of *document*. `boards` is the picker's list of every one."""
+        from .web_context import boards_of
+        return boards_of(self.boards(), document)
+
+    def board(self, document, port, *, field=None):
+        from .web_context import board_at
+        return board_at(self.boards_of(document), port, field)
+
+    def staged(self, user, document_id, key):
+        from .web_context import STAGED, staged
+        return staged(self.get(STAGED), user, document_id, key)
 
 
 @dataclass(frozen=True)
@@ -468,4 +488,8 @@ def register(app, bp, book, services, requires_auth, authorize):
             audit("workspace_failed", call)
             return jsonify(error=message + " State unknown.", reference=reference), 503
 
+    from . import envelope
+    envelope.register(bp, book=book, outcomes=services.outcomes, requires_auth=requires_auth,
+                      requires_csrf=csrf, snapshot=lambda: book.registry.snapshot(
+                          current(owed=request.headers.get("X-Workspace-Owed") == "1")[3]))
     return open_document
