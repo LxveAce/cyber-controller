@@ -133,7 +133,7 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   if (process.env.WIRE_FRAMES_PROOF) {
     await writeFile(process.env.WIRE_FRAMES_PROOF, await page.screenshot(), {flag: "wx"});
   }
-  await choose(multi.subarray(0, -1), "incomplete.pcapng");
+  await choose(Buffer.from("not a capture"), "unknown.pcapng");
   await open.click();
   await page.getByText(/Cannot open this capture/, {exact: false}).last().waitFor();
   assert.equal(posts.length, 5);
@@ -168,6 +168,13 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   assert.equal(JSON.parse(await raw.textContent()).remaining, 50000 - 4096);
   await page.setViewportSize({width: 640, height: 600});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await choose(multi.subarray(0, -1), "cut.pcapng");
+  await open.click();
+  await page.getByText(/Showing complete frames before a truncated record at offset \d+/).last().waitFor();
+  const cut = JSON.parse(await raw.textContent());
+  assert.match(cut.format, /complete frames before a truncated record at offset \d+$/);
+  assert.ok(cut.frames.length >= 1 && !cut.error);
+  assert.equal(posts.length, 11);
   const next = {documentId: boot.documentId, revision: boot.revision + 1};
   assert.equal(await page.evaluate(change => workspace.update(change), next), true);
   assert.equal(await page.getByLabel("Frame bytes").count(), 0);
@@ -182,6 +189,6 @@ test("keyboard, file review and paging use the signed-in workspace once per acti
   await page.evaluate(() => workspace.destroy());
   assert.equal(await file.count(), 0);
   await page.keyboard.press("F10");
-  assert.equal(posts.length, 11);
+  assert.equal(posts.length, 12);
   assert.deepEqual(errors, []);
 });
