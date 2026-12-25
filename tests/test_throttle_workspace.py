@@ -47,12 +47,12 @@ class Radio:
         def close():
             self.closed = True
 
-        def ready(*args):
+        def read(_descriptor):
             self.mode = "monitor"
             self.channel = 1
             during()
             assert listener.stop.is_set()
-            return [], [], []
+            return b""
 
         tree = SimpleNamespace(gone=lambda: False, end=lambda: self.gone, close=close,
                                output=0, process=SimpleNamespace(pid=12))
@@ -62,7 +62,7 @@ class Radio:
             patch.object(recovery, "linux_link", return_value=listener.adapter.copy()),
             patch.object(deep.tool_process, "capture", self.command),
             patch.object(deep.tool_process, "OwnedTree", return_value=tree),
-            patch.object(deep.select, "select", ready),
+            patch.object(deep.tool_process, "bytes_from", read),
             patch.object(deep.psutil, "Process", side_effect=deep.psutil.NoSuchProcess(12)),
         ):
             scan._run(listener, "reader", "iw")
