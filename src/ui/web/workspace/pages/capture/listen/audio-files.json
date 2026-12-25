@@ -14,7 +14,7 @@
       ],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "listen.logAudio",
-      "requestSchema": {"runId":"string","freq_hz":"integer"}, "confirmation": "required",
+      "requestSchema": {"runId":"string","freq_hz":"integer","notice":"string","acknowledgedHz":"integer","acknowledgedMode":"string"}, "confirmation": "required",
       "outputs": [{"type": "recordings", "redact": []}]
     },
     {

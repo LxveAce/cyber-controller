@@ -20,12 +20,17 @@ from src.core.sdr import calibration, discovery, programs, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
 from src.core.sdr.service import SdrService
+from src.ui.web.workspace.handlers.wire_listen_live import NOTICE
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 HOME = "/work/capture/listen"
 RTL = Receiver(id="rtlsdr:private-serial", kind="rtlsdr", serial="private-serial",
                index=2, tuner="", product="RTL", label="private-serial", owner=None,
                ppm_applied=None, ppm_pending=None, last_check=None)
+
+
+def acknowledged(hz, mode):
+    return dict(notice=NOTICE, acknowledgedHz=hz, acknowledgedMode=mode)
 
 
 @contextmanager
@@ -128,7 +133,7 @@ def start(desk, mode="wfm", hz=99500000):
     assert reply.status_code == 200, reply.json
     assert b"private-" not in reply.data
     receiver, = reply.json["result"]["receivers"]
-    request = dict(receiver=receiver["key"], mode=mode, freq_hz=hz, acknowledged=True)
+    request = dict(receiver=receiver["key"], mode=mode, freq_hz=hz) | acknowledged(hz, mode)
     review = desk.send("listen.start", request)
     assert review.status_code == 428, review.json
     reply = desk.send("listen.start", request, review.json["decision"])
@@ -144,9 +149,10 @@ def test_live_audio_uses_local_consent_and_review_then_tunes_and_stops():
         desk.inventory.assert_not_called()
         run = start(desk)
         desk.audio.start.assert_called_once_with(RTL.id, 99500000, "wfm", 0, "auto")
-        tune = {"runId": run, "freq_hz": 99600000}
+        tune = {"runId": run, "freq_hz": 99600000} | acknowledged(99600000, "wfm")
         decision = desk.send("listen.retune", tune).json["decision"]
-        assert desk.send("listen.retune", tune | {"freq_hz": 99700000}, decision).status_code == 403
+        other = tune | {"freq_hz": 99700000, "acknowledgedHz": 99700000}
+        assert desk.send("listen.retune", other, decision).status_code == 403
         desk.audio.tune.assert_not_called()
         decision = desk.send("listen.retune", tune).json["decision"]
         assert desk.send("listen.retune", tune, decision).status_code == 200
@@ -167,8 +173,9 @@ def test_receiver_change_consent_and_revision_refuse_before_open():
         assert "No RTL-SDR" in desk.send("listen.discover").json["result"]["reason"]
         desk.inventory.return_value = [RTL]
         receiver, = desk.send("listen.discover").json["result"]["receivers"]
-        data = dict(receiver=receiver["key"], acknowledged=True, mode="am", freq_hz=99500000)
-        for change in ({"acknowledged": False}, {"mode": "tx"}, {"freq_hz": -1}):
+        data = dict(receiver=receiver["key"], mode="am", freq_hz=99500000) | acknowledged(
+            99500000, "am")
+        for change in ({"notice": "Other words."}, {"mode": "tx"}, {"freq_hz": -1}):
             assert desk.send("listen.start", data | change).status_code in (400, 403)
         assert desk.send("listen.start", data, revision=-1).status_code == 409
         claim = desk.owner.claim(RTL.id, "other")

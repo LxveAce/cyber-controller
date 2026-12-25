@@ -111,6 +111,19 @@ const refresh = "Refresh audio files";
 const remove = "Remove recording · ERASES";
 const undo = "Undo removal · WRITES";
 
+test("Recording after the receiver was retuned elsewhere is refused with the reason", async t => {
+  const { calls, errors, send, see, press } = await mount(t, 99500000);
+  await send({ input: "retune", hz: 99600000 });
+  await press(begin);
+  await see("Acknowledge the listening and recording notice for 99600000 Hz wide FM first.");
+  const refused = calls.findLast(c => c.id === "listen.beginAudio");
+  assert.equal(refused.status, 403);
+  assert.equal(refused.request.acknowledgedHz, 99500000);
+  assert.equal(refused.request.acknowledgedMode, "wfm");
+  assert.ok(!calls.some(c => c.id === "listen.beginAudio" && c.status === 200));
+  assert.deepEqual(errors, []);
+});
+
 for (const hz of [99500000, 100100000]) {
   test("Session at " + hz + " Hz shows writes, reviews removal and restores audio", async t => {
     const { page, pane, calls, errors, send, see, dialog, press, button, confirm, refuse } =

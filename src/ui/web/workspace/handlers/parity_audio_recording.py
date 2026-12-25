@@ -16,6 +16,8 @@ from src.core.field import files
 from src.core.firmware_artifact import _publish_no_replace
 from src.core.sdr import recordings
 
+from .wire_listen_live import require_acknowledged
+
 LIST = "listen.audioFiles"
 BEGIN = "listen.beginAudio"
 END = "listen.finishAudio"
@@ -188,6 +190,8 @@ def bind(services):
 
     def ready(call, session):
         stream = session.stream
+        # The receiver's own pair, not the request's: another document may have retuned it.
+        require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
         if (session.claim.cancel.is_set() or stream.failure or session.writer
                 or stream.frequency != call.request["freq_hz"]):
             abort(409, description="Session changed or already recording. Refresh audio files.")

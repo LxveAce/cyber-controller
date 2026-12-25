@@ -120,8 +120,9 @@ test("Listen requires the notice, respects another owner and plays reviewed audi
   await panel.getByText(/Receiver released\./).waitFor();
   const starts = calls.filter(call => call.id === "listen.start");
   assert.deepEqual(starts.map(call => call.status), [428, 428, 409, 428, 200]);
-  assert.ok(starts.every(({ request }) => request.acknowledged && request.mode === "am" &&
-    request.freq_hz === 99100000));
+  assert.ok(starts.every(({ request }) => request.notice.startsWith("Check local restrictions") &&
+    request.acknowledgedHz === 99100000 && request.acknowledgedMode === "am" &&
+    request.mode === "am" && request.freq_hz === 99100000 && !("acknowledged" in request)));
 });
 
 test("Changing the listening request requires fresh acknowledgement", async t => {

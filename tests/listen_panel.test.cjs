@@ -82,7 +82,7 @@ test("notice, meter, PCM cursor, recording controls and local files", async () =
   button(root, "Record").click();
   await settle();
   assert.equal(calls.at(-1)[1].headers["X-CSRF-Token"], "csrf");
-  assert.deepEqual(JSON.parse(calls.at(-1)[1].body), { on: true });
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body), { on: true, acknowledged: true });
   assert.ok(button(root, "+ Step").disabled);
   button(root, "Stop").click();
   await settle();

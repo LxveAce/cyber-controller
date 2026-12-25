@@ -8,12 +8,22 @@ from flask import abort, current_app
 
 from src.core.redaction import Known, redact
 from src.core.sdr import discovery
-from src.ui.web.sdr_listen_api import _GAINS
+from src.ui.web.sdr_listen_api import _GAINS, unacknowledged
 
 from ..kit.dispatch import fixed_view
 
 READINGS = {"temperature_C", "temperature_F", "humidity", "rain_mm", "wind_avg_m_s",
             "wind_max_m_s", "pressure_hPa", "battery_ok"}
+NOTICE = ("Check local restrictions before listening, recording or sharing radio audio. "
+          "The decoder saves its output on this computer.")
+
+
+def require_acknowledged(request, *, freq_hz: int, mode: str) -> None:
+    """Refuse unless the request acknowledges the notice in force for this frequency and mode."""
+    hz = request.get("acknowledgedHz")
+    if (request.get("notice") != NOTICE or type(hz) is not int or hz != freq_hz
+            or request.get("acknowledgedMode") != mode):
+        abort(403, description=unacknowledged(freq_hz, mode))
 
 
 def _frequency(call):
@@ -94,14 +104,13 @@ def _service(services, decoder):
 def receiver_start(services):
     def selected(call):
         key = call.request["receiver"]
-        if call.request["acknowledged"] is not True:
-            abort(403, description="Acknowledge the listening and recording notice first.")
         mode = call.request["mode"]
         decoder = mode == "rtl_433" and "gain" not in call.request
         if mode not in ("am", "nfm", "wfm") and not decoder:
             abort(400, description="Choose a listening mode.")
-        _frequency(call)
+        hz = _frequency(call)
         _settings(call.request)
+        require_acknowledged(call.request, freq_hz=hz, mode=mode)
         # The Radio inventory is cached. Discovery here would hold the start guard open.
         owners = _inventory("sdr_state", "/api/sdr/state")["owners"]
         for identity, owner in owners.items():
@@ -171,12 +180,13 @@ def bind(services):
         return dict(receivers=rows, reason=reason, gains=["auto", *map(str, _GAINS)])
 
     def tuning(call):
-        _frequency(call)
+        hz = _frequency(call)
         run = call.request["runId"]
         try:
             state = _service(services, False).status(run)
         except ValueError:
             abort(404, description="Unknown listening session.")
+        require_acknowledged(call.request, freq_hz=hz, mode=state["mode"])
         if state["recording"] or state.get("finishing"):
             abort(409, description="Stop recording before tuning.")
         return (f'listen:{run}:{state["freq_hz"]}:{state["mode"]}',)

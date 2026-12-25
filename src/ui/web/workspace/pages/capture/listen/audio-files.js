@@ -37,9 +37,10 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
       if (button.disabled) delete context.requests[id];
       else context.requests[id] = request;
     }
-    allowed = !!frequency && recordable(frequency);
-    bind(begin, {runId: run, freq_hz: frequency}, active ? "Finish the logged WAV first." :
-      !frequency ? "Start an audio receiver first." :
+    const acknowledged = frequency ? recordable(frequency) : null;
+    allowed = !!acknowledged;
+    bind(begin, {runId: run, freq_hz: frequency, ...acknowledged},
+      active ? "Finish the logged WAV first." : !frequency ? "Start an audio receiver first." :
         !allowed && "Acknowledge the listening notice for this frequency first.");
     bind(finish, active && {runId: active.runId, record: active.record},
       active?.state === "Finishing" ? "The WAV is finishing." :
@@ -127,7 +128,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   host.addEventListener("result", heard, {signal: life.signal});
   host.addEventListener("listen-controls", ({detail}) => {
     recordable = detail.recordable;
-    if (!busy && allowed !== (!!frequency && recordable(frequency))) publish();
+    if (!busy && allowed !== (!!frequency && !!recordable(frequency))) publish();
   }, {signal: life.signal});
   function update(next) {
     context = next;

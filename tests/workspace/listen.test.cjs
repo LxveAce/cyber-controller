@@ -200,13 +200,13 @@ if (process.env.LISTEN_PROOF || process.env.LISTEN_HEADLESS) test('offline Liste
       assert.match(await focused(), /Record/);
       await press('r');
       await panel.getByRole('dialog').getByRole('button', { name: 'Record', exact: true }).click();
-      assert.deepEqual(await lastCall(), ['/api/sdr/listen/demo/record', { on: true }]);
+      assert.deepEqual(await lastCall(), ['/api/sdr/listen/demo/record', { on: true, acknowledged: true }]);
       assert.ok(await command('tune').isDisabled());
       await command('stopRecording').click();
       await page.evaluate(() => audio({ nextCursor: 7200, recording: false, finishing: false }));
       await command('stop').focus();
       await press('z');
-      assert.deepEqual(await lastCall(), ['/api/sdr/listen/demo/tune', { freq_hz: 98900000 }]);
+      assert.deepEqual(await lastCall(), ['/api/sdr/listen/demo/tune', { freq_hz: 98900000, acknowledged: true }]);
       await press('c');
       await press('o');
       await press('Escape');

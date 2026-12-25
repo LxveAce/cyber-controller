@@ -51,8 +51,9 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
       else context.requests[id] = request;
     }
     bind(list, { runId: run });
-    allowed = !!run && !!frequency && recordable(frequency);
-    bind(begin, { runId: run, freq_hz: frequency }, !run || !frequency ?
+    const acknowledged = run && frequency ? recordable(frequency) : null;
+    allowed = !!acknowledged;
+    bind(begin, { runId: run, freq_hz: frequency, ...acknowledged }, !run || !frequency ?
       "Start an audio receiver first." : active ? "Finish the current recording first." :
         !allowed && "Acknowledge the listening notice for this frequency first.");
     bind(finish, target, row?.state !== "recording" && "Select an active recording.");
@@ -148,7 +149,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   host.addEventListener("result", heard, { signal: life.signal });
   host.addEventListener("listen-controls", ({ detail }) => {
     recordable = detail.recordable;
-    if (!busy && allowed !== (!!run && !!frequency && recordable(frequency))) publish();
+    if (!busy && allowed !== (!!run && !!frequency && !!recordable(frequency))) publish();
   }, { signal: life.signal });
   function update(next) {
     context = next;

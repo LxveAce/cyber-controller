@@ -45,8 +45,10 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   mute.type = "checkbox";
   const output = add(settings, "span");
   const notice = add(panel, "div", "", "listen-line listen-note");
-  const accept = add(add(notice, "label", "I understand. Check local restrictions before listening, " +
-    "recording or sharing radio audio. The decoder saves its output on this computer."), "input");
+  // The server compares these words with its own; the acknowledgement names the words shown.
+  const words = "Check local restrictions before listening, recording or sharing radio audio. " +
+    "The decoder saves its output on this computer.";
+  const accept = add(add(notice, "label", "I understand. " + words), "input");
   accept.type = "checkbox";
   accept.parentNode.prepend(accept);
   const withdrawn = add(notice, "span", "", "ws-warning");
@@ -113,10 +115,14 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     ["time_utc", "UTC (epoch s)"], ["frequency_hz", "Frequency (Hz)"], ["rssi_db", "RSSI (dB)"],
     ["snr_db", "SNR (dB)"]]);
 
-  // The recording panels ask here so the acknowledged pair is compared in one place only.
+  function acknowledgement() {
+    return accept.checked ? { notice: words, acknowledgedHz, acknowledgedMode } : null;
+  }
+
+  // The recording panels ask here and send what it returns, so the pair is judged in one place.
   function recordable(hz) {
     return !!run && !run.decoder && accept.checked && hz === acknowledgedHz &&
-      latest?.mode === acknowledgedMode;
+      latest?.mode === acknowledgedMode ? acknowledgement() : null;
   }
 
   function publish() {
@@ -150,11 +156,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     delete requests[custom ? "listen.start" : "listen.receive"];
     const options = custom ? {gain: gain.value, squelch: threshold} : {};
     bind(start, start.dataset.command, { receiver: receiver.value, freq_hz: hz, mode: mode.value,
-      acknowledged: accept.checked, ...options }, active || wait || invalid ||
+      ...acknowledgement(), ...options }, active || wait || invalid ||
       (!receiver.value && "Refresh and choose a free receiver.") ||
       (!accept.checked && "Acknowledge the notice first."));
-    bind(tune, "listen.retune", { runId: run?.runId, freq_hz: hz }, wait || invalid ||
-      (!run || run.decoder ? "Start audio to tune." : "") ||
+    bind(tune, "listen.retune", { runId: run?.runId, freq_hz: hz, ...acknowledgement() },
+      wait || invalid || (!run || run.decoder ? "Start audio to tune." : "") ||
       (!accept.checked && "Acknowledge the notice first."));
     bind(stop, "listen.halt", run, run ? "" : "No active receiver.");
     gate.hidden = !run || !gated;

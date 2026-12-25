@@ -19,6 +19,7 @@ from src.core import tool_process
 from src.core.sdr import discovery, programs, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
+from src.ui.web.workspace.handlers.wire_listen_live import NOTICE
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 HOME = "/work/capture/listen"
@@ -142,7 +143,7 @@ def discovery_rows(desk):
 
 def draft(row, mode="am", hz=118000000, gain="7.7", squelch=5):
     return dict(receiver=row["key"], mode=mode, freq_hz=hz, gain=gain, squelch=squelch,
-                acknowledged=True)
+                notice=NOTICE, acknowledgedHz=hz, acknowledgedMode=mode)
 
 
 def test_mhz_channels_and_fractional_grid_preview_only():
@@ -177,7 +178,8 @@ def test_receiver_identity_driver_hints_and_changed_decisions():
         assert "Quartz" in a["label"] and "USB 2-2" in b["label"]
         assert a["serialId"] and a["serialId"] != b["serialId"]
         data = draft(a)
-        for change in (dict(gain="8"), dict(squelch=10), dict(mode="wfm"), dict(acknowledged=False)):
+        for change in (dict(gain="8"), dict(squelch=10), dict(mode="wfm"),
+                       dict(acknowledgedMode="nfm")):
             assert desk.send("receive", data | change).status_code in (400, 403)
         for change in (dict(receiver=b["key"]), dict(gain="14.4"), dict(squelch=3)):
             decision = desk.send("receive", data).json["decision"]
@@ -243,11 +245,15 @@ def test_superseded_retunes_do_not_reopen_old_frequencies():
     with desktop() as desk:
         run = desk.accept("receive", draft(discovery_rows(desk)[0]))["runId"]
         assert desk.radio.ready.wait(5)
-        old = dict(runId=run, freq_hz=119000000)
+        def tuned(hz):
+            return dict(runId=run, freq_hz=hz, notice=NOTICE, acknowledgedHz=hz,
+                        acknowledgedMode="am")
+
+        old = tuned(119000000)
         decision = desk.send("retune", old).json["decision"]
-        desk.accept("retune", old | dict(freq_hz=120000000))
+        desk.accept("retune", tuned(120000000))
         desk.radio.opened.clear()
-        desk.accept("retune", old | dict(freq_hz=121500000))
+        desk.accept("retune", tuned(121500000))
         assert desk.send("retune", old, decision).status_code == 403
         assert desk.radio.opened.wait(5)
         assert [argv[argv.index("-f") + 1] for argv in desk.radio.calls] == ["118000000", "121500000"]

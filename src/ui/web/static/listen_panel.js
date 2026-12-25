@@ -477,7 +477,7 @@
       async function toggleRecord() {
         const s = stream;
         const on = !s.since;
-        await request(s.path + "/record", { on });
+        await request(s.path + "/record", on ? { on, acknowledged: true } : { on });
         if (s !== stream) return;
         s.since = on ? Date.now() : null;
         s.finishing = !on;
@@ -492,7 +492,8 @@
         else if (s?.id && (next.freq_hz !== prefs.freq_hz || next.squelch !== prefs.squelch)) {
           const retune = next.freq_hz !== prefs.freq_hz;
           if (retune) status.textContent = "Tuning…";
-          await request(s.path + "/tune", retune ? { freq_hz: next.freq_hz } : { squelch: next.squelch });
+          await request(s.path + "/tune", retune ? { freq_hz: next.freq_hz, acknowledged: true } :
+            { squelch: next.squelch });
           if (s !== stream) return;
           if (retune) {
             s.received = false;

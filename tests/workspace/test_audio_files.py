@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from src.core.sdr import recordings, runner
 from tests.workspace.test_parity_audio_recording import PCM, approved, desktop, target
-from tests.workspace.test_wire_listen_live import start
+from tests.workspace.test_wire_listen_live import acknowledged, start
 
 BEGIN = "listen.logAudio"
 END = "listen.finishLoggedAudio"
@@ -20,8 +20,8 @@ HZ = 99500000
 AM = struct.pack("<hh", 4000, 12000) * 240
 
 
-def begin(desk, run, hz=HZ):
-    rows = approved(desk, BEGIN, dict(runId=run, freq_hz=hz))["logs"]
+def begin(desk, run, hz=HZ, mode="wfm"):
+    rows = approved(desk, BEGIN, dict(runId=run, freq_hz=hz) | acknowledged(hz, mode))["logs"]
     row, = (item for item in rows if item["state"] == "Recording")
     assert row["hz"] == hz
     return target(row)
@@ -47,7 +47,7 @@ def test_squelch_skips_exact_intervals_and_keeps_short_tail(tmp_path):
         gate = dict(runId=run, squelch=5)
         decision = desk.send("listen.gate", gate).json["decision"]
         assert desk.send("listen.gate", gate, decision).status_code == 200
-        request = begin(desk, run)
+        request = begin(desk, run, mode="am")
         desk.stream.feed(AM * 2)
         desk.stream.feed(bytes(960 * 22 + 10))
         desk.stream.feed(AM * 2)
@@ -71,9 +71,11 @@ def test_retune_seals_old_frequency_and_interruption_keeps_both_files(tmp_path):
         first = begin(desk, run)
         old_input = desk.stream.feed
         old_input(PCM * 2)
-        assert desk.send("listen.retune", dict(runId=run, freq_hz=HZ + 1)).status_code == 409
+        retune = dict(runId=run, freq_hz=HZ + 1) | acknowledged(HZ + 1, "wfm")
+        assert desk.send("listen.retune", retune).status_code == 409
         tune = f"/api/sdr/listen/{run}/tune"
-        assert desk.client.post(tune, json={"freq_hz": HZ}, headers=desk.headers).status_code == 200
+        same = {"freq_hz": HZ, "acknowledged": True}
+        assert desk.client.post(tune, json=same, headers=desk.headers).status_code == 200
         assert desk.audio.status(run)["recording"]
         ready, eof = Event(), Event()
 
@@ -86,7 +88,8 @@ def test_retune_seals_old_frequency_and_interruption_keeps_both_files(tmp_path):
 
         with patch.object(runner, "run_program", next_input):
             try:
-                reply = desk.client.post(tune, json={"freq_hz": HZ + 1}, headers=desk.headers)
+                moved = {"freq_hz": HZ + 1, "acknowledged": True}
+                reply = desk.client.post(tune, json=moved, headers=desk.headers)
                 assert reply.status_code == 200
                 desk.stream.eof.set()
                 assert ready.wait(5)
@@ -187,7 +190,7 @@ def test_unwritable_log_reports_loss_without_discarding_wav(tmp_path):
 def test_review_refusal_low_space_and_stale_stop_have_no_side_effects(tmp_path):
     with desktop(tmp_path) as desk:
         run = start(desk)
-        data = dict(runId=run, freq_hz=HZ)
+        data = dict(runId=run, freq_hz=HZ) | acknowledged(HZ, "wfm")
         review = desk.send(BEGIN, data)
         assert review.status_code == 428
         assert desk.send(BEGIN, data | {"freq_hz": HZ + 1}, review.json["decision"]).status_code == 409

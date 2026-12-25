@@ -19,7 +19,7 @@ from src.core.sdr import calibration, discovery, programs, recordings, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
-from tests.workspace.test_wire_listen_live import HOME, RTL, start
+from tests.workspace.test_wire_listen_live import HOME, RTL, acknowledged, start
 
 BEGIN = "listen.beginAudio"
 END = "listen.finishAudio"
@@ -115,7 +115,7 @@ def target(row):
 
 def begin(desk, hz=99500000):
     run = start(desk, hz=hz)
-    row, = approved(desk, BEGIN, dict(runId=run, freq_hz=hz))["rows"]
+    row, = approved(desk, BEGIN, dict(runId=run, freq_hz=hz) | acknowledged(hz, "wfm"))["rows"]
     assert row["state"] == "recording" and row["runId"] == run
     return target(row)
 
@@ -184,7 +184,7 @@ def test_changed_audio_and_occupied_name_refuse_confirmation(tmp_path):
 def test_stale_session_and_access_refuse_before_start(tmp_path):
     with desktop(tmp_path) as desk:
         run = start(desk)
-        data = dict(runId=run, freq_hz=99500000)
+        data = dict(runId=run, freq_hz=99500000) | acknowledged(99500000, "wfm")
         assert desk.send(BEGIN, data | {"freq_hz": 99500001}).status_code == 409
         assert desk.send(LIST, {"runId": "unknown"}).status_code == 409
         assert desk.send(LIST, {"runId": run}, documentId="gone").status_code == 409
@@ -206,6 +206,8 @@ def browser():
             if "input" in message:
                 if message["input"] == "eof":
                     desk.stream.end()
+                elif message["input"] == "retune":
+                    desk.audio.tune(desk.stream.session.claim.job_id, message["hz"])
                 else:
                     assert message["input"] == "samples"
                     desk.stream.feed(PCM * 2)

@@ -14,6 +14,13 @@ _LOW, _HIGH = 24_000_000, 1_766_000_000
 _STEPS = (0, 5000, 8333, 12500, 25000, 100000, 200000, 1000000)
 _GAINS = (0, 7.7, 14.4, 19.7, 25.4, 29.7, 33.8, 37.2, 40.2, 44.5, 49.6)
 _RTL_ID = codec.pattern(r"rtlsdr:[A-Za-z0-9_.-]{1,57}")
+_MODE_NAMES = {"am": "AM", "nfm": "narrow FM", "wfm": "wide FM", "rtl_433": "sensor decoder"}
+
+
+def unacknowledged(freq_hz, mode):
+    """The one refusal every listening door gives for a missing acknowledgement."""
+    return ("Acknowledge the listening and recording notice for "
+            f"{freq_hz} Hz {_MODE_NAMES.get(mode, mode)} first.")
 
 
 def _errors(view):
@@ -133,11 +140,11 @@ def register(app, ctx):
     def sdr_listen_start():
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A receiver opens")
         data = _body("receiver_id", "freq_hz", "mode", "squelch", "gain", "acknowledged")
-        if data.get("acknowledged") is not True:
-            return {"message": "Acknowledge the listening and recording notice first."}, 403
         receiver = _RTL_ID(data.get("receiver_id"))
         hz = codec.integer(data.get("freq_hz"), _LOW, _HIGH)
         mode = codec.choice("am", "nfm", "wfm")(data.get("mode"))
+        if data.get("acknowledged") is not True:
+            return {"message": unacknowledged(hz, mode)}, 403
         squelch = codec.integer(data.get("squelch", 0), 0, 9)
         gain = data.get("gain", "auto")
         if gain != "auto" and codec.number(gain) not in _GAINS:
@@ -155,14 +162,17 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_errors
     def sdr_listen_tune(id):
-        data = _body("freq_hz", "squelch")
+        data = _body("freq_hz", "squelch", "acknowledged")
         if "freq_hz" not in data and "squelch" not in data:
             raise ValueError("Supply a frequency or squelch level.")
         if "squelch" in data:
             codec.integer(data["squelch"], 0, 9)
         service = listener()
         if "freq_hz" in data:
-            service.tune(id, codec.integer(data["freq_hz"], _LOW, _HIGH))
+            hz = codec.integer(data["freq_hz"], _LOW, _HIGH)
+            if data.get("acknowledged") is not True:
+                return {"message": unacknowledged(hz, service.status(id)["mode"])}, 403
+            service.tune(id, hz)
         if "squelch" in data:
             service.set_squelch(id, data["squelch"])
         return {"ok": True}
@@ -172,7 +182,14 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_errors
     def sdr_listen_record(id):
-        listener().record(id, codec.boolean(_body("on").get("on")))
+        data = _body("on", "acknowledged")
+        on = codec.boolean(data.get("on"))
+        service = listener()
+        # Finishing a recording is a stop and never waits on the notice.
+        if on and data.get("acknowledged") is not True:
+            state = service.status(id)
+            return {"message": unacknowledged(state["freq_hz"], state["mode"])}, 403
+        service.record(id, on)
         return {"ok": True}
 
     @app.route("/api/sdr/listen/<id>/stop", methods=["POST"])

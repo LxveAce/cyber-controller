@@ -472,7 +472,7 @@
           if (!active()) return;
           run = null;
         } else if (run && next.freq_hz !== tuned.freq_hz) {
-          await send('tune', { freq_hz: next.freq_hz });
+          await send('tune', { freq_hz: next.freq_hz, acknowledged: true });
           if (!active()) return;
           Object.assign(run, { received: false, progress: 'Tuning…', gate: null, level: null });
         } else if (run && next.squelch !== tuned.squelch) {
@@ -513,7 +513,7 @@
             run = null;
             return grid.load();
           case 'record': case 'stopRecording':
-            await send('record', { on: key === 'record' });
+            await send('record', key === 'record' ? { on: true, acknowledged: true } : { on: false });
             if (active()) Object.assign(run, { recording: key === 'record', finishing: key !== 'record' });
             break;
           case 'refresh':

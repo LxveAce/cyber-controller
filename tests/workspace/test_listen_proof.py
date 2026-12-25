@@ -23,6 +23,7 @@ from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_input_state import blocked
+from tests.workspace.test_wire_listen_live import acknowledged
 
 LISTEN = "/work/capture/listen"
 SPECTRUM = "/work/scan/spectrum"
@@ -146,10 +147,10 @@ def test_audio_notice_and_review_are_request_specific(command, options):
     with desktop(LISTEN) as desk:
         radio, = desk.send("listen.discover")["receivers"]
         data = dict(receiver=radio["key"], freq_hz=99_100_000, mode="am", **options)
-        refused = desk.send(command, data | {"acknowledged": False}, expected=403)
+        data |= acknowledged(99_100_000, "am")
+        refused = desk.send(command, data | {"notice": ""}, expected=403)
         assert "listening and recording notice" in refused
-        data["acknowledged"] = True
-        for change in ({"acknowledged": False}, {"mode": "nfm"}, {"freq_hz": 99_200_000}):
+        for change in ({"notice": ""}, {"mode": "nfm"}, {"freq_hz": 99_200_000}):
             token = desk.send(command, data, expected=428)
             desk.send(command, data | change, token, 403)
         token = desk.send(command, data, expected=428)
@@ -171,7 +172,7 @@ def test_audio_notice_and_review_are_request_specific(command, options):
         assert desk.send("listen.follow", target)["released"]
         assert process.terminated and process.closed
         desk.send(command, data, token, 403)
-        desk.send(command, data | {"acknowledged": False}, expected=403)
+        desk.send(command, data | {"notice": ""}, expected=403)
         assert desk.opened == [process]
 
 

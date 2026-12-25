@@ -14,7 +14,7 @@ from src.core.field import files
 from src.core.sdr import recordings
 
 from .parity_audio_recording import KEY, SessionWriter, _folders, _stat
-from .wire_listen_live import _service
+from .wire_listen_live import _service, require_acknowledged
 
 LOG_NAME = re.compile(r"([a-f0-9]{32})-([a-f0-9]{32})\.gaps")
 MAX_SPANS = 32
@@ -211,6 +211,8 @@ def bind(services):
 
     def ready(call, session):
         stream = session.stream
+        # The receiver's own pair, not the request's: another document may have retuned it.
+        require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
         if (session.writer or session.claim.cancel.is_set() or stream.failure
                 or stream.frequency != call.request["freq_hz"]
                 or stream.last_audio is None or time.monotonic() - stream.last_audio >= 3):

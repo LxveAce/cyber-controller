@@ -59,7 +59,8 @@ def test_listen_tune_read_and_record(panel):
     assert client.post(LISTEN, json=START).json["id"] == "job"
     service.start.assert_called_once_with("rtlsdr:index0", 118000000, "am", 0, "auto")
     url = LISTEN + "/job"
-    assert client.post(url + "/tune", json={"freq_hz": 118025000, "squelch": 3}).status_code == 200
+    tune = {"freq_hz": 118025000, "squelch": 3, "acknowledged": True}
+    assert client.post(url + "/tune", json=tune).status_code == 200
     service.tune.assert_called_once_with("job", 118025000)
     service.set_squelch.assert_called_once_with("job", 3)
     service.pcm.return_value = (b"\xff\x00", 6, 0.5, True)
@@ -69,10 +70,46 @@ def test_listen_tune_read_and_record(panel):
     assert pcm.data == b"\xff\x00"
     assert [pcm.headers["X-" + key] for key in ("Next-Cursor", "Level", "Gate")] == ["6", "0.5", "1"]
     assert client.post(url + "/record", json={"on": "false"}).status_code == 400
-    assert client.post(url + "/record", json={"on": True}).status_code == 200
+    assert client.post(url + "/record", json={"on": True, "acknowledged": True}).status_code == 200
     service.record.assert_called_once_with("job", True)
     assert client.post(url + "/stop").status_code == 200
     service.stop.assert_called_once_with("job")
+
+
+UNACKNOWLEDGED = ({}, {"acknowledged": False}, {"acknowledged": 1}, {"acknowledged": "true"})
+
+
+@pytest.mark.parametrize("missing", UNACKNOWLEDGED)
+def test_every_start_tune_and_recording_without_the_notice_is_refused(panel, missing):
+    client, service, _ = panel
+    service.status.return_value = dict(freq_hz=118025000, mode="am")
+    url = LISTEN + "/job"
+    for path, body in (("/tune", {"freq_hz": 118050000}),
+                       ("/tune", {"freq_hz": 118050000, "squelch": 2}),
+                       ("/record", {"on": True})):
+        reply = client.post(url + path, json=body | missing)
+        assert reply.status_code == 403, path
+        assert reply.json["message"].startswith(
+            "Acknowledge the listening and recording notice for 118")
+    start = {key: value for key, value in START.items() if key != "acknowledged"} | missing
+    refused = client.post(LISTEN, json=start)
+    assert refused.status_code == 403
+    assert refused.json["message"] == (
+        "Acknowledge the listening and recording notice for 118000000 Hz AM first.")
+    service.start.assert_not_called()
+    service.tune.assert_not_called()
+    service.set_squelch.assert_not_called()
+    service.record.assert_not_called()
+
+
+def test_squelch_and_finishing_a_recording_need_no_notice(panel):
+    client, service, _ = panel
+    url = LISTEN + "/job"
+    assert client.post(url + "/tune", json={"squelch": 4}).status_code == 200
+    service.set_squelch.assert_called_once_with("job", 4)
+    assert client.post(url + "/record", json={"on": False}).status_code == 200
+    service.record.assert_called_once_with("job", False)
+    assert client.post(url + "/stop").status_code == 200
 
 
 def test_dial_wraps_presets_and_keeps_exact_thirds(panel):
