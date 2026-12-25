@@ -59,8 +59,8 @@ class Replay:
         checksum = reduce(xor, map(ord, body))
         self.tracker.update(f"${body}*{checksum:02X}", "receiver")
 
-    def observe(self, kind, address, rssi=-50):
-        data = dict(bssid=address, mac=address, ssid="do not display", rssi=rssi)
+    def observe(self, kind, address):
+        data = dict(bssid=address, mac=address, ssid="do not display", rssi=-50)
         self.ingestor.publish(kind, data, "USB-A", wall=self.time() - 0.25)
 
     def change(self, step):
@@ -108,7 +108,8 @@ class Replay:
             self.now += 16
             current._sample_position()
             self.observe("ble_found", "02:00:00:00:00:02")
-            self.observe("ap_found", "02:00:00:00:00:04", rssi=1)
+            self.ingestor.publish("ap_found", dict(run=1, index=1, ssid="no address"),
+                                  "USB-A", wall=self.time())
         elif step == "end":
             self.drive.stop(record, keep=True)
             return

@@ -152,7 +152,6 @@ def test_only_selected_board_sightings_reach_the_hub(road):
                   replace(HEARD, port="other")):
         road.feed.publish(typed("ap_found", AP), heard, "")
     road.feed.publish(typed("rogue_ap", AP), HEARD, "")
-    road.feed.publish(typed("ap_found", dict(index=1, run=1)), HEARD, "")
     assert road.feed.idle(2)
     assert not road.rows and road.source.status()["dropped"] == 0
     assert road.feed.handlers()[0].failed == 0
@@ -383,3 +382,59 @@ def test_lxveos_name_bytes_survive_recording_and_keep_finder_on_the_first_device
     assert [(row["name"], row["mfgr_id"]) for row in rows] == [("Tag\ufffd", 76)] * 3
     assert [row["name_hex"] for row in rows] == ["546167ff", "546167fe", "546167fe"]
     assert (result["address"], result["moves"]) == (first, 0)
+
+
+def test_client_channel_is_kept(road):
+    client, = receive(road, "client_found", dict(CLIENT, channel=11))
+    assert client.channel == 11
+
+
+def test_connected_excludes_the_detector(road):
+    devices = SimpleNamespace(list_connected=lambda: [
+        SimpleNamespace(port="board"), SimpleNamespace(port="detector"),
+    ])
+    parsers = {"board": SimpleNamespace(protocol_name="demo"),
+               "detector": SimpleNamespace(protocol_name=DRAGON)}
+    source = board_feed.BoardSource(SimpleNamespace(feed=road.feed, parser_for=parsers.get),
+                                    road.hub, devices)
+    assert source.connected() == ["board"]
+
+
+def test_stop_clears_selected_ports(road):
+    assert road.source.start("drive", {"ports": ["board"]})["ports"] == ("board",)
+    assert road.source.stop()["ports"] is None
+    assert road.source.status()["ports"] is None
+
+
+def test_a_listing_without_an_address_is_skipped_only_for_an_eligible_board(road):
+    road.source.start("drive", {"ports": ["board"]})
+    listed = typed("ap_found", dict(index=1, run=1, ssid="no address"))
+    for heard in (HEARD, replace(HEARD, port="other"), replace(HEARD, firmware=DRAGON),
+                  replace(HEARD, firmware=QUARTERMASTER)):
+        road.feed.publish(listed, heard, "")
+    assert road.feed.idle(2)
+    assert not road.rows and road.feed.handlers()[0].failed == 0
+    assert road.source.status()["dropped"] == 1
+    assert road.source.stop() == dict(stopped(), dropped=1)
+
+
+def test_a_row_in_hand_at_disconnect_counts_as_lost(road):
+    road.source.start("drive", {})
+    event = typed("ap_found", AP)
+    road.feed.close(HEARD.session)
+    road.feed.publish(event, HEARD, "")
+    assert road.feed.idle(2)
+    assert road.feed.handlers()[0].late == 1 and not road.rows
+    assert road.source.status()["lost"] == 1
+    assert road.source.stop() == stopped(1)
+
+
+def test_mailbox_loss_can_include_an_unchosen_port(road, monkeypatch):
+    monkeypatch.setattr(board_feed, "MAILBOX_SIZE", 1)
+    road.source.start("drive", {"ports": ["board"]})
+    with held_reader(road):
+        for seq in (2, 3):
+            road.feed.publish(typed("ap_found", AP), replace(HEARD, port="other", seq=seq), "")
+        assert road.source.status()["lost"] == 1
+    assert road.source.stop() == stopped(1)
+    assert len(road.rows) == 1 and road.rows[0].source.id == "board"

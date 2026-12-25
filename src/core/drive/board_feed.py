@@ -7,7 +7,7 @@ from src.core.field.codec import identifier, sequence
 from src.core.field.observation import Observation
 from src.core.observe.feed import AtClose, Heard
 from src.protocols.dragon_detector import NAME as DRAGON
-from src.protocols.events import ApSeen, BleReport, BleSeen, ClientSeen
+from src.protocols.events import ApListed, ApSeen, BleReport, BleSeen, ClientSeen
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
 
 MAILBOX_SIZE = 2048
@@ -69,7 +69,7 @@ class _Run:
         self.stop_lock = Lock()
         self.lost = None
         self.unsettled = False
-        self.listening = feed.on(self.observe, ApSeen, ClientSeen, BleSeen, BleReport,
+        self.listening = feed.on(self.observe, ApSeen, ApListed, ClientSeen, BleSeen, BleReport,
                                  name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN)
 
     def observe(self, event, heard):
@@ -81,7 +81,8 @@ class _Run:
             return
         self.begun += 1
         try:
-            item = _observation(event, heard, self.session_id)
+            item = (None if isinstance(event, ApListed)
+                    else _observation(event, heard, self.session_id))
         except (ValueError, TypeError):
             item = None
         with self.gate:
@@ -93,13 +94,18 @@ class _Run:
             else:
                 self.hub.publish("observation", item)
 
+    def mailbox_loss(self):
+        # The feed counts losses before we can filter ports, so this is an upper bound.
+        state = self.listening.state()
+        return state.dropped + state.late
+
     def stop(self):
         with self.stop_lock:
             if self.lost is not None:
                 return
             deadline = monotonic() + DRAIN_SECONDS
             closing = self.listening.close(DRAIN_SECONDS)
-            lost = self.listening.state().dropped + closing.lost
+            lost = self.mailbox_loss() + closing.lost
             if self.gate.acquire(timeout=max(0, deadline - monotonic())):
                 try:
                     self.lost = lost + (self.begun - self.done)
@@ -113,7 +119,7 @@ class _Run:
     def status(self, running):
         lost = self.lost
         if lost is None:
-            lost = self.listening.state().dropped
+            lost = self.mailbox_loss()
         settling = self.unsettled and self.gate.locked()
         return dict(ok=not settling,
                     reason="A board row was still being saved." if settling else "",
