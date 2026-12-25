@@ -58,7 +58,7 @@
     },
     "status": {
       "inputs": ["counts", "jobs", "fieldId", "severity"],
-      "events": ["focusAlerts", "acknowledge"]
+      "events": ["focusAlerts"]
     }
   },
   "kit": [
