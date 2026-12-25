@@ -26,6 +26,8 @@
     kinds[kind + '?'] = value => value === null || accepts(value);
   }
   const versions = { 1: types, 2: kinds };
+  const newest = Math.max(...Object.keys(versions).map(Number));
+  const OLDER = 'This page is older than the app. Reload it.';
 
   function check(ok, field) {
     if (!ok) throw new Error(field);
@@ -108,8 +110,13 @@
   }
 
   function createRegistry(snapshot, catalog, {serverChecks = false} = {}) {
+    // A page kept open across an update meets a version it was written before.
+    if (Number.isInteger(snapshot?.version) && snapshot.version > newest) {
+      throw Object.assign(new Error(OLDER), { older: true });
+    }
     check(shape(snapshot, ['version', 'revision', 'commands', 'disabled'])
-      && Object.hasOwn(versions, snapshot.version) && text(snapshot.revision)
+      && Number.isInteger(snapshot.version) && Object.hasOwn(versions, snapshot.version)
+      && text(snapshot.revision)
       && Array.isArray(snapshot.commands) && record(snapshot.disabled), 'registry');
     const { version, commands, revision, disabled } = structuredClone(snapshot);
     let extended = false;

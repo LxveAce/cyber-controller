@@ -174,7 +174,17 @@ test('the version must match whether a command needs version 2', () => {
     /registry/);
   const listed = snapshotWith(2, { row: 'integer' });
   assert.throws(() => createRegistry({ ...listed, version: 1 }, catalog), /requestSchema/);
-  assert.throws(() => createRegistry({ ...listed, version: 3 }, catalog), /registry/);
+  assert.throws(() => createRegistry({ ...listed, version: 3 }, catalog), /older than the app/);
+});
+
+test('a snapshot newer than the page says the page is older than the app', () => {
+  const newer = { ...snapshotWith(1, { row: 'integer' }), version: 3 };
+  assert.throws(() => createRegistry(newer, catalog), error =>
+    error.older === true && error.message === 'This page is older than the app. Reload it.');
+  for (const version of [0, '2', 2.5, null]) {
+    assert.throws(() => createRegistry({ ...newer, version }, catalog),
+      error => !error.older && error.message === 'registry');
+  }
 });
 
 test('the registry of the base revision refuses a version 2 snapshot and keeps version 1', () => {
