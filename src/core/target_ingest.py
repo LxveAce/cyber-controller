@@ -383,7 +383,10 @@ class TargetIngestor:
         self._callbacks.fence()
 
     def close(self, timeout: float | None = 5.0) -> None:
-        """Fence pending line callbacks, then detach each connection owned by this ingestor."""
+        """Fence pending line callbacks, detach each connection owned by this ingestor, then
+        shut its feed down. *timeout* is one deadline for all of it: a mailbox that drains is
+        given what is left of it by then."""
+        began = time.monotonic()
         self._callbacks.close(timeout)
         with self._ble_lock:
             connections = [session[2] for session in self._ble_sessions.values()]
@@ -393,6 +396,8 @@ class TargetIngestor:
             for entry in list(self._pending_removals):
                 self._remove_pending(entry)
         self._event_observers.clear()
+        left = 5.0 if timeout is None else max(0.0, timeout - (time.monotonic() - began))
+        self.feed.shutdown(deadline_s=left)
 
     def ble_observations(self) -> list[dict]:
         """Detached oldest-to-newest snapshot of the BLE observations the list keeps.

@@ -915,6 +915,45 @@ def test_a_scan_started_between_the_parse_and_the_lists_read_gives_record_and_ro
     assert inbox.only()[0].run == int(row["scan_epoch"])
 
 
+def test_closing_the_ingestor_shuts_its_feed_to_new_handlers_and_to_later_lines(rig):
+    ingestor, connection = rig.wire()
+    inbox = listen(ingestor.feed)
+    callback = connection.callbacks[0]
+    connection.feed(AP_LINE)
+    settle(ingestor.feed)
+    assert len(inbox.got) == 1
+
+    ingestor.close()
+
+    with pytest.raises(RuntimeError, match="shut down"):
+        ingestor.feed.on(Inbox(), name="a late mailbox", queue=1, at_close=AtClose.DROP)
+    callback(AP_LINE)
+    assert len(inbox.got) == 1
+    assert ingestor.feed.handlers() == ()
+
+
+@pytest.mark.parametrize("timeout, left", [(None, 5.0), (2.0, 1.25), (0.5, 0.0)],
+                         ids=["no deadline", "time left", "none left"])
+def test_the_feed_is_shut_with_what_is_left_of_the_ingestors_one_deadline(
+        rig, monkeypatch, timeout, left):
+    clock = Clock()
+    monkeypatch.setattr(target_ingest, "time", clock)
+
+    class Slow(FakeConnection):
+        def remove_line_callback(self, callback) -> None:
+            clock.now += 0.75
+            super().remove_line_callback(callback)
+
+    ingestor, _ = rig.wire(connection=Slow())
+    real, asked = ingestor.feed.shutdown, []
+    monkeypatch.setattr(ingestor.feed, "shutdown",
+                        lambda deadline_s: asked.append(deadline_s) or real(deadline_s))
+
+    ingestor.close(timeout)
+
+    assert asked == [left]
+
+
 def test_the_hub_gives_the_ingestors_own_feed():
     manager = DeviceManager()
     hub = CrossCommHub(manager)
