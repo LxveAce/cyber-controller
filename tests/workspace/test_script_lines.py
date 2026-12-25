@@ -73,3 +73,17 @@ def test_a_test_that_stops_reading_early_can_still_leave_the_script():
 
     assert within(30, leave_early)
     assert left == [0]
+
+
+def test_output_that_cannot_be_read_fails_with_the_readers_own_error():
+    # The script goes on waiting for its input, so it ends only if it is ended.
+    source = (
+        "import sys\n"
+        "sys.stdout.buffer.write(b'\\xff\\xfe\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.stdin.read()\n"
+    )
+    with started(source) as script:
+        with pytest.raises(UnicodeDecodeError):
+            list(lines_of(script))
+        assert script.wait(timeout=10) != 0

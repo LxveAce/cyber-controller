@@ -20,6 +20,8 @@ def lines_of(script, quiet_s=120.0):
 
     Raises:
         AssertionError: Nothing came for *quiet_s* seconds. The script is ended first.
+        Exception: Whatever reading the output raised, a line that is not text in the script's
+            encoding for one. Nothing drains the output after that, so the script is ended first.
     """
     # Leaving the script's ``with`` block closes each pipe it still holds, and closing one that
     # another thread is reading waits for that read. The thread closes it when the output ends.
@@ -31,6 +33,8 @@ def lines_of(script, quiet_s=120.0):
             with output:
                 for line in output:
                     lines.put(line)
+        except Exception as error:
+            lines.put(error)
         finally:
             lines.put(_END)
 
@@ -43,4 +47,7 @@ def lines_of(script, quiet_s=120.0):
             raise AssertionError(f"the script printed nothing for {quiet_s:g} s") from None
         if line is _END:
             return
+        if isinstance(line, Exception):
+            script.kill()
+            raise line
         yield line
