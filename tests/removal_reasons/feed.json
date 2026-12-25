@@ -1,5 +1,10 @@
 {
   "src/core/observe/feed.py": {
+    "EventFeed._deliver": {
+      "reason": "WORKING_STATE",
+      "counts": {"del a slice": 1},
+      "why": "Once a handler has returned, the feed empties its own list of the record, its Heard and its line, so a mailbox's thread that waits for the next record does not hold the last one."
+    },
     "EventFeed._next": {
       "reason": "WORKING_STATE",
       "counts": {"popleft": 1},
