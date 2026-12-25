@@ -35,7 +35,7 @@ def secured(monkeypatch):
     seen = {"folders": [], "files": []}
     monkeypatch.setattr(win_acl, "secure_dir",
                         lambda path: seen["folders"].append(str(path)) or True)
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda path, **_how: seen["files"].append(str(path)) or True)
     return seen
 

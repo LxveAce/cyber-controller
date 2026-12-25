@@ -96,17 +96,8 @@ ALLOWED = [
      'untouched", path)',
      OWN_FILE),
     ('src/security/win_acl.py',
-     'log.warning("win_acl: could not resolve current-user SID — %s is left on its '
-     'INHERITED ACL " "(may be readable by other local accounts)", path)',
-     OWN_FILE),
-    ('src/security/win_acl.py',
-     'log.warning("win_acl: icacls failed to launch for %s: %s — file left on its '
-     'INHERITED ACL " "(may be readable by other local accounts)", path, exc)',
-     OWN_FILE),
-    ('src/security/win_acl.py',
-     'log.warning("win_acl: icacls rc=%s for %s: %s — file left on its INHERITED ACL " '
-     '"(may be readable by other local accounts)", proc.returncode, path, '
-     'proc.stderr.strip())',
+     'log.warning("win_acl: %s is left on its inherited ACL, which other local accounts may " '
+     '"be able to read: %s", path, reason)',
      OWN_FILE),
     ('src/ui/web/app.py',
      'log.error( "Refusing to bind the web remote to %s (non-local). The web UI controls '

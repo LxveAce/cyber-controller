@@ -40,7 +40,7 @@ def test_the_store_is_a_folder_of_the_apps_own():
 
 def test_a_file_is_written_as_it_arrives_and_kept_under_its_name(monkeypatch):
     secured: list = []
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
     content = bytes(range(256)) * 1000
     asked, kept_before_its_first_byte = [], []

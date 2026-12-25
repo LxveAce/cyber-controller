@@ -38,7 +38,7 @@ from src.security.encrypted_storage import (
     read_bounded_file,
 )
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 _DEFAULT_DIR = Path.home() / ".cyber-controller"
 _HDR_NAME = "vault.hdr.json"   # keyslots + salt + check token (no secrets, no DEK in the clear)
@@ -270,7 +270,7 @@ def _save_hdr(hdr: dict) -> None:
         os.chmod(p, 0o600)
     except OSError:
         pass
-    restrict_to_current_user(p)
+    owner_only(p)
 
 
 def _dek_from(hdr: dict, available: dict) -> Optional[bytes]:
@@ -381,7 +381,7 @@ def _replace_header(candidate: dict, dek: bytes, joint: bytes) -> None:
             fh.write(json.dumps(candidate, indent=2).encode("utf-8"))
             fh.flush()
             os.fsync(fh.fileno())
-        restrict_to_current_user(made)
+        owner_only(made)
         _verify_candidate(made, dek, joint)
     except Exception as failed:
         if made is not None:
@@ -570,7 +570,7 @@ class Vault:
                 os.chmod(p, 0o600)
             except OSError:
                 pass
-            restrict_to_current_user(p)
+            owner_only(p)
 
     # The gate's verifier, a key file on a stick and this vault's slot all have to agree on a
     # factor's secret, and they cannot be written together. So a change is made in two steps.

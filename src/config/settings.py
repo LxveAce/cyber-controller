@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
 
@@ -285,7 +285,7 @@ def _set_aside() -> bool:
         os.chmod(kept, stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
         log.debug("chmod 0600 on the kept settings failed: %s", exc)
-    restrict_to_current_user(kept)
+    owner_only(kept)
     _KEPT_AS[SETTINGS_PATH] = kept.name
     _SAVED_AFTER_RECOVERY.discard(SETTINGS_PATH)
     log.warning("settings.json could not be read. It was kept as %s, and the defaults are in use.",
@@ -449,4 +449,4 @@ def _save_settings_unlocked(settings: dict[str, Any]) -> None:
         os.chmod(SETTINGS_PATH, stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
         log.debug("chmod 0600 on settings failed: %s", exc)
-    restrict_to_current_user(SETTINGS_PATH)
+    owner_only(SETTINGS_PATH)

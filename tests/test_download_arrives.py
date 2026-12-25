@@ -112,7 +112,7 @@ def test_a_file_has_its_name_only_when_it_is_whole(monkeypatch):
 
 def test_a_file_is_kept_to_the_account_from_its_first_byte(monkeypatch):
     secured: list = []
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
     answer = Watched(b"x" * 100, lambda: list(secured))
     serve(monkeypatch, {FILE: answer})

@@ -163,7 +163,7 @@ def test_the_file_and_its_folder_are_made_owner_only_when_a_trail_is_opened(
 
     made = []
     monkeypatch.setattr(win_acl, "secure_dir", lambda folder: made.append(("folder", folder)))
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda file: made.append(("file", file)))
     file = tmp_path / "data" / "audit-trail.jsonl"
 

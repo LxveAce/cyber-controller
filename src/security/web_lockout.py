@@ -31,7 +31,7 @@ from pathlib import Path
 
 from src.security import physical_key as pk
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 _NAME = "web_lockout.json"
 _MAX_CLIENTS = 256
@@ -120,7 +120,7 @@ def _write(table: dict[str, dict], known: list[str]) -> None:
         raise
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
-    restrict_to_current_user(path)
+    owner_only(path)
 
 
 def _slot(table: dict[str, dict], known: list[str], key: str) -> str:

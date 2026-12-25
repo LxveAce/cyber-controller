@@ -118,8 +118,8 @@ def secure_file(path: str) -> None:
     except OSError:
         pass
     try:
-        from src.security.win_acl import restrict_to_current_user
-        restrict_to_current_user(path)
+        from src.security.win_acl import owner_only
+        owner_only(path)
     except Exception:
         pass
 

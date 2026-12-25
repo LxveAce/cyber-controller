@@ -687,7 +687,7 @@ def test_a_new_trail_is_whole_before_it_takes_its_name(store, monkeypatch):
         secured.append((Path(path), Path(path).read_bytes()))
         return True
 
-    monkeypatch.setattr(win_acl, "restrict_to_current_user", secure)
+    monkeypatch.setattr(win_acl, "owner_only", secure)
     name = map_trails.save("Morning drive", points)
     assert name == "Morning_drive.geojson"
     assert _trails(store) == [name]

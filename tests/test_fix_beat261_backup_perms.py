@@ -20,7 +20,7 @@ def test_secure_helpers_invoke_chmod_and_win_acl(tmp_path, monkeypatch):
     modes: list[tuple[str, int]] = []
     monkeypatch.setattr(win_acl, "secure_dir", lambda p: secured_dirs.append(str(p)) or True)
     monkeypatch.setattr(
-        win_acl, "restrict_to_current_user", lambda p, **k: restricted.append(str(p)) or True
+        win_acl, "owner_only", lambda p, **k: restricted.append(str(p)) or True
     )
     monkeypatch.setattr(kept_files.os, "chmod", lambda p, mode: modes.append((str(p), mode)))
 
@@ -40,7 +40,7 @@ def test_the_helpers_never_stop_a_backup(tmp_path, monkeypatch):
         raise OSError("no such thing here")
 
     monkeypatch.setattr(win_acl, "secure_dir", cannot)
-    monkeypatch.setattr(win_acl, "restrict_to_current_user", cannot)
+    monkeypatch.setattr(win_acl, "owner_only", cannot)
     monkeypatch.setattr(kept_files.os, "chmod", cannot)
     f = tmp_path / "dump.bin"
     f.write_bytes(b"\x00" * 16)

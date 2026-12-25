@@ -8,8 +8,9 @@ web remote, so on the Windows-primary deployment this is the ACL that actually m
 
 This module replaces the inherited and explicit ACL entries with an owner-only one.
 Directories get ``(OI)(CI)`` so files created inside inherit the restrictive ACL.
-Everything here is best-effort: non-Windows is a no-op, and any failure is logged, never raised —
-the caller's POSIX ``chmod`` path stays the fallback.
+A failure does not stop the write: a drive with no ACLs must keep working. :func:`owner_only`
+returns a :class:`Protection` that says what happened, and every path it could not protect is kept
+in a list that :func:`unprotected` gives, with the reason, until a later attempt succeeds.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import logging
 import os
 import subprocess
 import sys
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -27,6 +30,36 @@ _SYSTEM_SID = "*S-1-5-18"
 _ICACLS_TIMEOUT = 15
 # Avoid a console flash when launched from a GUI build.
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+_unprotected: dict[str, str] = {}
+_unprotected_lock = threading.Lock()
+
+
+class AclNotApplied(OSError):
+    """The owner-only ACL could not be applied, and why."""
+
+
+@dataclass(frozen=True)
+class Protection:
+    """What :func:`owner_only` did to *path*: ``applied``, or ``failed`` with a ``reason``, or
+    neither where there is nothing to do (off Windows the POSIX mode bits hold)."""
+
+    path: str
+    applied: bool
+    failed: bool
+    reason: str = ""
+
+    def __bool__(self) -> bool:
+        # A bare truth test reads "not applied" and "nothing to do" alike, which is how a failed
+        # ACL used to go unnoticed. The caller names the one it means.
+        raise TypeError("a Protection is not a yes or no: read .applied or .failed")
+
+
+def unprotected() -> dict[str, str]:
+    """Every path this process could not make owner-only, with the reason, that no later
+    attempt has protected since."""
+    with _unprotected_lock:
+        return dict(_unprotected)
 
 
 def _token_user_sid_ctypes() -> str | None:
@@ -38,7 +71,7 @@ def _token_user_sid_ctypes() -> str | None:
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     # Declare the Win32 signatures. Without argtypes/restype, ctypes assumes 32-bit ints, so on 64-bit
     # Windows the process HANDLE and SID pointers get truncated and every call below fails (SID=None) —
-    # which made restrict_to_current_user() silently no-op and leave the secret on its inherited ACL in
+    # which made owner_only() silently no-op and leave the secret on its inherited ACL in
     # frozen builds (pywin32 isn't bundled, so the ctypes fallback is the only path).
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
     kernel32.GetCurrentProcess.argtypes = []
@@ -124,11 +157,9 @@ def _icacls_program() -> str:
 def _run_icacls(path: Path, grant_spec: str) -> bool:
     sid = _current_user_sid()
     if not sid:
-        # Fail SAFE: never fall back to a spoofable account name. Leave the inherited ACL (the POSIX
-        # chmod / best-effort fallback the module documents) rather than risk granting a wrong user.
-        log.warning("win_acl: could not resolve current-user SID — %s is left on its INHERITED ACL "
-                    "(may be readable by other local accounts)", path)
-        return False
+        # Fail SAFE: never fall back to a spoofable account name. Leave the inherited ACL rather
+        # than risk granting a wrong user.
+        raise AclNotApplied("the current user's SID could not be resolved")
     cmd = [
         _icacls_program(), str(path),
         "/inheritance:r",
@@ -141,13 +172,9 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
             timeout=_ICACLS_TIMEOUT, creationflags=_NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log.warning("win_acl: icacls failed to launch for %s: %s — file left on its INHERITED ACL "
-                    "(may be readable by other local accounts)", path, exc)
-        return False
+        raise AclNotApplied(f"icacls could not be run: {exc}") from exc
     if proc.returncode != 0:
-        log.warning("win_acl: icacls rc=%s for %s: %s — file left on its INHERITED ACL "
-                    "(may be readable by other local accounts)", proc.returncode, path, proc.stderr.strip())
-        return False
+        raise AclNotApplied(f"icacls ended with {proc.returncode}: {(proc.stderr or '').strip()}")
     try:
         import ctypes
         from ctypes import wintypes
@@ -178,30 +205,43 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         finally:
             kernel32.LocalFree(descriptor)
     except OSError as exc:
-        log.warning("win_acl: replacing explicit ACL failed: %s "
-                    "(may be readable by other local accounts)", exc)
-        return False
+        raise AclNotApplied(f"the explicit ACL could not be replaced: {exc}") from exc
     return True
 
 
-def restrict_to_current_user(path: str | Path, *, is_dir: bool = False) -> bool:
+def owner_only(path: str | Path, *, is_dir: bool = False) -> Protection:
     """Restrict *path* to the current user + SYSTEM via an explicit NTFS ACL.
 
-    No-op (returns False) off Windows or if *path* doesn't exist. For directories pass
-    ``is_dir=True`` so the grant carries ``(OI)(CI)`` and new children inherit the owner-only ACL.
-    Returns True only if the ACL was applied.
+    For directories pass ``is_dir=True`` so the grant carries ``(OI)(CI)`` and new children
+    inherit the owner-only ACL. A path that could not be protected is logged and kept in
+    :func:`unprotected`; one protected later is taken off it.
     """
+    path = Path(path)
+    key = str(path)
     if sys.platform != "win32":
-        return False
-    p = Path(path)
-    if not p.exists():
-        return False
-    grant_spec = "(OI)(CI)F" if is_dir else "F"
-    return _run_icacls(p, grant_spec)
+        return Protection(key, applied=False, failed=False,
+                          reason="not Windows: the POSIX mode bits hold")
+    if not path.exists():
+        return Protection(key, applied=False, failed=True, reason="there is no such path")
+    try:
+        applied = _run_icacls(path, "(OI)(CI)F" if is_dir else "F")
+        reason = "" if applied else "the owner-only ACL was not applied"
+    except AclNotApplied as exc:
+        applied, reason = False, str(exc)
+    with _unprotected_lock:
+        if applied:
+            _unprotected.pop(key, None)
+        else:
+            _unprotected[key] = reason
+    if not applied:
+        log.warning("win_acl: %s is left on its inherited ACL, which other local accounts may "
+                    "be able to read: %s", path, reason)
+        return Protection(key, applied=False, failed=True, reason=reason)
+    return Protection(key, applied=True, failed=False)
 
 
-def secure_dir(path: str | Path) -> bool:
+def secure_dir(path: str | Path) -> Protection:
     """Create *path* (parents too) and apply the owner-only ACL with child inheritance."""
     p = Path(path)
     p.mkdir(parents=True, exist_ok=True)
-    return restrict_to_current_user(p, is_dir=True)
+    return owner_only(p, is_dir=True)

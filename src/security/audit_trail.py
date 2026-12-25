@@ -643,7 +643,7 @@ class AuditTrail:
         path = self._persist_path
         assert path is not None
         try:
-            from src.security.win_acl import restrict_to_current_user, secure_dir
+            from src.security.win_acl import owner_only, secure_dir
 
             secure_dir(path.parent)
             with self._lock, self._locked() as held:
@@ -656,7 +656,7 @@ class AuditTrail:
                 elif held:
                     self._mend_torn_tail(path)
             self._harden_perms(path)        # POSIX 0600 (also fixes a legacy 0644 file)
-            restrict_to_current_user(path)  # Windows owner-only NTFS ACL
+            owner_only(path)  # Windows owner-only NTFS ACL
         except Exception:
             # Never let a persistence problem prevent the app from running.
             log.exception("Audit persistence init failed for %s; continuing in-memory only", path)

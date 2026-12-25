@@ -155,7 +155,7 @@ def test_a_board_on_a_busy_port_is_not_asked(bench):
 
 def test_a_backup_goes_into_the_store_with_its_record(bench, monkeypatch):
     secured: list = []
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
     b = bench(board=("esp32s3", 1), reads=b"\xa5" * MB, says=[READ_5])
 

@@ -42,7 +42,7 @@ from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
 from src.security.file_lock import advisory_lock
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
 
@@ -265,7 +265,7 @@ def save_config(cfg: dict) -> None:
         os.chmod(path, 0o600)
     except OSError:
         pass
-    restrict_to_current_user(path)
+    owner_only(path)
 
 
 # The failure counter is the backbone of the brute-force lockout, so incrementing it must be

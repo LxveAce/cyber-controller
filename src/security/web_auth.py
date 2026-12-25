@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 _CONFIG_DIR = Path.home() / ".cyber-controller"
 _SECRET_KEY_FILE = _CONFIG_DIR / "web_secret.key"
@@ -66,7 +66,7 @@ def load_or_create_secret_key() -> bytes:
             os.chmod(_SECRET_KEY_FILE, 0o600)
         except OSError:
             pass
-    restrict_to_current_user(_SECRET_KEY_FILE)
+    owner_only(_SECRET_KEY_FILE)
     return key
 
 
@@ -253,7 +253,7 @@ def _write_record(username: str, salt: bytes, hashed: bytes) -> None:
             os.chmod(tmp, 0o600)
         except OSError:
             pass
-        restrict_to_current_user(tmp)
+        owner_only(tmp)
         os.replace(str(tmp), str(_WEB_AUTH_FILE))  # atomic swap into place
     except BaseException:
         try:
@@ -261,7 +261,7 @@ def _write_record(username: str, salt: bytes, hashed: bytes) -> None:
         except OSError:
             pass
         raise
-    restrict_to_current_user(_WEB_AUTH_FILE)  # owner-only NTFS ACL on Windows
+    owner_only(_WEB_AUTH_FILE)  # owner-only NTFS ACL on Windows
 
 
 def save_web_password(username: str, password: str) -> None:

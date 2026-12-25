@@ -70,7 +70,7 @@ def test_the_file_is_kept_under_the_time_it_was_set_aside_and_to_the_account(pat
     path.write_bytes(GARBAGE)
     monkeypatch.setattr(S.time, "strftime", lambda fmt, *_t: "20261123_101500")
     calls, modes = [], []
-    monkeypatch.setattr(S, "restrict_to_current_user", calls.append)
+    monkeypatch.setattr(S, "owner_only", calls.append)
     monkeypatch.setattr(S.os, "chmod", lambda file, mode: modes.append((file, mode)))
 
     S.load_settings()

@@ -44,21 +44,21 @@ def test_install_rayhunter_rejects_url_admin_ip():
     assert rc == 1
 
 
-def test_restrict_to_current_user_is_noop_off_windows():
+def test_owner_only_is_noop_off_windows():
     if sys.platform == "win32":
         pytest.skip("Windows-specific no-op assertion")
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "k"
         f.write_bytes(b"x" * 32)
-        assert win_acl.restrict_to_current_user(f) is False
+        assert win_acl.owner_only(f).applied is False
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
-def test_restrict_to_current_user_strips_inherited_aces():
+def test_owner_only_strips_inherited_aces():
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "secret.key"
         f.write_bytes(b"x" * 32)
-        assert win_acl.restrict_to_current_user(f) is True
+        assert win_acl.owner_only(f).applied is True
         assert f.read_bytes() == b"x" * 32
         acl = subprocess.run(["icacls", str(f)], capture_output=True, text=True).stdout
         # Keep SYSTEM access while removing broad inherited grants.
@@ -68,13 +68,13 @@ def test_restrict_to_current_user_strips_inherited_aces():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
-def test_restrict_to_current_user_removes_explicit_world_grant(tmp_path):
+def test_owner_only_removes_explicit_world_grant(tmp_path):
     file = tmp_path / "dummy.key"
     file.write_bytes(b"dummy")
     icacls = win_acl._icacls_program()
     subprocess.run([icacls, str(file), "/grant", "*S-1-1-0:R"], check=True, capture_output=True)
 
-    assert win_acl.restrict_to_current_user(file) is True
+    assert win_acl.owner_only(file).applied is True
     found = subprocess.run(
         [icacls, str(file), "/findsid", "*S-1-1-0"],
         capture_output=True, text=True, check=True,
@@ -92,7 +92,7 @@ def test_secure_dir_removes_explicit_world_grant(tmp_path):
         check=True, capture_output=True,
     )
 
-    assert win_acl.secure_dir(folder) is True
+    assert win_acl.secure_dir(folder).applied is True
     found = subprocess.run(
         [icacls, str(folder), "/findsid", "*S-1-1-0"],
         capture_output=True, text=True, check=True,
@@ -129,7 +129,7 @@ def test_icacls_grants_by_sid_not_env_name(tmp_path, monkeypatch):
     for var in ("USERNAME", "USER", "LOGNAME"):
         monkeypatch.setenv(var, "attacker")
 
-    assert win_acl.restrict_to_current_user(f) is True
+    assert win_acl.owner_only(f).applied is True
     joined = " ".join(captured["cmd"])
     assert "*S-1-" in joined
     assert "attacker:" not in joined
@@ -152,7 +152,7 @@ def test_icacls_is_started_from_the_system_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
-    assert win_acl.restrict_to_current_user(f) is True
+    assert win_acl.owner_only(f).applied is True
     program = Path(captured["cmd"][0])
     assert program.is_absolute() and program.is_file()
     assert program.name.lower() == "icacls.exe"

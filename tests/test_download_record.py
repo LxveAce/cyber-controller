@@ -96,7 +96,7 @@ def test_the_record_of_a_download_nothing_was_said_of_has_what_arrived_and_no_mo
 
 def test_a_record_is_kept_to_the_account(monkeypatch):
     secured: list = []
-    monkeypatch.setattr(win_acl, "restrict_to_current_user",
+    monkeypatch.setattr(win_acl, "owner_only",
                         lambda path, **_how: secured.append(os.path.basename(str(path))) or True)
     serve(monkeypatch, {FILE: BODY})
 

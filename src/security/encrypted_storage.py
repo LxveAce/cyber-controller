@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.security.macro_storage_owner import StorageUnavailable, require_storage_owner
-from src.security.win_acl import restrict_to_current_user, secure_dir
+from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
 
@@ -330,7 +330,7 @@ class SecureStorage:
             os.replace(temp, path)
         with contextlib.suppress(OSError):
             os.chmod(path, 0o600)
-        restrict_to_current_user(path)
+        owner_only(path)
         log.info("Secure storage saved: %s", path)
 
     @staticmethod
@@ -345,7 +345,7 @@ class SecureStorage:
                 stream.write(blob)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if private and os.name == "nt" and not restrict_to_current_user(temp):
+            if private and os.name == "nt" and not owner_only(temp).applied:
                 raise StorageUnavailable("editor ciphertext ACL unavailable")
             yield temp
         finally:
@@ -401,7 +401,7 @@ class SecureStorage:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         editor_directory(path.parent)
         windows = os.name == "nt"
-        if windows and not secure_dir(path.parent):
+        if windows and not secure_dir(path.parent).applied:
             raise StorageUnavailable("editor storage directory ACL unavailable")
         with self._stage(path, blob, private=True) as temp:
             if self._entry_revision(path, limit, scope) != expected:

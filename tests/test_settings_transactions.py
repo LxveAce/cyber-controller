@@ -453,7 +453,7 @@ def test_failure_after_replace_reports_error_without_claiming_rollback(app, monk
         raise OSError("fixture post-replace ACL failure")
 
     with monkeypatch.context() as context:
-        context.setattr(settings, "restrict_to_current_user", fail)
+        context.setattr(settings, "owner_only", fail)
         response = post(app, "/api/settings", {"serial": {"default_baud": 9600}})
     assert response.status_code == 500
     assert response.get_json() == {"ok": False, "errors": ["write_failed"]}

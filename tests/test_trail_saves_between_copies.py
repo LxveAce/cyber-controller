@@ -78,7 +78,9 @@ class Copies:
     def __init__(self, folder: Path):
         self.sync = folder / "sync"
         self.sync.mkdir()
-        self.script = folder / "copy.py"
+        # Not copy.py: the script's folder comes first on the path, and that name would stand in
+        # for the standard module of that name in every import of it.
+        self.script = folder / "trail_copy.py"
         self.script.write_text(COPY, encoding="utf-8")
         self.started: dict[str, subprocess.Popen] = {}
 

@@ -5324,7 +5324,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     if decision.selected == "persistent":
         history_path = str(config_dir() / "ble-history")
         try:
-            secured = secure_dir(history_path)
+            secured = secure_dir(history_path).applied
             if os.name != "nt":
                 os.chmod(history_path, 0o700)
                 secured = True
