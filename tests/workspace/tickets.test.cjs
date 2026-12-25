@@ -1,8 +1,6 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {readFileSync} = require("node:fs");
-const {join} = require("node:path");
 const test = require("node:test");
 const {laneOf, createReads, createGate} = require("../../src/ui/web/workspace/kit/tickets.js");
 
@@ -136,15 +134,6 @@ test("rule 6: from committed on, the outcome is kept whatever advanced", () => {
   assert.equal(act.outcome, unknown);
   assert.equal(act.ended, null);
   assert.throws(() => act.settle(unknown), /settled to settled/);
-});
-
-test("rule 7: the shell names the display revision and the document digest apart", () => {
-  const source = readFileSync(join(__dirname, "../../src/ui/web/workspace/kit/routes.js"), "utf8");
-  const has = pattern => pattern.test(source);
-  assert.equal(has(/\+\+serial|let serial|[=!]== serial/), false, "the shared counter is gone");
-  assert.equal(has(/commandTicket|preferenceRead/), false);
-  assert.equal(has(/snapshot\.revision === event\.revision/), true, "display revision");
-  assert.equal(has(/reply\.revision !== revision/), true, "document digest");
 });
 
 test("every phase transition, legal and illegal", () => {

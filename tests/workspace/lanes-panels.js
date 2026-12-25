@@ -6,7 +6,10 @@ for (const name of ["lanes-a", "lanes-b"]) {
     const panels = window.lanesPanels || (window.lanesPanels = {});
     panels[name] = {
       attempt: (id, request = {}) => context.attempt(id, request),
-      emit: (...args) => context.emit(...args)
+      emit: (...args) => context.emit(...args),
+      // Sends a read as asked under the display revision before the one this panel was given.
+      readBehind: id => context.emit({type: "invoke", command: {id, documentId: context.documentId,
+        revision: context.revision - 1, registryRevision: context.registry.revision, request: {}}})
     };
     const read = root.ownerDocument.createElement("button");
     read.type = "button";

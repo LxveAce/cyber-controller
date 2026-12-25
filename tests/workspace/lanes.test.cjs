@@ -305,3 +305,70 @@ test("the page keeps its own reads after an update, beside a palette read of the
     held.release();
     assert.equal(await pageRead, "done " + count);
   });
+
+test("the page refuses a reply asked under an older display revision", {timeout: 45000}, async t => {
+  const view = await open(t);
+  const result = await view.page.evaluate(() => window.lanesPanels["lanes-a"].readBehind("lanes.read"));
+  assert.equal(result, undefined);
+  assert.deepEqual(view.sent.at(-1), {id: "lanes.read", confirm: false, status: 200},
+    "the server answered and only the page refused");
+  assert.doesNotMatch(await raw(view), /"count"/);
+  assert.equal(await view.attempt("lanes-a", "lanes.read"), "done");
+});
+
+test("the server refuses a request sent with a document digest it never issued",
+  {timeout: 45000}, async t => {
+    const view = await open(t);
+    // The display revision moves with it, so the page's own check passes.
+    assert.equal(await update(view), true);
+    assert.equal(await view.attempt("lanes-a", "lanes.mark"), "refused");
+    assert.deepEqual(view.sent.at(-1), {id: "lanes.mark", confirm: false, status: 409});
+    assert.equal(await view.reviews(), 0);
+    assert.equal(await view.status.textContent(),
+      "Refused. The page changed. Check the updated selection and try again.");
+  });
+
+test("STOP ALL reaches the server at once from every path while a reviewed act waits",
+  {timeout: 180000}, async t => {
+    const view = await open(t);
+    const {page, stops} = view;
+    const reached = async (press, what) => {
+      const before = stops.length;
+      await press();
+      await until(() => stops.length > before, what + ": no STOP ALL request");
+    };
+    // The menus list no STOP ALL entry and the toolbar has no STOP ALL tool, so the frame's
+    // button and the palette's own STOP ALL stand for those paths.
+    const paths = {
+      panel: () => page.evaluate(() => { window.lanesPanels["lanes-b"].attempt("stop-all"); }),
+      page: () => page.evaluate(() => { window.lanesPage.latest.stopAll(); }),
+      shortcut: () => page.keyboard.press("Control+Shift+F12"),
+      frame: () => page.locator("#stop-all").click(),
+      palette: async () => {
+        await page.locator("body").press("Control+K");
+        await page.locator("dialog.ws-palette[open] .palette-line .ws-danger").click();
+      }
+    };
+
+    const {held, outcome} = await commit(view);
+    for (const [name, press] of Object.entries(paths)) await reached(press, "committed, " + name);
+    held.release();
+    assert.equal(await outcome, "done");
+    const released = view.log.indexOf("released lanes.mark");
+    assert.ok(view.log.slice(0, released).filter(line => line.startsWith("sent stop")).length >= 5,
+      view.log.join("\n"));
+
+    // A modal review leaves the dialog's own button, the shortcut and a panel's call.
+    const modal = {
+      dialog: () => view.review.locator(".emergency").click(),
+      shortcut: paths.shortcut,
+      panel: paths.panel
+    };
+    for (const [name, press] of Object.entries(modal)) {
+      const asked = view.attempt("lanes-a", "lanes.mark");
+      await view.review.waitFor();
+      await reached(press, "review open, " + name);
+      assert.equal(await asked, "refused");
+      await view.review.waitFor({state: "detached"});
+    }
+  });
