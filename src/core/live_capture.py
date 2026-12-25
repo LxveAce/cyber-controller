@@ -10,7 +10,7 @@ import socket
 import sys
 from collections import deque
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 FILE_SIZE = 2 * 1024 * 1024
 FILE_COUNT = 4
 FRAME_NAMES = tuple(f"frames-{i}.pcap" for i in range(1, FILE_COUNT + 1))
+INDEX_LIMIT = 4096
 RUN_LIMIT = 32
 SNAPLEN = 65535
 MISSING = "Install Npcap on Windows or libpcap on this computer to list capture interfaces."
@@ -270,8 +271,7 @@ class _Ring:
     def rotate(self):
         if not self.files:
             self.folder.mkdir(mode=0o700)
-            with (self.folder / "recording.json").open("xb") as index_file:
-                index_file.write(self.recording.encode())
+            self.recording.write_index()
         if len(self.files) == self.count:
             name = next(iter(self.files))
             stream, frames, _ = self.files.pop(name)
@@ -327,6 +327,15 @@ class Recording:
     created: int
     files: dict[str, str]
     recovered: bool = False
+    remnants: dict[str, str] = field(default_factory=dict)
+
+    def write_index(self):
+        pending = self.folder / "recording.tmp"
+        with pending.open("xb") as index_file:
+            index_file.write(self.encode())
+            index_file.flush()
+            os.fsync(index_file.fileno())
+        pending.replace(self.folder / "recording.json")
 
     def encode(self):
         data = dict(runId=self.folder.name, owner=self.owner, created=self.created, files=self.files)
@@ -337,18 +346,30 @@ class Recording:
     @classmethod
     def recover(cls, folder, size, owner=None, created=None):
         files = {}
+        remnants = {}
+        pending = folder / "recording.tmp"
+        if _regular(pending) and pending.stat().st_nlink == 1:
+            with pending.open("rb") as stream:
+                raw = stream.read(INDEX_LIMIT + 1)
+            if len(raw) <= INDEX_LIMIT:
+                remnants[pending.name] = hashlib.sha256(raw).hexdigest()
         for name in FRAME_NAMES:
             path = folder / name
             if not _regular(path) or path.stat().st_nlink != 1:
                 continue
             with path.open("rb") as stream:
                 data = stream.read(size + 1)
+            if not data:
+                remnants[name] = hashlib.sha256(data).hexdigest()
+                continue
             if len(data) > size or not ClassicFile.recognizes(data[:4]):
                 continue
             files[path.name] = hashlib.sha256(data).hexdigest()
             if created is None:
                 created = int(path.stat().st_mtime)
-        return cls(folder, owner, created, files, recovered=True) if files else None
+        if files or (owner and remnants):
+            return cls(folder, owner, created, files, recovered=True, remnants=remnants)
+        return None
 
     @classmethod
     def load(cls, folder, size=FILE_SIZE):
@@ -361,7 +382,7 @@ class Recording:
         if not _regular(index) or index.stat().st_nlink != 1:
             return None
         with index.open("rb") as stream:
-            raw = stream.read(4097)
+            raw = stream.read(INDEX_LIMIT + 1)
         data = json.loads(raw)
         if not isinstance(data, dict) or data.get("runId") != folder.name:
             return None
@@ -393,7 +414,10 @@ class Recording:
 
     @property
     def subject(self):
-        return f"capture:{self.folder.name}:{hashlib.sha256(self.encode()).hexdigest()}"
+        digest = hashlib.sha256(self.encode())
+        if self.remnants:
+            digest.update(json.dumps(self.remnants, sort_keys=True).encode())
+        return f"capture:{self.folder.name}:{digest.hexdigest()}"
 
 
 class Run:
@@ -484,8 +508,10 @@ class Run:
 
 
 class Captures:
-    def __init__(self, root, source, *, size=FILE_SIZE, count=FILE_COUNT, preview=128):
+    def __init__(self, root, source, *, size=FILE_SIZE, count=FILE_COUNT, preview=128,
+                 accounts=tuple):
         self.root, self.source = root, source
+        self.accounts = accounts
         self.size, self.count, self.preview = size, count, preview
         self.lock = Lock()
         self.latest = None
@@ -502,12 +528,20 @@ class Captures:
                 if recording:
                     self.saved[folder.name] = recording
 
+    def _effective_owner(self, item):
+        if item.owner is not None:
+            return item.owner
+        # Only the configured accounts can establish a sole owner, never the first caller.
+        accounts = self.accounts()
+        return _owner(accounts[0]) if len(accounts) == 1 and accounts[0] else None
+
     def start(self, owner, adapter, expression):
         identity = _owner(owner)
         with self.lock:
             if self.closed or self.latest and self.latest.thread.is_alive():
                 raise Busy("Capture is busy or closing. Stop the current capture first.")
-            if sum(item.owner == identity for item in self.saved.values()) >= RUN_LIMIT:
+            if sum(self._effective_owner(item) == identity
+                   for item in self.saved.values()) >= RUN_LIMIT:
                 raise Busy(f"Recording limit reached. Remove a saved run first ({RUN_LIMIT} max).")
             run = Run(owner, adapter, capture_filter(expression), self)
             run.thread.start()
@@ -520,25 +554,28 @@ class Captures:
         return run.status() if run and run.owner == owner else None
 
     def remember(self, recording):
-        pending = recording.folder / "recording.tmp"
-        with pending.open("xb") as index_file:
-            index_file.write(recording.encode())
-        pending.replace(recording.folder / "recording.json")
+        recording.write_index()
         with self.lock:
             self.saved[recording.folder.name] = recording
 
     def history(self, owner):
         identity = _owner(owner)
         with self.lock:
-            items = [item for item in self.saved.values() if item.owner in (None, identity)]
+            items = [(item, self._effective_owner(item)) for item in self.saved.values()]
         return [dict(runId=item.folder.name, created=item.created, files=list(item.files),
-                     recovered=item.recovered, ownerUnknown=item.owner is None)
-                for item in sorted(items, key=lambda item: item.created, reverse=True)]
+                     recovered=item.recovered, ownerUnknown=account is None)
+                for item, account in sorted(items, key=lambda pair: pair[0].created, reverse=True)
+                if account in (None, identity)]
 
     def _recording(self, owner, run_id):
         with self.lock:
             item = self.saved.get(run_id)
-            if not item or item.owner != _owner(owner):
+            if item is None:
+                raise Unavailable("Choose one of your saved recordings.")
+            account = self._effective_owner(item)
+            if account is None:
+                raise Unavailable(f"Owner unknown. Check captures/live/{item.folder.name}.")
+            if account != _owner(owner):
                 raise Unavailable("Choose one of your saved recordings.")
         if (self.root.is_symlink() or self.root.is_junction()
                 or Recording.load(item.folder, self.size) != item):
@@ -555,13 +592,17 @@ class Captures:
         with self.removal:
             item = self._recording(owner, run_id)
             names = {path.name for path in item.folder.iterdir()}
-            if item.subject != subject or names != {*item.files, "recording.json"}:
+            expected = {*item.files, *item.remnants}
+            if item.owner is not None:
+                expected.add("recording.json")
+            if item.subject != subject or names != expected:
                 raise Unavailable("The recording changed. Nothing was removed.")
             for name in item.files:
                 item.read(name, self.size)
-            for name in item.files:
+            for name in (*item.files, *item.remnants):
                 (item.folder / name).unlink()
-            (item.folder / "recording.json").unlink()
+            if item.owner is not None:
+                (item.folder / "recording.json").unlink()
             item.folder.rmdir()
             with self.lock:
                 del self.saved[run_id]
@@ -595,4 +636,4 @@ class Captures:
 
 
 def build(ctx):
-    return Captures(install.captures_dir() / "live", Pcap())
+    return Captures(install.captures_dir() / "live", Pcap(), accounts=ctx.account_names)

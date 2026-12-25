@@ -245,3 +245,85 @@ def test_legacy_unindexed_file_is_listed_without_assigning_an_owner(tmp_path):
     assert entry["files"] == [name]
     with pytest.raises(live.Unavailable):
         service.file("operator", folder.name, name)
+
+
+@pytest.mark.parametrize("accounts", [("operator",), ("operator", "second")])
+def test_legacy_access_and_limit_follow_the_same_account_rule(tmp_path, monkeypatch, accounts):
+    folder = tmp_path / ("a" * 32)
+    folder.mkdir()
+    name = "frames-1.pcap"
+    (folder / name).write_bytes(classic(1))
+    source = Source()
+    service = live.Captures(tmp_path, source, accounts=lambda: accounts)
+    entry, = service.history("operator")
+    monkeypatch.setattr(live, "RUN_LIMIT", 1)
+    if len(accounts) == 1:
+        assert not entry["ownerUnknown"]
+        assert service.file("operator", folder.name, name) == classic(1)
+        assert not service.history("second")
+        with pytest.raises(live.Busy):
+            service.start("operator", source.adapter, "")
+        subject = service.subject("operator", folder.name)
+        with pytest.raises(live.Unavailable):
+            service.remove("second", folder.name, subject)
+        service.remove("operator", folder.name, subject)
+        assert not folder.exists()
+    else:
+        assert entry["ownerUnknown"]
+        for user in accounts:
+            with pytest.raises(live.Unavailable, match=folder.name):
+                service.file(user, folder.name, name)
+            with pytest.raises(live.Unavailable, match=folder.name):
+                service.subject(user, folder.name)
+            with pytest.raises(live.Unavailable, match=folder.name):
+                service.remove(user, folder.name, "")
+    try:
+        service.start("operator", source.adapter, "")
+        source.ready.wait(5)
+        assert source.ready.is_set()
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("leftover", ["recording.tmp", "frames-2.pcap"])
+def test_reviewed_removal_includes_unchanged_crash_files(tmp_path, leftover):
+    folder = tmp_path / ("b" * 32)
+    folder.mkdir()
+    entry = live.Recording(folder, live._owner("operator"), 10, {})
+    (folder / "recording.json").write_bytes(entry.encode())
+    (folder / "frames-1.pcap").write_bytes(classic(1))
+    extra = folder / leftover
+    extra.write_bytes(b"{" if leftover == "recording.tmp" else b"")
+    service = live.Captures(tmp_path, Source())
+    subject = service.subject("operator", folder.name)
+    original = extra.read_bytes()
+    extra.write_bytes(b"changed")
+    with pytest.raises(live.Unavailable):
+        service.remove("operator", folder.name, subject)
+    assert (folder / "frames-1.pcap").is_file()
+    extra.write_bytes(original)
+    service.remove("operator", folder.name, subject)
+    assert not folder.exists() and not service.history("operator")
+
+
+def test_both_recording_indexes_are_synced_before_publication(tmp_path, monkeypatch):
+    source = Source()
+    service = live.Captures(tmp_path, source)
+    events = []
+    replace = live.Path.replace
+
+    def publish(path, target):
+        events.append((path.name, target.name))
+        return replace(path, target)
+
+    monkeypatch.setattr(live.os, "fsync", lambda fd: events.append(live.os.fstat(fd).st_size))
+    monkeypatch.setattr(live.Path, "replace", publish)
+    run = service.start("operator", source.adapter, "")
+    try:
+        assert source.ready.wait(5)
+        index = run.folder / "recording.json"
+        initial = index.stat().st_size
+    finally:
+        service.close()
+    change = ("recording.tmp", "recording.json")
+    assert events == [initial, change, index.stat().st_size, change]

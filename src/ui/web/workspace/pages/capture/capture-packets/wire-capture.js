@@ -97,11 +97,15 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     return ["starting", "running", "stopping"].includes(run?.state);
   }
 
+  function ownCount() {
+    return run.saved.filter(item => !item.ownerUnknown).length;
+  }
+
   function sync() {
     const active = running();
     adapter.disabled = filter.disabled = ack.disabled = busy || active || !!blocked;
     refresh.disabled = busy;
-    const full = run && run.saved.length >= run.runLimit;
+    const full = run && ownCount() >= run.runLimit;
     const issue = blocked || (full ? "Remove a saved recording to make room." :
       !adapter.value ? "Choose an interface." :
       !ack.checked ? "Acknowledge the recording notice to start." : "");
@@ -109,11 +113,13 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     halt.disabled = !active || run.state === "stopping";
     reason.textContent = active ? "" : issue;
     saved.disabled = busy || active || !saved.value;
-    erase.disabled = saved.disabled;
+    const selected = run?.saved.find(item => item.runId === saved.value);
+    erase.disabled = saved.disabled || !selected || selected.ownerUnknown === true;
     context.requests[list] = {};
     context.requests[follow] = {expression: display.value};
     context.requests[stop] = {runId: active ? run.runId : ""};
-    context.requests[remove] = {runId: saved.value};
+    if (!selected || selected.ownerUnknown) delete context.requests[remove];
+    else context.requests[remove] = {runId: saved.value};
     context.requests[start] = {interface: adapter.value, notice, destination,
       label: adapter.selectedOptions[0]?.dataset.label || "", filter: filter.value,
       acknowledged: ack.checked && !active && !blocked};
@@ -123,8 +129,10 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     files.replaceChildren();
     const entry = run.saved.find(item => item.runId === saved.value);
     if (entry) {
-      add(files, "span", "Saved in captures/live/" + entry.runId);
-      for (const file of entry.files) {
+      const folder = "captures/live/" + entry.runId;
+      add(files, "span", entry.ownerUnknown ?
+        "Owner unknown. Cannot open or remove this recording. Check " + folder : "Saved in " + folder);
+      for (const file of entry.ownerUnknown ? [] : entry.files) {
         button(files, "Analyze " + file, () => analyze(entry.runId, file));
       }
     }
@@ -137,10 +145,11 @@ WorkspaceRoutes.registerExtension("capture-packets", "wire-capture", (root, cont
     saved.replaceChildren();
     for (const item of run.saved) {
       const label = new Date(item.created * 1000).toLocaleString() + " · " + item.runId.slice(0, 8);
-      add(saved, "option", label).value = item.runId;
+      const state = [item.recovered && "Recovered", item.ownerUnknown && "Owner unknown"];
+      add(saved, "option", [...state, label].filter(Boolean).join(" · ")).value = item.runId;
     }
     if (run.saved.some(item => item.runId === previous)) saved.value = previous;
-    capacity.textContent = run.saved.length + " of " + run.runLimit + " recordings";
+    capacity.textContent = ownCount() + " of " + run.runLimit + " recordings";
     showFiles();
   }
 

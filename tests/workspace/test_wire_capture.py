@@ -69,6 +69,22 @@ def start(page):
     return response.json["result"]["runId"]
 
 
+def test_legacy_recording_requires_the_same_erase_review(page, monkeypatch):
+    client, _, service, _, _, post, _ = page
+    credentials = client.application.extensions["cc_web_credentials"]
+    monkeypatch.setattr(type(credentials), "username", "cc-desktop")
+    folder = service.root / ("b" * 32)
+    folder.mkdir(parents=True)
+    (folder / "frames-1.pcap").write_bytes(pcap(*FRAMES))
+    service.saved[folder.name] = live.Recording.load(folder)
+    request = {"runId": folder.name}
+    review = post(REMOVE, request)
+    assert review.status_code == 428 and "Erase" in review.json["consequences"]
+    assert folder.exists()
+    assert post(REMOVE, request, review.json["decision"]).status_code == 200
+    assert not folder.exists()
+
+
 def test_live_rows_stop_and_reopen_in_packets(page):
     client, _, service, _, _, post, boot = page
     run_id = start(page)

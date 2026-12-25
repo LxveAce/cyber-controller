@@ -73,6 +73,7 @@ class FieldContext:
     vault: Callable
     work_dispatch: Callable
     app_version: str
+    account_names: Callable[[], tuple[str, ...]] = tuple
     hub: Any = field(default_factory=_new_hub)
     build_failures: int = field(init=False, default=0)
     _services: dict[str, object] = field(init=False, default_factory=dict)
@@ -255,6 +256,11 @@ def register_field_routes(app, ctx: FieldContext) -> None:
         sdr_listen_api,
         uploads_api,
     )
+
+    # The local web login has one configurable name. It can change while the app runs.
+    credentials = app.extensions.get("cc_web_credentials")
+    if credentials is not None and ctx.account_names is tuple:
+        ctx.account_names = lambda: (credentials.username,)
 
     for api in (
         drive_api, geo_api, hostradio_api, scanners_api, qm_import_api, qm_link_api,
