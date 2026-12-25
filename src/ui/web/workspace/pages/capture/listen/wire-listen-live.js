@@ -49,6 +49,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     "recording or sharing radio audio. The decoder saves its output on this computer."), "input");
   accept.type = "checkbox";
   accept.parentNode.prepend(accept);
+  const withdrawn = add(notice, "span", "", "ws-warning");
+  withdrawn.id = "listen-notice-withdrawn";
+  withdrawn.setAttribute("aria-live", "polite");
+  // A disabled Start cannot take focus, so the reason is tied to the checkbox a keyboard user reaches.
+  accept.setAttribute("aria-describedby", withdrawn.id);
   let acknowledgedHz, acknowledgedMode;
   accept.oninput = () => {
     acknowledgedHz = frequency.valueAsNumber;
@@ -111,7 +116,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   function publish() {
     const requests = context.requests;
     const hz = frequency.valueAsNumber;
-    if (hz !== acknowledgedHz || mode.value !== acknowledgedMode) accept.checked = false;
+    if (accept.checked && (!Object.is(hz, acknowledgedHz) || mode.value !== acknowledgedMode)) {
+      accept.checked = false;
+      withdrawn.textContent = "Frequency or mode changed. Acknowledge the notice again to start.";
+    }
+    if (accept.checked) withdrawn.textContent = "";
     const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";

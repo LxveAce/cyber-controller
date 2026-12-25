@@ -99,10 +99,17 @@ async function workspace(t) {
 }
 
 test("MHz, numbered channels and rapid fractional steps preview before starting", async t => {
-  const {commands, tuning, prefs, preview, visible, start, mhz, channel, mode, accept} = await workspace(t);
+  const {commands, live, tuning, prefs, preview, visible, status, start, mhz, channel, mode, accept} =
+    await workspace(t);
+  await status("Receiver available.");
   await accept.check();
+  assert.ok(await start.isEnabled());
   await mhz.fill("162.55");
   await preview("Channel 7 of 7");
+  await live.getByText("Frequency or mode changed. Acknowledge the notice again to start.").waitFor();
+  assert.ok(!await accept.isChecked());
+  assert.ok(await start.isDisabled());
+  assert.equal(await start.getAttribute("title"), "Acknowledge the notice first.");
   assert.equal(await mode.inputValue(), "nfm");
   await tuning.getByText("Step up").click();
   await preview("162400000 Hz");
@@ -135,6 +142,8 @@ test("MHz, numbered channels and rapid fractional steps preview before starting"
   await mhz.press("ArrowUp");
   await preview("118025000 Hz");
   assert.equal(await mhz.inputValue(), "118.025");
+  assert.ok(await start.isDisabled());
+  await accept.check();
   assert.ok(await start.isEnabled());
   assert.ok(commands.every(c => !["listen.start", "listen.receive", "listen.retune"].includes(c.id)));
 });
@@ -221,6 +230,7 @@ test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and r
   await preview("162400000 Hz");
   await gain.selectOption("14.4");
   await squelch.selectOption("6");
+  await accept.check();
   await start.click();
   await confirm();
   await live.getByText(/Relative quiet.*Gate closed/).waitFor();
@@ -232,12 +242,12 @@ test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and r
 
 test("Wide FM excludes squelch and distinguishes a stalled receiver from a driver failure", async t => {
   const {live, mhz, preview, start, status, squelch, accept, confirm} = await workspace(t);
-  await accept.check();
   for (const [value, reason] of [["100.5", "Receiver audio stopped."], ["100.1", "driver"],
     ["100.3", "index changed"]]) {
     await mhz.fill(value);
     await preview("FM broadcast");
     assert.ok(await squelch.isDisabled());
+    await accept.check();
     await start.click();
     await confirm();
     if (value === "100.5") {
