@@ -73,7 +73,7 @@ async function jobs(t) {
         reply: JSON.parse(response.body)});
     }
     await route.fulfill(response);
-  });
+  }, {socket: true});
   await require("./jobs-peer.cjs")(page, origin, app);
   page.setDefaultNavigationTimeout(90000);
   await page.goto(origin + path);

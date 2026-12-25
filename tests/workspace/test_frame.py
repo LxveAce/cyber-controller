@@ -25,15 +25,13 @@ def test_composition_keeps_one_menubar_and_one_emergency_command():
     assert len(set(re.findall(r' id="([^"]+)"', html))) == html.count(' id="')
     manifest = json.loads(re.search(r'application/json"[^>]*>(.*?)</script>', html, re.S)[1])
     assert manifest["menus"] == ["File", "Edit", "View", "Go", "Run", "Statistics", "Tools", "Help"]
-    assert manifest["toolbar"] == [
-        "open", "save", "start", "stop", "restart", "find", "export", "detach"
-    ]
+    assert "toolbar" not in manifest and "stubs" not in manifest
     by_id = {cmd["id"]: cmd for cmd in manifest["commands"]}
     assert len(by_id) == len(manifest["commands"])
     assert by_id["stop-all"]["dangerClass"] == ["STOP"]
     assert by_id["stop-all"]["shortcut"] == "Ctrl+Shift+F12"
     assert by_id["withdraw"]["dangerClass"] == ["WRITES"]
-    assert all(stub["reason"] for stub in manifest["stubs"])
+    assert by_id["stop-all"]["handler"] == "stopRequested"
 
 
 def test_the_existing_pages_are_a_plain_link_before_any_script_runs():

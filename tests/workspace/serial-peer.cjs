@@ -139,7 +139,7 @@ async function open(t, start) {
     if (event && page.hold) await page.hold(event);
     if (event && page.lose?.(event)) return route.fulfill({status: 502, body: ""});
     return route.fulfill(reply);
-  });
+  }, {socket: true});
 
   return {
     page, errors, posts, origin,

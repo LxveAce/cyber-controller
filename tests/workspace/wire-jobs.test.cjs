@@ -74,7 +74,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
     }
     if (body) last = JSON.parse(response.body);
     await route.fulfill(response);
-  });
+  }, {socket: true});
 
   const peer = await require("./jobs-peer.cjs")(page, origin, app);
   page.setDefaultNavigationTimeout(45000);

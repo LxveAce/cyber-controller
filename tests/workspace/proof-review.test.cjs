@@ -449,6 +449,7 @@ test("joined offline workspace", { skip: !headless && "Set PROOF_REVIEW_HEADLESS
         let rawStatus;
         await t.test(label + " keyboard and fixture replay", async () => {
           await page.keyboard.press("F10");
+          await press(page, "Tab", "existing-pages");
           await press(page, "Tab", "stop-all");
           rawStatus = await walk[spec.slug](page, harness);
           assert.deepEqual(await page.evaluate(() => review.errors), []);
