@@ -36,16 +36,17 @@ WHY = {
 Outcome = Literal["done", "refused", "unknown"]
 
 
-# Reply bodies. Keys above the line are the core's and are not touched.
+# Reply bodies. The first keys of each are the core's and are not touched; the keys after
+# "and" are added here.
 #
 #   done      200  id, documentId, revision, outputs, result
-#                  ---- requestId, type, again?, expires?
+#                  and requestId, type, again?, expires?
 #   review    428  decision, consequences
-#                  ---- requestId
+#                  and requestId
 #   refused   4xx  error, refused, reopen?
-#                  ---- requestId, code, field?
+#                  and requestId, code, field?
 #   unknown   503  error, interrupted
-#                  ---- requestId
+#                  and requestId
 #
 # `revision` in a done reply is the server's document revision, the one the core put there.
 # `requestId` is the request header echoed back, or a server-made id when the header was
