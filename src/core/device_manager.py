@@ -284,7 +284,9 @@ class Refused(WriteResult):
     _DISPOSITION = WriteDisposition.DEFINITELY_NOT_WRITTEN
 
     refusal: Refusal
-    #: Plain words for a person: why nothing was sent. Never the message or a failure's own text.
+    #: Plain words for a person: why nothing was sent. Always the app's own: the words of a
+    #: refusal of the app's, or the manager's for any other failure. Never the message, a
+    #: failure's own text, or a name the board's output gave, which travels in ``doubt``.
     words: str
     #: What the gate's doubt named (``GateWatch.doubt``), for a run that reports a board it held
     #: back. Empty for a gate the app is sure of.
@@ -314,8 +316,8 @@ class Uncertain(WriteResult):
 
     _DISPOSITION = WriteDisposition.DELIVERY_UNCERTAIN
 
-    #: Plain words for a person: that the line may have gone. Never the message or a failure's
-    #: own text.
+    #: Plain words for a person: that the line may have gone. Always the manager's own, never
+    #: the message or a failure's own text.
     words: str
     #: The failure behind it, for the log. Not shown.
     cause: BaseException | None = None
@@ -338,11 +340,13 @@ GATE_LINK_CHANGED = " Nothing was sent. ".join(_LINK_CHANGED)
 class PortGated(SendRefused):
     """The board is waiting at its Dead Man's Switch gate. Only an unlock may be written, and
     not even that while the gate asks to confirm an erase, which the words say first. *doubt*
-    is the gate's doubt, which they say then."""
+    is the gate's doubt, which they say then. ``own_words`` are the same words with no name in
+    them that the board's output gave: they say "something" where the words name the doubt."""
 
     def __init__(self, port: str, *, erase_asked: bool = False,
                  doubt: tuple[str, ...] = (), relay: bool = False, uncertain: bool = False,
                  awaiting_prompt: bool = False) -> None:
+        own_words = None
         if uncertain:
             words = GATE_MASK_UNCERTAIN.format(port=port)
         elif awaiting_prompt:
@@ -355,11 +359,13 @@ class PortGated(SendRefused):
                      "Restart the board to get its unlock prompt back.")
         elif doubt:
             words = GATE_IN_DOUBT.format(port=port, names=" and ".join(doubt), most=MOST_WRONG)
+            own_words = GATE_IN_DOUBT.format(port=port, names="something", most=MOST_WRONG)
         else:
             words = (f"{port} is waiting at its Dead Man's Switch prompt. Nothing was sent. "
                      "Unlock the board first.")
         super().__init__(words)
         self.doubt = doubt
+        self.own_words = own_words or words
 
 
 def gate_is_sure(watch: GateWatch) -> bool:
@@ -499,6 +505,9 @@ class NotIdentified(SendRefused):
             "automatically. Press Identify for that board first.")
 
 
+#: Why nothing was sent to a device that has no channel for a message of this kind.
+NO_CHANNEL = "The device on {port} has no {channel} channel."
+
 #: What :func:`_receipt_on` gives for a failure that carries no receipt at all.
 _NO_RECEIPT = object()
 
@@ -528,6 +537,8 @@ PORT_TOOK_NONE = "The port failed before it took any of this. Nothing was sent."
 #: ... of a line refused before the port for a character the line cannot carry.
 CANNOT_CARRY = ("This holds a character a board's command line does not take: a control "
                 "character, or one its encoding cannot carry. Nothing was sent.")
+#: ... of a failure in the app before the write began, which no byte can have followed.
+NOT_BEGUN = "The app failed before this was written. Nothing was sent."
 #: ... of a write that failed in a way that does not say whether any of it left.
 MAY_HAVE_GONE = ("The write failed after it began. Some or all of it may have reached the "
                  "board.")
@@ -542,7 +553,7 @@ def _what_failed(failure: BaseException, receipt: object) -> Refused | Uncertain
     receipt may have put the line on the board. Never raises."""
     if receipt is _NO_RECEIPT:
         if isinstance(failure, PortGated):
-            return Refused(Refusal.GATE, str(failure), failure.doubt, failure)
+            return Refused(Refusal.GATE, failure.own_words, failure.doubt, failure)
         if isinstance(failure, SendRefused):
             return Refused(Refusal.DECLINED, str(failure), cause=failure)
         if isinstance(failure, ValueError):
@@ -2211,10 +2222,10 @@ class DeviceManager:
         with self._lock:
             wire = self._wires.get(port)
         own = wire is not None and wire.conn is conn
-        line_open = True
+        line_open, began = True, False
 
         def put() -> bool:
-            nonlocal line_open
+            nonlocal line_open, began
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
                    and not conn.dtr_taken)
@@ -2231,6 +2242,7 @@ class DeviceManager:
             written = False
             try:
                 confirm_write = before_write() if before_write is not None else None
+                began = True
                 # Recorded before the confirmation runs: a line that went is never taken back.
                 written = self._put(conn, dev, what)
                 if written and confirm_write is not None:
@@ -2256,9 +2268,14 @@ class DeviceManager:
         try:
             if not self._admitted(port, conn, origin, put, bound, stop):
                 channel = "byte" if isinstance(what, bytes) else "text command"
-                raise SendRefused(f"The device on {port} has no {channel} channel.")
+                raise SendRefused(NO_CHANNEL.format(port=port, channel=channel))
         except Exception as failure:
-            return _what_failed(failure, _receipt_on(failure))
+            if began:
+                return _what_failed(failure, _receipt_on(failure))
+            # Nothing was handed to the port, whatever the failure carries or says.
+            if isinstance(failure, SendRefused):
+                return _what_failed(failure, _NO_RECEIPT)
+            return Refused(Refusal.DECLINED, NOT_BEGUN, cause=failure)
         if stop:
             with self._lock:
                 device = self._devices.get(port)
@@ -2380,6 +2397,9 @@ class DeviceManager:
         Raises:
             SendRefused: Not admitted, *conn* was replaced, or it has no byte channel.
         """
+        if conn is None:
+            # Without a connection to send on, send would take the port's live one.
+            raise SendRefused(NO_CHANNEL.format(port=port, channel="byte"))
         self._send_as_before(port, payload, origin=origin, only_on=conn, stop=None)
 
     def identify(self, port: str, *, origin: Origin, timeout: float = 0.8,

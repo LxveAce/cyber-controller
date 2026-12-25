@@ -5,6 +5,7 @@ always gave. Fake ports stand in for every board; nothing is opened.
 from __future__ import annotations
 
 import logging
+import threading
 
 import pytest
 
@@ -129,7 +130,7 @@ def test_a_gate_in_doubt_gives_what_its_doubt_named(monkeypatch):
     sent = env.dm.send("COM3", "help", origin=PERSON)
 
     assert (sent.refusal, sent.doubt) == (Refusal.GATE, (PORTAL,))
-    assert PORTAL in sent.words and env.wire() == []
+    assert PORTAL not in sent.words and PORTAL in str(sent.cause) and env.wire() == []
 
 
 @pytest.mark.parametrize("air", [(), (PORTAL,)], ids=["sure", "in doubt"])
@@ -368,6 +369,18 @@ def _confirm_fails(_env: Env) -> dict:
     return {"before_write": lambda: _breaks}
 
 
+class CheckBroke(Exception):
+    pass
+
+
+def _check_breaks(*_args):
+    raise CheckBroke("scanap secret was not checked")
+
+
+def _before_write_breaks(_env: Env) -> dict:
+    return {"before_write": _check_breaks}
+
+
 #: name: (the board, the origin, the extra arguments each door is handed, and what the old door
 #: raises today, or None where it returns)
 CASES = {
@@ -378,6 +391,7 @@ CASES = {
     "closed after the run began": (on_a_bench(), PERSON, _bound_elsewhere, SendRefused),
     "declined before the write": (on_a_bench(), PERSON, _declines, SendRefused),
     "confirmation failed": (on_a_bench(), PERSON, _confirm_fails, ListenerBroke),
+    "check before the write failed": (on_a_bench(), PERSON, _before_write_breaks, CheckBroke),
     "no channel": (on_a_bench(firmware="bluejammer"), PERSON, None, SendRefused),
     "port took none": (on_a_port_that_takes(0), PERSON, None, IncompleteSerialWrite),
     "port took some": (on_a_port_that_takes(1), PERSON, None, IncompleteSerialWrite),
@@ -386,10 +400,13 @@ CASES = {
 LINE_ONLY = {
     "control character": (on_a_port_that_takes(None), PERSON, None, ValueError),
     "stopped first": (on_a_bench(), PERSON, lambda _env: {"unless": lambda: True}, SendRefused),
+    "stop check failed": (on_a_bench(), PERSON, lambda _env: {"unless": _check_breaks},
+                          CheckBroke),
 }
 BYTES = {name: case for name, case in CASES.items()
          if name not in ("closed after the run began", "declined before the write",
-                         "confirmation failed", "no channel")}
+                         "confirmation failed", "check before the write failed",
+                         "no channel")}
 BYTES["no byte channel"] = (on_a_bench(board=lambda: NoByteChannel("COM3")), PERSON, None,
                             SendRefused)
 BYTES["replaced connection"] = (on_a_bench(), PERSON, None, SendRefused)
@@ -470,3 +487,84 @@ def test_a_stop_held_at_a_gate_keeps_the_gates_doubt(monkeypatch, air, door):
             env.dm.send_interrupt("COM3", 3, origin=PERSON, stop=stopping)
 
     assert stopping.held == air and env.wire() == []
+
+
+@pytest.mark.parametrize("check", ["before_write", "unless"])
+def test_a_check_that_fails_before_the_write_is_refused_and_nothing_went(monkeypatch, check):
+    env = on_a_bench()(monkeypatch)
+
+    sent = env.dm.send("COM3", "scanap secret", origin=PERSON, **{check: _check_breaks})
+
+    assert type(sent) is Refused and sent.refusal is Refusal.DECLINED
+    assert type(sent.cause) is CheckBroke
+    assert "scanap" not in sent.words and "checked" not in sent.words
+    assert env.wire() == []
+
+
+def test_a_frame_handed_no_connection_is_refused_as_it_always_was(monkeypatch):
+    env = on_a_bench()(monkeypatch)
+
+    with pytest.raises(SendRefused) as refused:
+        env.dm.send_bytes("COM3", None, b"\x94\xc3", origin=PERSON)
+
+    assert type(refused.value) is SendRefused
+    assert str(refused.value) == "The device on COM3 has no byte channel."
+    assert env.wire() == []
+
+
+class _Waits:
+    """The port's write lock, which says when a thread other than the one that made it asks
+    for it."""
+
+    def __init__(self, lock) -> None:
+        self.lock = lock
+        self.owner = threading.get_ident()
+        self.asked = threading.Event()
+
+    def __enter__(self):
+        if threading.get_ident() != self.owner:
+            self.asked.set()
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
+SENDS = {
+    "send_text": lambda dm, conn: dm.send_text("COM3", "help", origin=PERSON),
+    "send_interrupt": lambda dm, conn: dm.send_interrupt("COM3", 2, origin=PERSON),
+    "send_bytes": lambda dm, conn: dm.send_bytes("COM3", conn, b"\x94\xc3", origin=PERSON),
+    "send": lambda dm, conn: dm.send("COM3", "help", origin=PERSON),
+}
+
+
+@pytest.mark.parametrize("door", SENDS)
+def test_a_connection_replaced_while_the_send_waits_for_the_port_gets_nothing(monkeypatch,
+                                                                             door):
+    bench = Bench(monkeypatch)
+    board = bench.plug()
+    wire = bench.dm._wires["COM3"]
+    wire.lock = waits = _Waits(wire.lock)
+    replacement = Board("COM3")
+    came = []
+
+    def call():
+        try:
+            came.append(SENDS[door](bench.dm, board))
+        except Exception as failure:
+            came.append(failure)
+
+    with waits:
+        sender = threading.Thread(target=call)
+        sender.start()
+        assert waits.asked.wait(5)
+        bench.replace(board, replacement)
+    sender.join(5)
+
+    [result] = came
+    words = "The connection on COM3 was closed. Nothing was sent."
+    if door == "send":
+        assert (type(result), result.refusal, result.words) == (Refused, Refusal.DECLINED, words)
+    else:
+        assert (type(result), str(result)) == (SendRefused, words)
+    assert (board.wire, replacement.wire) == ([], [])
