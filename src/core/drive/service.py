@@ -91,16 +91,21 @@ class _BoardRecorder(DriveRecorder):
         for row in saved_boards(store, session):
             self._boards[row["port"]].update(row)
         cursor = 0
+        damaged = 0
         while True:
             page = store.read(session.id, "observations", cursor, 4096)
             for row in page.rows:
-                obs = Observation.from_json(row)
+                try:
+                    obs = Observation.from_json(row)
+                except ValueError:
+                    damaged += 1
+                    continue
                 if obs.source.family == "board":
                     self._seen.add((obs.kind, obs.key))
             if len(page.rows) < 4096:
                 break
             cursor = page.next_cursor
-        super().__init__(store, session, position, prefs, health)
+        super().__init__(store, session, position, prefs, health, damaged=damaged)
 
     def on_observation(self, obs):
         if obs.source.family == "board":

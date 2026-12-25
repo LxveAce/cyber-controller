@@ -190,6 +190,7 @@ class _Part:
 
 _STREAMS = {"observations": Observation, "alerts": Alert, "mesh_packets": MeshPacket, "track": TrackPoint}
 _WRITE_ERROR = "Cannot save the recording."
+_UNREAD_SUFFIX = " could not be read. The rest are in use."
 _BATTERY = "Low battery. Recording saved."
 _BATTERY_ERROR = "Low battery. Save failed."
 
@@ -303,7 +304,8 @@ class DriveRecorder:
         with cls._active_lock:
             return cls._active.get((store, session_id))
 
-    def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health):
+    def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health,
+                 *, damaged=0):
         if session.origin == "import" or session.state == "discarded":
             raise ValueError("session cannot be recorded")
         self.store = store
@@ -314,7 +316,6 @@ class DriveRecorder:
         policy = prefs.get("row_policy", session.row_policy)
         if policy not in ("representative", "full"):
             raise ValueError("invalid row policy")
-        self.session = replace(session, state="running", stopped_at=None, row_policy=policy)
         self._lock = Lock()
         self._writer = Lock()
         self._stop = Event()
@@ -322,7 +323,8 @@ class DriveRecorder:
         self._counts = dict.fromkeys(("wifi", "ble", "bt", "aircraft", "mesh", "alerts",
                                       "rows", "placed", "unplaced", "ignored", "dropped"), 0)
         self._counts.update(session.counts)
-        self._warnings = {w.text: _Occurrence(w) for w in session.warnings if w.lasting}
+        warnings = tuple(w for w in session.warnings if not w.text.endswith(_UNREAD_SUFFIX))
+        self._warnings = {w.text: _Occurrence(w) for w in warnings if w.lasting}
         self._missed_evidence = 0
         self._lost = self._restored = None
         self._recovery = None
@@ -347,11 +349,13 @@ class DriveRecorder:
                 cursor = 0
                 while True:
                     page = store.read(session.id, stream, cursor, 10_000)
+                    damaged += page.dropped
                     if stream == "alerts":
                         for row in page.rows:
                             try:
                                 alert = Alert.from_json(row)
                             except ValueError:
+                                damaged += 1
                                 continue
                             self._alert_versions[alert.id] = (alert.count, alert.last_seen)
                     cursor = page.next_cursor
@@ -362,6 +366,13 @@ class DriveRecorder:
                 self._aircraft.put(row["icao"], row)
             for row in store.read(session.id, "mesh_nodes", 0, 20_000).rows:
                 self._nodes.put((row["network"], row["node_id"].lower()), row)
+        if damaged:
+            rows = "row" if damaged == 1 else "rows"
+            text = f"{damaged} saved {rows}{_UNREAD_SUFFIX}"
+            self._warn("storage", text, lasting=True)
+            warnings = (*warnings, self._warnings[text].warning)
+        self.session = replace(session, state="running", stopped_at=None, row_policy=policy,
+                               warnings=warnings)
         store.save(self.session)
         self.evidence = drive_evidence(store, session.id)
         with self._active_lock:
