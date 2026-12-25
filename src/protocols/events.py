@@ -50,7 +50,8 @@ class Range:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Length:
-    """The fewest and the most characters a ``str`` field takes."""
+    """The fewest and the most a field that can grow takes: the characters of a ``str``, the
+    bytes of a ``bytes``, or the items of a tuple of any number."""
 
     lo: int
     hi: int
@@ -291,8 +292,9 @@ def _exactly(kind: type, bound: Range | Length | None) -> _Refusal:
         if isinstance(bound, Range) and not bound.lo <= value <= bound.hi:
             return "range", f"is outside {bound.lo} to {bound.hi}"
         if isinstance(bound, Length) and not bound.lo <= len(value) <= bound.hi:
-            return "length", f"is not {bound.lo} to {bound.hi} characters long"
+            return "length", f"is not {bound.lo} to {bound.hi} {unit} long"
         return None
+    unit = "bytes" if kind is bytes else "characters"
     return refusal
 
 
@@ -302,12 +304,16 @@ def _instance(kind: type) -> _Refusal:
     return refusal
 
 
-def _each(items: tuple[_Refusal, ...], repeated: bool) -> _Refusal:
+def _each(items: tuple[_Refusal, ...], count: Length | None) -> _Refusal:
+    """The check of a tuple: of any number of one item within *count*, or of *items* in turn
+    when there is no count."""
     def refusal(value: object):
-        if type(value) is not tuple or not (repeated or len(value) == len(items)):
+        if type(value) is not tuple or not (count or len(value) == len(items)):
             return "kind", "is not a tuple of its items"
+        if count and not count.lo <= len(value) <= count.hi:
+            return "length", f"does not hold {count.lo} to {count.hi} items"
         for at, item in enumerate(value):
-            refused = items[0 if repeated else at](item)
+            refused = items[0 if count else at](item)
             if refused is not None:
                 return refused[0], f"holds an item that {refused[1]}"
         return None
@@ -347,26 +353,30 @@ def _refusal_of(hint: object, where: str, bounds: tuple = ()) -> _Refusal:
         inner, *stated = typing.get_args(hint)
         return _refusal_of(inner, where, tuple(
             note for note in stated if isinstance(note, (Range, Length))))
-    if hint is str:
-        if len(bounds) != 1 or not isinstance(bounds[0], Length):
-            raise TypeError(f"{where} is a str and states no Length, or more than its Length")
-        return _exactly(str, bounds[0])
+    # A value that can grow states how far, so what a record can weigh is known from its
+    # class alone. A number is one of those: an int has no largest value of its own.
+    items = typing.get_args(hint) if origin is tuple else ()
+    grows = None
     if hint is int:
-        if len(bounds) > 1 or any(isinstance(bound, Length) for bound in bounds):
-            raise TypeError(f"{where} is an int and takes one Range and no Length")
-        return _exactly(int, bounds[0] if bounds else None)
-    if bounds:
-        raise TypeError(f"{where} states a Range or a Length on what is no int or str itself")
+        grows = Range
+    elif hint in (str, bytes) or items[1:] == (Ellipsis,):
+        grows = Length
+    if grows is not None and not (len(bounds) == 1 and type(bounds[0]) is grows):
+        raise TypeError(f"{where} can grow, and states no {grows.__name__} for how far, or "
+                        "more than the one")
+    if grows is None and bounds:
+        raise TypeError(f"{where} states a Range or a Length on what takes neither")
+    if hint in (str, bytes, int):
+        return _exactly(hint, bounds[0])
     if origin in (typing.Union, types.UnionType):
         options = typing.get_args(hint)
         return _one_of(tuple(_refusal_of(option, where) for option in options
                              if option is not type(None)), type(None) in options, _said(hint))
-    if origin is tuple and typing.get_args(hint):
-        items = typing.get_args(hint)
-        repeated = len(items) == 2 and items[1] is Ellipsis
-        return _each(tuple(_refusal_of(item, where) for item in items[:1 if repeated else None]),
-                     repeated)
-    if hint in (float, bool, bytes, Mac):
+    if grows is Length:
+        return _each((_refusal_of(items[0], where),), bounds[0])
+    if items:
+        return _each(tuple(_refusal_of(item, where) for item in items), None)
+    if hint in (float, bool, Mac):
         return _exactly(hint, None)
     if isinstance(hint, type) and (issubclass(hint, Enum) or "_CHECKS" in vars(hint)):
         return _instance(hint)
@@ -374,7 +384,8 @@ def _refusal_of(hint: object, where: str, bounds: tuple = ()) -> _Refusal:
     # or could hold what no reader was told to expect.
     raise TypeError(f"{where} is built from {hint!r}. A field is a str, int, float, bool, bytes, "
                     "Mac, an enum, a record, a tuple of those with its item type stated, or "
-                    "one of those or None")
+                    "one of those or None. A str, bytes and a tuple of any number state a "
+                    "Length, and an int a Range")
 
 
 def _holds_text(hint: object) -> bool:

@@ -165,16 +165,16 @@ def test_every_kind_of_field_the_rule_takes_can_be_declared_and_built():
     @record
     class Whole(Event):
         text: Annotated[str, Length(1, 4)]
-        count: int
+        count: Annotated[int, Range(-9, 9)]
         level: Annotated[int, Range(0, 9)] | None
         ratio: float
         flag: bool
-        blob: bytes
+        blob: Annotated[bytes, Length(0, 4)]
         address: Mac
         colour: Colour
         inner: Inner
-        words: tuple[Annotated[str, Length(0, 4)], ...]
-        pair: tuple[int, Mac]
+        words: Annotated[tuple[Annotated[str, Length(0, 4)], ...], Length(0, 3)]
+        pair: tuple[Annotated[int, Range(0, 9)], Mac]
         either: Mac | Colour | None
         fixed: ClassVar[int] = 3
 
@@ -195,6 +195,32 @@ def test_every_kind_of_field_the_rule_takes_can_be_declared_and_built():
         dataclasses.replace(made, words=("abcde",))
 
 
+@pytest.mark.parametrize("hint", [
+    int, int | None, bytes, bytes | None, Annotated[bytes, "a note is not a length"],
+    tuple[Annotated[int, Range(0, 9)], ...], tuple[Mac, ...] | None, tuple[int, Mac],
+    Annotated[tuple[int, ...], Length(0, 4)], Annotated[tuple[bytes, ...], Length(0, 4)],
+    tuple[tuple[Mac, ...], Mac],
+], ids=repr)
+def test_a_field_that_can_grow_and_states_no_bound_fails_when_it_is_declared(hint):
+    namespace = {"__annotations__": {"extra": hint}, "__module__": __name__}
+    with pytest.raises(TypeError, match=r"Unbounded\.extra .*(Range|Length)"):
+        record(type("Unbounded", (Sighting,), namespace))
+
+
+def test_bytes_and_a_tuple_of_any_number_hold_no_more_than_they_state():
+    @record
+    class Bounded(Sighting):
+        blob: Annotated[bytes, Length(1, 4)]
+        places: Annotated[tuple[Mac, ...], Length(0, 2)]
+
+    assert Bounded(blob=b"abcd", places=(ADDRESS, ADDRESS)).places == (ADDRESS, ADDRESS)
+    for given in (dict(blob=b"", places=()), dict(blob=b"abcde", places=()),
+                  dict(blob=b"a", places=(ADDRESS,) * 3)):
+        with pytest.raises(ValueError, match=r"^Bounded\.(blob|places) "):
+            Bounded(**given)
+    assert Bounded.of("a_parser", blob=b"a" * 4096, places=()) is None
+
+
 def test_a_bare_str_field_fails_when_it_is_declared():
     with pytest.raises(TypeError, match=r"Bare\.name .*Length"):
         @record
@@ -211,6 +237,8 @@ def test_a_bare_str_field_fails_when_it_is_declared():
     Annotated[str, Range(0, 3)], Annotated[int, Length(0, 3)], Annotated[bool, Range(0, 1)],
     Annotated[Mac, Length(17, 17)], Annotated[int | None, Range(0, 3)],
     Annotated[tuple[int, ...], Range(0, 3)], Annotated[str, Length(0, 3), Length(0, 4)],
+    Annotated[bytes, Range(0, 3)], Annotated[float, Length(0, 3)],
+    Annotated[tuple[Mac, Mac], Length(0, 2)], Annotated[int, Range(0, 3), Range(0, 4)],
 ], ids=repr)
 def test_a_bound_on_a_field_it_cannot_bound_fails_when_it_is_declared(hint):
     namespace = {"__annotations__": {"extra": hint}, "__module__": __name__}
@@ -287,7 +315,7 @@ def test_a_class_that_is_not_under_event_fails_when_it_is_declared():
     with pytest.raises(TypeError, match=r"Apart .*Event"):
         @record
         class Apart:
-            count: int
+            count: Annotated[int, Range(0, 9)]
 
 
 def test_old_keys_that_name_no_field_fail_when_the_class_is_declared():
@@ -315,7 +343,7 @@ def test_a_record_states_a_rule_between_fields_in_check_and_nowhere_else():
     with pytest.raises(TypeError, match=r"Own .*check"):
         @record
         class Own(Sighting):
-            count: int
+            count: Annotated[int, Range(0, 9)]
 
             def __post_init__(self):
                 pass
@@ -326,7 +354,7 @@ def test_a_method_that_calls_super_with_no_arguments_fails_when_the_class_is_dec
     with pytest.raises(TypeError, match=r"Calls\.check .*super"):
         @record
         class Calls(Sighting):
-            count: int
+            count: Annotated[int, Range(0, 9)]
 
             def check(self):
                 super().__init__()
@@ -334,7 +362,7 @@ def test_a_method_that_calls_super_with_no_arguments_fails_when_the_class_is_dec
     with pytest.raises(TypeError, match=r"Calls\.words .*super"):
         @record
         class Calls(Sighting):  # noqa: F811
-            count: int
+            count: Annotated[int, Range(0, 9)]
 
             @property
             def words(self):
