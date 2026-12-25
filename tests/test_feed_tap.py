@@ -1250,6 +1250,43 @@ def test_a_close_refused_from_inside_a_line_callback_leaves_the_feed_up(rig):
     assert [heard.seq for heard in inbox.heards] == [1, 2], "a refused close shut the feed"
 
 
+@pytest.mark.parametrize("mailbox", [{}, {"queue": 4, "at_close": AtClose.DROP}],
+                         ids=["on the reader's thread", "on a mailbox's thread"])
+def test_a_close_from_inside_a_handler_of_the_feed_is_refused_before_anything_is_fenced(
+        rig, mailbox):
+    """A close waits for every call of the feed's handlers, so it cannot be asked for from
+    inside one. It is refused before anything is fenced: lines are still read, the feed is
+    up, and a close from outside still works."""
+    ingestor, connection = rig.wire(Says({"said": Stopped(word="said")}))
+    answers = []
+
+    def closer(event, heard):
+        try:
+            ingestor.close()
+        except RuntimeError as refusal:
+            answers.append(str(refusal))
+        else:
+            answers.append("closed")
+
+    ingestor.feed.on(closer, Stopped, name="a handler that closes", **mailbox)
+    box = drain(ingestor.feed)
+
+    connection.feed("said")
+    settle(ingestor.feed)
+    connection.feed("said")
+    settle(ingestor.feed)
+
+    assert [heard.seq for heard in box.heards] == [1, 2], "a refused close fenced the lines"
+    assert answers == ["a handler cannot close the ingestor from inside its own call"] * 2
+    assert ingestor.feed_closing is None
+    listen(ingestor.feed)
+
+    ingestor.close()
+
+    assert_shut(ingestor.feed)
+    assert ingestor.feed_closing is not None and ingestor.feed_closing.wait(PATIENCE)
+
+
 def test_a_second_close_does_not_log_the_first_ones_loss_again(rig, caplog):
     inside, free = threading.Event(), threading.Event()
 

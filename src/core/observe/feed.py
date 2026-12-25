@@ -475,6 +475,13 @@ class EventFeed:
         with self._lock:
             return tuple(reader.state() for reader in self._readers)
 
+    def in_handler(self) -> bool:
+        """Whether the calling thread is inside a call of one of this feed's handlers, on a
+        reader's thread or on a mailbox's. Whoever is about to wait for those calls asks
+        first, since from inside one of them the wait would be for itself."""
+        with self._lock:
+            return self._inside(self._readers)
+
     def idle(self, timeout: float | None = None) -> bool:
         """Wait until no mailbox holds a record and no handler is inside a call. False when
         *timeout* seconds pass first.
@@ -528,9 +535,16 @@ class EventFeed:
             return reader.closing
 
     def _not_inside(self, readers: tuple[_Reader, ...], act: str) -> None:
-        me = threading.get_ident()
-        if any(me == thread for reader in readers for thread, _ in reader.running):
+        if self._inside(readers):
             raise RuntimeError(f"a handler cannot {act} from inside its own call")
+
+    @staticmethod
+    def _inside(readers: tuple[_Reader, ...]) -> bool:
+        """Whether the calling thread is inside a call of one of *readers*. The lock is
+        held. A listening stays listed until its last call has ended, so the feed's own
+        list misses no call."""
+        me = threading.get_ident()
+        return any(me == thread for reader in readers for thread, _ in reader.running)
 
     def _is_idle(self) -> bool:
         return not any(reader.items or reader.running for reader in self._readers)

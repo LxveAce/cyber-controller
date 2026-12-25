@@ -304,6 +304,44 @@ def test_a_full_mailbox_lets_its_oldest_go_and_counts_it(feed, held):
         state(name="slow", queue=3, at_close=AtClose.DRAIN, dropped=3))
 
 
+def test_a_thread_can_ask_whether_it_is_inside_one_of_the_feeds_handlers(feed, held):
+    other, slow, asked = EventFeed(), held(), {}
+    feed.on(lambda event, heard: asked.update(inline=(feed.in_handler(), other.in_handler())),
+            Ready, name="said")
+    feed.on(lambda event, heard: asked.update(box=feed.in_handler()), Ready, name="box",
+            queue=2, at_close=AtClose.DROP)
+    feed.on(slow, ApSeen, name="slow", queue=2, at_close=AtClose.DROP)
+
+    assert feed.in_handler() is False
+    feed.publish(seen(), heard(1, 1), "")
+    assert slow.entered.wait(PATIENCE)
+    assert feed.in_handler() is False, "another thread's call was taken for this one's"
+    feed.publish(ready(), heard(1, 2), "")
+    slow.free.set()
+    assert feed.idle(PATIENCE)
+
+    assert asked == {"inline": (True, False), "box": True}
+    assert feed.in_handler() is False
+
+
+def test_a_handler_whose_listening_closed_under_it_is_still_inside_its_call(feed):
+    entered, go_on, asked = threading.Event(), threading.Event(), []
+
+    def slow(event, heard):
+        entered.set()
+        assert go_on.wait(PATIENCE)
+        asked.append(feed.in_handler())
+
+    box = feed.on(slow, name="slow", queue=2, at_close=AtClose.DROP)
+    feed.publish(seen(), heard(1, 1), "")
+    assert entered.wait(PATIENCE)
+
+    closing = box.close()
+    go_on.set()
+
+    assert closing.wait(PATIENCE) and asked == [True]
+
+
 def test_a_handler_inside_a_call_is_in_flight_before_any_close(feed, held):
     slow = held()
     box = feed.on(slow, name="slow", queue=2, at_close=AtClose.DROP)
