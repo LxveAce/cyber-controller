@@ -1,14 +1,23 @@
 """On every route that writes a Flipper's firmware, qFlipper-cli is found or fetched and the
 firmware is taken out of its package first, then the Flipper is held, then the write is
-marked, then qFlipper-cli is started. No tool runs and no port opens: the
-board, the release, the download and qFlipper-cli are stood in for.
+marked, then qFlipper-cli is started. A stop is heard while qFlipper is fetched. No tool runs,
+no port opens and nothing is downloaded: the board, the release, the download, the answers of
+the update server and qFlipper-cli are stood in for.
 """
 from __future__ import annotations
+
+import hashlib
+import io
+import os
+import zipfile
 
 import pytest
 
 from src.core import flash_core, qflipper_tool, tool_process
-from tests.test_tool_start_states_what_it_touches import PORT, a_flipper_flash
+from src.core.flash_engine import STOPPED_CANCELLED
+from tests.test_tool_start_states_what_it_touches import FLIPPER_ROUTES, PORT, a_flipper_flash
+
+REAL_PROVISION = qflipper_tool.provision_qflipper
 
 
 def a_flipper_profile_written_for_esptool(monkeypatch, tmp_path):
@@ -78,6 +87,108 @@ def test_the_esptool_route_refuses_a_busy_flipper_with_nothing_marked_or_started
                                "for it to end, then try again.")
     with qflipper_tool.the_flipper("firmware flash"):
         pass
+
+
+def a_portable_zip() -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as zf:
+        zf.writestr("qFlipper/qFlipper-cli.exe", b"CLI OF A TEST")
+        zf.writestr("qFlipper/readme.txt", os.urandom(4096))
+    return data.getvalue()
+
+
+class AnAnswer:
+    """The update server's answer to the download, read a piece at a time. *heard* is told of
+    each piece as it is read."""
+
+    def __init__(self, body: bytes, heard):
+        self.pieces = [body[i:i + 1024] for i in range(0, len(body), 1024)]
+        self.read_pieces = 0
+        self.heard = heard
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, _size=-1):
+        if self.read_pieces == len(self.pieces):
+            return b""
+        piece = self.pieces[self.read_pieces]
+        self.read_pieces += 1
+        self.heard(self.read_pieces)
+        return piece
+
+
+def a_fetch_stood_in_for(monkeypatch, tmp_path, heard):
+    """The real fetch of qFlipper into *tmp_path*, which can fetch on any system and whose CLI
+    launches, with the download answered by an ``AnAnswer``."""
+    body = a_portable_zip()
+    answer = AnAnswer(body, heard)
+    monkeypatch.setattr(qflipper_tool, "provision_qflipper", REAL_PROVISION)
+    monkeypatch.setattr(qflipper_tool, "can_provision", lambda: True)
+    monkeypatch.setattr(qflipper_tool, "_launches", lambda cli: True)
+    monkeypatch.setattr(qflipper_tool, "_resolve_portable", lambda log, timeout: (
+        "https://example.invalid/q.zip", hashlib.sha256(body).hexdigest(), "9.9.9"))
+    monkeypatch.setattr(qflipper_tool.urllib.request, "urlopen",
+                        lambda request, timeout=None: answer)
+    folder = tmp_path / "qflipper-home"
+    monkeypatch.setenv("CC_QFLIPPER_DIR", str(folder))
+    return answer, folder
+
+
+@pytest.mark.parametrize("backend", FLIPPER_ROUTES)
+def test_a_cancel_during_the_download_is_heard_at_the_next_piece(
+        monkeypatch, tmp_path, backend):
+    engine, profile, cli = a_flipper_flash(monkeypatch, tmp_path, backend, lambda: None)
+    answers = []
+
+    def heard(pieces):
+        if pieces == 1:
+            answers.append(engine.cancel(PORT))
+
+    answer, folder = a_fetch_stood_in_for(monkeypatch, tmp_path, heard)
+    started = []
+
+    def popen(argv, *args, **kwargs):
+        started.append(list(argv))
+        raise OSError("no process is created in this test")
+
+    monkeypatch.setattr(tool_process.subprocess, "Popen", popen)
+
+    outcome = engine.flash_outcome(PORT, profile)
+
+    assert len(answers) == 1 and answer.read_pieces == 1
+    assert (outcome.ok, outcome.wrote, outcome.stopped) == (False, False, STOPPED_CANCELLED)
+    assert [argv for argv in started if argv[0].endswith("qFlipper-cli.exe")] == []
+    assert sorted(os.listdir(folder)) == []
+
+
+@pytest.mark.parametrize("backend", FLIPPER_ROUTES)
+def test_a_fetch_that_fails_after_a_cancel_ends_the_flash_cancelled_and_says_why(
+        monkeypatch, tmp_path, backend):
+    def fails():
+        engine.cancel(PORT)
+        raise RuntimeError("the line to the update server dropped")
+
+    engine, profile, cli = a_flipper_flash(monkeypatch, tmp_path, backend, fails)
+    said = []
+
+    outcome = engine.flash_outcome(PORT, profile, lambda pct, line: said.append(str(line)))
+
+    assert (outcome.ok, outcome.wrote, outcome.stopped) == (False, False, STOPPED_CANCELLED)
+    assert any("the line to the update server dropped" in line for line in said)
+
+
+def test_a_fetch_with_no_work_on_the_thread_reads_every_piece(monkeypatch, tmp_path):
+    answer, folder = a_fetch_stood_in_for(monkeypatch, tmp_path, lambda pieces: None)
+
+    cli = qflipper_tool.provision_qflipper()
+
+    assert answer.read_pieces == len(answer.pieces) > 1
+    assert cli == os.path.join(str(folder), "9.9.9", "qFlipper", "qFlipper-cli.exe")
+    assert sorted(os.listdir(folder)) == ["9.9.9"]
 
 
 def a_dfu(tmp_path) -> str:

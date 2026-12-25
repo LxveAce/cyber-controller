@@ -2359,6 +2359,11 @@ class FlashEngine:
             try:
                 tool = qflipper_tool.provision_qflipper(on_line)
             except Exception as exc:  # noqa: BLE001 — what the fetch met is said
+                # A fetch cut short by a stop that was asked ends cancelled, as one that
+                # leaves by downloads.Cancelled does.
+                if cancelled := self._cancelled_here(progress, chip):
+                    on_line(f"[qflipper] the fetch of qFlipper-cli ended: {exc}")
+                    return cancelled
                 return self._refused(progress, _not_fetched(
                     flash_backends.BACKENDS["qflipper"].label, exc), chip=chip)
         if not tool:

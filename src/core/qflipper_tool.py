@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Iterator, NamedTuple, Optional
 
-from . import flash_core, tool_process
+from . import downloads, flash_core, tool_process
 
 Line = Callable[[str], None]
 
@@ -318,9 +318,17 @@ def _resolve_portable(on_line: Line, *, timeout: float) -> tuple[str, str, str]:
     return _FALLBACK_WIN_PORTABLE
 
 
+def _stop_if_asked() -> None:
+    """Leave the fetch, by ``downloads.Cancelled``, where the work it runs for was asked to
+    stop. With no work on the thread nothing can ask it to stop."""
+    if tool_process.stop_asked():
+        raise downloads.Cancelled
+
+
 def _stream_capped(resp, out) -> None:
     written = 0
     while True:
+        _stop_if_asked()
         chunk = resp.read(65536)
         if not chunk:
             break
@@ -357,6 +365,11 @@ def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[st
     download. Provision the official Windows amd64 zip. Linux and macOS raise with install
     guidance. Check the vendor SHA-256, extract the CLI and verify it launches. On failure
     remove the partial tree and raise.
+
+    A stop asked of the work this runs for is heard before the index is asked, before each
+    piece of the download, before the hash, before the extraction and each of its members, and
+    before the launch check, and leaves by ``downloads.Cancelled``. A read the server leaves
+    waiting is cut by *timeout*, not by the stop.
     """
     log: Line = on_line or (lambda *_a: None)
     if not can_provision():
@@ -364,6 +377,7 @@ def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[st
             "CC auto-provisions qFlipper only on Windows (the portable bundle is windows/amd64). "
             "Install qFlipper from https://flipperzero.one/update and CC will find it on PATH.")
 
+    _stop_if_asked()
     directory = directory or default_qflipper_dir()
     os.makedirs(directory, exist_ok=True)
     url, sha256, version = _resolve_portable(log, timeout=timeout)
@@ -379,12 +393,15 @@ def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[st
         req = urllib.request.Request(url, headers={"User-Agent": "cyber-controller-qflipper-provision"})
         with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp.name, "wb") as out:
             _stream_capped(resp, out)
+        _stop_if_asked()
         got = _sha256_file(tmp.name)
         if got.lower() != sha256.lower():
             raise RuntimeError(f"SHA-256 mismatch (got {got[:12]}…, expected {sha256[:12]}…)")
         log("[qflipper] SHA-256 verified")
+        _stop_if_asked()
         with zipfile.ZipFile(tmp.name) as zf:
             for name in zf.namelist():
+                _stop_if_asked()
                 if name.endswith("/"):
                     continue
                 target = os.path.join(staging, name)
@@ -397,6 +414,7 @@ def provision_qflipper(on_line: Optional[Line] = None, *, directory: Optional[st
         staged_cli = _first_existing(staging, _CLI_NAMES)
         if not staged_cli:
             raise RuntimeError("qFlipper-cli not found after extract (bundle layout changed?)")
+        _stop_if_asked()
         if not _launches(staged_cli):
             raise RuntimeError(
                 "qFlipper-cli extracted but would not launch (missing system libraries?). "
