@@ -41,6 +41,24 @@ function sample(name, data) {
   return {name, size: blob.size, arrayBuffer: () => blob.arrayBuffer()};
 }
 
+test("a page whose own script did not load keeps the picker closed", async () => {
+  const kept = globalThis.CCOffline;
+  delete globalThis.CCOffline;
+  try {
+    const {root, file, reveal, decode, context, view} = await open();
+    assert.ok(file.disabled && reveal.disabled && decode.disabled);
+    assert.match(root.textContent, /File checks did not load\. Reload this page\./);
+    let read = false;
+    file.files = [{name: "sample.bin", size: 3, arrayBuffer: async () => { read = true; return new ArrayBuffer(3); }}];
+    file.fire("change");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!read && decode.disabled && context.requests[command.id] === undefined);
+    view.destroy();
+  } finally {
+    globalThis.CCOffline = kept;
+  }
+});
+
 test("the extension sends bytes without the filename and starts masked", async () => {
   const sent = [];
   const {select, decode, reveal, context, view} = await open((id, request) => sent.push({id, request}));

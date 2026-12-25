@@ -51,7 +51,9 @@ WorkspaceRoutes.registerExtension("offline", "remote-id", (root, initial) => {
 
   function update(snapshot) {
     context = snapshot;
-    const reason = snapshot.registry.reason(id, snapshot);
+    // The name check is the page script's. Without it no file may be chosen.
+    const reason = snapshot.registry.reason(id, snapshot) ||
+      (globalThis.CCOffline?.validFileName ? "" : "File checks did not load. Reload this page.");
     file.disabled = reveal.disabled = Boolean(reason);
     reveal.checked = false;
     file.value = "";

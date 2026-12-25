@@ -51,7 +51,9 @@ WorkspaceRoutes.registerExtension("offline", "inspect", (root, initial) => {
   function update(snapshot) {
     reset("Choose a capture to begin.");
     context = snapshot;
-    const reason = context.registry.reason(id, context);
+    // The name check is the page script's. Without it no file may be chosen.
+    const reason = context.registry.reason(id, context) ||
+      (globalThis.CCOffline?.validFileName ? "" : "File checks did not load. Reload this page.");
     file.disabled = choose.disabled = Boolean(reason);
     if (reason) status.textContent = reason;
   }

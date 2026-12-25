@@ -38,6 +38,24 @@ async function mount(invoke = assert.fail) {
   return {root, view, context, file, choose, inspect, select};
 }
 
+test("a page whose own script did not load keeps the picker closed", async () => {
+  const kept = globalThis.CCOffline;
+  delete globalThis.CCOffline;
+  try {
+    const {root, view, context, file, choose, inspect, select} = await mount();
+    assert.ok(file.disabled && choose.disabled && inspect.disabled);
+    assert.match(root.textContent, /File checks did not load\. Reload this page\./);
+    let read = false;
+    file.files = [{name: "sample.cap", size: 3, arrayBuffer: async () => { read = true; return new ArrayBuffer(3); }}];
+    file.fire("change");
+    await settle();
+    assert.ok(!read && inspect.disabled && context.requests[command.id] === undefined);
+    view.destroy();
+  } finally {
+    globalThis.CCOffline = kept;
+  }
+});
+
 test("the picker and menu share only the current bytes and selection number", async () => {
   const harness = createHarness({routes: {"POST /api/work/invoke": {body: {
     kind: "captureInspection", status: "summarized", size: 3, summary: {Channels: null, Packets: 0}
