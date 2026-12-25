@@ -18,6 +18,7 @@ from src.core import install
 from src.core.sdr import calibration, discovery, programs, recordings, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
+from tests.workspace.recording import wait_for_writer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_listen_live import HOME, RTL, acknowledged, start
 
@@ -124,8 +125,7 @@ def finish(desk, request):
     writer = desk.stream.session.writer
     row, = desk.send(END, request).json["result"]["rows"]
     if row["state"] == "finishing":
-        # The writer sets done before it saves the receipt used by the file list.
-        writer._thread.join()
+        wait_for_writer(writer)
         row, = desk.send(LIST, {"runId": request["runId"]}).json["result"]["rows"]
     assert row["state"] == "closed" and target(row) == request
     status = desk.audio.status(request["runId"])

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.core.sdr import recordings, runner
+from tests.workspace.recording import wait_for_writer
 from tests.workspace.test_parity_audio_recording import PCM, approved, desktop, target
 from tests.workspace.test_wire_listen_live import acknowledged, start
 
@@ -33,6 +34,15 @@ def only(reply):
     return row
 
 
+def finish(desk, request):
+    writer = desk.stream.session.writer
+    row = only(desk.send(END, request))
+    assert target(row) == request and row["state"] in ("Finishing", "Closed")
+    # The log can still fail to save after the WAV is marked closed.
+    wait_for_writer(writer)
+    return only(desk.send(LIST, {"runId": request["runId"]}))
+
+
 def samples(root, row):
     path = root / "recordings" / row["name"]
     assert recordings.validate(path)["valid"]
@@ -52,7 +62,7 @@ def test_squelch_skips_exact_intervals_and_keeps_short_tail(tmp_path):
         desk.stream.feed(bytes(960 * 22 + 10))
         desk.stream.feed(AM * 2)
         desk.stream.feed(bytes(960 * 20 + 6))
-        row = only(desk.send(END, request))
+        row = finish(desk, request)
         assert row["state"] == "Closed"
         assert row["spans"] == [["Squelch", 10080, 11525], ["Squelch", 21605, 22088]]
         assert row["omitted"] == 1928
@@ -89,8 +99,10 @@ def test_retune_seals_old_frequency_and_interruption_keeps_both_files(tmp_path):
         with patch.object(runner, "run_program", next_input):
             try:
                 moved = {"freq_hz": HZ + 1, "acknowledged": True}
+                writer = desk.stream.session.writer
                 reply = desk.client.post(tune, json=moved, headers=desk.headers)
                 assert reply.status_code == 200
+                wait_for_writer(writer)
                 desk.stream.eof.set()
                 assert ready.wait(5)
                 row = only(desk.send(LIST, {"runId": run}))
@@ -103,7 +115,7 @@ def test_retune_seals_old_frequency_and_interruption_keeps_both_files(tmp_path):
                 desk.stream.feed(PCM)
             finally:
                 eof.set()
-                desk.stream.end()
+            desk.stream.end()
         latest, previous = desk.send(LIST, {"runId": run}).json["result"]["logs"]
         assert previous == row and samples(tmp_path, previous) == original
         assert target(latest) == second and latest["state"] == "Interrupted"
@@ -160,7 +172,7 @@ def test_full_queue_does_not_block_receiver_or_count_drops_as_storage_loss(tmp_p
             desk.stream.feed(PCM)
         finally:
             release.set()
-        writer._thread.join(5)
+        wait_for_writer(writer)
         row = only(desk.send(LIST, {"runId": run}))
         assert row["state"] == "Queue overflow" and row["storageLoss"] == 0
         assert row["spans"][0] == ["Queue", 31200, 31680]
@@ -178,7 +190,7 @@ def test_unwritable_log_reports_loss_without_discarding_wav(tmp_path):
     with desktop(tmp_path) as desk, patch.object(os, "replace", full):
         request = begin(desk, start(desk))
         desk.stream.feed(PCM)
-        row = only(desk.send(END, request))
+        row = finish(desk, request)
         assert row["logUnsaved"] and row["storageLoss"] == 0
         assert len(samples(tmp_path, row)) == 960
         assert only(desk.send(LIST, {"runId": ""})) == row
