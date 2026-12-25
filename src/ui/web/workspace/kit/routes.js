@@ -9,9 +9,10 @@
       if (!config) return;
       try {
         root.workspace = await root.WorkspaceRoutes.boot(root, ...JSON.parse(config.textContent));
-      } catch {
+      } catch (error) {
+        root.console?.error("Workspace unavailable.", error);
         root.document.getElementById("command-announcement").textContent =
-          "Workspace unavailable. Reopen the page to try again.";
+          error?.older === true ? error.message : "Workspace unavailable. Reopen the page to try again.";
       }
     }, {once: true});
   }
@@ -986,7 +987,8 @@
         if (outcome.state === "done") return {...outcome.result, shown};
         if (outcome === UNKNOWN) return {status: 0, shown};
         return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}, shown};
-      } catch {
+      } catch (error) {
+        if (error?.older === true) return {status: 0, body: {error: error.message}};
         return refused;
       }
     }
@@ -1427,7 +1429,10 @@
         status.textContent = reply?.interrupted ? reason : "Refused. " + reason;
         if (response.status === 409 && reply?.stale && reviewed) {
           try { await refresh(current); }
-          catch { if (current()) status.textContent = "Refused. Could not refresh the command list."; }
+          catch (error) {
+            if (current()) status.textContent = error?.older === true ? error.message :
+              "Refused. Could not refresh the command list.";
+          }
         }
         return REFUSED;
       }
@@ -1438,7 +1443,11 @@
         drawBoards(live.state());
         if (reply.revision !== wireRevision) {
           try { await refresh(current); }
-          catch { return lost(); }
+          catch (error) {
+            if (error?.older !== true) return lost();
+            status.textContent = error.message;
+            return UNKNOWN;
+          }
           if (reply.revision !== wireRevision) return lost();
         }
       }

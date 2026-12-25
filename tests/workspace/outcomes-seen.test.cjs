@@ -80,11 +80,16 @@ async function open(t, options = {}) {
       entry.reply = JSON.parse(reply.body);
       if (options.intercept) return options.intercept(route, entry, reply);
     }
+    if (url.pathname === "/api/work/commands" && options.newer) {
+      const data = JSON.parse(reply.body);
+      (data.registry || data).version = 999;
+      return route.fulfill({json: data});
+    }
     await route.fulfill(reply);
   });
   await page.goto(origin + "/work/scan/wifi");
   const status = page.locator("#command-announcement");
-  await page.waitForFunction(() => typeof window.workspace?.attempt === 'function');
+  if (!options.newer) await page.waitForFunction(() => typeof window.workspace?.attempt === 'function');
   const attempt = id => page.evaluate(id => window.workspace.attempt("lanes." + id,
     ["probe", "wait", "refuse", "error"].includes(id) ? {port: "sample"} : {})
     .then(outcome => outcome.state), id);
@@ -236,4 +241,23 @@ test("a failed acknowledgement is logged and rides on the next POST", async t =>
   const marked = await acknowledged(view, () => view.attempt("halt"));
   assert.ok(view.errors.some(line => line.includes("HTTP 503")), view.errors.join("\n"));
   assert.deepEqual(marked, view.sent.map(post => post.requestId));
+});
+
+const reload = "This page is older than the app. Reload it.";
+
+test("a newer command list at boot asks for a reload", async t => {
+  const view = await open(t, {newer: true});
+  await view.page.waitForFunction(() => document.getElementById("command-announcement").textContent);
+  assert.equal(await view.status.textContent(), reload);
+  assert.ok(view.errors.some(line => line.includes(reload)));
+});
+
+test("a newer command list on refresh asks for a reload", async t => {
+  const options = {};
+  const view = await open(t, options);
+  options.newer = true;
+  options.intercept = (route, entry) => route.fulfill({status: 409, json: {
+    stale: true, refused: true, error: "Changed.", requestId: entry.reply.requestId}});
+  assert.equal(await view.attempt("mark"), "refused");
+  assert.equal(await view.status.textContent(), reload);
 });
