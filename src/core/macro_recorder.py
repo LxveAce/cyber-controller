@@ -367,7 +367,10 @@ REPLY_SEARCHED = 1024
 MAX_COUNT = 1000
 MAX_WAYS = 16
 MAX_OPEN = 1
-MAX_WORK = 64
+MAX_WORK = 8
+#: The ways an attempt may branch when it holds an open-ended repeat: each way scans the reply
+#: again from every place that repeat can stop.
+MAX_WAYS_OPEN = 4
 
 _C = _re_constants
 _ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
@@ -390,47 +393,58 @@ class _Refused(Exception):
     pass
 
 
-def _cost(items, tail: bool = True) -> tuple[int, int, int]:
-    """The ways one attempt at *items* can branch, the open-ended repeats it can stack, and the
-    characters it can match one by one (a bounded repeat by its most, every choice together),
-    refusing whatever is not allowed by name. An open-ended repeat at the very end of the
-    pattern (*tail*) is not counted: nothing after it can fail and send the search back."""
-    ways, stacked, units = 1, 0, 0
+def _cost(items, tail: bool = True) -> tuple[int, int, int, int | None]:
+    """For one attempt at *items*: the ways it can branch, the open-ended repeats it can stack,
+    the characters it matches one by one (a repeat by its most, or its least when open-ended,
+    every choice together), and those of them after its last stacked open-ended repeat, which
+    a search tries again at each place that repeat can stop (``None`` with no such repeat).
+    Whatever is not allowed by name is refused. An open-ended repeat at the very end of the
+    pattern (*tail*) that may match nothing is not stacked: nothing after it can fail and send
+    the search back."""
+    ways, stacked, units, after = 1, 0, 0, None
     last = len(items) - 1
     for index, (op, av) in enumerate(items):
         at_end = tail and index == last
         if op in _ONE_CHARACTER:
-            units += 1
-            continue
-        if op is _C.AT:
+            part = (1, 0, 1, None)
+        elif op is _C.AT:
             if av not in _ANCHORS:
                 raise _Refused(PATTERN_PARTS)
             continue
-        if op in _REPEATS:
+        elif op in _REPEATS:
             low, high, body = av
             if len(body) != 1 or body[0][0] not in _ONE_CHARACTER:
                 raise _Refused(PATTERN_REPEATS_GROUP)
             if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
                 raise _Refused(PATTERN_COUNT)
-            if high == _C.MAXREPEAT:
-                stacked += not at_end
-                units += 1
+            if high != _C.MAXREPEAT:
+                part = (high - low + 1, 0, high, None)
+            elif at_end and low == 0:
+                part = (1, 0, 1, None)
             else:
-                ways *= high - low + 1
-                units += high
+                # What it must match before it can stop is tried again after any earlier one.
+                units += max(low, 1)
+                stacked += 1
+                after = 0
+                continue
         elif op is _C.SUBPATTERN:
-            part_ways, part_stacked, part_units = _cost(av[3], at_end)
-            ways, stacked, units = ways * part_ways, stacked + part_stacked, units + part_units
+            part = _cost(av[3], at_end)
         elif op is _C.BRANCH:
             parts = [_cost(branch, at_end) for branch in av[1]]
-            ways *= sum(part[0] for part in parts)
-            stacked += max(part[1] for part in parts)
-            units += sum(part[2] for part in parts)
+            afters = [part[3] for part in parts if part[3] is not None]
+            part = (sum(part[0] for part in parts), max(part[1] for part in parts),
+                    sum(part[2] for part in parts), max(afters) if afters else None)
         else:
             raise _Refused(PATTERN_PARTS)
+        part_ways, part_stacked, part_units, part_after = part
+        ways, stacked, units = ways * part_ways, stacked + part_stacked, units + part_units
+        if part_after is not None:
+            after = part_after
+        elif after is not None:
+            after += part_units
         if ways > MAX_WAYS:
             raise _Refused(PATTERN_WAYS)
-    return ways, stacked, units
+    return ways, stacked, units, after
 
 
 def pattern_refusal(pattern: str, *, length: bool = True) -> str:
@@ -446,10 +460,10 @@ def pattern_refusal(pattern: str, *, length: bool = True) -> str:
     try:
         parsed = _re_parser.parse(pattern)
         re.compile(pattern)
-        ways, stacked, units = _cost(parsed)
+        ways, stacked, _units, after = _cost(parsed)
         if stacked > MAX_OPEN:
             return PATTERN_OPEN
-        if stacked and ways * units > MAX_WORK:
+        if after is not None and (ways > MAX_WAYS_OPEN or ways * after > MAX_WORK):
             return PATTERN_WORK
     except _Refused as refused:
         return str(refused)

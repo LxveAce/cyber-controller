@@ -471,32 +471,62 @@ def test_a_bad_pattern_in_one_macro_leaves_the_others_listed(tmp_path):
 
 
 WORST_ACCEPTED = {
-    "choices before an open repeat": "(a|b|c|d)(e|f|g|h).*[XY]",
-    "an open repeat then classes": ".*" + "[ab]" * 62 + "[XY]",
-    "an open repeat then letters": ".*" + "a" * 62 + "X",
-    "an optional then an open repeat": "[ab]?.*" + "[ab]" * 29 + "[XY]",
-    "sixteen ways": "(ab|a)(ab|a)(ab|a)(ab|a)[XY]",
-    "four ways then classes": "(ab|a)(ab|a).*" + "[ab]" * 8 + "[XY]",
+    "four ways before an open repeat": "[ab]{0,3}.*[ab][XY]",
+    "an open repeat then classes": ".*" + "[ab]" * 7 + "[XY]",
+    "an open repeat then a count": ".*[ab]{7}[XY]",
+    "an optional then an open repeat": "[ab]?.*[ab][ab][ab][XY]",
+    "a required open repeat then classes": "[ab]+" + "[ab]" * 7 + "[XY]",
+    "an open repeat then letters": ".*aaaaaaaX",
+    "sixteen ways and no open repeat": "(ab|a)(ab|a)(ab|a)(ab|a)" + "a" * 200 + "X",
 }
 
 
-@pytest.mark.parametrize("text", ["z", "ab", "a"], ids=["never matching", "its own letters",
-                                                        "one of its letters"])
+def _replies():
+    """Replies a search does the most work on: the pattern's own letters, and runs of them
+    broken by a letter no class takes, at several spacings."""
+    size = 1024
+    yield ("ab" * size)[:size]
+    yield "a" * size
+    for every in (2, 32, 128, 341):
+        run = ("ab" * every)[:every - 1] + "z"
+        yield (run * (size // every + 1))[:size]
+
+
 @pytest.mark.parametrize("pattern", WORST_ACCEPTED.values(), ids=WORST_ACCEPTED.keys())
-def test_the_slowest_accepted_patterns_search_a_full_reply_well_inside_a_second(pattern, text):
+def test_the_slowest_accepted_patterns_search_a_full_reply_quickly(pattern):
     import re
 
     from src.core.macro_recorder import MAX_PATTERN, REPLY_SEARCHED, pattern_refusal
 
     assert pattern_refusal(pattern) == "" and len(pattern) <= MAX_PATTERN
-    reply = (text * REPLY_SEARCHED)[:REPLY_SEARCHED]
-    began = time.perf_counter()
-    assert re.compile(pattern).search(reply) is None
-    assert time.perf_counter() - began < 0.5
+    compiled = re.compile(pattern)
+    for reply in _replies():
+        began = time.perf_counter()
+        compiled.search(reply[-REPLY_SEARCHED:])
+        # Measured at most about 33 ms here; the ceiling leaves room for a busy machine.
+        assert time.perf_counter() - began < 0.25
 
 
-def test_a_pattern_with_too_much_after_its_open_repeat_is_refused():
+@pytest.mark.parametrize("pattern, rule", [
+    (r".*[ab]{341,}", "more than one open-ended repeat"),
+    (r"a{0,2}a{0,2}.*[ab]{341,}", "more than one open-ended repeat"),
+    (r"[ab]{500,}[ab]{500,}", "more than one open-ended repeat"),
+    (r"[ab]{0,7}.*[XY]", "searched quickly"),
+    (r"[ab]{0,15}.*[XY]", "searched quickly"),
+    (".*" + "[ab]" * 9 + "[XY]", "searched quickly"),
+    (".*" + "a" * 70 + "X", "searched quickly"),
+], ids=["a long required repeat at the end", "choices then a long required repeat at the end",
+        "two long required repeats", "eight ways before an open repeat",
+        "sixteen ways before an open repeat", "ten classes after an open repeat",
+        "seventy letters after an open repeat"])
+def test_a_pattern_whose_search_costs_too_much_is_refused(pattern, rule):
     from src.core.macro_recorder import pattern_refusal
 
-    assert "searched quickly" in pattern_refusal(".*" + "a" * 70 + "X")
-    assert "searched quickly" in pattern_refusal("[ab]{0,15}.*[XY]")
+    assert rule in pattern_refusal(pattern)
+
+
+@pytest.mark.parametrize("pattern", [r".*[ab]{341,}", r"a{0,2}a{0,2}.*[ab]{341,}"])
+def test_the_reported_patterns_are_refused_before_any_search(pattern):
+    from src.core.macro_recorder import pattern_refusal
+
+    assert pattern_refusal(pattern) != ""
