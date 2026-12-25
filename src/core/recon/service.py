@@ -555,6 +555,13 @@ class ReconService:
     def _copy(held: _Live | _Unsaved) -> Scan:
         return replace(held.scan, hosts=list(held.scan.hosts))
 
+    def active_surveys(self) -> dict[str, str]:
+        with self._lock:
+            return {key: mode for key, live in self._live.items()
+                    if live.scan.engine == "radio" and live.scan.state == "running"
+                    for mode in ("wifi", "bluetooth")
+                    if live.scan.command == radio.MODES[mode].command}
+
     def exists(self, scan_id: str) -> bool:
         """Whether there is a scan of this ID: on disk, or held because it could not be saved."""
         return (isinstance(scan_id, str) and bool(SCAN_ID_RE.fullmatch(scan_id))

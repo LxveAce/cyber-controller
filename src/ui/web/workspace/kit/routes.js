@@ -1842,7 +1842,10 @@
     views.push(composed);
     dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
     views.push(dock);
-    refreshStatus = statusFeed(win, live, headers, signal, next => frame.setStatus(next));
+    refreshStatus = statusFeed(win, live, headers, signal, next => {
+      frame.setStatus(next);
+      dock.setStatus(next);
+    });
     let tabs;
     if (win.CCDocuments) {
       tabs = openTabs();

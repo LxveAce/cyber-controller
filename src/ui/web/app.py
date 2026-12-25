@@ -3968,6 +3968,7 @@ def create_app(
 
     app.extensions["cc_safety_state"] = safety_state
     app.extensions["cc_macro_recording"] = lambda: macro_recorder.is_recording
+    app.extensions["cc_stoppable_jobs"] = lambda: flash_engine.stoppable_jobs()
 
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth

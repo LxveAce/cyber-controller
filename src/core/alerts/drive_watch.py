@@ -501,6 +501,11 @@ class DriveWatch:
         self._history.add(alert)
         self.hub.publish("alert", alert)
 
+    def recent_alerts(self, limit=20):
+        stats = self._history.stats()
+        cursor = max(0, stats["dropped"] + stats["count"] - limit)
+        return self.feed(cursor, limit).rows
+
     def feed(self, cursor=0, limit=100):
         page = self._history.since(cursor)
         rows = []

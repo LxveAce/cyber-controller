@@ -1307,6 +1307,12 @@ class FlashEngine:
         """
         return self._ports(over=False)
 
+    def stoppable_jobs(self) -> dict[str, str]:
+        """Only jobs with an exact stop target before the write begins."""
+        with self._lock:
+            return {port: work.id for port, work in self._busy_ports.items()
+                    if work.id and work.can_stop and not work.over and not work.writing}
+
     def close_work(self) -> tuple[dict, ...]:
         """Snapshot board jobs and whether a tool has begun to write or erase."""
         with self._lock:

@@ -34,7 +34,7 @@ test("safety reads on arrival and on a page refresh", async t => {
   assert.equal(await lamp.textContent(), "ARMED");
 });
 
-async function feed(t) {
+async function feed(t, url = path) {
   const page = await workspace(t);
   await page.clock.install();
   await page.addInitScript(() => {
@@ -54,7 +54,7 @@ async function feed(t) {
   await page.route("**/api/work/status", route => route.fulfill({json: {
     revision: 1, safety: {at: Date.now() / 1000, good_for: 30, value: {armed: false, sure: true}}
   }}));
-  await page.goto(path);
+  await page.goto(url);
   await ready(page);
   return page;
 }
@@ -123,4 +123,37 @@ test("partial counts and each reading expire without a document change", async t
   });
   assert.equal(await page.locator("#tx").textContent(), "TX Unknown");
   assert.match(await activity.innerText(), /0 recording/);
+});
+
+test("dock readings expire and a task stop uses the page command and receipt", async t => {
+  const page = await feed(t, "/work/scan/wifi");
+  const tasks = page.locator("#dock-tab-tasks-pane");
+  await page.evaluate(() => {
+    const reading = value => ({value, at: Date.now() / 1000, good_for: 10});
+    pushStatus(9, {}, {
+      jobs: reading([{kind: "Survey", stop: {id: "wifi.stop", request: {runId: "sample"}}},
+        {kind: "Writing", must_finish: true}]),
+      alerts: reading([{message: "Drive alert", severity: "high"}]),
+      log: reading(["App ready"])
+    });
+    pushStatus(9, {}, {jobs: reading([])});
+  });
+  assert.match(await tasks.textContent(), /Survey.*Writing/);
+  assert.match(await page.locator("#dock-tab-log-pane").textContent(), /App ready/);
+  assert.match(await page.locator("#dock-tab-alerts-pane").textContent(), /Drive alert/);
+  await page.locator("#dock-tab-tasks").click();
+  const calls = [];
+  await page.route("**/api/work/invoke", route => {
+    const data = route.request().postDataJSON();
+    if (data.id !== "wifi.stop") return route.continue();
+    calls.push(data);
+    return route.fulfill({json: {...data, result: {kind: "wifiStop", runId: "sample"}}});
+  });
+  await tasks.getByRole("button", {name: /Stop/}).click();
+  await page.waitForFunction(() => document.getElementById("work-raw").textContent.includes("wifiStop"));
+  assert.deepEqual(calls.map(row => row.request), [{runId: "sample"}]);
+  await page.clock.fastForward(11000);
+  assert.match(await tasks.textContent(), /Unknown/);
+  assert.doesNotMatch(await page.locator("#dock-tab-log-pane").textContent(), /App ready/);
+  assert.equal(await tasks.locator("button").count(), 0);
 });

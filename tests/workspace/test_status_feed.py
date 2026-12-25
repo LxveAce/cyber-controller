@@ -77,3 +77,39 @@ def test_missing_sources_never_prove_zero_and_other_readings_survive():
     broken = snapshot(sources)
     assert broken.drive.value is None and "drive" in broken.drive.unknown_because
     assert broken.jobs.value is not None and broken.safety.value is not None
+
+
+def test_job_sources_log_and_alerts_fail_independently():
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    work = TrackedWork("private", True, "flash", "private")
+    services = {"qm_hub": Mock(running=lambda: True)}
+    sources = Sources(lambda: None, service=services.get, work=lambda: (work,),
+                      log=lambda: ("App ready",))
+    status = snapshot(sources)
+    assert status.log.value == ("App ready",)
+    assert status.alerts.value is None
+    assert "alert_watch" in {row.name for row in status.failures}
+    flash, partners = status.jobs.value
+    assert flash.must_finish and flash.stop is None and flash.kind == "flash"
+    assert partners.stop.id == "partners.stop" and partners.stop.request == {}
+    assert "private" not in str(status)
+
+
+def test_only_exact_stop_requests_and_no_private_work_labels():
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    rows = (TrackedWork("scan abc", False, "work", "private"),
+            TrackedWork("private", True, "flash", "board"))
+    audio = Mock(active_recordings=lambda: (("run", "record"), ("old", None)),
+                 running=lambda: True)
+    services = {"listen": audio}
+    sources = Sources(lambda: None, service=services.get, work=lambda: rows,
+                      surveys=lambda: {"abc": "wifi"}, stoppable=lambda: {"board": "1234abcd"})
+    status = snapshot(sources)
+    assert [job.stop.id for job in status.jobs.value if job.stop] == [
+        "wifi.stop", "firmware-jobs.stop", "listen.finishAudio"]
+    assert status.recordings.value.n == 2
+    assert "private" not in str(status)
