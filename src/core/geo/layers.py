@@ -58,7 +58,14 @@ def _markers(store, session, kinds):
             if isinstance(pos, dict):
                 yield "mesh", pos, pos.get("time"), row.get("name") or row.get("node_id")
     if "alert" in kinds:
-        for row in _rows(store, session, "alerts"):
+        latest = {}
+        for index, row in enumerate(_rows(store, session, "alerts")):
+            if not isinstance(row, dict):
+                row = {}
+            alert_id = row.get("id")
+            key = alert_id if isinstance(alert_id, str) and alert_id else index
+            latest[key] = row
+        for row in latest.values():
             yield "alert", row.get("receiver"), row.get("time_utc"), row.get("label")
 
 

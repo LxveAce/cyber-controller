@@ -45,6 +45,38 @@ def test_layers_keep_only_placed_rows_and_do_not_join_sessions(tmp_path):
     assert all([p["time"] for p in r["points"]] == [0, 1] for r in routes)
 
 
+def test_an_alert_is_one_marker_at_its_last_revision(tmp_path):
+    store = SessionStore(tmp_path)
+    sid = store.create("live", "Alerts").id
+
+    def alert(time, label, **fields):
+        return dict(time_utc=time, label=label, receiver=dict(lat=time, lon=-time), **fields)
+
+    store.append(sid, "alerts", [
+        alert(1, "First", id="a"), alert(2, "Unnumbered"), alert(3, "Moved", id="a"),
+        alert(4, "Second", id="b"), alert(5, "Also unnumbered"), alert(6, "Last", id="a"),
+        alert(7, "Empty", id=""), alert(8, "Empty again", id=""),
+        alert(9, "Number", id=1), alert(10, "Number again", id=1),
+    ])
+    view = layers.points(store, layers.WORLD, ["alert"], sid)
+    assert view["total"] == 8
+    first, *others = view["points"]
+    assert (first["lat"], first["lon"], first["time"], first["label"]) == (6, -6, 6, "Last")
+    assert [point["label"] for point in others] == [
+        "Unnumbered", "Second", "Also unnumbered", "Empty", "Empty again", "Number", "Number again",
+    ]
+
+
+def test_non_dict_alert_rows_keep_separate_unplaced_markers():
+    page = SimpleNamespace(rows=[None, {"label": "Middle"}, []], next_cursor=3)
+    store = SimpleNamespace(read=lambda *args: page)
+    assert list(layers._markers(store, "one", {"alert"})) == [
+        ("alert", None, None, None),
+        ("alert", None, None, "Middle"),
+        ("alert", None, None, None),
+    ]
+
+
 def test_aircraft_query_returns_only_recorded_samples(tmp_path):
     store = SessionStore(tmp_path)
     sid = store.create("live", "Air").id
