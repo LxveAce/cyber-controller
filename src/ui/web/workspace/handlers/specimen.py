@@ -276,7 +276,9 @@ class Leaked:
 
 
 def _leak_words(request: LeakAsk) -> str:
-    return f"{request.command} with {request.password}"
+    line = request.command
+    return (f"{line} with {request.password}; sent {line} to the board; ({line}), "
+            f"word{line}word, last {line}")
 
 
 @specimen.action("specimen.leak", WRITES, label="Specimen leak (writes nothing)", menu=MENU,
@@ -293,7 +295,7 @@ def leak(call, request: LeakAsk) -> Leaked:
     if request.echo == "offer":
         fixed = {"command": request.command, "password": request.password}
         return Leaked("Offered.", Offer(leak.id, fixed, label=words))
-    call.audit("specimen_leak", said=words)
+    call.audit("specimen_leak " + request.command, said=words)
     return Leaked("Said " + words, Offer(leak.id, {}))
 
 

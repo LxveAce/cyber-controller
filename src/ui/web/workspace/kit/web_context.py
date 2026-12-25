@@ -50,8 +50,9 @@ class Call:
 
     def audit(self, action: str, **facts: str) -> None:
         """One audit line through the same writer the core uses, with this command's id."""
-        self.services.field.audit(action, workspace_command=self.command["id"], scope=self.scope,
-                                  subjects=self.subjects, **withhold(facts, self.held))
+        self.services.field.audit(withhold(action, self.held), workspace_command=self.command["id"],
+                                  scope=self.scope, subjects=self.subjects,
+                                  **withhold(facts, self.held))
 
 
 def extension(service: Service[S]) -> S:

@@ -232,24 +232,34 @@ class Failed(Exception):
 
 
 WITHHELD = "[withheld]"
-# The shortest Line or Secret withheld by value. Withholding a shorter one would also blank
-# the same letters inside ordinary words of the reply ("on", "AT", "ls"), so a shorter Line
-# is left as it is and a shorter Secret is refused before anything runs.
+# A value this long is withheld wherever it stands. A shorter one ("y", "ls", "AT" typed to a
+# board) is withheld only as a whole token, since inside a longer word its letters are the
+# word's own. A Secret this short is refused before anything runs.
 FLOOR = 4
 
 
 def withhold(value: Any, held: Iterable[str]) -> Any:
     """The only way out of a declared command. Every string in *value*, at any depth and
-    dictionary keys included, has each occurrence of a *held* value replaced by WITHHELD.
-    *held* is what `held_of` gives for the request being answered."""
+    dictionary keys included, has each *held* value replaced by WITHHELD: anywhere when it
+    is FLOOR characters or longer, else wherever no letter, digit or underscore touches it
+    on either side. *held* is what `held_of` gives for the request being answered.
+
+    It replaces exact values only. A handler that trims, changes the case of, encodes or
+    splits a line before echoing it defeats it, and so does a refusal the core raises outside
+    a declared entry point. So a handler never echoes a Line or a Secret in any form."""
     held = sorted(held, key=len, reverse=True)
     if not held:
         return value
+    tokens = [re.compile(rf"(?<!\w){re.escape(text)}(?!\w)") for text in held
+              if len(text) < FLOOR]
 
     def walk(item):
         if isinstance(item, str):
             for text in held:
-                item = item.replace(text, WITHHELD)
+                if len(text) >= FLOOR:
+                    item = item.replace(text, WITHHELD)
+            for token in tokens:
+                item = token.sub(WITHHELD, item)
             return item
         if isinstance(item, dict):
             return {walk(key): walk(entry) for key, entry in item.items()}
@@ -263,7 +273,7 @@ def withhold(value: Any, held: Iterable[str]) -> Any:
 def held_of(declared: Declared, raw: Any, *, strict: bool = True) -> tuple[str, ...]:
     """The request's own Line and Secret values, read from the request as sent so that a
     request that does not parse is covered too. Under *strict* a Secret shorter than FLOOR
-    is refused, since it could not be withheld."""
+    is refused: as a whole token only, too much of it could still be echoed."""
     if not isinstance(raw, dict):
         return ()
     held = []
@@ -272,10 +282,9 @@ def held_of(declared: Declared, raw: Any, *, strict: bool = True) -> tuple[str, 
         value = raw.get(wire)
         if base not in (Line, Secret) or not isinstance(value, str) or not value:
             continue
-        if len(value) >= FLOOR:
-            held.append(value)
-        elif base is Secret and strict:
+        if base is Secret and strict and len(value) < FLOOR:
             raise Refused("invalid", f"Use at least {FLOOR} characters.", field=wire)
+        held.append(value)
     return tuple(held)
 
 

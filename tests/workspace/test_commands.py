@@ -565,8 +565,22 @@ def test_a_secret_is_checked_and_never_echoed(bench, monkeypatch, caplog):
 LEAK = dict(command="scan the bay", password="hunter2-battery", port="USB-A")
 
 
+def withheld_words(line):
+    inner = line if len(line) < commands.FLOOR else "[withheld]"
+    return ("[withheld] with [withheld]; sent [withheld] to the board; ([withheld]), "
+            f"word{inner}word, last [withheld]")
+
+
+def holds(text, value):
+    """Whether *value* stands in *text* where the boundary must have withheld it."""
+    if len(value) >= commands.FLOOR:
+        return value in text
+    return re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text) is not None
+
+
+@pytest.mark.parametrize("line", ["y", "ls", "ATZ", "scan the bay"])
 @pytest.mark.parametrize("echo", ["result", "offer", "refusal", "raise"])
-def test_a_line_or_secret_never_leaves_a_declared_command(bench, caplog, echo):
+def test_a_line_or_secret_never_leaves_a_declared_command(bench, caplog, echo, line):
     from unittest.mock import patch
 
     field = bench.client.application.extensions["cc_field"]
@@ -577,16 +591,21 @@ def test_a_line_or_secret_never_leaves_a_declared_command(bench, caplog, echo):
         return audit(*args, **facts)
 
     with patch.object(field, "audit", kept):
-        outcome = bench.send("specimen.leak", echo=echo, **LEAK)
+        outcome = bench.send("specimen.leak", echo=echo, **LEAK | {"command": line})
     reply = json.dumps([outcome.result, outcome.reason, outcome.code, outcome.field])
     texts = {"reply": reply, "review": outcome.review, "audit": json.dumps(entries),
-             "outcome": json.dumps(bench.unseen()), "log": caplog.text}
+             "outcome": json.dumps([entry["reason"] for entry in bench.unseen()]),
+             "log": caplog.text}
     for name, text in texts.items():
-        assert LEAK["command"] not in text and LEAK["password"] not in text, name
+        assert not holds(text, line) and LEAK["password"] not in text, (name, text)
     marked = {"review", "audit"} | {"result": {"reply"}, "offer": {"reply"},
                                     "refusal": {"reply", "outcome"}, "raise": {"log"}}[echo]
     for name in marked:
-        assert "[withheld] with [withheld]" in texts[name], (name, texts[name])
+        assert withheld_words(line) in texts[name], (name, texts[name])
+    if echo == "offer":
+        assert outcome.result["again"]["fixed"]["command"] == "[withheld]"
+    if echo == "result":
+        assert [args[0] for args, _ in entries][-1] == "specimen_leak [withheld]"
     assert outcome.state == {"refusal": "refused", "raise": "unknown"}.get(echo, "done")
 
 
@@ -594,9 +613,6 @@ def test_a_secret_below_the_floor_is_refused_before_anything_runs(bench):
     outcome = refused(bench.send("specimen.leak", echo="result", **LEAK | {"password": "abc"}),
                       "invalid", "password")
     assert not outcome.review and "abc" not in outcome.reason
-    # A line below the floor is not withheld: it would blank the same letters in other words.
-    said = bench.send("specimen.leak", echo="result", **LEAK | {"command": "ls"}).result["said"]
-    assert said == "Said ls with [withheld]"
 
 
 def test_withhold_replaces_each_value_at_any_depth():
@@ -604,6 +620,15 @@ def test_withhold_replaces_each_value_at_any_depth():
     value = {"a hunter2 b": ["scan the bay now", ("x", {"k": "hunter2hunter2"})], "n": 3}
     assert commands.withhold(value, held) == {
         "a [withheld] b": ["[withheld] now", ("x", {"k": "[withheld][withheld]"})], "n": 3}
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("ls", "[withheld]"), ("ls -la", "[withheld] -la"), ("run ls", "run [withheld]"),
+    ("(ls),", "([withheld]),"), ("ran ls now", "ran [withheld] now"), ("tools", "tools"),
+    ("a_ls", "a_ls"), ("ls2", "ls2"), ("lsé", "lsé"),
+])
+def test_a_short_line_is_withheld_as_a_whole_token_only(text, kept):
+    assert commands.withhold(text, ("ls",)) == kept
 
 
 def test_stop_refuse_and_unsure(bench):
