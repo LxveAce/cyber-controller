@@ -2,6 +2,14 @@
   {
     "table": "ALLOWED",
     "file": "core/live_capture.py",
+    "function": "_Ring.rotate",
+    "receiver": "index_file",
+    "writer": "write",
+    "why": "Record the owner and start time in the new run's local index before the first frame so an interrupted run can be recovered."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/live_capture.py",
     "function": "_Ring.write",
     "receiver": "ClassicFile",
     "writer": "write",
@@ -22,5 +30,13 @@
     "receiver": "ring",
     "writer": "write",
     "why": "The recorder passes frames to the current run's rotating set of local PCAP files."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/live_capture.py",
+    "function": "Captures.remember",
+    "receiver": "index_file",
+    "writer": "write",
+    "why": "Write the completed recording's file names and digests to a local temporary index before replacing the in-progress index."
   }
 ]

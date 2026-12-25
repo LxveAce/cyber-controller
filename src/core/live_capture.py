@@ -270,8 +270,8 @@ class _Ring:
     def rotate(self):
         if not self.files:
             self.folder.mkdir(mode=0o700)
-            with (self.folder / "recording.json").open("xb") as stream:
-                stream.write(self.recording.encode())
+            with (self.folder / "recording.json").open("xb") as index_file:
+                index_file.write(self.recording.encode())
         if len(self.files) == self.count:
             name = next(iter(self.files))
             stream, frames, _ = self.files.pop(name)
@@ -521,8 +521,8 @@ class Captures:
 
     def remember(self, recording):
         pending = recording.folder / "recording.tmp"
-        with pending.open("xb") as stream:
-            stream.write(recording.encode())
+        with pending.open("xb") as index_file:
+            index_file.write(recording.encode())
         pending.replace(recording.folder / "recording.json")
         with self.lock:
             self.saved[recording.folder.name] = recording
