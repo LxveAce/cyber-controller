@@ -233,6 +233,15 @@ def act(wrapped, user, sent, document="doc"):
             return error
 
 
+def test_a_running_act_cannot_be_acknowledged():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    with Flask(__name__).test_request_context(headers={envelope.REQUEST_HEADER: "held-act-04"}):
+        with outcomes.act(invocation("ace", "doc"), "act"):
+            assert outcomes.acknowledge("ace", ["held-act-04"]) == []
+    (entry,) = outcomes.unseen("ace")
+    assert (entry.request_id, entry.state) == ("held-act-04", "done")
+
+
 def test_a_running_act_is_never_evicted_and_keeps_its_id(monkeypatch):
     monkeypatch.setattr(envelope, "PER_DOCUMENT", 2)
     outcomes = envelope.Outcomes(lambda: 1.0)

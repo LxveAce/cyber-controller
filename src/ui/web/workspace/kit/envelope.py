@@ -261,13 +261,13 @@ class Outcomes:
             return self._dropped.get(user, 0)
 
     def acknowledge(self, user: str, request_ids: list[str]) -> list[str]:
-        """Mark seen. Gives back the ids it marked. Unknown ids and ids of another user are
-        ignored, and a second call for the same id changes nothing."""
+        """Mark seen. Gives back the ids it marked. Skip running acts and unknown ids,
+        including those of other users. A second call for the same id changes nothing."""
         marked = []
         with self._lock:
             for request_id in dict.fromkeys(request_ids):
                 entry = self._entries.get((user, request_id))
-                if entry is not None and not entry.seen:
+                if entry is not None and entry.state != "running" and not entry.seen:
                     entry.seen = True
                     marked.append(request_id)
         return marked
