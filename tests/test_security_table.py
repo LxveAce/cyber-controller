@@ -3,7 +3,6 @@ from itertools import product
 import pytest
 
 from src.core.drive import report, summary_csv
-from src.core.field.radio_units import wigle_auth
 from src.core.field.security import Security, SecurityLabel, parse_security
 from src.core.hostradio import wifi_sweep
 from src.core.qmnode import feed
@@ -124,7 +123,8 @@ CIPHERS = {0: "CCMP", 3: "TKIP", 4: "CCMP", 5: "CCMP+TKIP", 8: "GCMP", 9: "GCMP-
 def test_esp_label(auth, pairwise, wps):
     seen = WifiSeen(1, 0, "", -60, 1, 2412, auth, pairwise, 4, 2 if wps else 0, "")
     expected = ESP[auth].format(cipher=CIPHERS[pairwise]) + ("[WPS][ESS]" if wps else "[ESS]")
-    assert feed._auth(seen) == wigle_auth(auth, pairwise, seen.flags) == expected
+    label = SecurityLabel.from_esp_auth(auth, pairwise, wps=wps)
+    assert label.text == feed._auth(seen) == expected
 
 
 SUITES = {
@@ -168,7 +168,8 @@ def test_suite_labels(privacy, wps, ibss):
             tokens = dict.fromkeys(SUITES[suite] for suite in suites)
             prefix = "".join(tokens) if suites else ("[WEP]" if privacy else "")
             expected = prefix + SUFFIXES[wps, ibss]
-            assert wifi_sweep._security(suites, privacy, wps, ibss) == expected, suites
+            label = SecurityLabel.from_suites(suites, privacy=privacy, wps=wps, ibss=ibss)
+            assert label.text == wifi_sweep._security(suites, privacy, wps, ibss) == expected, suites
 
 
 def test_label_rejects_inconsistent_fields():

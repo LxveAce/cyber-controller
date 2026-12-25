@@ -13,7 +13,7 @@ from src.core.field.hub import FieldHub
 from src.core.field.mesh import LoraOperator, MeshMessage, MeshPacket, MeshPeer, MeshPoint
 from src.core.field.node import HubMember, NodeHealth, NodePlan, ScannerNode
 from src.core.field.observation import FrameEvent, Observation
-from src.core.field.radio_units import band_of, channel_to_mhz, mhz_to_channel, wigle_auth
+from src.core.field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from src.core.field.sdr import DecoderJob, DecoderRecord, Receiver, Recording, SpectrumBin, SpectrumResult
 from src.core.field.source import FileKind, SourceFile, SourceRef
 
@@ -205,7 +205,9 @@ def test_wifi_centers_and_transition_mode():
         assert (band_of(mhz), mhz_to_channel(mhz)) == (band, channel)
     assert channel_to_mhz(15, "2.4") is None
     assert mhz_to_channel(2413) is None
-    assert wigle_auth(7, 4, 2) == "[WPA2-PSK-CCMP][RSN-SAE-CCMP][WPS][ESS]"
+    from src.core.field.security import SecurityLabel
+
+    assert SecurityLabel.from_esp_auth(7, 4, wps=True).text == "[WPA2-PSK-CCMP][RSN-SAE-CCMP][WPS][ESS]"
 
 
 def test_hub_delivers_to_remaining_subscribers_after_failure(caplog):

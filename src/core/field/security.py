@@ -10,6 +10,8 @@ import enum
 import re
 from dataclasses import dataclass
 
+from .radio_units import AUTH_NAMES, CIPHER_NAMES
+
 
 class Security(enum.Enum):
     UNKNOWN = "unknown"
@@ -67,6 +69,18 @@ def parse_security(text) -> Security:
     return Security.UNKNOWN
 
 
+_SUITES = (
+    ("WPA-PSK", {2, 4}),
+    ("WPA2-PSK", {3, 4, 7}),
+    ("WPA2-EAP", {5, 10, 14, 15}),
+    ("RSN-SAE", {6, 7, 11, 12}),
+    ("RSN-OWE", {9}),
+    ("RSN-DPP", {13}),
+    ("WPA-EAP", {16}),
+    ("RSN", {17}),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class SecurityLabel:
     text: str
@@ -82,6 +96,38 @@ class SecurityLabel:
     def of(cls, text: object) -> "SecurityLabel":
         value = text if isinstance(text, str) else ""
         return cls(value, parse_security(value))
+
+    @classmethod
+    def from_suites(
+        cls, suites, *, privacy: bool = False, wps: bool = False, ibss: bool = False
+    ) -> "SecurityLabel":
+        tokens = []
+        for protocol, methods, cipher in suites:
+            for method in methods or [""]:
+                if method in ("PSK", "EAP"):
+                    label = "WPA2" if protocol == "RSN" else "WPA"
+                else:
+                    label = protocol
+                tokens.append("-".join(filter(None, (label, method, cipher))))
+        if privacy and not tokens:
+            tokens.append("WEP")
+        if wps:
+            tokens.append("WPS")
+        tokens.append("IBSS" if ibss else "ESS")
+        result = ""
+        for token in dict.fromkeys(tokens):
+            if len(result) + len(token) <= 146 or token in ("WPS", "IBSS", "ESS"):
+                result += f"[{token}]"
+        return cls.of(result)
+
+    @classmethod
+    def from_esp_auth(cls, auth: int, pairwise: int, *, wps: bool) -> "SecurityLabel":
+        cipher = CIPHER_NAMES.get(pairwise, "CCMP")
+        mode = auth if auth in AUTH_NAMES else 17
+        security = "[WEP]" if mode in (1, 8) else "".join(
+            f"[{suite}-{cipher}]" for suite, modes in _SUITES if mode in modes
+        )
+        return cls.of(security + ("[WPS][ESS]" if wps else "[ESS]"))
 
     def after(self, newer: "SecurityLabel") -> "SecurityLabel":
         if not newer.text or (not newer.known and self.known):

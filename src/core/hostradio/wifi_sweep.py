@@ -13,6 +13,7 @@ from .. import tool_process
 from ..field import radio_units
 from ..field.codec import mac
 from ..field.observation import Observation
+from ..field.security import SecurityLabel
 from ..field.source import SourceRef
 from . import wifi_inventory
 
@@ -80,24 +81,9 @@ def _cipher(text):
 
 
 def _security(suites, privacy=False, wps=False, ibss=False):
-    tokens = []
-    for protocol, methods, cipher in suites:
-        for method in methods or [""]:
-            if method in ("PSK", "EAP"):
-                label = "WPA2" if protocol == "RSN" else "WPA"
-            else:
-                label = protocol
-            tokens.append("-".join(filter(None, (label, method, cipher))))
-    if privacy and not tokens:
-        tokens.append("WEP")
-    if wps:
-        tokens.append("WPS")
-    tokens.append("IBSS" if ibss else "ESS")
-    result = ""
-    for token in dict.fromkeys(tokens):
-        if len(result) + len(token) <= 146 or token in ("WPS", "IBSS", "ESS"):
-            result += f"[{token}]"
-    return result
+    return SecurityLabel.from_suites(
+        suites, privacy=bool(privacy), wps=bool(wps), ibss=bool(ibss)
+    ).text
 
 
 def _summary_auth(value):

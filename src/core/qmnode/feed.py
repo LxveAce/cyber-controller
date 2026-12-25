@@ -4,39 +4,15 @@ import re
 
 from ..field.geo import freshness, placement_accuracy
 from ..field.observation import Observation
+from ..field.security import SecurityLabel
 from ..field.source import SourceRef
 from .wire import BleSeen, Frame, Relayed, WifiSeen, WireRecord, decode
 
 AIR_LATE_MS = 15_000
 
-_CIPHERS = {3: "TKIP", 4: "CCMP", 5: "CCMP+TKIP", 8: "GCMP", 9: "GCMP-256"}
-_AUTH = {
-    2: ("WPA-PSK",),
-    3: ("WPA2-PSK",),
-    4: ("WPA-PSK", "WPA2-PSK"),
-    5: ("WPA2-EAP",),
-    6: ("RSN-SAE",),
-    7: ("WPA2-PSK", "RSN-SAE"),
-    9: ("RSN-OWE",),
-    10: ("WPA2-EAP",),
-    11: ("RSN-SAE",),
-    12: ("RSN-SAE",),
-    13: ("RSN-DPP",),
-    14: ("WPA2-EAP",),
-    15: ("WPA2-EAP",),
-    16: ("WPA-EAP",),
-}
-
 
 def _auth(seen: WifiSeen) -> str:
-    if seen.auth == 0:
-        security = ""
-    elif seen.auth in (1, 8):
-        security = "[WEP]"
-    else:
-        cipher = _CIPHERS.get(seen.pairwise, "CCMP")
-        security = "".join(f"[{mode}-{cipher}]" for mode in _AUTH.get(seen.auth, ("RSN",)))
-    return security + ("[WPS][ESS]" if seen.wps else "[ESS]")
+    return SecurityLabel.from_esp_auth(seen.auth, seen.pairwise, wps=bool(seen.wps)).text
 
 
 def _band(mhz: int) -> str:

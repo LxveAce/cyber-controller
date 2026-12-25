@@ -33,23 +33,3 @@ AUTH_NAMES = dict(enumerate((
     "WPA2_WPA3_ENTERPRISE", "WPA_ENTERPRISE", "UNKNOWN",
 )))
 CIPHER_NAMES = {3: "TKIP", 4: "CCMP", 5: "CCMP+TKIP", 8: "GCMP", 9: "GCMP-256"}
-
-_SUITES = (
-    ("WPA-PSK", {2, 4}),
-    ("WPA2-PSK", {3, 4, 7}),
-    ("WPA2-EAP", {5, 10, 14, 15}),
-    ("RSN-SAE", {6, 7, 11, 12}),
-    ("RSN-OWE", {9}),
-    ("RSN-DPP", {13}),
-    ("WPA-EAP", {16}),
-    ("RSN", {17}),
-)
-
-
-def wigle_auth(auth: int, pairwise: int, flags: int) -> str:
-    cipher = CIPHER_NAMES.get(pairwise, "CCMP")
-    mode = auth if auth in AUTH_NAMES else 17
-    security = "[WEP]" if mode in (1, 8) else "".join(
-        f"[{suite}-{cipher}]" for suite, modes in _SUITES if mode in modes
-    )
-    return security + ("[WPS][ESS]" if flags & 2 else "[ESS]")
