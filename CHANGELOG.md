@@ -11,8 +11,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
-- Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is listed as refused with the reason and an example of what to write instead. The other macros still load.
-- A macro step's reply check reads the last 1,024 characters of the reply and can no longer hold up the rest of the app, however its pattern is written. STOP ALL ends a check at once, and the run ends as stopped.
+- Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
+- A macro step's reply check reads the last 1,024 characters of the reply and can no longer hold up the rest of the app, however its pattern is written. STOP ALL ends the pattern search at once and wins when the reply check returns, and the run ends as stopped.
 
 ### Fixed
 
@@ -47,10 +47,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A saved layout that cannot be read is reported on the page once, with the cause in the log.
 - A receiver stop that could not be confirmed when leaving a page is reported on the next page.
 - STOP ALL from any screen, the desktop windows as well as the web page, stops a macro playing on a port, and the stop line goes as soon as the macro lets go of the port. A macro started on that port while STOP ALL is under way is stopped before its first step. A macro playing from the desktop used to keep its port while STOP ALL waited for it to end.
-- A macro that ends early, whatever ended it, still sends its stop steps for the board it plays on. Its end says which stop steps went, which were tried and failed, and when the stop was picked from the macro's label because the board's firmware is not known. An early end could skip them, and a stop that failed was called sent.
-- A macro step whose filled-in value would put a line break, the board's stop bytes or another control character into its line is not sent, and the run ends naming the step and the value. Those bytes used to go to the board.
+- A macro that ends early after a step may have reached the board still sends its stop steps for the board it plays on. Its end says which stop steps went, which were tried and failed, and when the stop was picked from the macro's label because the board's firmware is not known. An early end could skip them, and a stop that failed was called sent.
+- A macro step whose filled-in value would put a line break or another control character into its line is not sent, and the run ends naming the step and the variable that supplied it. Those characters used to go to the board.
 - The end of a cut macro run says what is known: a step that may have reached the board is named, the steps not sent are listed, and a STOP ALL that comes during a reply check ends the run as stopped. It used to say the reply did not match.
-- Routing rules fire only when a board reports a target again, not when the target list tidies itself. A rule refused for a target is recorded once a minute for the same reason. It used to be recorded on every report.
+- Routing rules fire when a target is added or sighted again, not when the target list tidies itself. A rule refused for a target is recorded once a minute for the same reason. It used to be recorded on every report.
 - A board whose firmware is not named yet has its lines kept as they came. They used to be read as Marauder and turned into targets. A STOP ALL that had to wait for a busy port now describes the board the same way as one sent at once.
 
 ## [2.1.0-beta.3] (2026-12-16)
