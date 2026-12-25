@@ -192,3 +192,15 @@ test("BLE reviews the chosen board, shows its reports and stops that run", async
   assert.deepEqual(posts.filter(p => p.id === "ble.stopSurvey").map(p => p.request), [{runId}]);
   assert.deepEqual(errors, []);
 });
+
+test("BLE refreshes reports during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/scan/ble", read: "ble.liveReports",
+    act: "ble.startSurvey", request: {port: "COM7"},
+    ready: "First report", drawn: "Next report", delay: 3000,
+    reply(id, reviewing) {
+      if (id === "ble.liveReports") return {boards: ["COM7"], running: [], latest: [], devices: [],
+        reports: {available: true, observations: [], message: reviewing ? "Next report" : "First report"}};
+    }
+  });
+});

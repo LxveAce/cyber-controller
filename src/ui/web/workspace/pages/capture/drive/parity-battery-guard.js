@@ -139,7 +139,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-battery-guard", (root, contex
   host.addEventListener("result", ({detail}) => {
     if (detail?.kind === "powerReview") show(detail);
     if (detail?.kind === "driveCheck" || (detail?.kind === "driveStatus" && detail.record)) {
-      if (!doc.querySelector("dialog[open]")) run(read, true);
+      run(read, true);
     }
     if (["driveHalted", "driveEnded", "driveStarted"].includes(detail?.kind)) invalidate();
   }, {signal: life.signal});

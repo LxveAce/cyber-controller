@@ -107,3 +107,16 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   assert.equal(posts.filter(id => id === "drive.halt").length, 3);
   assert.deepEqual(errors, []);
 });
+
+test("the drive monitor updates stored counts during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/capture/drive", read: "drive.monitor",
+    act: "drive.acknowledge", request: {record: "trip", occurrence: "warning"},
+    ready: /12 stored/, drawn: /13 stored/, delay: 1500,
+    reply(id, reviewing) {
+      if (id === "drive.monitor") return {kind: "driveStatus", record: "trip", state: "running",
+        counts: {stored: reviewing ? 13 : 12, pending: 0, placed: 0, unplaced: 0, dropped: 0},
+        position: {usable: false}, sources: [], dropped: 0, rows: [], warnings: []};
+    }
+  });
+});

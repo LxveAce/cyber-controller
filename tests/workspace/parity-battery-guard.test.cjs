@@ -118,3 +118,18 @@ test("Drive shows charge, reviews both policies and refuses a changed power sour
   assert.deepEqual(writes, [200, 409, 200]);
   assert.deepEqual(errors, []);
 });
+
+test("a drive check updates battery power during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/capture/drive", read: "drive.power",
+    act: "drive.begin", request: {board: "USB-A", check: "ready"},
+    ready: /80%/, drawn: /74%/, delay: 1,
+    start: {kind: "driveCheck", boards: ["USB-A"], board: "USB-A", reason: "Ready"},
+    reply(id, reviewing) {
+      if (id === "drive.monitor") return {kind: "driveStatus", record: "", saved: []};
+      if (id === "drive.preflight") return {kind: "driveCheck", boards: [], reason: "Ready"};
+      if (id === "drive.power") return {kind: "powerReview", host: "Linux",
+        percent: reviewing ? 74 : 80, charging: "Not charging"};
+    }
+  });
+});

@@ -85,3 +85,16 @@ test("a reviewed sweep can be stopped, saved and compared in the Spectrum panel"
   server.stdin.end();
   assert.equal((await closed)[0], 0);
 });
+
+test("the sweep list updates during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/scan/spectrum", read: "spectrum.live",
+    act: "spectrum.measure", request: {receiver: "C", start_hz: 99000000,
+      stop_hz: 100000000, bin_hz: 100000, seconds: 2},
+    ready: "Measuring on A", drawn: "Measuring on B", delay: 650,
+    reply(id, reviewing) {
+      if (id === "spectrum.live") return {kind: "sweepLive",
+        operations: [{id: "sweep", receiver: reviewing ? "B" : "A"}]};
+    }
+  });
+});

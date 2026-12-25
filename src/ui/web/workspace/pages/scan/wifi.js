@@ -164,7 +164,6 @@ globalThis.CCWifi = (() => {
     async function read() {
       clearTimeout(timer);
       if (life.signal.aborted) return;
-      if (doc.querySelector("dialog[open]")) return schedule();
       const request = {runId: selected};
       reading = request;
       const reply = await context.attempt("wifi.refresh", request);

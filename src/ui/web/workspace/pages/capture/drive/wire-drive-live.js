@@ -73,8 +73,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     clearTimeout(timer);
     if (context.registry.reason("drive.monitor", context)) return;
     timer = setTimeout(() => {
-      if (doc.querySelector("dialog[open]")) poll(1500);
-      else run("drive.monitor");
+      run("drive.monitor");
     }, delay);
   }
 

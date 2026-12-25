@@ -156,3 +156,16 @@ test("a saved survey and a new survey stay separate in the shell", async t => {
   await page.evaluate(() => window.workspace.destroy());
   assert.equal(await panel.count(), 0);
 });
+
+test("Wi-Fi refreshes the current survey during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/scan/wifi", read: "wifi.refresh",
+    act: "wifi.start", request: {port: "COM7"},
+    ready: "First reading", drawn: "Next reading", delay: 1500,
+    reply(id, reviewing, request) {
+      if (id === "wifi.refresh") return {kind: "wifiSurvey", runId: request.runId,
+        boards: ["COM7", "COM8"], runs: [{runId: "active", port: "COM8", state: "running"}],
+        rows: [], channels: [], warnings: [], message: reviewing ? "Next reading" : "First reading"};
+    }
+  });
+});

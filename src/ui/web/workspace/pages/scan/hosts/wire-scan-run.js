@@ -229,8 +229,7 @@
     async function poll() {
       timer = null;
       if (closed || !run) return;
-      // A follow request while a review is open would void that review.
-      if (asking || doc.querySelector("dialog[open]")) return schedule();
+      if (asking) return schedule();
       const asked = run;
       const stops = asked.stops;
       const { result: report } = await ask(FOLLOW, { runId: asked.runId, offset: asked.offset });

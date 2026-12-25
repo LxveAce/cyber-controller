@@ -97,3 +97,16 @@ test("Listen plays audio, retunes, shows decoder rows and handles STOP ALL", asy
   server.stdin.end();
   assert.equal((await closed)[0], 0);
 });
+
+test("the listener shows receiver progress during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/capture/listen", read: "listen.follow",
+    act: "listen.exportClip", request: {record: "audio", start: 0, end: 1},
+    ready: "Receiver available.", drawn: /17 records/, delay: 1000,
+    start: {started: true, runId: "sample", decoder: true, mode: "rtl_433", freq_hz: 433920000},
+    reply(id) {
+      if (id === "listen.discover") return {receivers: [{label: "Receiver", key: "one"}], gains: ["auto"]};
+      if (id === "listen.follow") return {runId: "sample", records: 17, rows: [], dropped: 0};
+    }
+  });
+});

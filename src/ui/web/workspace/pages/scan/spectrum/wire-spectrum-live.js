@@ -147,7 +147,6 @@ WorkspaceRoutes.registerExtension("spectrum", "wire-spectrum-live", (root, initi
   }
 
   async function follow() {
-    if (doc.querySelector("dialog[open]")) return schedule();
     await attempt("live");
   }
 

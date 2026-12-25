@@ -273,7 +273,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     clearTimeout(timer);
     if (!run || life.signal.aborted || context.denied || context.connected === false) return;
     timer = setTimeout(async () => {
-      if (pending || frequency.dataset.preview || doc.querySelector("dialog[open]")) return schedule();
+      if (pending || frequency.dataset.preview) return schedule();
       const target = run;
       const result = await context.invoke("listen.follow", target);
       if (!result && run === target && !life.signal.aborted) {

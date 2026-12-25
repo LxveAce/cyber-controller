@@ -188,7 +188,7 @@ test("stop is sent at once and the run keeps what it found", async () => {
   assert.equal(clock.timers.size, 1);
 });
 
-test("no read is sent while a review is open, and the panel stops reading when it closes",
+test("a follow is sent with a dialog open and unmount stops the timer",
   async () => {
     const { doc, root, calls, clock, view } = rig({ [scan.RUN]: report({ started: true }) });
     await typed(byLabel(root, "Authorized scope"), "127.0.0.1");
@@ -198,7 +198,7 @@ test("no read is sent while a review is open, and the panel stops reading when i
     dialog.open = true;
     doc.body.append(dialog);
     await clock.tick();
-    assert.equal(calls.length, 1);
+    assert.deepEqual(calls.map(([id]) => id), [scan.RUN, scan.FOLLOW]);
     assert.equal(clock.timers.size, 1);
     view.unmount();
     assert.equal(clock.timers.size, 0);
@@ -266,4 +266,16 @@ test("the manifest keeps the run TX and lab-only behind a review, and follow and
   assert.deepEqual(byId[scan.FOLLOW].dangerClass, ["READ"]);
   assert.deepEqual(byId[scan.STOP].dangerClass, ["STOP"]);
   assert.deepEqual(manifest.replaces, { "hosts.run": "hosts.scan", "hosts.runStop": "hosts.stop" });
+});
+
+test("the run shows updated progress during confirmation", async t => {
+  await require("./workspace-route.cjs").pollDuringReview(t, {
+    path: "/work/scan/hosts", read: scan.FOLLOW,
+    act: scan.RUN, request: {scope: "sample", line: "sample"},
+    ready: /Authorized scope/, drawn: /42%/, delay: 1,
+    start: report({started: true}),
+    reply(id) {
+      if (id === scan.FOLLOW) return report({progress: {percent: 42}});
+    }
+  });
 });

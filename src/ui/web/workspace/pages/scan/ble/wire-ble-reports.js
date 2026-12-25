@@ -138,10 +138,6 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   async function updateReports() {
     clearTimeout(timer);
     if (refresh.disabled) return;
-    if (root.ownerDocument.querySelector("dialog[open]")) {
-      timer = setTimeout(updateReports, 3000);
-      return;
-    }
     const current = context;
     const request = waiting = {};
     controls();
