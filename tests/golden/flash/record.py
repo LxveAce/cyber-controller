@@ -1,0 +1,1311 @@
+"""What the app hands its flash tools, written down, and run again to compare.
+
+    py -3.12 -m tests.golden.flash.record <folder>            write the folder's record.json
+    py -3.12 -m tests.golden.flash.record --count <folder>    count the cases, and write nothing
+
+A folder of the record holds ``cases.json``, written by hand, and ``record.json``, written only by
+this command. ``cases.json`` names listings of releases, the profiles whose cases come by rule
+(``cases.esptool_cases``), each with its listing, and single cases on top.
+
+Each case goes through the flash engine's own entry (``run``). The board, GitHub, the tools, the
+folders of the app and the computer are stand-ins, and no tool is started. What a stand-in tool
+prints is made up here: nothing in a record is a recording of a tool.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import contextlib
+import csv
+import gzip
+import hashlib
+import io
+import json
+import lzma
+import os
+import platform
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+import zlib
+from pathlib import Path
+from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
+
+import requests
+
+from src.core import (
+    backup,
+    firmware_files,
+    flash_backends,
+    flash_badges,  # noqa: F401 - loaded before a program's start is a stray
+    flash_core,
+    flash_engine,
+    kept_files,
+    profile_loader,
+    qflipper_tool,
+    releases,
+    tool_process,
+)
+from src.core.backends import rtl8720_backend, sd_backend
+from src.core.port_arbitration import PortArbiter
+from src.security import win_acl
+from tests.esp_image_vectors import (
+    MIB,
+    VectorPartition,
+    binary_partition_table,
+    boot_descriptor,
+    esp8266_rom_image_bytes,
+    esp_image_bytes,
+)
+from tests.github_stand_in import Answer, GitHub, asset
+from tests.golden.flash import cases as rules
+from tests.golden.flash.cases import (
+    STORED,
+    Board,
+    Build,
+    Case,
+    Computer,
+    File,
+    Handed,
+    Listing,
+    Request,
+    Start,
+    Variant,
+)
+
+TESTS = Path(__file__).parents[2]
+PROFILES = TESTS.parent / "src" / "config" / "profiles"
+PORT = "PORTX"
+#: The system's words for a network that cannot be reached differ by platform, and a refusal
+#: repeats them.
+OUT_OF_REACH = "the network is out of reach"
+
+_CHIP_NUMBER = {"esp32": 0, "esp32s2": 2, "esp32c3": 5, "esp32s3": 9, "esp32c2": 12,
+                "esp32c6": 13, "esp32h2": 16, "esp32p4": 18, "esp32c61": 20, "esp32c5": 23,
+                "esp32h21": 25, "esp32h4": 28, "esp32e22": 31, "esp32s31": 32}
+_BOOTLOADER_AT = {"esp32": 0x1000, "esp32s2": 0x1000, "esp32c5": 0x2000, "esp32p4": 0x2000,
+                  "esp32h4": 0x2000, "esp32s31": 0x2000}
+#: The size of the flash as an image's header says it.
+_SIZE_CODE = {2: 1, 4: 2, 8: 3, 16: 4}
+_TABLE_AT, _TABLE_BYTES, _APP_AT, _SLOT_DATA_BYTES = 0x8000, 0xC00, 0x10000, 0x2000
+
+
+def profile_file(profile: str) -> Path:
+    """The file of the profile that a case names: one of the app's by its id, or one made for a
+    record by its path under ``tests``, for a tool that no profile of the app reaches."""
+    return TESTS / profile if profile.endswith(".json") else PROFILES / f"{profile}.json"
+
+
+class NotProvidedFor(AssertionError):
+    """A run came to something its case does not provide for, or handed over a file that is not
+    what its name says. That is no refusal of the app, and no case holds it."""
+
+
+class StandIn(NamedTuple):
+    """A file a tool can be handed. It is known by a name it is kept under and by its bytes."""
+
+    names: frozenset[str]
+    role: str
+    source: str
+    pin: str
+    body: bytes
+
+
+def _seed(*of: str) -> bytes:
+    """Bytes that are this file's and no other's. Two files with one pin are one file."""
+    return hashlib.sha256("\n".join(of).encode("utf-8")).digest()
+
+
+def _sha256(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+def _table(flash_mb: int, seed: bytes) -> bytes:
+    """A partition table with two places for an app, which ends where the flash does."""
+    return binary_partition_table(flash_mb * MIB, entries=(
+        VectorPartition("nvs", 1, 0x02, 0x9000, 0x5000),
+        VectorPartition("otadata", 1, 0x00, 0xE000, 0x2000),
+        VectorPartition("app0", 0, 0x10, 0x10000, 0x1E0000),
+        VectorPartition("app1", 0, 0x11, 0x1F0000, 0x1E0000),
+        VectorPartition(f"data-{seed.hex()[:8]}", 1, 0x82, 0x3D0000, flash_mb * MIB - 0x3D0000)))
+
+
+_TABLE_OF_ONE_APP = binary_partition_table(4 * MIB, entries=(
+    VectorPartition("nvs", 1, 0x02, 0x9000, 0x5000),
+    VectorPartition("factory", 0, 0x00, 0x10000, 0x3F0000)))
+
+
+def _bootloader(chip: str, flash_mb: int, seed: bytes) -> bytes:
+    return esp_image_bytes(kind="bootloader", chip_id=_CHIP_NUMBER[chip],
+                           flash_size_code=_SIZE_CODE[flash_mb], first_segment=boot_descriptor(),
+                           extra_segments=((0x403C0000, seed),))
+
+
+def _app(chip: str, seed: bytes) -> bytes:
+    if chip == "esp8266":
+        return esp8266_rom_image_bytes((0x40100000, seed), (0x3FFE8000, b"a stand-in image"))
+    return esp_image_bytes(kind="app", chip_id=_CHIP_NUMBER[chip], flash_size_code=2,
+                           extra_segments=((0x40380000, seed),))
+
+
+def _whole(chip: str, seed: bytes) -> bytes:
+    if chip == "esp8266":
+        return _app(chip, seed)
+    app = _app(chip, seed)
+    image = bytearray(b"\xff" * (_APP_AT + len(app)))
+    for at, part in ((_BOOTLOADER_AT.get(chip, 0), _bootloader(chip, 4, seed)),
+                     (_TABLE_AT, _table(4, seed)), (_APP_AT, app)):
+        image[at:at + len(part)] = part
+    return bytes(image)
+
+
+def _slot_data(seed: bytes) -> bytes:
+    """The data that has a board start its first slot. The bytes after the first record are
+    read by nothing."""
+    first = struct.pack("<I", 1)
+    record = first + b"\xff" * 24 + struct.pack("<I", zlib.crc32(first, 0xFFFFFFFF))
+    return (record + seed).ljust(_SLOT_DATA_BYTES, b"\xff")
+
+
+def _zip(members: dict[str, bytes]) -> bytes:
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in members.items():
+            archive.writestr(zipfile.ZipInfo(name), body)
+    return made.getvalue()
+
+
+def _flipper_package(firmware: bytes) -> bytes:
+    made = io.BytesIO()
+    with tarfile.open(fileobj=made, mode="w") as archive:
+        for name, body in (("update.fuf", b"Filetype: Flipper firmware upgrade configuration\n"),
+                           ("firmware.dfu", firmware)):
+            member = tarfile.TarInfo(f"f7-update/{name}")
+            member.size = len(body)
+            archive.addfile(member, io.BytesIO(body))
+    return gzip.compress(made.getvalue(), mtime=0)
+
+
+def _dfuse(seed: bytes) -> bytes:
+    ends = struct.pack("<HHHH3sBI", 0xFFFF, 0xDF11, 0x0483, 0x011A, b"UFD", 16, 0)
+    return b"DfuSe\x01" + seed + ends
+
+
+def _uf2(seed: bytes) -> bytes:
+    head = struct.pack("<8I", 0x0A324655, 0x9E5D5157, 0x2000, 0x26000, len(seed), 0, 1, 0xADA52840)
+    return (head + seed).ljust(508, b"\x00") + struct.pack("<I", 0x0AB16F30)
+
+
+def _intel_hex(seed: bytes) -> bytes:
+    lines = []
+    for at in range(0, len(seed), 16):
+        row = bytes([16, at >> 8, at & 0xFF, 0]) + seed[at:at + 16]
+        lines.append(":" + (row + bytes([-sum(row) & 0xFF])).hex().upper())
+    return ("\r\n".join([*lines, ":00000001FF"]) + "\r\n").encode("ascii")
+
+
+def _raw(seed: bytes) -> bytes:
+    return b"\x10\x00\x00\x20" + seed
+
+
+def _dfu_package(seed: bytes) -> bytes:
+    return _zip({"manifest.json": b'{"manifest": {}}', "firmware.dat": seed[:16],
+                 "firmware.bin": _raw(seed)})
+
+
+def _role_of(name: str) -> str:
+    """What a file beside an app is, by its name in the release or in the profile."""
+    name = name.lower()
+    if "bootloader" in name:
+        return "bootloader"
+    if "partition" in name:
+        return "partition table"
+    if "boot_app0" in name or "ota-data" in name or "ota_data" in name:
+        return "boot data"
+    return name.rpartition(".")[0].replace("_", " ") or name
+
+
+def _beside_an_app(role: str, chip: str, flash_mb: int, seed: bytes) -> bytes:
+    if role == "bootloader":
+        return _bootloader(chip, flash_mb, seed)
+    if role == "partition table":
+        return _table(flash_mb, seed)
+    return _slot_data(seed) if role == "boot data" else _raw(seed)
+
+
+def _kept_member(archive: str, member: str) -> str:
+    return f"{os.path.splitext(archive)[0]}_{os.path.basename(member)}"
+
+
+def _build_file(method: str, whole: bool, chip: str, name: str, seed: bytes) -> tuple[str, bytes]:
+    """The role and the bytes of a build that is flashed by *method*."""
+    if method == "esptool":
+        return ("whole image", _whole(chip, seed)) if whole else ("app", _app(chip, seed))
+    if method == "uf2":
+        return "firmware", _uf2(seed)
+    if method == "qflipper":
+        return "firmware", _dfuse(seed)
+    if method == "nrf_dfu" and not name.endswith(".hex"):
+        return "package", _dfu_package(seed)
+    if method in ("nrf_dfu", "cc2538_bsl"):
+        return "firmware", _intel_hex(seed)
+    if method == "rtl8720":
+        return _role_of(name), _raw(seed)
+    return "firmware", _dfuse(seed) if method == "dfu" else _raw(seed)
+
+
+#: What the app makes itself and hands a tool, by its name.
+_MADE_BY_THE_APP = StandIn(frozenset({"which-slot-emptied"}), "boot data", "", "",
+                           b"\xff" * _SLOT_DATA_BYTES)
+_MADE_BY_A_TOOL = StandIn(frozenset({"pkg.zip"}), "package", "", "",
+                          _dfu_package(_seed("made of a hex")))
+#: The Realtek tool's own loader, which lies beside it.
+_LOADER = StandIn(frozenset({"imgtool_flashloader_amebad.bin"}), "loader", "", "",
+                  _raw(_seed("loader")))
+
+
+def _made_for(file: str, chip: str) -> str:
+    """The chip the person's own *file* was made for, where the board has *chip*."""
+    chip = chip if chip in rules.CHIPS else "esp32"
+    if "another-chip" not in file:
+        return chip
+    return "esp32" if chip == "esp32s3" else "esp32s3"
+
+
+def _of_the_person(name: str, chip: str) -> tuple[StandIn, ...]:
+    """The person's own file called *name*, where the board has *chip*. The first is the file.
+    A tool is handed what is taken out of a package or lies in a folder."""
+    seed, chip = _seed("of the person", name), _made_for(name, chip)
+    if name == "bundle":
+        return tuple(StandIn(frozenset({part}), _role_of(part), "", "", _raw(_seed(name, part)))
+                     for part in rtl8720_backend.AMBD_BUNDLE_FILES)
+    role, body = {
+        "app.bin": lambda: ("app", _app(chip, seed)),
+        "whole-image.bin": lambda: ("whole image", _whole(chip, seed)),
+        "app-for-another-chip.bin": lambda: ("app", _app(chip, seed)),
+        "raw.bin": lambda: ("file", _raw(seed)),
+        "backup.bin": lambda: ("backup", _whole(chip, seed)),
+        "backup-of-another-chip.bin": lambda: ("backup", _whole(chip, seed)),
+        "firmware.hex": lambda: ("firmware", _intel_hex(seed)),
+        "firmware.uf2": lambda: ("firmware", _uf2(seed)),
+        "firmware.dfu": lambda: ("firmware", _dfuse(seed)),
+        "dfu-package.zip": lambda: ("package", _dfu_package(seed)),
+        "flipper-package.tgz": lambda: ("package", _flipper_package(_dfuse(seed))),
+    }[name]()
+    file = StandIn(frozenset({name}), role, "", "", body)
+    if name != "flipper-package.tgz":
+        return (file,)
+    return file, StandIn(frozenset({"firmware.dfu"}), "firmware", "", "", _dfuse(seed))
+
+
+class _Release:
+    """What each address of a profile's release answers with, what each of its files is, and the
+    profile with the pins of these files in the place of its own."""
+
+    def __init__(self, profile: str, listing: Listing) -> None:
+        self.path = profile_file(profile)
+        self.cfg = _profile(profile)
+        self.core_id = profile_loader.core_id_for(self.cfg["id"])
+        self.answers: dict[str, bytes] = {}
+        self.files: list[StandIn] = []
+        self._archives: dict[str, dict[str, bytes]] = collections.defaultdict(dict)
+        params = self.cfg.get("resolver_params") or {}
+        api = params.get("api_url")
+        if listing.files:
+            self.answers[api] = self._listed(listing)
+        # A single case of another job needs no listing. If the app asks for one, that is a stray.
+        listed = listing.files or self.cfg.get("resolver") == "pinned_release"
+        builds = self._resolved() if listed else []
+        self.builds = [Build(build["name"], build["chip"]) for build in builds]
+        self.pins = {pinned["name"]: pinned for pinned in params.get("assets") or ()}
+        for build in builds:
+            self._serve(build)
+        self._serve_boot_files([build["chip"] for build in builds])
+        for address, members in self._archives.items():
+            self.answers[address] = _zip(members)
+        if listing.files:
+            self.answers[api] = self._listed(listing)
+
+    def _listed(self, listing: Listing) -> bytes:
+        """GitHub's answer for *listing*, with the size and the digest of each file served."""
+        rows = []
+        for file in listing.files:
+            address = file["browser_download_url"]
+            rows.append(asset(file["name"], self.answers.get(address, file["name"].encode()),
+                              tag=listing.tag, updated_at=file["updated_at"],
+                              browser_download_url=address))
+        return json.dumps({"tag_name": listing.tag, "assets": rows}).encode("utf-8")
+
+    def _resolved(self) -> list[dict]:
+        profile = flash_core.build_generic_profile(self.cfg)
+        with _Bench(Board("", None), Request(job=""), Computer(), STORED, self) as bench:
+            try:
+                builds = profile.latest_release()[1]
+            except ValueError:
+                # The app refuses a release whose pins are not filled in, and each case of it
+                # holds that refusal. Such a release has no build.
+                builds = []
+        bench.held_to_the_case()
+        return builds
+
+    def _add(self, name: str, role: str, source: str, pin: str, body: bytes) -> None:
+        self.files.append(StandIn(frozenset({name}), role, source, pin, body))
+
+    def _serve(self, build: dict) -> None:
+        name, chip, address = build["name"], build["chip"], build["url"]
+        method = build.get("flash_method") or self.cfg.get("backend") or "esptool"
+        pin = build.get("sha256", "")
+        seed = _seed(pin or f"{address} {name}")
+        archive = build.get("zip_name") or name
+        member = build.get("zip_member") or ""
+        if build.get("zip_member_ending"):
+            member = os.path.splitext(name)[0] + build["zip_member_ending"]
+        whole = flash_core.IMAGE_MERGED == self.cfg.get("image_model", flash_core.IMAGE_MULTI)
+        role, body = _build_file(method, whole, chip, member or name, seed)
+        if member:
+            self._archives[address][member] = body
+            self._add(_kept_member(archive, member), role, address, pin, body)
+        elif method == "qflipper":
+            self.answers[address] = _flipper_package(body)
+            self._add("firmware.dfu", role, address, pin, body)
+        else:
+            self.answers[address] = body
+            self._add(name, role, address, pin, body)
+        if pin:
+            self.pins[name]["sha256"] = _sha256(body)
+        for beside in build.get("support_members") or ():
+            role = _role_of(beside["member"])
+            body = _beside_an_app(role, chip, 4, _seed(address, beside["member"]))
+            self._archives[address][beside["member"]] = body
+            self._add(_kept_member(archive, beside["member"]), role, address, "", body)
+
+    def _serve_boot_files(self, chips: Sequence[str]) -> None:
+        support = self.cfg.get("support_files") or {}
+        if support.get("source") == "repo_tree":
+            self._serve_a_tree(support, dict.fromkeys(chips))
+        for name, pinned in (support.get("pinned_files") or {}).items() if chips else ():
+            address = flash_core._pinned_url(self.cfg, pinned["source"], name)
+            role = _role_of(name)
+            body = _beside_an_app(role, chips[0], 4, _seed(pinned["sha256"]))
+            self.answers[address] = body
+            self._add(f"{self.core_id}_{name}", role, address, pinned["sha256"], body)
+            pinned["sha256"] = _sha256(body)
+        if support.get("by_board"):
+            self._serve_the_sets(support["by_board"])
+
+    def _serve_a_tree(self, support: dict, chips: Iterable[str]) -> None:
+        folders = support.get("support_dir_by_chip")
+        served: dict[str, tuple[str, bytes, set]] = {}
+        for chip in chips:
+            folder = "" if folders is None else folders.get(chip)
+            if folder is None:
+                continue
+            for what, name in (("bootloader_path", f"{chip}_bootloader.bin"),
+                               ("partitions_path", f"{chip}_partitions.bin"),
+                               ("boot_app0_path", "boot_app0.bin")):
+                if not support.get(what):
+                    continue
+                for branch in support.get("branches", ("main", "master")):
+                    address = "/".join((support["raw_base"].format(branch=branch).rstrip("/"),
+                                        support[what].format(dir=folder).lstrip("/")))
+                    if address not in served:
+                        role = _role_of(what if what != "boot_app0_path" else name)
+                        served[address] = (
+                            role, _beside_an_app(role, chip, 4, _seed(address)), set())
+                    served[address][2].add(f"{self.core_id}_{name}")
+        for address, (role, body, names) in served.items():
+            self.answers[address] = body
+            self.files.append(StandIn(frozenset(names), role, address, "", body))
+
+    def _serve_the_sets(self, by_board: dict) -> None:
+        archive = by_board["archive"]
+        members = self._archives[archive["url"]]
+        for boot_set in by_board["sets"]:
+            flash_mb = int(boot_set["flash_size"].upper().removesuffix("MB"))
+            for file in boot_set["files"]:
+                role, pin = _role_of(file["part"]), file["sha256"]
+                body = _beside_an_app(role, boot_set["chip"], flash_mb, _seed(pin))
+                for board in boot_set["boards"]:
+                    member = by_board["member"].format(board=board, part=file["part"])
+                    members[member] = body
+                    self._add(_kept_member(archive["name"], member), role, archive["url"], pin,
+                              body)
+                file["sha256"], file["size"] = _sha256(body), len(body)
+        whole = _zip(members)
+        archive["size"], archive["digest"] = len(whole), f"sha256:{_sha256(whole)}"
+
+
+_RELEASES: dict[tuple[str, str], _Release] = {}
+
+
+def _release_of(profile: str, listing: Listing) -> _Release:
+    """The release, made once for each profile and listing of a process."""
+    known = profile, repr(listing)
+    if known not in _RELEASES:
+        _RELEASES[known] = _Release(profile, listing)
+    return _RELEASES[known]
+
+
+class _Network(GitHub):
+    """The way out of the process, through whichever door the app takes it."""
+
+    def __init__(self, bench: "_Bench", files: dict[str, bytes]) -> None:
+        super().__init__(files)
+        self.bench = bench
+
+    def open(self, request, timeout=None):
+        address = request if isinstance(request, str) else request.full_url
+        if self.bench.out_of_reach:
+            raise urllib.error.URLError(ConnectionError(OUT_OF_REACH))
+        if address not in self.files:
+            self.bench.stray(f"The case serves nothing at {address}.")
+        if isinstance(request, str):
+            request = urllib.request.Request(request)
+        return super().open(request, timeout)
+
+    def get(self, address: str, **_how) -> "_Reply":
+        """``requests.get``."""
+        try:
+            return _Reply(self.open(address))
+        except urllib.error.URLError as failed:
+            raise requests.ConnectionError(str(failed.reason)) from failed
+
+
+class _Reply:
+    is_redirect = is_permanent_redirect = False
+
+    def __init__(self, answer: Answer) -> None:
+        self.answer, self.headers = answer, {"content-length": answer.headers["Content-Length"]}
+
+    def raise_for_status(self) -> None:
+        """Nothing that is served is an error."""
+
+    def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+        while piece := self.answer.read(chunk_size):
+            yield piece
+
+
+#: The two drives of boards in their UF2 bootloader, as each platform names them.
+_DRIVES = {"Windows": ("E:\\", "F:\\"),
+           "Linux": ("/media/someone/BOARD-ONE", "/media/someone/BOARD-TWO"),
+           "Darwin": ("/Volumes/BOARD-ONE", "/Volumes/BOARD-TWO")}
+#: Which of the two are there, and which one was chosen.
+_UF2_DRIVES = {"": ((0,), None), "none": ((), None), "two, none chosen": ((0, 1), None),
+               "the second of two": ((0, 1), 1), "one that is gone": ((0,), 1)}
+_INFORMATION = "INFO_UF2.TXT"
+
+#: The switches that name a folder with the program in it, and not the program.
+_NAMES_A_FOLDER = ("CC_QFLIPPER_DIR", "RTLTOOL_HOME")
+#: The app reads a token, and where one of the others is set already what it adds is not seen.
+_TAKEN_OUT = ("GITHUB_TOKEN", "GH_TOKEN", "NO_COLOR", "PYTHONIOENCODING", "PYTHONUNBUFFERED")
+
+_TOUCHES = {tool_process.Touch.COMPUTER: "computer", tool_process.Touch.READS_BOARD: "board read"}
+_ESPTOOL_COMMANDS = ("flash_id", "read_flash", "write_flash", "erase_flash")
+_READS_THE_TABLE, _READS_IT_ALL = "read_flash of the partition table", "read_flash of the flash"
+#: The commands of the two Nordic tools that make a package of a hex.
+_MAKES_A_PACKAGE = (["dfu", "genpkg"], ["pkg", "generate"])
+
+#: The test session looks for no drive of its computer, and keeps the search it took the place
+#: of here (``tests/conftest.py``).
+_LOOKS_FOR_VOLUMES = getattr(sys, "_cc_device_guards", {}).get(
+    "drives", flash_engine.FlashEngine._uf2_candidate_volumes)
+
+
+def _starts_of(request: Request) -> set[str]:
+    """What a case with *request* provides for of esptool's commands."""
+    table_of = request.job == "file" or request.job == "flash" and request.mode == "app"
+    return {"flash": {"flash_id", "write_flash"}, "backup": {"flash_id", _READS_IT_ALL},
+            "restore": {"flash_id", "write_flash"}, "erase": {"flash_id", "erase_flash"},
+            "file": {"flash_id", "write_flash"}}.get(request.job, set()) | (
+                {_READS_THE_TABLE} if table_of else set()) | (
+                {_READS_IT_ALL} if request.backup_first else set())
+
+
+class _Bench(contextlib.ExitStack):
+    """Everything one case has in the place of a real thing, put in place on entering and taken
+    away on leaving. A test session and the command both use it, so it rests on no fixture."""
+
+    def __init__(self, board: Board, request: Request, computer: Computer, variant: Variant,
+                 release: _Release) -> None:
+        super().__init__()
+        self.board, self.request, self.computer = board, request, computer
+        self.variant, self.release = variant, release
+        self.provided = _starts_of(request)
+        self.out_of_reach = False
+        self.strays: list[str] = []
+        self.said: list[str] = []
+        self.starts: list[Start] = []
+        self.handed: list[File] = []
+        self.own = _of_the_person(request.file, board.chip) if request.file else ()
+        self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
+        for file in (*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER):
+            self._known[_sha256(file.body)].append(file)
+
+    def stray(self, words: str) -> None:
+        """Note *words* and raise them. The engine turns what is raised in it into an outcome
+        that reads like a refusal, so ``held_to_the_case`` raises them again."""
+        self.strays.append(words)
+        raise NotProvidedFor(words)
+
+    def held_to_the_case(self) -> None:
+        if self.strays:
+            raise NotProvidedFor(" ".join(dict.fromkeys(self.strays)))
+
+    # Putting the stand-ins in place.
+
+    def stand_in(self, owner, name: str, does: Callable) -> None:
+        """Have *does* answer for *name* of *owner*. A fault of its own is a stray too: the
+        engine would answer it with an outcome, and a record would hold that."""
+        def answers(*args, **how):
+            try:
+                return does(*args, **how)
+            except (NotProvidedFor, urllib.error.URLError, requests.RequestException):
+                raise
+            except Exception as fault:
+                self.strays.append(f"The stand-in for {name} failed: {fault!r}.")
+                raise
+
+        self.put(owner, name, answers)
+
+    def put(self, owner, name: str, value) -> None:
+        if hasattr(owner, name):
+            self.callback(setattr, owner, name, getattr(owner, name))
+        else:
+            self.callback(delattr, owner, name)
+        setattr(owner, name, value)
+
+    def set(self, name: str, value: str | None) -> None:
+        """Set the variable *name* of the environment, or take it out."""
+        before = os.environ.get(name)
+
+        def back() -> None:
+            os.environ.pop(name, None)
+            if before is not None:
+                os.environ[name] = before
+
+        self.callback(back)
+        os.environ.pop(name, None)
+        if value is not None:
+            os.environ[name] = value
+
+    def __enter__(self) -> "_Bench":
+        super().__enter__()
+        try:
+            self._put_all()
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def _put_all(self) -> None:
+        root = os.path.realpath(tempfile.mkdtemp(prefix="flash-record-"))
+        self.callback(shutil.rmtree, root, ignore_errors=True)
+        self.root = root
+        self.home, self.temp, self.programs = (
+            os.path.join(root, name) for name in ("home", "temp", "programs"))
+        for folder in (self.home, self.temp, self.programs):
+            os.mkdir(folder)
+        for name in ("HOME", "USERPROFILE"):
+            self.set(name, self.home)
+        for name in ("TMP", "TEMP", "TMPDIR"):
+            self.set(name, self.temp)
+        self.put(tempfile, "tempdir", self.temp)
+        for name in _TAKEN_OUT:
+            self.set(name, None)
+        self._put_the_tools()
+        self._put_the_network()
+        self._put_the_drives()
+        for name in ("owner_only", "secure_dir"):
+            self.put(win_acl, name,
+                     lambda path, **_how: win_acl.Protection(str(path), False, False))
+        if self.release.cfg.get("resolver"):
+            profile = flash_core.build_generic_profile(self.release.cfg)
+            self.put(flash_core, "PROFILES",
+                     {**flash_core.PROFILES, self.release.core_id: profile})
+        self.put(flash_core, "_ESPTOOL_VERSION_WARNED", True)
+        self.put(qflipper_tool, "_RUNNING", "")
+        self.put(sd_backend, "_CACHES_ANNOUNCED", set())
+        self.put(kept_files, "_KEPT_TO_THE_ACCOUNT", set())
+        self.put(flash_core, "_downloaded_paths", {})
+        self.put(releases, "_held_until", 0.0)
+        self.put(releases, "_held_named", None)
+
+    def _put_the_tools(self) -> None:
+        self.stand_in(tool_process, "run", self.run)
+        for name in ("Popen", "run"):
+            self.stand_in(subprocess, name, self._no_program)
+        self.put(flash_core, "esptool_major", lambda: self.variant.major)
+        self.put(flash_core, "esptool_version", lambda: f"{self.variant.major}.9.9")
+        self.put(sys, "frozen", self.variant.packaged)
+        found = {name: self._program("path", name) for name in self.computer.programs}
+        self.put(shutil, "which", lambda name, *_more, **_how: found.get(name))
+        switches = dict(self.computer.switches)
+        for name in rules.SWITCHES:
+            value = switches.pop(name, None)
+            if value is not None and name != "CC_QFLIPPER_AUTOFETCH":
+                value = self._program(name, value)
+                if name in _NAMES_A_FOLDER:
+                    value = os.path.dirname(value)
+            self.set(name, value)
+        if switches:
+            raise ValueError(f"no switch of the app: {', '.join(switches)}")
+        self.put(qflipper_tool, "_STD_INSTALL_DIRS", ())
+        self.put(rtl8720_backend, "_bundled_tools_dirs",
+                 lambda: list(filter(None, (os.environ.get("RTLTOOL_HOME"),))))
+
+    def _program(self, folder: str, name: str) -> str:
+        """A program that is there to be found and is never started, and the Realtek tool's
+        loader beside it."""
+        here = os.path.join(self.programs, folder)
+        os.makedirs(here, exist_ok=True)
+        for file, body in ((name, b"a stand-in"), (*_LOADER.names, _LOADER.body)):
+            with open(os.path.join(here, file), "wb") as out:
+                out.write(body)
+        return os.path.join(here, name)
+
+    def _no_program(self, command, *_more, **_how):
+        """``subprocess.Popen`` and ``subprocess.run``. What the app starts it starts by
+        ``tool_process.run``."""
+        words = [command] if isinstance(command, str) else list(map(str, command))
+        self.stray(f"A program was started past the runner: {os.path.basename(words[0])}.")
+
+    def _put_the_network(self) -> None:
+        self.put(flash_core, "_OPENER", _Network(self, self.release.answers))
+        other: dict[str, bytes] = {}
+        if dict(self.computer.switches).get("CC_QFLIPPER_AUTOFETCH"):
+            other = _qflipper_index()
+        if self.request.job == "drive":
+            image = _drive_image(self.request.build)
+            other[_image_address(self.request.build)] = _packed(self.request.build, image.body)
+            self._known[_sha256(image.body)].append(image)
+        network = _Network(self, other)
+        self.stand_in(urllib.request, "urlopen", network.open)
+        self.stand_in(requests, "get", network.get)
+
+        def asked_for_a_host(host, *_more, **_how):
+            self.stray(f"The case serves no address of {host}.")
+
+        # Every way out of the process that no other stand-in has comes by here for its host.
+        self.stand_in(socket, "getaddrinfo", asked_for_a_host)
+
+    def _put_the_drives(self) -> None:
+        self.put(platform, "system", lambda: self.computer.platform)
+        there, chosen = _UF2_DRIVES[self.request.uf2_drive]
+        names = _DRIVES[self.computer.platform]
+        self.drives = {names[one]: os.path.join(self.root, "drives", str(one)) for one in there}
+        for number, folder in enumerate(self.drives.values()):
+            os.makedirs(folder)
+            with open(os.path.join(folder, _INFORMATION), "wb") as file:
+                file.write(b"UF2 Bootloader v2.0\r\nModel: Stand-in\r\n"
+                           b"Board-ID: STAND-IN-%d\r\n" % number)
+        self.chosen = None if chosen is None else self.drives.get(names[chosen], names[chosen])
+        self.stand_in(flash_engine.FlashEngine, "_uf2_candidate_volumes", self._volumes)
+        self.stand_in(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
+        self.stand_in(sd_backend, "write_image", self._write_image)
+        self.stand_in(sd_backend, "verify_write", self._verify_write)
+        if self.computer.platform != "Windows" and os.name == "nt":
+            # Asked only where the app takes the computer for one with accounts of this kind.
+            self.put(os, "geteuid", lambda: 1000)
+            self.put(sd_backend, "_private_dir_problem", lambda _mode, _owner, _account: "")
+
+    def _volumes(self, engine) -> list[str]:
+        """The app's own search, on the platform of the case. Of what it looks at, only a drive
+        the case has is given, as the folder that stands in for it."""
+        def listdir(folder: str) -> list[str]:
+            inside = folder.replace("\\", "/").rstrip("/") + "/"
+            found = {name[len(inside):].split("/")[0] for name in self.drives
+                     if name.startswith(inside)}
+            if not found:
+                raise FileNotFoundError(folder)
+            return sorted(found)
+
+        with _Swapped(os, "name", "nt" if self.computer.platform == "Windows" else "posix"), \
+                _Swapped(os, "listdir", listdir):
+            looked_at = _LOOKS_FOR_VOLUMES(engine)
+        if self.computer.platform != "Windows":
+            looked_at = [volume.replace("\\", "/") for volume in looked_at]
+        return [self.drives[volume] for volume in looked_at if volume in self.drives]
+
+    # What the stand-ins do.
+
+    def run(self, command, on_line: Callable[[str], None], *, echo: str, name: str,
+            silence: float, env=None, whole: float | None = None) -> int:
+        """``tool_process.run``. It is noted, starts nothing, and answers as the case says."""
+        touches = getattr(command, "touches", None)
+        if touches is None:
+            self.stray(f"A start of {name} does not say what it touches.")
+        try:
+            tool_process._refuse_a_stale_mark(command)
+            tool_process.check_port()
+            on_line(tool_process.CommandEcho(echo))
+            tool_process.check_port()
+            if mark := tool_process._mark_of(command):
+                mark._spend()
+        except tool_process.StaleMark as stale:
+            self.stray(f"A mark started a tool a second time, or late. {stale}")
+        program, args, answer = self._tool(list(map(str, command)))
+        writes = isinstance(touches, tool_process.WriteMark)
+        shown, files = self._stood_for(args)
+        self.starts.append(Start(program, shown, "board write" if writes else _TOUCHES[touches],
+                                 self._added(env)))
+        if writes:
+            self.handed += files
+        code, lines = answer(args)
+        for line in lines:
+            on_line(line)
+        return code
+
+    def _added(self, env) -> dict[str, str]:
+        """What *env* has that this process has not. Nothing else of it is kept: it holds a
+        person's tokens and paths."""
+        if env is None:
+            return {}
+        gone = [name for name in os.environ if name not in env]
+        if gone:
+            self.stray(f"{len(gone)} variables of the environment were kept from a tool.")
+        return {name: value for name, value in sorted(env.items())
+                if os.environ.get(name) != value}
+
+    def _tool(self, words: list[str]) -> tuple[tuple[str, ...], list[str], Callable]:
+        """The program of a command as the record names it, its arguments, and what answers."""
+        if words[0] == sys.executable:
+            me = "<app>" if self.variant.packaged else "<python>"
+            for ours in (rules.ESPTOOL[1:], rules.PACKAGED_ESPTOOL[1:]):
+                if tuple(words[1:len(ours) + 1]) == ours:
+                    return (me, *ours), words[len(ours) + 1:], self._esptool
+            self.stray(f"The case does not provide for a start of {self._plain(words[1])} by {me}.")
+        name = os.path.basename(words[0])
+        if not self._is_here(words[0]):
+            self.stray(f"The case does not provide for a start of {name}.")
+        return (f"<{name}>",), words[1:], self._other_tool
+
+    def _is_here(self, path: str) -> bool:
+        inside = os.path.normcase(self.root) + os.sep
+        return os.path.isabs(path) and os.path.normcase(os.path.abspath(path)).startswith(inside)
+
+    def _stood_for(self, args: list[str]) -> tuple[tuple[str, ...], list[File]]:
+        """*args* with a stand-in for each path, and the files they name."""
+        shown, files = [], []
+        for before, word in zip(("", *args), args):
+            if not self._is_here(word):
+                if os.path.isabs(word) or self.root.casefold() in word.casefold():
+                    self.stray(f"An argument holds a path that is none of the case's files: "
+                               f"{self._plain(word)}.")
+                shown.append(word)
+                continue
+            place = before if before.startswith("0x") else ""
+            if os.path.isdir(word):
+                files += [self._file("", os.path.join(word, name))
+                          for name in sorted(os.listdir(word))]
+                shown.append("<folder of the files>")
+            elif os.path.exists(word):
+                files.append(self._file(place, word))
+                shown.append(f"<{files[-1].role}>")
+            elif args[-4:-2] in (["read_flash", hex(_TABLE_AT)], ["read-flash", hex(_TABLE_AT)]):
+                shown.append("<the board's partition table>")
+            elif "read_flash" in args or "read-flash" in args:
+                shown.append("<backup>")
+            elif args[:2] in _MAKES_A_PACKAGE and word == args[-1]:
+                shown.append("<package>")
+            else:
+                self.stray(f"{os.path.basename(word)} was handed over and is not there.")
+        return tuple(shown), files
+
+    def _file(self, place: str, path: str) -> File:
+        """The file at *path* as the record holds it. It is known by its bytes and by its name,
+        and the two have to name one file."""
+        name = os.path.basename(path)
+        with open(path, "rb") as file:
+            same = self._known.get(hashlib.file_digest(file, "sha256").hexdigest(), ())
+        for known in same:
+            if name in known.names:
+                return File(place, known.role, name, known.source, known.pin)
+        whose = f"the bytes of {min(same[0].names)}" if same else "bytes of no file of the case"
+        self.stray(f"{name} was handed over with {whose}.")
+
+    def _esptool(self, args: list[str]) -> tuple[int, list[str]]:
+        words = [word.replace("-", "_") for word in args]
+        at = next((at for at, word in enumerate(words) if word in _ESPTOOL_COMMANDS), None)
+        if at is None:
+            self.stray(f"The case does not provide for esptool {' '.join(args[:1])}.")
+        command, after = words[at], args[at + 1:]
+        if command == "read_flash":
+            of_the_table = after[:2] == [hex(_TABLE_AT), hex(_TABLE_BYTES)]
+            command = _READS_THE_TABLE if of_the_table else _READS_IT_ALL
+        if command not in self.provided:
+            self.stray(f"The case does not provide for esptool {command}.")
+        if command == "flash_id":
+            return self._says_what_it_is()
+        if command == _READS_THE_TABLE and self.board.table == "unreadable":
+            return 2, ["A fatal error occurred: Failed to read the flash."]
+        if command in (_READS_THE_TABLE, _READS_IT_ALL):
+            self._read_into(after[2], int(after[0], 16), int(after[1], 16))
+            return 0, [f"Read {int(after[1], 16)} bytes at {after[0]}."]
+        return 0, [line for place in after if place.startswith("0x")
+                   for line in (f"Wrote 16 bytes at {int(place, 16):#010x}.",
+                                "Hash of data verified.")]
+
+    def _says_what_it_is(self) -> tuple[int, list[str]]:
+        chip, flash_mb = self.board.chip, self.board.flash_mb
+        if not chip:
+            return 2, ["A fatal error occurred: Failed to connect to ESP32: "
+                       "No serial data received."]
+        family = f"ESP32-{chip[5:]}" if chip.startswith("esp32") and chip != "esp32" else chip
+        return 0, [f"Detecting chip type... {family.upper()}",
+                   f"Detected flash size: {f'{flash_mb}MB' if flash_mb else 'Unknown'}"]
+
+    def _read_into(self, path: str, begins: int, length: int) -> None:
+        table = (_TABLE_OF_ONE_APP if self.board.table == "one app"
+                 else _table(4, _seed("the board's own")))
+        with open(path, "wb") as file:
+            file.truncate(length)
+            if begins <= _TABLE_AT and _TABLE_AT + len(table) <= begins + length:
+                file.seek(_TABLE_AT - begins)
+                file.write(table)
+
+    def _other_tool(self, args: list[str]) -> tuple[int, list[str]]:
+        if args[:2] in _MAKES_A_PACKAGE:
+            with open(args[-1], "wb") as file:
+                file.write(_MADE_BY_A_TOOL.body)
+        # The words by which the app knows that the Realtek tool ended well.
+        return 0, ["verifying km0 km4 and app blocks....ok.", "done."]
+
+    def _write_image(self, path: str, target, on_line, on_progress=None, *, confirmed=False,
+                     on_open=None, before_open=None) -> int:
+        if before_open is not None:
+            before_open()
+        self.handed.append(self._file(target.device, path))
+        return 0
+
+    def _verify_write(self, path: str, device: str, on_line, on_progress=None) -> bool:
+        if self._file(device, path) not in self.handed:
+            self.stray(f"Another file or drive was verified than was written: {device}.")
+        return True
+
+    # Asking the engine, and what came of it.
+
+    def ask(self, profile: str):
+        """Do the case's job through the engine's own entry, in a new run of the app."""
+        self.starts.clear()
+        self.handed.clear()
+        for copied in self._on_the_drives():
+            os.remove(copied)
+        flash_core._downloaded_paths.clear()
+        kept_files._KEPT_TO_THE_ACCOUNT.clear()
+        engine = flash_engine.FlashEngine(arbiter=PortArbiter())
+        asked = self.request
+
+        def heard(_percent: int, message: str) -> None:
+            self.said.append(message)
+
+        if asked.job == "flash":
+            firmware = self._firmware()
+            tool = flash_backends.BACKENDS[engine._backend_for(firmware)]
+            return engine.flash_outcome("" if tool.port == "none" else PORT, firmware, heard,
+                                        pre_backup=asked.backup_first)
+        if asked.job == "backup":
+            return engine.backup_outcome(PORT, heard, baud=asked.baud)
+        if asked.job == "erase":
+            return engine.erase_outcome(PORT, heard)
+        if asked.job == "drive":
+            image = {"name": asked.build, "url": _image_address(asked.build)}
+            return engine.flash_sd_image(profile, image, asked.place, heard, confirmed=True,
+                                         expected_target=_card(asked.place))
+        store = backup if asked.job == "restore" else firmware_files
+        file = self.own[0]
+        path = os.path.join(store.folder(), asked.file)
+        with open(path, "wb") as kept:
+            kept.write(file.body)
+        if asked.job == "file":
+            return engine.flash_file_outcome(PORT, asked.file, heard, baud=asked.baud,
+                                             place=asked.place, sha256=_sha256(file.body))
+        backup.write_meta(path, chip=_made_for(asked.file, self.board.chip), port=PORT,
+                          flash_size=hex(4 * MIB), size_detected=True)
+        return engine.restore_outcome(PORT, asked.file, heard, baud=asked.baud,
+                                      sha256=_sha256(file.body))
+
+    def _firmware(self) -> "flash_engine.FirmwareProfile":
+        """The profile with the case's request, made as the app's own route makes it."""
+        asked = self.request
+        firmware = flash_engine.FirmwareProfile.from_file(self.release.path)
+        firmware.variant, firmware.flash_mode, firmware.baud = asked.build, asked.mode, asked.baud
+        firmware.erase_first = firmware.erase_first or asked.erase_first
+        chip = flash_backends.backend_of(firmware.raw, asked.build)[1]
+        if chip:
+            firmware.chip = chip
+        if self.chosen:
+            firmware.raw = {**firmware.raw, "uf2_selected_drive": self.chosen}
+        if asked.file:
+            firmware.local_path = os.path.join(self.home, asked.file)
+            if asked.file == "bundle":
+                os.makedirs(firmware.local_path, exist_ok=True)
+                files = {os.path.join(firmware.local_path, *part.names): part for part in self.own}
+            else:
+                files = {firmware.local_path: self.own[0]}
+            for path, file in files.items():
+                with open(path, "wb") as out:
+                    out.write(file.body)
+        return firmware
+
+    def _on_the_drives(self) -> dict[str, str]:
+        """Each file that was copied to a drive, with the drive."""
+        return {os.path.join(folder, name): drive for drive, folder in self.drives.items()
+                for name in sorted(os.listdir(folder)) if name != _INFORMATION}
+
+    def _plain(self, text: str) -> str:
+        """*text* with a name in the place of each folder of the case, and what lies in one named
+        as on every platform."""
+        names = [(folder, drive) for drive, folder in self.drives.items()]
+        names += [(self.home, "<home>"), (self.temp, "<temp>"), (self.root, "<computer>")]
+        for folder, name in names:
+            for path in (folder, folder.replace("\\", "/"), repr(folder)[1:-1]):
+                text = text.replace(path, name)
+        return re.sub(r"<(?:home|temp|computer)>[^\s\"']+", lambda it: it[0].replace("\\", "/"),
+                      text)
+
+    def what_was_handed(self, outcome) -> Handed:
+        """What the last ``ask`` handed over, by its *outcome*, or what it came to that the case
+        does not provide for."""
+        self.handed += [self._file(drive, path) for path, drive in self._on_the_drives().items()]
+        self.held_to_the_case()
+        refused = None
+        if not getattr(outcome, "ok", outcome):
+            message = getattr(outcome, "message", self.said[-1] if self.said else "")
+            refused = {"message": self._plain(message),
+                       "choose_from": tuple(build["name"]
+                                            for build in getattr(outcome, "choose_from", ())),
+                       **{name: getattr(outcome, name, "")
+                          for name in ("mode", "try_mode", "not_read")}}
+        return Handed(tuple(self.starts), tuple(self.handed), refused)
+
+
+class _Swapped(contextlib.ExitStack):
+    """*name* of *owner* is *value* while the block runs."""
+
+    def __init__(self, owner, name: str, value) -> None:
+        super().__init__()
+        self.callback(setattr, owner, name, getattr(owner, name))
+        setattr(owner, name, value)
+
+
+def _qflipper_index() -> dict[str, bytes]:
+    """The index of qFlipper's own releases, and the archive it names."""
+    address = "https://update.flipperzero.one/builds/qFlipper/9.9.9/qFlipper-64bit-9.9.9.zip"
+    archive = _zip({"qFlipper-cli.exe": b"a stand-in"})
+    index = {"channels": [{"id": "release", "versions": [{"version": "9.9.9", "files": [
+        {"target": "windows/amd64", "type": "portable", "url": address,
+         "sha256": _sha256(archive)}]}]}]}
+    return {qflipper_tool._DIRECTORY_URL: json.dumps(index).encode("utf-8"), address: archive}
+
+
+def _image_address(name: str) -> str:
+    return f"https://github.com/someone/image/releases/download/v1/{name}"
+
+
+def _drive_image(name: str) -> StandIn:
+    """The image of a drive in the file of a release called *name*, as it is written."""
+    unpacked = name[:-3] if name.endswith((".xz", ".gz")) else name.removesuffix(".zip")
+    unpacked = unpacked if unpacked.endswith(".img") else f"{unpacked}.img"
+    return StandIn(frozenset({unpacked}), "drive image", _image_address(name), "",
+                   _raw(_seed(name)).ljust(1024, b"\x00"))
+
+
+def _packed(name: str, body: bytes) -> bytes:
+    if name.endswith(".xz"):
+        return lzma.compress(body)
+    if name.endswith(".gz"):
+        return gzip.compress(body, mtime=0)
+    return _zip({min(_drive_image(name).names): body}) if name.endswith(".zip") else body
+
+
+def _card(device: str | None) -> dict:
+    """A drive as the app lists the ones an image can be written to."""
+    return {"device": device or "", "name": "a card", "size": 32 * 1024 * MIB, "bus": "USB",
+            "removable": True, "identity": f"card {device}", "medium_id": "medium",
+            "disk_id": "disk", "system": False, "boot": False, "fixed": False, "labels": (),
+            "labels_known": True}
+
+
+def run(case: Case, variant: Variant, listing: Listing) -> Handed:
+    """What the app hands its tools for *case*, and what it refuses.
+
+    Raises:
+        NotProvidedFor: the run came to a start, an address or a program the case does not
+            provide for, used a mark twice, or handed over a file that is not what it is
+            called.
+    """
+    with _Bench(case.board, case.request, case.computer, variant,
+                _release_of(case.profile, listing)) as bench:
+        if case.computer.network == "kept":
+            bench.ask(case.profile)
+        elif case.computer.network == "only the list kept":
+            flash_core.get_profile(bench.release.core_id).latest_release()
+        bench.held_to_the_case()
+        bench.out_of_reach = case.computer.network != "asked"
+        return bench.what_was_handed(bench.ask(case.profile))
+
+
+def builds_of(profile: str, listing: Listing) -> list[Build]:
+    """The builds the app finds in *listing* and the chip it takes each for, asked of the
+    profile's own look at its release (``flash_core.GenericProfile.latest_release``)."""
+    return list(_release_of(profile, listing).builds)
+
+
+def folders(root: Path) -> list[Path]:
+    """Every folder of the record under *root*, at any depth."""
+    return sorted(path.parent for path in Path(root).rglob("cases.json"))
+
+
+class NoRecord(Exception):
+    """A folder has cases and no record of what they hand over."""
+
+
+def _asked_in(folder: Path) -> dict:
+    return json.loads((Path(folder) / "cases.json").read_text(encoding="utf-8"))
+
+
+def listing_of(folder: Path, name: str) -> Listing:
+    """The listing that ``cases.json`` of *folder* calls *name*. One with no name has no files:
+    a profile that pins its builds asks for no listing."""
+    if not name:
+        return Listing("", ())
+    if name.endswith(rules.LATER):
+        now = listing_of(folder, name.removesuffix(rules.LATER))
+        later = f"{now.tag}.later"
+        return Listing(later, tuple(
+            {**file, "browser_download_url": file["browser_download_url"].replace(
+                f"/{now.tag}/", f"/{later}/")} for file in now.files))
+    said = _asked_in(folder)["listings"][name]
+    files = said.get("files")
+    if files is None:
+        with (TESTS / said["file"]).open(encoding="utf-8", newline="") as source:
+            files = list(csv.DictReader(source))
+    at = f"https://github.com/{said.get('repo')}/releases/download/{said['tag']}"
+    return Listing(said["tag"], tuple(
+        {"name": file["name"], "updated_at": file.get("updated_at", ""),
+         "browser_download_url": file.get("browser_download_url") or f"{at}/{file['name']}"}
+        for file in files))
+
+
+def listings_of(folder: Path, cases: Iterable[Case]) -> dict[str, Listing]:
+    """Each listing that *cases* of *folder* name."""
+    return {name: listing_of(folder, name) for name in {case.listing for case in cases}}
+
+
+def _single(said: dict) -> Case:
+    """A case that ``cases.json`` writes out, with what is as usual left out."""
+    computer = {**said.get("computer", {})}
+    if "programs" in computer:
+        computer["programs"] = tuple(computer["programs"])
+    if "switches" in computer:
+        computer["switches"] = tuple(sorted(computer["switches"].items()))
+    board = {"chip": "", "flash_mb": None, **said.get("board", {})}
+    case = rules.case_of(said["profile"], said.get("listing", ""), Board(**board),
+                         Request(**said.get("request", {})), Computer(**computer))
+    return case._replace(key=said.get("key", case.key))
+
+
+def _cases(folder: Path, builds: dict[str, list[Build]]) -> list[Case]:
+    asked = _asked_in(folder)
+    found = [case for profile, listing in asked.get("profiles", {}).items()
+             for case in rules.esptool_cases(_profile(profile), listing, builds[profile])]
+    found += map(_single, asked.get("cases", ()))
+    twice = [key for key, times in collections.Counter(case.key for case in found).items()
+             if times > 1]
+    if twice:
+        raise ValueError(f"{folder}: more than one case is called {', '.join(twice)}")
+    return sorted(found)
+
+
+def _profile(profile: str) -> dict:
+    return json.loads(profile_file(profile).read_text(encoding="utf-8"))
+
+
+def _builds_now(folder: Path) -> dict[str, list[Build]]:
+    return {profile: builds_of(profile, listing_of(folder, listing))
+            for profile, listing in _asked_in(folder).get("profiles", {}).items()}
+
+
+def cases_of(folder: Path) -> list[Case]:
+    """The cases of *folder*: those its ``cases.json`` writes out, and those the rule gives for
+    the builds that were found when it was recorded."""
+    return _cases(folder, read(folder)[0])
+
+
+def _slim(told: dict) -> dict:
+    """*told* without what is empty."""
+    return {name: value for name, value in told.items() if value not in ("", (), [], None, {})}
+
+
+def _written(handed: Handed) -> dict:
+    said = {"starts": [_slim(start._asdict()) for start in handed.starts],
+            "files": [_slim(file._asdict()) for file in handed.files]}
+    said = _slim(said)
+    if handed.refused is not None:
+        said["refused"] = _slim(handed.refused)
+    return said
+
+
+def _read(said: dict) -> Handed:
+    refused = said.get("refused")
+    if refused is not None:
+        refused = {**dict.fromkeys(("message", "choose_from", "mode", "try_mode", "not_read"), ""),
+                   **refused, "choose_from": tuple(refused.get("choose_from", ()))}
+    return Handed(
+        tuple(Start(tuple(start["program"]), tuple(start.get("args", ())), start["touches"],
+                    start.get("environment", {})) for start in said.get("starts", ())),
+        tuple(File(**{**dict.fromkeys(File._fields, ""), **file})
+              for file in said.get("files", ())), refused)
+
+
+def text_in(folder: Path) -> str:
+    """The record of *folder* as it is written."""
+    path = Path(folder) / "record.json"
+    if not path.is_file():
+        raise NoRecord(f"{path.parent.name} has cases and no record.json. Make it with "
+                       "py -3.12 -m tests.golden.flash.record <the folder>.")
+    return path.read_text(encoding="utf-8")
+
+
+def read(folder: Path) -> tuple[dict[str, list[Build]], dict[str, Handed]]:
+    """The record of *folder*: the builds each profile had, and what each case hands over."""
+    said = json.loads(text_in(folder))
+    return ({profile: [Build(*build) for build in builds]
+             for profile, builds in said["builds"].items()},
+            {key: _read(handed) for key, handed in said["cases"].items()})
+
+
+def text_of(builds: dict[str, list[Build]], handed: dict[str, Handed]) -> str:
+    """A record as it is written: one build and one case on a line, so that a case that changed
+    is one line that changed."""
+    def line(what) -> str:
+        return json.dumps(what, ensure_ascii=False)
+
+    def block(name: str, rows: list[str], ends: str = "}") -> str:
+        return f"{line(name)}: {'{' if ends == '}' else '['}\n" + ",\n".join(rows) + f"\n{ends}"
+
+    named = [block(profile, [line(build) for build in sorted(found)], "]")
+             for profile, found in sorted(builds.items())]
+    return "{\n" + ",\n".join((
+        block("builds", named),
+        block("cases", [f"{line(key)}: {line(_written(handed[key]))}" for key in sorted(handed)]),
+    )) + "\n}\n"
+
+
+def _shown(value) -> str:
+    if value is None:
+        return "nothing"
+    return repr(tuple(value) if isinstance(value, tuple) else value)
+
+
+def differences(key: str, stored: Handed, now: Handed) -> list[str]:
+    """Where *now* is not *stored*, each as the path to it with both values."""
+    found: list[str] = []
+
+    def compare(at: str, old, new) -> None:
+        if old == new:
+            return
+        if hasattr(old, "_asdict") and hasattr(new, "_asdict"):
+            old, new = old._asdict(), new._asdict()
+        if isinstance(old, dict) and isinstance(new, dict):
+            for name in dict.fromkeys((*old, *new)):
+                compare(f"{at}.{name}".lstrip("."), old.get(name), new.get(name))
+        elif isinstance(old, tuple) and isinstance(new, tuple):
+            for number in range(max(len(old), len(new))):
+                compare(f"{at}[{number}]", *(side[number] if number < len(side) else None
+                                             for side in (old, new)))
+        else:
+            found.append(f"{key}: {at} {_shown(old)} is now {_shown(new)}")
+
+    compare("", stored, now)
+    return found
+
+
+def _rows(profile: dict) -> tuple[list[Build], str]:
+    """The builds a profile's own rows name, and which rows those are."""
+    params = profile.get("resolver_params") or {}
+    if profile.get("resolver") == "pinned_release":
+        return [Build(row["name"], row["chip"]) for row in params["assets"]], "its pinned builds"
+    if "chip_zip_boards" in params:
+        by_chip = params["chip_zip_boards"]["boards_by_chip"]
+        return [Build(board, chip) for chip, boards in by_chip.items() for board in boards], (
+            "the boards in its resolver")
+    if "per_board_zip" in params:
+        return [Build(row["board"], row["chip"]) for row in params["per_board_zip"]["boards"]], (
+            "the boards in its resolver")
+    if profile.get("resolver") == "local":
+        return [], "no release to list"
+    return [Build(row.get("asset") or row["name"], row["chip"])
+            for row in profile.get("boards") or ()], "its board rows"
+
+
+def _count_the_others(recorded: Iterable[str]) -> list[str]:
+    lines, total = [], 0
+    for path in sorted(PROFILES.glob("*.json")):
+        profile = json.loads(path.read_text(encoding="utf-8"))
+        core = flash_core.PROFILES.get(profile_loader.core_id_for(profile["id"]))
+        if profile["id"] in recorded or core is None or (
+                profile.get("backend") or "esptool") != "esptool":
+            continue
+        builds, rows = _rows(profile)
+        count = len(rules.esptool_cases(profile, "", builds)) if builds else 0
+        total += count
+        lines.append(f"  {count:5}  {profile['id']}: {len(builds)} builds, from {rows}")
+    return [f"{len(lines)} other esptool profiles, by their own rows:", *lines,
+            f"  {total:5}  in all"]
+
+
+def _by_dimension(cases: Sequence[Case], builds: dict[str, list[Build]]) -> list[str]:
+    held = collections.defaultdict(collections.Counter)
+    for case in cases:
+        for name, values in rules.values_of(case, builds.get(case.profile, ())).items():
+            held[name].update(values)
+    lines = []
+    for name, values in rules.DIMENSIONS.items():
+        others = [value for value in held[name] if value not in values]
+        if others and name not in rules.OPEN:
+            raise ValueError(f"{name} can not be {', '.join(map(repr, others))}")
+        lines.append(f"{name}:")
+        lines += [f"  {held[name][value]:5}  {value!r}" + ("" if held[name][value] else ", no case")
+                  for value in (*values, *others)]
+    return lines
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="tests.golden.flash.record", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--count", action="store_true",
+                        help="count the cases, those of the other esptool profiles too, and "
+                             "write nothing")
+    asked = parser.parse_args(argv)
+    builds = _builds_now(asked.folder)
+    cases = _cases(asked.folder, builds)
+    print("\n".join((*_by_dimension(cases, builds), f"{len(cases)} cases in all")))
+    if asked.count:
+        print("\n".join(_count_the_others(builds)))
+    alone = [name for name, values in rules.DIMENSIONS.items() if len(values) < 2]
+    if alone:
+        print(f"One value only is declared for {', '.join(alone)}, so nothing shows that the "
+              "record depends on it. Nothing was written.")
+        return 1
+    if asked.count:
+        return 0
+    listings = listings_of(asked.folder, cases)
+    handed = {case.key: run(case, STORED, listings[case.listing]) for case in cases}
+    with (asked.folder / "record.json").open("w", encoding="utf-8", newline="\n") as file:
+        file.write(text_of(builds, handed))
+    print(f"{asked.folder / 'record.json'} is written")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

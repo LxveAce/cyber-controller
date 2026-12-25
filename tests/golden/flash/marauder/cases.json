@@ -1,0 +1,13 @@
+{
+  "listings": {
+    "v1.21.1": {
+      "tag": "v1.21.1",
+      "repo": "justcallmekoko/ESP32Marauder",
+      "file": "fixtures/marauder/v1_21_1.csv"
+    }
+  },
+  "profiles": {
+    "marauder": "v1.21.1"
+  },
+  "cases": []
+}

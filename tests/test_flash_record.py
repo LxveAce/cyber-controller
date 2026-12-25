@@ -1,0 +1,279 @@
+"""What the app hands its flash tools is what the record holds.
+
+``tests/golden/flash`` holds the record, a folder for each group of firmware, and
+``tests/golden/flash/record.py`` runs its cases and writes it. No test here writes it.
+"""
+from __future__ import annotations
+
+import getpass
+import json
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from src.core import flash_core, tool_process
+from tests.golden.flash import cases as rules
+from tests.golden.flash import record
+from tests.golden.flash.cases import Board, Request, Variant
+
+ROOT = Path(__file__).parent / "golden" / "flash"
+FOLDERS = record.folders(ROOT)
+MARAUDER = ROOT / "marauder"
+
+each_folder = pytest.mark.parametrize(
+    "folder", FOLDERS, ids=[folder.relative_to(ROOT).as_posix() for folder in FOLDERS])
+
+
+def _first(found: list[str], what: str) -> str:
+    return "\n".join([f"{len(found)} {what}", *found[:12]])
+
+
+@each_folder
+@pytest.mark.parametrize("variant", rules.VARIANTS,
+                         ids=lambda variant: f"esptool {variant.major}"
+                                             + (" packaged" if variant.packaged else ""))
+def test_each_case_hands_over_what_the_record_holds(folder: Path, variant: Variant) -> None:
+    stored = record.read(folder)[1]
+    cases = [case for case in record.cases_of(folder) if case.key in stored]
+    listings = record.listings_of(folder, cases)
+    found = []
+    for case in cases:
+        found += record.differences(case.key, rules.as_variant(stored[case.key], variant),
+                                    record.run(case, variant, listings[case.listing]))
+    assert not found, _first(found, "differences")
+
+
+@each_folder
+def test_the_record_holds_the_cases_of_its_folder(folder: Path) -> None:
+    stored, asked = set(record.read(folder)[1]), {case.key for case in record.cases_of(folder)}
+    assert not stored - asked, _first(sorted(stored - asked), "cases that cases.json gives no more")
+    assert not asked - stored, _first(sorted(asked - stored), "cases the record does not hold")
+
+
+@each_folder
+def test_the_app_finds_the_builds_the_record_holds(folder: Path) -> None:
+    now = {profile: sorted(builds) for profile, builds in record._builds_now(folder).items()}
+    assert now == record.read(folder)[0]
+
+
+@each_folder
+def test_the_record_is_as_the_command_writes_it(folder: Path) -> None:
+    """A record that was edited by hand, or that a merge put together, is not."""
+    assert record.text_in(folder) == record.text_of(*record.read(folder))
+
+
+def test_every_chip_of_the_app_is_a_chip_of_the_cases() -> None:
+    assert rules.CHIPS == tuple(flash_core.CHIP_IDS)
+
+
+# Of one computer, nothing gets into a record.
+
+#: What the app adds to the environment of a tool.
+ADDED = {"NO_COLOR", "PYTHONIOENCODING", "PYTHONUNBUFFERED"}
+
+
+def _strings(said) -> list[str]:
+    if isinstance(said, dict):
+        return [text for pair in said.items() for one in pair for text in _strings(one)]
+    if isinstance(said, list):
+        return [text for one in said for text in _strings(one)]
+    return [said] if isinstance(said, str) else []
+
+
+def _of_this_computer(said: dict) -> list[str]:
+    """What the record *said* holds of the computer it was made on."""
+    def plain(path) -> str:
+        return str(path).replace("\\", "/").casefold().rstrip("/")
+
+    folders = {plain(path) for path in (Path.home(), tempfile.gettempdir(), ROOT.parents[2])}
+    persons = re.compile(rf"(^|/)(users|home)/|/{re.escape(getpass.getuser().casefold())}(/|$)")
+    found = []
+    for text in _strings(said):
+        path = plain(text)
+        if any(folder in path for folder in folders) or (
+                "://" not in path and persons.search(path)):
+            found.append(text)
+    for handed in said["cases"].values():
+        for start in handed.get("starts", ()):
+            found += sorted(set(start.get("environment", {})) - ADDED)
+    return found
+
+
+@each_folder
+def test_the_record_holds_nothing_of_one_computer(folder: Path) -> None:
+    found = _of_this_computer(json.loads(record.text_in(folder)))
+    assert not found, _first(found, "texts of one computer")
+
+
+@pytest.mark.parametrize("text", [
+    str(Path.home() / "kept.bin"), (Path.home() / "kept.bin").as_posix(),
+    str(Path(tempfile.gettempdir()) / "a.bin"), (Path(tempfile.gettempdir()) / "a.bin").as_posix(),
+    str(ROOT), ROOT.as_posix(), rf"D:\files\{getpass.getuser()}\a.bin",
+    f"/mnt/{getpass.getuser()}/a.bin", r"C:\Users\someone\a.bin", "/home/someone/a.bin",
+])
+def test_a_path_of_this_computer_is_seen(text: str) -> None:
+    said = {"builds": {}, "cases": {"one": {"refused": {"message": f"{text} is not there."}}}}
+    assert _of_this_computer(said) == [f"{text} is not there."]
+
+
+def test_another_name_in_the_environment_is_seen() -> None:
+    start = {"environment": {"NO_COLOR": "1", "SOME_TOKEN": "secret"}}
+    assert _of_this_computer({"builds": {}, "cases": {"one": {"starts": [start]}}}) == [
+        "SOME_TOKEN"]
+
+
+# What a case does not provide for fails it, and is never held for a refusal of the app.
+
+
+def _a_case(mode: str = "full") -> tuple[rules.Case, rules.Listing]:
+    """A build for a board with a boot set of its own, on that board."""
+    listing = record.listing_of(MARAUDER, "v1.21.1")
+    build = next(build for build in record.builds_of("marauder", listing)
+                 if build.chip == "esp32c6")
+    return rules.case_of("marauder", "v1.21.1", Board(build.chip, 16),
+                         Request(build=build.name, mode=mode)), listing
+
+
+def _fails(words: str, mode: str = "full") -> None:
+    case, listing = _a_case(mode)
+    with pytest.raises(record.NotProvidedFor, match=words):
+        record.run(case, rules.STORED, listing)
+
+
+def test_the_case_the_checks_below_use_is_a_good_one() -> None:
+    case, listing = _a_case()
+    assert record.run(case, rules.STORED, listing).refused is None
+
+
+def test_a_start_the_case_does_not_name_fails_it(monkeypatch) -> None:
+    look = flash_core.read_board
+
+    def and_ask_for_the_version(port, on_line):
+        command = tool_process.Command(flash_core.esptool_argv("version"),
+                                       tool_process.Touch.COMPUTER)
+        flash_core._run_stream(command, on_line)
+        return look(port, on_line)
+
+    monkeypatch.setattr(flash_core, "read_board", and_ask_for_the_version)
+    _fails("does not provide for esptool version")
+
+
+def test_a_program_started_past_the_runner_fails_the_case(monkeypatch) -> None:
+    look = flash_core.read_board
+
+    def and_start_another(port, on_line):
+        tool_process.subprocess.Popen(["some-tool"])
+        return look(port, on_line)
+
+    monkeypatch.setattr(flash_core, "read_board", and_start_another)
+    _fails("started past the runner: some-tool")
+
+
+def test_an_address_the_case_does_not_serve_fails_it(monkeypatch) -> None:
+    case, listing = _a_case()
+    answers = record._release_of("marauder", listing).answers
+    address = next(address for address in answers if address.endswith(case.request.build))
+    monkeypatch.delitem(answers, address)
+    _fails(f"serves nothing at {re.escape(address)}")
+
+
+def test_two_starts_on_one_mark_fail_the_case(monkeypatch) -> None:
+    start = flash_core._run_stream
+
+    def twice(command, *args, **how):
+        if isinstance(command.touches, tool_process.WriteMark):
+            start(command, *args, **how)
+        return start(command, *args, **how)
+
+    monkeypatch.setattr(flash_core, "_run_stream", twice)
+    _fails("A mark started a tool a second time")
+
+
+def test_a_file_with_the_bytes_of_another_build_fails_the_case(monkeypatch) -> None:
+    case, listing = _a_case("app")
+    other = next(file for file in record._release_of("marauder", listing).files
+                 if file.role == "app" and case.request.build not in file.names)
+    start = flash_core._run_stream
+
+    def with_another_app(command, *args, **how):
+        if isinstance(command.touches, tool_process.WriteMark):
+            Path(command[-1]).write_bytes(other.body)
+        return start(command, *args, **how)
+
+    monkeypatch.setattr(flash_core, "_run_stream", with_another_app)
+    _fails(f"{case.request.build} was handed over with the bytes of {min(other.names)}", "app")
+
+
+def test_a_case_can_name_a_profile_made_for_a_record(tmp_path: Path) -> None:
+    """No profile of the app goes to dfu-util, and a record can hold what it is handed."""
+    made = tmp_path / "usb-dfu.json"
+    made.write_text(json.dumps({"id": "usb_dfu", "name": "USB DFU", "backend": "dfu"}),
+                    encoding="utf-8")
+    case = rules.case_of(made.as_posix(), "", Board("", None), Request(file="firmware.dfu"),
+                         rules.Computer(programs=("dfu-util",)))
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    assert case.key == "usb-dfu/chip not read/full/firmware.dfu/dfu-util"
+    assert (handed.starts[0].program, handed.starts[0].args) == (
+        ("<dfu-util>",), ("-a", "0", "-D", "<firmware>", "-R"))
+
+
+def test_what_a_case_put_in_place_is_taken_away(monkeypatch) -> None:
+    monkeypatch.setenv("NO_COLOR", "mine")
+    seams = [(tool_process, "run"), (flash_core, "_OPENER"), (flash_core, "esptool_version"),
+             (shutil, "which"), (tempfile, "tempdir")]
+    before = [getattr(owner, name) for owner, name in seams]
+    environment, profile = dict(record.os.environ), flash_core.PROFILES["marauder"]
+    case, listing = _a_case()
+    record.run(case, Variant(5, True), listing)
+    assert [getattr(owner, name) for owner, name in seams] == before
+    assert dict(record.os.environ) == environment
+    assert flash_core.PROFILES["marauder"] is profile
+    assert not hasattr(record.sys, "frozen")
+
+
+# The command.
+
+
+def test_a_difference_is_a_path_and_both_values() -> None:
+    case, listing = _a_case()
+    was = record.run(case, rules.STORED, listing)
+    args = list(was.starts[1].args)
+    at = args.index("0x0")
+    args[at] = "0x2000"
+    now = was._replace(starts=(was.starts[0], was.starts[1]._replace(args=tuple(args))))
+    assert record.differences("one", was, now) == [
+        f"one: starts[1].args[{at}] '0x0' is now '0x2000'"]
+
+
+@pytest.fixture
+def small(tmp_path: Path) -> Path:
+    """A folder with one listing of one build and no single case."""
+    listing = {"tag": "v1", "repo": "someone/some-firmware",
+               "files": [{"name": "esp32_marauder_v1_1_0_20261206_mini.bin"}]}
+    (tmp_path / "cases.json").write_text(json.dumps(
+        {"listings": {"v1": listing}, "profiles": {"marauder": "v1"}}), encoding="utf-8")
+    return tmp_path
+
+
+def test_a_folder_with_no_record_fails(small: Path) -> None:
+    with pytest.raises(record.NoRecord, match="has cases and no record.json"):
+        record.cases_of(small)
+
+
+def test_counting_writes_nothing(small: Path, capsys) -> None:
+    assert record.main(["--count", str(small)]) == 0
+    assert [path.name for path in small.iterdir()] == ["cases.json"]
+    said = capsys.readouterr().out
+    assert "'esp32s3', no case" in said
+    assert re.search(r"^\d+ cases in all$", said, re.MULTILINE)
+
+
+def test_a_dimension_with_one_value_ends_the_command_with_1(small: Path, monkeypatch,
+                                                            capsys) -> None:
+    monkeypatch.setitem(rules.DIMENSIONS, "platform", ("Windows",))
+    assert record.main([str(small)]) == 1
+    assert "One value only is declared for platform" in capsys.readouterr().out
+    assert not (small / "record.json").exists()
