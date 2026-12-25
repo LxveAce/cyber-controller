@@ -621,6 +621,10 @@ NO_STOP_KNOWN = ("The app does not know this board's stop line, so no stop step 
 #: from the protocol the macro was recorded on: they may not be the board's stop.
 STOP_FROM_LABEL = ("The stop sent was chosen from the macro's label because the board's "
                    "firmware is not known, so the board may still be running.")
+#: The same, when no stop step picked so went: each was tried and its send failed.
+STOP_TRIED_FROM_LABEL = ("The stop tried was chosen from the macro's label because the board's "
+                         "firmware is not known. The app cannot tell whether it reached the "
+                         "board, so the board may still be running.")
 
 
 class StopSource(Enum):
@@ -1250,12 +1254,13 @@ class MacroRecorder:
             run.state = RunState.ENDED
 
     def _send_stops(self, run: MacroRun, rest: list[PlayStep],
-                    send_command: Callable[[str], None], sent: list[int]) -> str:
+                    send_command: Callable[[str], None], sent: list[int]) -> tuple[str, bool]:
         """Send the stop steps among *rest*, the steps a run that ended early did not send, and
-        say which went and which did not. ``""`` when *rest* holds no stop step."""
+        say which went and which did not, with whether any went. ``""`` when *rest* holds no
+        stop step."""
         stops = [step for step in rest if step.stop]
         if not stops:
-            return ""
+            return "", False
         with self._lock:
             run.state = RunState.STOPPING
         went: list[int] = []
@@ -1278,7 +1283,7 @@ class MacroRecorder:
         return " ".join(words for words in (
             _steps_were("stop step", went, "sent"),
             _steps_were("stop step", failed, "tried but could not be sent"),
-            _steps_were("step", others, "not sent")) if words)
+            _steps_were("step", others, "not sent")) if words), bool(went)
 
     def _playback_loop(
         self,
@@ -1321,12 +1326,15 @@ class MacroRecorder:
             # *last* is the number of the last step tried. Its stop steps follow once anything
             # may have reached the board.
             went = bool(sent) or may_have_gone
-            wound = self._send_stops(run, steps[last:], send_command, sent) if went else ""
+            wound, stop_went = (self._send_stops(run, steps[last:], send_command, sent)
+                                if went else ("", False))
             stops = wound
             if went and stop_source is StopSource.NONE and last < total:
                 stops = f"{wound} {NO_STOP_KNOWN}".strip()
             elif wound and stop_source is StopSource.LABEL:
-                stops = f"{wound} {STOP_FROM_LABEL}"
+                # A stop step that was tried and failed is not called sent.
+                picked = STOP_FROM_LABEL if stop_went else STOP_TRIED_FROM_LABEL
+                stops = f"{wound} {picked}"
             if callable(message):
                 message = message("" if wound else _not_sent(last, total))
                 end(False, f"{message.rstrip()} {stops}" if stops else message)

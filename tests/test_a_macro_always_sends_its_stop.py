@@ -455,6 +455,28 @@ def test_a_stop_picked_from_the_label_is_not_called_the_board_s_stop(tmp_path):
     assert "Stop step 3 was sent." in by_board[0][1] and STOP_FROM_LABEL not in by_board[0][1]
 
 
+def test_a_stop_from_the_label_that_failed_is_not_called_sent(tmp_path):
+    from src.core.macro_recorder import STOP_TRIED_FROM_LABEL
+
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap"), MacroStep("sniffbeacon", 0, "never printed"), MacroStep("stopscan")])
+    sent: list[str] = []
+    ended: list[tuple[bool, str]] = []
+
+    def send(text):
+        if text == "stopscan":
+            raise OSError("the port went away")
+        sent.append(text)
+
+    MacroRecorder(macros_dir=tmp_path).play(
+        macro, send, armed=True, async_=False, read_response=lambda _timeout: "nothing",
+        complete_callback=lambda ok, message: ended.append((ok, message)), **NO_BOARD)
+
+    [(ok, message)] = ended
+    assert sent == ["scanap", "sniffbeacon"] and ok is False
+    assert "The stop sent" not in message and message.endswith(STOP_TRIED_FROM_LABEL)
+
+
 @pytest.mark.parametrize("pattern", ["", "^OK$", "ready|done", r"rssi: -?\d+",
                                      r"(OK|ready) \d+ dBm", r"\d+ dBm", ".*error.*",
                                      "Scan.*done", r"\bOK\b", r"(?:a|b)*c", r"(a+)+b",
