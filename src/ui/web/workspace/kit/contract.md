@@ -108,7 +108,11 @@ panel may keep refreshing while a person reads one, and needs no check for
 an open dialog. A stop is sent at once and ends any review not yet
 confirmed. Everything else is an act. A page has one reviewed act at a time,
 from its first request until its outcome: a second one is refused with
-"Still waiting for" and the first one's label, and is not sent later.
+"Still waiting for" and the first one's label, and is not sent later. An
+act's request is sent with keepalive once it may run, and is written to
+the session's storage until its outcome is shown; the next document shows
+any left as sent with its result not seen. After a reload the page holds
+no act.
 Discard stale work on update and release listeners on unmount. Existing file
 views are read-only. Test through a signed-in client with CSRF, a current
 command snapshot, two different inputs and an expired revision.

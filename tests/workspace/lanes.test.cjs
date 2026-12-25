@@ -1,7 +1,7 @@
 "use strict";
 
 // Reads, reviews and stops on one page, through the app's own registry, dispatch and fetch.
-// lanes_shell.py binds four benign commands on the Wi-Fi page, with a page view and two panels
+// lanes_shell.py binds five benign commands on the Wi-Fi page, with a page view and two panels
 // that send them.
 // A reply is held back here, after the server has run the command and before the page sees it.
 
@@ -60,6 +60,18 @@ async function open(t) {
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.reviews = [];
+    // How each command was sent. A held request looks cut off to the browser whatever it was
+    // sent with, so the test reads the request's own options.
+    window.invokes = [];
+    const fetch = window.fetch;
+    window.fetch = function (url, init) {
+      if (url === "/api/work/invoke") {
+        window.invokes.push({id: JSON.parse(init.body).id,
+          confirm: !!init.headers?.["X-Workspace-Decision"], keepalive: !!init.keepalive,
+          signal: !!init.signal});
+      }
+      return fetch.apply(this, arguments);
+    };
     const show = HTMLDialogElement.prototype.showModal;
     HTMLDialogElement.prototype.showModal = function () {
       window.reviews.push(this.querySelector("h2")?.textContent);
@@ -94,9 +106,15 @@ async function open(t) {
       held.reached(reply);
       const how = await held.released;
       log.push("released " + event.id);
-      if (how === "abort") return route.abort();
+      // The document that sent it may be gone by now; then there is no one to answer.
+      if (how === "abort") return route.abort().catch(() => log.push("unanswered " + event.id));
+      if (how === "refuse") {
+        return route.fulfill({status: 403, json: {error: "Refused here.", refused: true}})
+          .catch(() => log.push("unanswered " + event.id));
+      }
     }
-    return route.fulfill({status: reply.status, contentType: reply.contentType, body: reply.body});
+    return route.fulfill({status: reply.status, contentType: reply.contentType, body: reply.body})
+      .catch(() => log.push("unanswered " + event?.id));
   });
   await page.goto(origin + "/work/scan/wifi");
   await page.waitForFunction(() => window.workspace && window.lanesPanels?.["lanes-b"]);
@@ -108,8 +126,9 @@ async function open(t) {
     holds.push({match, reached, released});
     return {arrived, release: (how = "fulfill") => release(how)};
   }
-  const attempt = (panel, id) => page.evaluate(([panel, id]) =>
-    window.lanesPanels[panel].attempt(id).then(outcome => outcome.state), [panel, id]);
+  const attempt = (panel, id, request) => page.evaluate(([panel, id, request]) =>
+    window.lanesPanels[panel].attempt(id, request).then(outcome => outcome.state),
+  [panel, id, request]);
   const review = page.locator("dialog[open]").filter({hasText: "Mark sample"});
   const status = page.locator("#command-announcement");
   const reviews = () => page.evaluate(() => window.reviews.filter(name => name === "Mark sample").length);
@@ -222,7 +241,7 @@ test("a second reviewed command while the first is committed is refused and not 
   const view = await open(t);
   const {held, outcome} = await commit(view);
   assert.equal(await view.attempt("lanes-b", "lanes.mark"), "refused");
-  assert.equal(await view.status.textContent(), "Still waiting for Mark sample.");
+  assert.equal(await view.status.textContent(), "Still waiting for Mark sample. Reload the page if no result comes.");
   assert.deepEqual(marks(view.sent), [false, true]);
   held.release();
   assert.equal(await outcome, "done");
@@ -371,4 +390,97 @@ test("STOP ALL reaches the server at once from every path while a reviewed act w
       assert.equal(await asked, "refused");
       await view.review.waitFor({state: "detached"});
     }
+  });
+
+// The lines the frame restored from acts an earlier document sent and never saw settle.
+const unseen = view => view.page.locator("#receipts .unseen-line");
+const shownLines = async view => (await unseen(view).allTextContents()).map(line => line.trim());
+const ready = view => view.page.waitForFunction(() => window.workspace && window.lanesPanels?.["lanes-b"]);
+const sentLine = /^Mark sample was sent from Wi-Fi at .+ and its result was not seen\. It may have run\. Check Wi-Fi before you repeat it\. Dismiss$/;
+
+for (const [how, leave] of [
+  ["going to another page", view => view.page.goto(origin + "/work/devices/inventory")],
+  ["a reload", async view => { await view.page.reload(); await ready(view); }]
+]) {
+  test("a confirmed act whose page went away by " + how + " is sent in full and shown as unseen",
+    {timeout: 60000}, async t => {
+      const view = await open(t);
+      const {held} = await commit(view);
+      assert.deepEqual(await view.page.evaluate(() => window.invokes), [
+        {id: "lanes.mark", confirm: false, keepalive: false, signal: true},
+        {id: "lanes.mark", confirm: true, keepalive: true, signal: false}
+      ], "only the confirming request outlives the page");
+      await leave(view);
+      await unseen(view).first().waitFor();
+      assert.deepEqual(marks(view.sent), [false, true]);
+      const [line, ...rest] = await shownLines(view);
+      assert.match(line, sentLine);
+      assert.deepEqual(rest, []);
+      held.release();
+      await unseen(view).getByRole("button", {name: "Dismiss"}).click();
+      assert.equal(await unseen(view).count(), 0);
+      await view.page.reload();
+      await view.page.locator("#document[data-page]").waitFor({state: "attached"});
+      await view.page.waitForFunction(() => window.workspace);
+      assert.equal(await unseen(view).count(), 0);
+    });
+}
+
+test("an act whose outcome was shown on its page leaves nothing for the next one",
+  {timeout: 60000}, async t => {
+    const view = await open(t);
+    for (const how of ["fulfill", "refuse", "abort"]) {
+      const {held, outcome} = await commit(view);
+      held.release(how);
+      assert.equal(await outcome, {fulfill: "done", refuse: "refused", abort: "unknown"}[how]);
+    }
+    await view.page.reload();
+    await ready(view);
+    assert.equal(await unseen(view).count(), 0);
+  });
+
+test("an act with no review that is in flight at a reload is shown as unseen, with its port",
+  {timeout: 60000}, async t => {
+    const view = await open(t);
+    const held = view.hold(event => event.id === "lanes.probe");
+    view.attempt("lanes-a", "lanes.probe", {port: "COM7"}).catch(() => {});
+    await held.arrived;
+    assert.deepEqual(await view.page.evaluate(() => window.invokes.at(-1)),
+      {id: "lanes.probe", confirm: false, keepalive: true, signal: false});
+    await view.page.reload();
+    await ready(view);
+    const [line, ...rest] = await shownLines(view);
+    assert.deepEqual(rest, []);
+    assert.match(line,
+      /^Probe sample was sent from Wi-Fi for port COM7 at .+ and its result was not seen\. It may have run\. Check Wi-Fi before you repeat it\. Dismiss$/);
+    held.release();
+  });
+
+test("a stored entry is shown only as text, cut short, and a malformed one is dropped",
+  {timeout: 60000}, async t => {
+    const view = await open(t);
+    await view.page.evaluate(() => {
+      const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+      window.sessionStorage.setItem("workspace.unseen", JSON.stringify({session: boot.receiptKey,
+        items: [
+          {key: "a", label: "<img src=x onerror=\"window.ran = 1\">", page: "Wi-Fi", time: 1},
+          {key: "b", label: "Long ".repeat(400), page: "Wi-Fi", time: 2, port: "COM3"},
+          {key: 3, label: "Wrong key", page: "Wi-Fi", time: 3},
+          {key: "d", label: "No time", page: "Wi-Fi"},
+          {key: "e", label: "Bad port", page: "Wi-Fi", time: 5, port: {}},
+          "loose text",
+          null
+        ]}));
+    });
+    await view.page.reload();
+    await ready(view);
+    const shown = await shownLines(view);
+    assert.equal(shown.length, 2);
+    assert.ok(shown[0].startsWith("<img src=x onerror=\"window.ran = 1\"> was sent from Wi-Fi"), shown[0]);
+    assert.ok(shown[1].length < 400, shown[1].length + " characters");
+    assert.equal(await view.page.locator("#receipts img").count(), 0);
+    assert.equal(await view.page.evaluate(() => window.ran), undefined);
+    const kept = await view.page.evaluate(() =>
+      JSON.parse(window.sessionStorage.getItem("workspace.unseen")).items.map(item => item.key));
+    assert.deepEqual(kept, ["a", "b"]);
   });

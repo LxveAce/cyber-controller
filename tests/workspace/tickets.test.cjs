@@ -86,14 +86,16 @@ test("rule 3: an act with no review is committed when sent, and its start ends a
   assert.equal(quick.ended, null);
 });
 
+const waiting = {refused: "Still waiting for sample.write label. Reload the page if no result comes."};
+
 test("rule 4: one reviewed act at a time from begin to settle, refused at once and never queued", () => {
   const gate = createGate();
   const first = gate.begin(write, "a");
-  assert.deepEqual(gate.begin(other, "b"), {refused: "Still waiting for sample.write label."});
+  assert.deepEqual(gate.begin(other, "b"), waiting);
   first.reviewing();
   assert.throws(() => first.reviewing(), /reviewing to reviewing/);
   first.commit();
-  assert.deepEqual(gate.begin(write, "b"), {refused: "Still waiting for sample.write label."});
+  assert.deepEqual(gate.begin(write, "b"), waiting);
   const quick = gate.begin(line, "b");
   assert.equal(quick.current(), true);
   first.settle({state: "done"});

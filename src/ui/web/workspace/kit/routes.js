@@ -1202,15 +1202,36 @@
         return REFUSED;
       }
       let outcome = UNKNOWN;
+      const unseen = {};
       try {
-        outcome = await exchange(event, command, quiet, own, ticket, act);
+        outcome = await exchange(event, command, quiet, own, ticket, act, unseen);
         return outcome;
       } finally {
         act?.settle(outcome);
+        // A page on its way out may see its request fail, but shows nothing of it.
+        if (!signal.aborted) seen(unseen.key);
       }
     }
 
-    async function exchange(event, command, quiet, own, ticket, act) {
+    // An act that may have run is written down when it is sent and crossed out once this page
+    // shows its outcome. A reload, a crash or a kill fires no pagehide, so the entry cannot wait
+    // for one; the frame shows what is left on the next document.
+    const unseenKey = "workspace.unseen";
+    let unseenSequence = 0;
+    function unseenSent(command, event) {
+      const port = event.request?.port;
+      const entry = {key: event.documentId + "." + Date.now() + "." + ++unseenSequence,
+        label: command.label, page: page.label, ...(typeof port === "string" && port ? {port} : {}),
+        time: Date.now()};
+      save(unseenKey, [...readSaved(unseenKey), entry]);
+      return entry.key;
+    }
+
+    function seen(key) {
+      if (key) save(unseenKey, readSaved(unseenKey).filter(entry => entry?.key !== key));
+    }
+
+    async function exchange(event, command, quiet, own, ticket, act, unseen) {
       // Still wanted: the page shows the display revision it was asked under, and no newer read
       // of its panel, edit, stop or other act has ended it. Nothing ends a committed act.
       const current = () => !signal.aborted && snapshot.revision === event.revision &&
@@ -1218,7 +1239,14 @@
       // The server's document digest, which the reply of a reviewed command must match.
       const revision = wireRevision;
       const body = JSON.stringify({...event, revision});
-      const send = extra => postCommand(body, {signal}, extra);
+      // The browser finishes a keepalive request after its document is gone, but refuses one
+      // past 64 KiB of bodies in flight; a larger request is sent plainly.
+      const keepalive = new TextEncoder().encode(body).length <= 60000;
+      const send = extra => {
+        if (act?.phase !== "committed") return postCommand(body, {signal}, extra);
+        unseen.key = unseenSent(command, event);
+        return postCommand(body, keepalive ? {keepalive: true} : {}, extra);
+      };
       const reviewed = command.confirmation === "required";
       // A reviewed command cannot run before its review is confirmed, and a read changes
       // nothing. A stop or any other act may run as soon as its request arrives.

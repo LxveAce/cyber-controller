@@ -402,6 +402,48 @@
       }
     }
 
+    // Acts an earlier document sent whose results it never showed. Stored text is data: it is
+    // cut short and set as text, and an entry of any other shape is dropped.
+    function restoreUnseen() {
+      const key = "workspace.unseen";
+      const clip = value => text(value).slice(0, 80);
+      let storage, items;
+      try {
+        storage = doc.defaultView.sessionStorage;
+        const saved = JSON.parse(storage.getItem(key));
+        if (!snapshot.receiptKey || saved?.session !== snapshot.receiptKey) return;
+        items = list(saved.items).filter(entry => text(entry?.key) && clip(entry.label) &&
+          clip(entry.page) && Number.isFinite(entry.time) &&
+          (entry.port === undefined || clip(entry.port)));
+        storage.setItem(key, JSON.stringify({session: snapshot.receiptKey, items}));
+      } catch {
+        return;
+      }
+      for (const entry of items) {
+        const page = clip(entry.page);
+        const line = make("p", clip(entry.label) + " was sent from " + page +
+          (entry.port === undefined ? "" : " for port " + clip(entry.port)) + " at " +
+          new Date(entry.time).toLocaleTimeString() + " and its result was not seen. It may have run. " +
+          "Check " + page + " before you repeat it. ", "warning unseen-line");
+        const dismiss = make("button", "Dismiss");
+        dismiss.type = "button";
+        listen(dismiss, "click", () => {
+          line.remove();
+          try {
+            const saved = JSON.parse(storage.getItem(key));
+            storage.setItem(key, JSON.stringify({session: snapshot.receiptKey,
+              items: list(saved?.items).filter(item => item?.key !== entry.key)}));
+          } catch {
+            get("command-announcement").textContent = "The line will come back on the next page.";
+          }
+        });
+        line.append(dismiss);
+        get("receipts").insertBefore(line, get("stop-status"));
+        get("receipts").hidden = false;
+        get("history").hidden = true;
+      }
+    }
+
     function renderResults() {
       if (snapshot.receiptKey) {
         const owed = Array.from(log.latest.values(), ({port, owed_id, state}) =>
@@ -823,6 +865,7 @@
     });
     update(adapters.initial || { documentId: "inventory", revision: 0, connected: false });
     restoreReceipts();
+    restoreUnseen();
     if (snapshot.receiptKey && doc.defaultView) {
       let failed = false;
       function recover(kind) {

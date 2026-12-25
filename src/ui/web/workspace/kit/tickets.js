@@ -66,7 +66,8 @@
       if (laneOf(command) !== "act") throw new TypeError("Only an act goes through the gate");
       const reviewed = command.confirmation === "required";
       if (reviewed && held) {
-        return Object.freeze({refused: "Still waiting for " + held.label + "."});
+        return Object.freeze({refused: "Still waiting for " + held.label +
+          ". Reload the page if no result comes."});
       }
       if (!reviewed) advance("act");
       let phase = "asking";

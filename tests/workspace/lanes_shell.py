@@ -17,14 +17,15 @@ PAGE = "pages/scan/wifi/lanes-page.js"
 HOSTS = ["browser", "webview", "qtwebengine"]
 
 
-def command(id, label, menu, classes, *, shortcut=None, roles=("operator", "viewer")):
+def command(id, label, menu, classes, *, shortcut=None, roles=("operator", "viewer"),
+            schema=None, output="preview"):
     reviewed = classes not in (["READ"], ["STOP"])
     return {
         "id": id, "label": label, "page": "wifi", "menuPath": menu, "shortcut": shortcut,
         "dangerClass": classes, "qualifiers": [], "prerequisites": [], "roles": list(roles),
-        "hosts": HOSTS, "context": ["document"], "handler": id, "requestSchema": {},
+        "hosts": HOSTS, "context": ["document"], "handler": id, "requestSchema": schema or {},
         "confirmation": "required" if reviewed else "none",
-        "outputs": [{"type": "preview", "redact": []}],
+        "outputs": [{"type": output, "redact": []}],
     }
 
 
@@ -36,6 +37,9 @@ COMMANDS = [
             roles=("operator",)),
     command("lanes.halt", "Halt sample", ["Run", "Lanes", "Halt sample"], ["STOP"],
             roles=("operator",)),
+    # A read that reaches a board goes as an act with no review.
+    command("lanes.probe", "Probe sample", ["Run", "Lanes", "Probe sample"], ["READ"],
+            roles=("operator",), schema={"port": "string"}, output="serial-line"),
 ]
 calls = Counter()
 
