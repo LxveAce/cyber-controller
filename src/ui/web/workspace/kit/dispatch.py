@@ -1,12 +1,9 @@
 """Resolve commands against the signed-in user's current document and services."""
 
-import builtins
 import hashlib
 import json
 import logging
 import secrets
-import sys
-import traceback
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from io import BytesIO
@@ -21,6 +18,7 @@ from src.ui.web.gate_api import made_here
 from . import persistence, query
 from .bindings import LOCAL
 from .decisions import Decisions, consequences
+from .failure_text import where
 from .registry import Access, Unavailable, _unique_keys
 from .routes import PAGES
 
@@ -172,39 +170,12 @@ def redact(value, withheld):
     return value
 
 
-_BUILT_IN = frozenset(item for item in vars(builtins).values()
-                      if isinstance(item, type) and issubclass(item, BaseException))
-
-
-def _where(error):
-    """Where *error* and each exception it came from were raised, in text fixed before any run.
-
-    A class is written as its nearest built-in ancestor, and a frame as the name its module was
-    imported under and the line. No message, file path, function name or class of the app's own
-    is written: each of those can be made at run time from what a board or the air supplied."""
-    def frame_line(frame, line):
-        name = frame.f_globals.get("__name__")
-        module = sys.modules.get(name) if isinstance(name, str) else None
-        spec = getattr(module, "__spec__", None)
-        known = (spec is not None and spec.name == name and vars(module) is frame.f_globals
-                 and all(part.isidentifier() for part in name.split(".")))
-        return f"  {name}:{line}\n" if known else "  other code\n"
-
-    parts = []
-    while error is not None and len(parts) < 8:
-        kind = next(item for item in type(error).__mro__ if item in _BUILT_IN)
-        frames = "".join(frame_line(*item) for item in traceback.walk_tb(error.__traceback__))
-        parts.append(f"{kind.__name__}\n{frames}")
-        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
-    return "raised while handling\n".join(parts) + ("more omitted\n" if error is not None else "")
-
-
 def _failure(call, error):
     reference = secrets.token_hex(4)
     # A message can echo what a board, a file or the air supplied, as a failed number
     # conversion does. The log says where the command failed and never what the message held.
     logging.getLogger(__name__).error("Workspace command %s failed [%s]\n%s",
-                                      call.command["id"], reference, _where(error))
+                                      call.command["id"], reference, where(error))
     return f"Command failed. Reference {reference}.", reference
 
 

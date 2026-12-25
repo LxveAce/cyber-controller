@@ -671,3 +671,61 @@ def test_a_production_view_holds_no_specimen_command():
         assert not [c["id"] for c in snapshot["commands"] if c["id"].startswith("specimen.")]
         assert bench.description()["panels"] == []
         refused(bench.send("specimen.echo", **ECHO), "denied")
+
+
+@pytest.mark.parametrize("propagate", [True, False])
+def test_a_failed_audit_while_handling_a_failure_prints_no_request_value(bench, caplog, propagate):
+    import logging
+    import traceback
+    from unittest.mock import patch
+
+    app = bench.client.application
+    app.config["PROPAGATE_EXCEPTIONS"] = propagate
+    field = app.extensions["cc_field"]
+    audit = field.audit
+
+    def failing(action, **facts):
+        if action == "workspace_failed":
+            raise RuntimeError("the audit is down")
+        return audit(action, **facts)
+
+    printed = ""
+    with caplog.at_level(logging.DEBUG), patch.object(field, "audit", failing):
+        try:
+            outcome = bench.send("specimen.leak", echo="raise", **LEAK)
+            printed = json.dumps([outcome.result, outcome.reason])
+        except Exception as error:
+            assert propagate
+            printed = "".join(traceback.format_exception(error))
+    assert "the audit is down" in printed + caplog.text
+    for value in (LEAK["command"], LEAK["password"]):
+        assert value not in printed and value not in caplog.text
+
+
+def test_the_failure_log_still_says_where_a_declared_handler_failed(bench, caplog):
+    assert bench.send("specimen.leak", echo="raise", **LEAK).state == "unknown"
+    (line,) = [entry.getMessage() for entry in caplog.records
+               if entry.getMessage().startswith("Workspace command specimen.leak failed")]
+    assert re.search(r"\nRuntimeError\n(  .*\n)*  src\.ui\.web\.workspace\.handlers\.specimen:\d+\n",
+                     line), line
+    assert LEAK["command"] not in line and LEAK["password"] not in line
+
+
+def test_an_error_carries_where_its_cause_failed_and_not_the_cause():
+    import traceback
+
+    from src.ui.web.workspace.kit import failure_text
+
+    try:
+        raise ValueError("words from the request")
+    except ValueError as error:
+        cause = error
+    try:
+        raise failure_text.carrying(RuntimeError("withheld"), cause) from None
+    except RuntimeError as error:
+        carried = error
+    text = failure_text.where(carried)
+    assert re.fullmatch(r"RuntimeError\n  [\w.]+:\d+\nraised while handling\n"
+                        r"ValueError\n  [\w.]+:\d+\n", text), text
+    assert carried.__cause__ is None and carried.__suppress_context__
+    assert "words from the request" not in "".join(traceback.format_exception(carried)) + text

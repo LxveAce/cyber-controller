@@ -41,7 +41,7 @@ from typing import (
 
 from werkzeug.exceptions import HTTPException
 
-from . import envelope
+from . import envelope, failure_text
 from .registry import CLASSES, MAX_INTEGER, MENUS, SHORTCUTS
 
 R = TypeVar("R")
@@ -644,9 +644,9 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
                     raise
                 except Exception as error:
                     trace = "".join(traceback.format_exception(error))
-                    # The core's log writes where each chained exception was raised, never
-                    # a message, so the handler's own failure stays in the chain.
-                    raise Failed(withhold(trace, held)) from error
+                    # The handler's own error may hold the request's text, so it is not
+                    # chained where a traceback printer would show it; only where it failed is.
+                    raise failure_text.carrying(Failed(withhold(trace, held)), error) from None
             return entered
         return wrap
 

@@ -18,6 +18,8 @@ from typing import Any, Literal
 from flask import abort, current_app, g, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
+from . import failure_text
+
 REQUEST_HEADER = "X-Workspace-Request"
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 INVOKE = "workspace.invoke"
@@ -307,10 +309,8 @@ def _guarded(where: str, read: Callable[[], Any], fallback: Any) -> Any:
     try:
         return read()
     except Exception as error:
-        # The core's module imports this one, so its failure form is reached at call time.
-        from .dispatch import _where
         logging.getLogger(__name__).error("Workspace outcome record: %s failed\n%s", where,
-                                          _where(error))
+                                          failure_text.where(error))
         return fallback
 
 

@@ -15,7 +15,7 @@ from flask import g, request
 import build
 from src.models.device import Device
 from src.ui.web import activity_words
-from src.ui.web.workspace.kit import bindings, dispatch, routes
+from src.ui.web.workspace.kit import bindings, dispatch, failure_text, routes
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, factory, sign_in
@@ -76,7 +76,7 @@ def test_failure_log_holds_no_name_made_at_run_time():
         try:
             chain(depth, job)
         except Exception as error:
-            return dispatch._where(error)
+            return failure_text.where(error)
 
     try:
         name = re.escape(__name__)
