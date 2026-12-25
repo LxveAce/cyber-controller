@@ -29,8 +29,15 @@ window.CCPalette = (function () {
     return group.buttons.find(b => b.dataset.sub === sub && group.visible(b));
   }
 
+  function tabsFor(group, button) {
+    const tabs = { [group.name]: button.dataset.sub };
+    if (group.parent) tabs[group.view] = group.parent;
+    return tabs;
+  }
+
   function selectView(view) {
     if (!layout) return;
+    if (layout.view !== view) document.getElementById("subtab-status").hidden = true;
     layout.view = view;
     // Activate only the page being shown. Some tabs load their content on click.
     for (const group of groups) {
@@ -130,7 +137,21 @@ window.CCPalette = (function () {
         const button = findTab(group, stored?.tabs?.[group.name]) || group.buttons.find(b => b.classList.contains("on"));
         layout.tabs[group.name] = button.dataset.sub;
       }
-      // The bootstrap already followed explicit deep links before the panels mounted.
+      if (location.hash.startsWith("#subtab-")) {
+        const id = location.hash.slice(1);
+        for (const group of groups) {
+          const button = group.buttons.find(item => item.id === id);
+          if (!button) continue;
+          if (showPage(group.view, tabsFor(group, button), false)) return;
+          if (showPage(group.view, {}, false)) {
+            const status = document.getElementById("subtab-status");
+            status.textContent = button.textContent.trim() + " is a Pro tab. Switch to Pro to open it.";
+            status.hidden = false;
+            return;
+          }
+          break;
+        }
+      }
       if (!location.hash && stored && stored.view !== current) {
         const visible = pages.some(item => item.dataset.view === stored.view && !item.hidden);
         if (visible && showPage(stored.view, {}, false)) return;
@@ -146,8 +167,7 @@ window.CCPalette = (function () {
         for (const group of groups) {
           if (group.view !== view) continue;
           for (const button of group.buttons.filter(group.visible)) {
-            const tabs = { [group.name]: button.dataset.sub };
-            if (group.parent) tabs[view] = group.parent;
+            const tabs = tabsFor(group, button);
             const prefix = group.name === "xcomm" ? "Cross-Comm / " : "";
             items.push({
               label: names[view] + " / " + prefix + button.textContent.trim(),

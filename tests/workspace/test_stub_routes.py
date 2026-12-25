@@ -1,9 +1,12 @@
 import re
+from collections import Counter
 from dataclasses import replace
+from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
 from src.ui.web.workspace.kit import dispatch, routes
+from tests.reform_views import template
 from tests.workspace.test_dispatch import bootstrap, factory, sign_in
 
 
@@ -40,6 +43,19 @@ def test_production_command_and_table_each_take_precedence_over_a_preview():
         assert "missions" not in boot["legacyPages"]
         assert routes.PAGES["macros"][1]["legacy"] == "operate"
         assert "macros" not in boot["legacyPages"]
+
+
+def test_every_subtab_names_exactly_one_button_and_every_button_has_a_key():
+    buttons = Counter()
+
+    class Tabs(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "button" and "data-sub" in attrs:
+                buttons[attrs.get("id")] += 1
+
+    Tabs().feed(template())
+    assert buttons == Counter("subtab-" + key for key in routes.MANIFEST["subtabs"])
 
 
 def test_every_older_view_a_page_names_is_one_the_router_can_open():

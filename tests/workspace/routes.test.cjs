@@ -135,6 +135,69 @@ const options = {
 };
 const router = createRouter(manifest, options);
 
+const previewPages = [
+  ["scan/targets", "hunt", "hunt-targets", "xcomm-pool"],
+  ["scan/sensing", "ruview", "hunt-sense"],
+  ["analyze/followers", "hunt", "hunt-tail"],
+  ["analyze/graph", "hunt", "hunt-graph"],
+  ["analyze/recovery", "crack"],
+  ["operate/rules", "device", "xcomm-rules"],
+  ["operate/survey", "scanners", "scanners-plan"],
+  ["reports/history", "device", "xcomm-hist", "xcomm-stream"],
+  ["reports/incidents", "hunt", "hunt-incidents"]
+];
+const legacyPages = Object.fromEntries(previewPages.map(([path, view]) => [path.split("/")[1], view]));
+const preview = createRouter(manifest, {...options, legacyPages});
+const legacy = "/reform?workspace=legacy#";
+
+for (const [path, view, ...keys] of previewPages) {
+  for (const key of keys) {
+    test(key + " keeps its tab in the older view", () => {
+      for (const address of ["/#subtab-" + key, "/reform#" + key]) {
+        const route = preview.resolve(address);
+        assert.equal(route.href, "/work/" + path);
+        assert.equal(route.fallback, legacy + "subtab-" + key);
+      }
+    });
+  }
+  test(path + " without a tab opens " + view, () => {
+    assert.equal(preview.resolve("/work/" + path).fallback, legacy + view);
+  });
+}
+
+test("a saved tab for this page survives the handoff", () => {
+  assert.equal(preview.resolve("/work/scan/targets", "hunt-targets").fallback, legacy + "subtab-hunt-targets");
+  assert.equal(preview.resolve("/work/scan/targets", "hunt-tail").fallback, legacy + "hunt");
+});
+
+for (const [path, pane] of [["scan/targets", "actions"], ["analyze/recovery", "records"]]) {
+  test(path + " offers its older view without redirecting an unbuilt pane", () => {
+    const address = "/work/" + path;
+    const route = preview.resolve(address + "?pane=" + pane);
+    assert.equal(route.fallback, undefined);
+    assert.equal(route.unbuilt, preview.resolve(address).fallback);
+  });
+}
+
+for (const [path, anchor] of [
+  ["/work/capture/drive?pane=inputs", "subtab-drive-sources"],
+  [home + "?pane=alerts", "subtab-alerts-feed"],
+  [home + "?pane=terminal", "terminal"]
+]) {
+  test(path + " opens its matching tab or dock view", () => {
+    const older = createRouter(manifest, {...options, legacyPages: {drive: "drive", inventory: "device"}});
+    assert.equal(older.resolve(path).fallback, legacy + anchor);
+  });
+}
+
+test("an ambiguous pane needs an explicit tab", () => {
+  const subtabs = {...manifest.subtabs, "other-sources": "drive/inputs"};
+  const older = createRouter({...manifest, subtabs}, {...options, legacyPages: {drive: "drive"}});
+  const path = "/work/capture/drive?pane=inputs";
+  assert.equal(older.resolve(path).unbuilt, legacy + "drive");
+  assert.equal(older.resolve(path, "drive-sources").fallback, legacy + "subtab-drive-sources");
+});
+
 test("version one has a unique, round-trippable path per page", () => {
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.stages.map(s => s.id),
@@ -290,7 +353,7 @@ test("catalog drives pane availability and a cached return is consumed once", ()
   const shown = [];
   const nav = bindHistory(host, partial, route => shown.push(route));
   nav.navigate("/#drive/sources");
-  assert.deepEqual(host.full, ["/reform?workspace=legacy#drive"]);
+  assert.deepEqual(host.full, ["/reform?workspace=legacy#subtab-drive-sources"]);
   const event = Object.assign(new Event("pageshow"), {persisted: true});
   host.dispatchEvent(event);
   host.dispatchEvent(event);

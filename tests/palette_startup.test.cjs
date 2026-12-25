@@ -3,16 +3,18 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const source = require("./reform_views.cjs").scripts().get("palette.js");
 
-function startup(storedView, hash = "") {
+function startup(storedView, hash = "", {simple, modal, tabs = {}} = {}) {
   const visits = [];
-  const current = hash.slice(1) || "device";
+  const current = hash.startsWith("#subtab-") ? "device" : hash.slice(1) || "device";
+  const status = {hidden: true};
+  const clicks = [];
   const pages = ["device", "hunt", "map", "settings"].map(view => ({
     dataset: { view },
     hidden: view === "hunt",
     classList: { contains: name => name === "on" && view === current },
   }));
   const storage = new Map();
-  if (storedView) storage.set("cc.layout", JSON.stringify({ view: storedView, tabs: {} }));
+  if (storedView) storage.set("cc.layout", JSON.stringify({ view: storedView, tabs }));
   const window = {
     localStorage: {
       getItem: key => storage.get(key) ?? null,
@@ -21,20 +23,67 @@ function startup(storedView, hash = "") {
   };
   let ready;
   const document = {
-    getElementById: () => ({ addEventListener() {} }),
-    querySelector: () => null,
+    getElementById: id => id === "subtab-status" ? status : { addEventListener() {} },
+    querySelector: () => modal,
     addEventListener(type, fn) {
       if (type === "DOMContentLoaded") ready = fn;
     },
   };
   vm.runInNewContext(source, { window, document, location: { hash } });
+  function group(view, name, values, parent) {
+    const bar = {
+      dataset: {tabs: name},
+      closest: selector => selector === ".view" ? {dataset: {view}} : parent && {dataset: {sub: parent}},
+    };
+    const buttons = values.map((sub, i) => ({
+      id: "subtab-" + name + "-" + sub, dataset: {sub}, textContent: sub === "rules" ? "Rules" : sub,
+      classList: {contains: key => key === "on" && i === 0},
+      click: () => clicks.push(name + "-" + sub),
+    }));
+    window.CCPalette.addTabs(bar, buttons, button => !simple || button.dataset.sub !== "rules");
+  }
+  group("device", "device", ["fw", "dash"]);
+  group("device", "xcomm", ["pool", "rules"], "dash");
+  group("map", "map", ["layers", "offline"]);
   window.CCPalette.mountWorkspace(pages, {}, page => {
     visits.push(page.dataset.view);
     window.CCPalette.selectView(page.dataset.view);
   }, () => {});
   ready();
-  return { visits, view: JSON.parse(storage.get("cc.layout")).view };
+  const saved = JSON.parse(storage.get("cc.layout"));
+  if (hash.startsWith("#subtab-")) return {visits, clicks, status, ...saved};
+  return { visits, view: saved.view };
 }
+
+test("an explicit tab wins over a saved view and tab", () => {
+  const result = startup("settings", "#subtab-map-offline", {tabs: {map: "layers"}});
+  assert.deepEqual(result.visits, ["map"]);
+  assert.deepEqual(result.clicks, ["map-offline"]);
+});
+
+test("a nested tab opens its parent first", () => {
+  const result = startup("map", "#subtab-xcomm-rules");
+  assert.deepEqual(result.visits, ["device"]);
+  assert.deepEqual(result.clicks, ["device-dash", "xcomm-rules"]);
+});
+
+test("a hidden tab keeps the existing selection and explains how to open it", () => {
+  const result = startup("map", "#subtab-xcomm-rules", {simple: true});
+  assert.deepEqual(result.visits, ["device"]);
+  assert.deepEqual(result.clicks, []);
+  assert.equal(result.tabs.device, "fw");
+  assert.equal(result.tabs.xcomm, "pool");
+  assert.equal(result.status.hidden, false);
+  assert.equal(result.status.textContent, "Rules is a Pro tab. Switch to Pro to open it.");
+});
+
+test("an unknown tab or an open dialog leaves the current view alone", () => {
+  for (const result of [startup("map", "#subtab-unknown"), startup("map", "#subtab-map-offline", {modal: true})]) {
+    assert.deepEqual(result.visits, []);
+    assert.equal(result.view, "device");
+    assert.equal(result.status.hidden, true);
+  }
+});
 
 test("a hidden saved tool never opens, even briefly", () => {
   assert.deepEqual(startup("hunt"), { visits: [], view: "device" });

@@ -30,6 +30,86 @@ test("every older view a page names resolves to an address that can be opened", 
   assert.ok(checked > 40);
 });
 
+test("the older view opens the requested tab or explains what is missing", async t => {
+  const page = await workspace(t, "shell");
+  assert.ok(page);
+  for (const path of ["/", "/reform?workspace=legacy", "/static/**", "/api/settings", "/api/first-run"]) {
+    await page.route(path, route => route.continue());
+  }
+  const depth = page.locator("#depth button.on");
+  async function setMode(mode) {
+    if (await depth.getAttribute("data-depth") === mode) return;
+    const saved = page.waitForResponse(response =>
+      response.url().endsWith("/api/settings") && response.request().method() === "POST");
+    await page.locator("#depth [data-depth=" + mode + "]").click();
+    assert.ok((await saved).ok());
+  }
+
+  await page.goto("/reform?workspace=legacy");
+  if (await page.locator("#first-run").isVisible()) {
+    await page.locator("#first-run-accept").click();
+    await page.locator("#first-run").waitFor({state: "hidden"});
+  }
+  const original = await depth.getAttribute("data-depth");
+  try {
+    await setMode("pro");
+    for (const [key, view, closed] of [
+      ["hunt-targets", "hunt", "#subpanel-hunt-ble"],
+      ["xcomm-pool", "device", "#view-hunt"],
+      ["scanners-plan", "scanners", "#subpanel-scanners-boards"],
+      ["xcomm-rules", "device", "#subpanel-xcomm-pool"]
+    ]) {
+      await t.test(key + " opens in Pro", async () => {
+        await page.goto("/#subtab-" + key);
+        await page.waitForURL("**/reform?workspace=legacy#*");
+        assert.ok(await page.locator("#subpanel-" + key).isVisible(), key + " panel is hidden");
+        assert.ok(await page.locator("#view-" + view).isVisible());
+        assert.equal(await page.locator(closed).isVisible(), false);
+      });
+    }
+
+    for (const [path, label, view] of [
+      ["/work/scan/targets?pane=actions", "Targets", "hunt"],
+      ["/work/analyze/recovery?pane=records", "Recovery", "crack"]
+    ]) {
+      await t.test(path + " stays open with a link to " + view, async () => {
+        await page.goto(path);
+        await page.locator(".ws-unconnected-notice, .view.on").first().waitFor();
+        const url = new URL(page.url());
+        assert.equal(url.pathname + url.search + url.hash, path);
+        const host = page.locator(".ws-page");
+        const name = label + " / " + url.searchParams.get("pane");
+        assert.ok(await host.getByRole("heading", {name, exact: true}).isVisible());
+        assert.equal(await host.locator("p").innerText(), "Not built in this version.");
+        assert.equal(await host.locator("button, input, select, textarea, tr").count(), 0);
+        assert.doesNotMatch(await host.innerText(), /Demo A|Sample clock|Clock comparison/);
+        const link = host.getByRole("link", {name: "Open " + label + " in the existing pages"});
+        assert.equal(await link.getAttribute("href"), "/reform?workspace=legacy#" + view);
+        await link.click();
+        await page.locator("#view-" + view).waitFor();
+      });
+    }
+
+    await t.test("Simple mode explains a Pro tab until the next view change", async () => {
+      await page.goto("/reform?workspace=legacy");
+      await setMode("simple");
+      await page.goto("/#subtab-xcomm-rules");
+      await page.waitForURL("**/reform?workspace=legacy#*");
+      assert.equal(await depth.getAttribute("data-depth"), "simple");
+      assert.ok(await page.locator("#view-device").isVisible());
+      assert.equal(await page.locator("#subpanel-xcomm-rules").isVisible(), false);
+      const status = page.locator("#subtab-status[role=status]");
+      assert.ok(await status.isVisible());
+      assert.equal(await status.innerText(), "Rules is a Pro tab. Switch to Pro to open it.");
+      await page.locator("#railtab-hunt").click();
+      assert.equal(await status.isVisible(), false);
+    });
+  } finally {
+    await page.goto("/reform?workspace=legacy");
+    await setMode(original);
+  }
+});
+
 test("workspace navigation replaces fixture-only pages", async t => {
   const page = await workspace(t, "shell");
   assert.ok(page);

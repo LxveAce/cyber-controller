@@ -462,7 +462,7 @@ a:focus-visible,.linkbtn:focus-visible,input[type="checkbox"]:focus-visible,inpu
 #folder-title{font-size:16px;margin:0 0 12px}
 #folder-path{margin:6px 0 14px}
 #folder-picker .row{justify-content:flex-end}
-#pad-hint{color:var(--acc-lt);font-weight:600}
+#pad-hint,#subtab-status{color:var(--acc-lt);font-weight:600}
 
 /* Scale fixed-pixel text with its controls. A zoomed 100vh would extend below the window. */
 .app.text-large{zoom:1.15;height:100%}

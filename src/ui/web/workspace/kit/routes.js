@@ -282,18 +282,27 @@
       if (canonical && subtabs.get(savedSubtab) === section) subtab = savedSubtab;
       const component = page.panes?.[refs.pane];
       const dock = component === null ? refs.pane : undefined;
-      let fallback;
+      let fallback, unbuilt;
       const missing = installed && (!installed.has(slug) || (component && !installed.has(component)));
       const older = legacyPages[slug];
       if (older || (missing && older === undefined)) {
-        const anchor = older || (subtab ? subtab.split("-")[0] : dock || page.legacy);
-        if (anchor === manifest.restricted) fallback = anchor;
-        else if (aliases.has(anchor)) fallback = anchor + "?workspace=legacy";
-        else if (anchor === "xcomm") fallback = "/reform?workspace=legacy#device";
-        else if (anchors.has(anchor)) fallback = "/reform?workspace=legacy#" + anchor;
-        else unavailable();
+        const matches = refs.pane && !subtab ? [...subtabs].filter(([, target]) => target === section) : [];
+        const key = subtab || (matches.length === 1 ? matches[0][0] : undefined);
+        const legacy = "/reform?workspace=legacy#";
+        if (key) fallback = legacy + "subtab-" + key;
+        else if (anchors.has(dock)) fallback = legacy + dock;
+        else {
+          const anchor = older || page.legacy;
+          let address;
+          if (anchor === manifest.restricted) address = anchor;
+          else if (aliases.has(anchor)) address = anchor + "?workspace=legacy";
+          else if (anchors.has(anchor)) address = legacy + anchor;
+          else unavailable();
+          if (older && refs.pane) unbuilt = address;
+          else fallback = address;
+        }
       }
-      return Object.freeze({slug, stage: page.stage, href, refs, dock, subtab, notice, fallback});
+      return Object.freeze({slug, stage: page.stage, href, refs, dock, subtab, notice, fallback, unbuilt});
     }
 
     async function mountPage(slug, component, root, context, dock) {
@@ -785,8 +794,9 @@
         return;
       }
     }
-    if (legacyPages[route.slug]) {
-      win.location.replace(router.resolve(route.href).fallback);
+    const {fallback, unbuilt} = router.resolve(route.href, win.history.state?.subtab);
+    if (fallback) {
+      win.location.replace(fallback);
       return;
     }
     const headers = {"X-Workspace-Document": initial.documentId};
@@ -1768,12 +1778,13 @@
     }
 
     function mountOwnPage() {
-      if (legacyPages[route.slug] === null) {
+      if (unbuilt || legacyPages[route.slug] === null) {
         const message = add(pageHost, "div");
         message.className = "ws-unconnected-notice";
-        add(message, "h2", page.label);
+        add(message, "h2", unbuilt ? page.label + " / " + route.refs.pane : page.label);
         add(message, "p", "Not built in this version.");
-        add(message, "a", "Open the existing pages").href = "/reform?workspace=legacy";
+        const link = unbuilt ? "Open " + page.label + " in the existing pages" : "Open the existing pages";
+        add(message, "a", link).href = unbuilt || "/reform?workspace=legacy";
         doc.body.dataset.component = "none";
         return;
       }
