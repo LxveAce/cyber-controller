@@ -33,10 +33,6 @@ from src.models.device import BoardType, Device
 
 log = logging.getLogger(__name__)
 
-#: The states of a port's stop record while its stop is still wanted: STOP ALL waits for the
-#: port, the stop is owed to the run's end, or it is being sent.
-_STOP_WANTED = ("waiting", "owed", "sending")
-
 DeviceCallback = Callable[[Device], None]
 # Check immediately before delivery and return the callback for a completed write.
 BeforeWrite = Callable[[], Callable[[], None]]
@@ -630,6 +626,8 @@ class DeviceManager:
         self._hold_owner: dict[str, int] = {}
         # What a run holding a port is told when STOP ALL comes for that port, by port.
         self._hold_on_stop: dict[str, Callable[[], None]] = {}
+        # How many STOP ALL requests are in progress for a port, by port.
+        self._stopping: dict[str, int] = {}
         self._owed_stops: dict[str, dict] = {}
         self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
@@ -1513,10 +1511,11 @@ class DeviceManager:
         if it has not.
 
         A run that would stop for STOP ALL gives *on_stop*, and is told once while a stop is
-        wanted for *port*: STOP ALL tells the run holding the port when it begins, and a run let
-        in while the stop is wanted is told as it is let in, before its first line. Both read
-        and write the port's stop record under one lock, so no run slips between them. A flash,
-        erase or restore gives none and is never interrupted.
+        wanted for *port* (see :meth:`_stop_wanted`): STOP ALL tells the run holding the port as
+        it begins, and a run let in while a stop is wanted is told as it is let in, before its
+        first line. A STOP ALL counts as in progress until its call returns, so a run let in
+        just after it let go of the port is told too. A flash, erase or restore gives none and is
+        never interrupted.
 
         Raises:
             PortRunning: Another run held *port* for the whole of *wait*. Nothing was written.
@@ -1524,23 +1523,15 @@ class DeviceManager:
         owner = threading.get_ident()
         owed_event = None
         candidate = getattr(self._stop_request, "candidate", None)
-        stopping = candidate is not None and candidate[0] == port
-        asked: dict | None = None
-        holder: Callable[[], None] | None = None
-        if stopping:
-            with self._released:
-                wanted = self._owed_stops.get(port)
-                if wanted is None or wanted["state"] not in _STOP_WANTED:
-                    asked = {"port": port, "state": "waiting", "_before": wanted, "_relying": 1}
-                    self._owed_stops[port] = asked
-                elif wanted["state"] == "waiting":
-                    # Another STOP ALL waits for this port too: the stop stays wanted until
-                    # the last of them is done.
-                    wanted["_relying"] += 1
-                    asked = wanted
-                if self._hold_owner.get(port, owner) != owner:
-                    holder = self._hold_on_stop.pop(port, None)
+        counted = False
         try:
+            holder = None
+            if candidate is not None and candidate[0] == port:
+                with self._released:
+                    self._stopping[port] = self._stopping.get(port, 0) + 1
+                    counted = True
+                    if self._hold_owner.get(port, owner) != owner:
+                        holder = self._hold_on_stop.pop(port, None)
             if holder is not None:
                 self._tell(port, holder)
             told_on_entry = None
@@ -1585,8 +1576,7 @@ class DeviceManager:
                     self._held.add(port)
                     self._hold_owner[port] = owner
                     if on_stop is not None:
-                        wanted = self._owed_stops.get(port)
-                        if wanted is not None and wanted["state"] in _STOP_WANTED:
+                        if self._stop_wanted(port):
                             told_on_entry = on_stop
                         else:
                             self._hold_on_stop[port] = on_stop
@@ -1597,9 +1587,9 @@ class DeviceManager:
                     finally:
                         owed_event["_announced"].set()
                 raise PortRunning(port)
-            if told_on_entry is not None:
-                self._tell(port, told_on_entry)
             try:
+                if told_on_entry is not None:
+                    self._tell(port, told_on_entry)
                 # The lock every write to that connection is made under. It is re-entrant, so
                 # the run's own writes, on this thread, go through.
                 with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
@@ -1615,27 +1605,22 @@ class DeviceManager:
                         self._hold_owner.pop(port, None)
                         if on_stop is not None and self._hold_on_stop.get(port) is on_stop:
                             del self._hold_on_stop[port]
-                        # Its stop is written once STOP ALL lets go: a run let in after is
-                        # not told, unless another STOP ALL still waits.
-                        self._settle_asked(port, asked)
-                        asked = None
                         self._released.notify_all()
         finally:
-            with self._released:
-                self._settle_asked(port, asked)
+            if counted:
+                with self._released:
+                    left = self._stopping[port] - 1
+                    if left:
+                        self._stopping[port] = left
+                    else:
+                        del self._stopping[port]
 
-    def _settle_asked(self, port: str, asked: dict | None) -> None:
-        """Count off one STOP ALL that relied on the wish for a stop recorded for *port*. When
-        none is left and no owed stop took its place, end it and put back the record it stood in
-        front of. Call with the lock held, once for each STOP ALL."""
-        if asked is None:
-            return
-        asked["_relying"] -= 1
-        if asked["_relying"] == 0 and self._owed_stops.get(port) is asked:
-            if asked["_before"] is None:
-                del self._owed_stops[port]
-            else:
-                self._owed_stops[port] = asked["_before"]
+    def _stop_wanted(self, port: str) -> bool:
+        """Whether a stop is wanted for *port*: a STOP ALL for it is in progress, or its owed
+        stop is not sent yet. Call with the lock held."""
+        owed = self._owed_stops.get(port)
+        return (self._stopping.get(port, 0) > 0
+                or (owed is not None and owed["state"] in ("owed", "sending")))
 
     @staticmethod
     def _tell(port: str, on_stop: Callable[[], None]) -> None:
@@ -1665,8 +1650,8 @@ class DeviceManager:
 
     def _pending_stop_id(self, port: str, bound: ConnectionBinding) -> int | None:
         pending = self._owed_stops.get(port)
-        if (pending is not None and pending["state"] in ("owed", "sending")
-                and pending["binding"] == bound):
+        if (pending is not None and pending["binding"] == bound
+                and pending["state"] in ("owed", "sending")):
             return pending["owed_id"]
         return None
 
@@ -1679,12 +1664,9 @@ class DeviceManager:
 
     def owed_stops(self) -> list[dict]:
         with self._lock:
-            # A stop STOP ALL still waits for is not owed yet: the record shown is the one before.
-            shown = [stop["_before"] if stop["state"] == "waiting" else stop
-                     for stop in self._owed_stops.values()]
             return [{key: value for key, value in stop.items()
                      if key not in ("binding", "audit", "_announced")}
-                    for stop in shown if stop is not None]
+                    for stop in self._owed_stops.values()]
 
     def withdraw_owed_stop(self, port: str, owed_id: int | None = None) -> dict | None:
         with self._lock:

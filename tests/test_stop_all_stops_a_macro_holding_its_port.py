@@ -338,25 +338,236 @@ def test_a_run_let_in_while_a_second_stop_all_still_waits_is_told(bench):
     assert later_told == [] and bench.dm.owed_stops() == []
 
 
-def test_a_second_stop_all_that_gives_up_leaves_the_first_one_s_wish(bench):
+class _Parked:
+    """A STOP ALL in progress for COM3 that is parked in the callback of the run it tells as it
+    begins: that run has let go first, so the port is free while the STOP ALL is in progress."""
+
+    def __init__(self, bench, bound, **stop_all):
+        self.told = threading.Event()
+        self.go = threading.Event()
+        self.result: list = []
+        inside, leave = threading.Event(), threading.Event()
+
+        def holder_told():
+            leave.set()
+            holder.join(WAIT)
+            self.told.set()
+            self.go.wait(WAIT)
+
+        def hold():
+            with bench.dm.hold("COM3", bound, on_stop=holder_told):
+                inside.set()
+                leave.wait(WAIT)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        assert inside.wait(WAIT)
+
+        def in_progress():
+            try:
+                self.result.append(_stop_all(bench, bound, **stop_all))
+            except BaseException as error:  # noqa: BLE001 - the test reads what ended it
+                self.result.append(error)
+
+        self.thread = threading.Thread(target=in_progress)
+        self.thread.start()
+        assert self.told.wait(WAIT)
+
+    def end(self):
+        self.go.set()
+        self.thread.join(WAIT)
+        return self.result[0]
+
+
+def _not_told_now(bench, bound) -> bool:
+    """Whether a run that takes COM3 now is let in without being told to stop."""
+    told: list[str] = []
+    run = _Run(bench, bound, told, "later", stays=True)
+    assert run.inside.wait(WAIT)
+    run.done()
+    return told == []
+
+
+def test_a_run_let_in_while_a_stop_all_is_in_progress_is_told_on_entry(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    parked = _Parked(bench, bound)
+    told: list[str] = []
+
+    run = _Run(bench, bound, told, "run", stay=1)
+    assert run.inside.wait(WAIT)
+    run.thread.join(WAIT)
+
+    assert told == ["run"]
+    assert parked.end() is True
+    assert _not_told_now(bench, bound)
+
+
+def test_a_run_let_in_after_an_owed_stop_went_while_another_stop_all_runs_is_told(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    bench.dm.set_owed_stop_sender(lambda _stop: {"state": "sent", "detail": ""})
+    inside, leave, parked, go = (threading.Event() for _ in range(4))
+
+    def holder_told():
+        # The STOP ALL that tells the holder is parked here, still in progress.
+        parked.set()
+        go.wait(WAIT)
+
+    def hold():
+        with bench.dm.hold("COM3", bound, on_stop=holder_told):
+            inside.set()
+            leave.wait(WAIT)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert inside.wait(WAIT)
+    first = threading.Thread(target=_stop_all, args=(bench, bound))
+    first.start()
+    assert parked.wait(WAIT)
+    # A second STOP ALL owes its stop to the holder's end, which sends it.
+    assert _stop_all(bench, bound, wait=0) is False
+    leave.set()
+    holder.join(WAIT)
+    assert [stop["state"] for stop in bench.dm.owed_stops()] == ["sent"]
+    told: list[str] = []
+
+    run = _Run(bench, bound, told, "run", stay=1)
+    assert run.inside.wait(WAIT)
+    run.thread.join(WAIT)
+
+    assert told == ["run"]
+    go.set()
+    first.join(WAIT)
+    assert _not_told_now(bench, bound)
+
+
+def test_of_two_stop_alls_the_one_still_in_progress_keeps_a_run_told(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    parked = _Parked(bench, bound)
+    told: list[str] = []
+
+    assert _stop_all(bench, bound) is True
+    run = _Run(bench, bound, told, "run", stay=1)
+    assert run.inside.wait(WAIT)
+    run.thread.join(WAIT)
+
+    assert told == ["run"]
+    assert parked.end() is True
+    assert _not_told_now(bench, bound)
+
+
+def test_a_run_whose_stop_word_breaks_off_its_entry_leaves_the_port_free(bench):
     from src.core.device_manager import PortRunning
 
     bench.plug("COM3", "marauder")
     bound = bench.dm.bind("COM3")
+    parked = _Parked(bench, bound)
+    ended: list[BaseException] = []
+
+    def interrupted():
+        raise KeyboardInterrupt
+
+    def run():
+        try:
+            with bench.dm.hold("COM3", bound, on_stop=interrupted):
+                ended.append(AssertionError("the run's body ran"))
+        except BaseException as error:  # noqa: BLE001 - the test reads what ended it
+            ended.append(error)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join(WAIT)
+
+    assert [type(error) for error in ended] == [KeyboardInterrupt]
+    try:
+        with bench.dm.hold("COM3", bound, wait=0):
+            pass
+    except PortRunning:
+        pytest.fail("the port stayed held after the run's entry broke off")
+    assert parked.end() is True
+    assert _not_told_now(bench, bound)
+
+
+def test_a_holder_whose_stop_word_breaks_off_stop_all_leaves_nothing_wanted(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    inside, leave = threading.Event(), threading.Event()
+
+    def interrupted():
+        raise KeyboardInterrupt
+
+    def hold():
+        with bench.dm.hold("COM3", bound, on_stop=interrupted):
+            inside.set()
+            leave.wait(WAIT)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    assert inside.wait(WAIT)
+
+    with pytest.raises(KeyboardInterrupt):
+        _stop_all(bench, bound)
+
+    leave.set()
+    holder.join(WAIT)
+    assert bench.dm.owed_stops() == []
+    assert _not_told_now(bench, bound)
+
+
+def _ends_when_the_holder_ends(bench, bound, *, firmware: str = "marauder", owed_first=False):
     told: list[str] = []
     holder = _Run(bench, bound, told, "holder", stays=True)
     assert holder.inside.wait(WAIT)
-    first = threading.Thread(target=_stop_all, args=(bench, bound))
-    first.start()
-    _until(lambda: told == ["holder"])
+    if owed_first:
+        assert _stop_all(bench, bound, wait=0) is False
+    from src.core.device_manager import PortRunning
 
-    # A second STOP ALL for another firmware cannot owe its stop, so it gives up at once.
-    with bench.dm.preparing_owed_stop("COM3", bound, "flipper", ("\x03",), {}):
-        with pytest.raises(PortRunning):
+    with bench.dm.preparing_owed_stop("COM3", bound, firmware, ("stopscan",), {}):
+        try:
             with bench.dm.hold("COM3", bound, wait=0):
                 pass
-
-    assert bench.dm._owed_stops["COM3"]["state"] == "waiting"
+        except PortRunning:
+            pass
     holder.done()
-    first.join(WAIT)
-    assert "COM3" not in bench.dm._owed_stops and bench.dm.owed_stops() == []
+
+
+def _raises(error):
+    def write():
+        raise error
+    return write
+
+
+@pytest.mark.parametrize("way", [
+    "its own hold ends", "a busy port, its stop owed", "a busy port, no stop owed",
+    "it joins a pending owed stop", "an error before it is let in", "an error while writing",
+    "an interruption while writing"])
+def test_every_way_a_stop_all_ends_leaves_no_stop_wanted(bench, way):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    bench.dm.set_owed_stop_sender(lambda _stop: {"state": "sent", "detail": ""})
+
+    if way == "its own hold ends":
+        assert _stop_all(bench, bound) is True
+    elif way == "a busy port, its stop owed":
+        _ends_when_the_holder_ends(bench, bound)
+    elif way == "a busy port, no stop owed":
+        _ends_when_the_holder_ends(bench, bound, firmware="flipper")
+    elif way == "it joins a pending owed stop":
+        _ends_when_the_holder_ends(bench, bound, owed_first=True)
+    elif way == "an error before it is let in":
+        holder = _Run(bench, bound, [], "holder", stays=True)
+        assert holder.inside.wait(WAIT)
+        with pytest.raises(TypeError):
+            _stop_all(bench, bound, wait="never")
+        holder.done()
+    elif way == "an error while writing":
+        with pytest.raises(OSError):
+            _stop_all(bench, bound, write=_raises(OSError("the port went away")))
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            _stop_all(bench, bound, write=_raises(KeyboardInterrupt()))
+
+    assert all(stop["state"] not in ("owed", "sending") for stop in bench.dm.owed_stops())
+    assert _not_told_now(bench, bound)
