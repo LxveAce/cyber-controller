@@ -9,7 +9,7 @@ from src.core.broadcast import BroadcastEngine, BroadcastStatus, BroadcastVerb
 from src.core.device_manager import Origin
 from src.protocols import flipper
 from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
-from tests.test_stop_all_reaches_a_flipper import a_flipper
+from tests.test_stop_all_flipper import a_flipper
 from tests.test_target_action_run import Bench
 
 ANSWERED = flipper.STOP_ALL_PRINTED.format(

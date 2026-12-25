@@ -18,7 +18,7 @@ from src.core.target_ingest import TargetIngestor
 from src.protocols import flipper
 from tests.ports import PERSON
 from tests.test_broadcast import joined_to_the_end  # noqa: F401
-from tests.test_stop_all_reaches_a_flipper import FlipperBoard
+from tests.test_stop_all_flipper import FlipperBoard
 from tests.test_target_action_run import Bench
 
 PORT = "COM4"
