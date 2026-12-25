@@ -151,7 +151,7 @@ def test_a_reported_position_keeps_the_listener_listening(listener):
     frames.put(_advert(Ed25519PrivateKey.generate(), position=(1.5, 2.5)))
     packet = packets.get(timeout=2)
     peer = peers.get(timeout=2)
-    assert packet.decoded["position"] == (1.5, 2.5)
+    assert tuple(packet.decoded["position"]) == (1.5, 2.5)
     assert peer.reported == {"lat": 1.5, "lon": 2.5, "time": packet.time_utc}
 
     frames.put(_advert(Ed25519PrivateKey.generate()))
