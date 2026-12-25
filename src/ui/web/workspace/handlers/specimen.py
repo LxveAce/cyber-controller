@@ -178,6 +178,7 @@ def _note_review(call, request: NoteAsk) -> str:
 
 
 @specimen.action("specimen.note", WRITES, label="Note", menu=MENU, needs=FIXTURE,
+                 shortcut="Ctrl+G",
                  classify=lambda call, request: ({WRITES}, set()),
                  subjects=lambda call, request: (Subject("specimen-note", call.user),),
                  review=_note_review)

@@ -1,9 +1,10 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("./tickets.js"), require("./outcomes.js"));
+    module.exports = factory(require("./tickets.js"), require("./outcomes.js"),
+      require("./panel.js"));
   } else {
-    root.WorkspaceRoutes = factory(root.CCTickets, root.CCOutcomes);
+    root.WorkspaceRoutes = factory(root.CCTickets, root.CCOutcomes, root.CCPanel);
     root.document?.addEventListener?.("DOMContentLoaded", async () => {
       const config = root.document.getElementById("workspace-config");
       if (!config) return;
@@ -18,7 +19,7 @@
       }
     }, {once: true});
   }
-})(globalThis, function (CCTickets, CCOutcomes) {
+})(globalThis, function (CCTickets, CCOutcomes, CCPanel) {
   "use strict";
 
   class LocationError extends Error {}
@@ -157,18 +158,34 @@
   // A shell's invoke, mapped to the means of sending as one of its panels.
   const panelSenders = new WeakMap();
 
+  // Mounts a described panel whose description could not be read, so its frame says so.
+  function undescribed() {
+    throw new Error("Panel description unavailable.");
+  }
+
   function mountPanels(component, root, context, module, dock) {
     const host = dock || !component ? root : root.ownerDocument.createElement("div");
     if (host !== root) root.append(host);
     const page = component ? mountComponent(component, host, context) : null;
     const lanes = panelSenders.get(context.invoke);
-    const keys = module.panels.map(({name}) => module.slug + "/" + name);
-    const senders = keys.map(key => lanes?.sender(key));
+    const description = lanes?.description(module.slug) ?? null;
+    const desc = name => description?.panels.find(item => item.name === name);
+    // A described panel this viewer's description leaves out has no frame at all.
+    const listed = module.panels.filter(panel => !panel.described || !description || desc(panel.name));
+    const keys = listed.map(({name}) => module.slug + "/" + name);
+    const senders = keys.map((key, index) => listed[index].described
+      ? {...lanes?.sender(key), ...lanes?.described(key, desc(listed[index].name))}
+      : lanes?.sender(key));
     const own = (snapshot, index) => Object.freeze({...snapshot, ...senders[index]});
-    const panels = module.panels.map(({name, title}, index) => {
-      const region = dock && (component || !name.startsWith("wire-")) ? dock.addExtension(module.slug + "--" + name, title)
-        : inlineSection(root, title);
-      return mountExtension(region, extensions.get(keys[index]), own(context, index));
+    const panels = listed.map(({name, title, described}, index) => {
+      const region = described
+        ? (dock && desc(name)?.dock === "side" ? dock.addExtension(module.slug + "--" + name, title)
+          : inlineSection(root, title))
+        : dock && (component || !name.startsWith("wire-")) ? dock.addExtension(module.slug + "--" + name, title)
+          : inlineSection(root, title);
+      const mount = !described ? extensions.get(keys[index])
+        : description ? CCPanel.mounter(description, module.slug, name) : undescribed;
+      return mountExtension(region, mount, own(context, index));
     });
     const initial = Object.freeze({...context});
     let revision = context.revision;
@@ -836,6 +853,9 @@
 
     // Menus and the palette have no line editor or board checklist of their own.
     function inputHint(id) {
+      // A described panel knows which of its fields are still open.
+      const open = CCPanel.hint(id);
+      if (open != null) return open || undefined;
       if (id === "preferences.bleSave") return "Use Save storage choice in Preferences to confirm this change.";
       if (/^broadcast\.transmit(Lab|Illegal)?$/.test(id) && !requests[id]?.verb) {
         return "Plan an intent on Broadcast after checking the boards.";
@@ -1105,7 +1125,69 @@
           settle(from(addressed(id, data)), id === "preferences.bleStorage")
       };
     }
-    panelSenders.set(invoke, {sender, retire: panel => reads.retire(panel)});
+    // The command ids a mounted described panel owns, and who hears their outcomes when the
+    // menu, the palette or a shortcut sends them.
+    const owned = new Map();
+    const hearing = new Map();
+
+    function described(panel, description) {
+      const listeners = new Set();
+      hearing.set(panel, listeners);
+      for (const command of description?.commands || []) owned.set(command.id, panel);
+      const from = event => {
+        askedBy.set(event, panel);
+        return event;
+      };
+      return {
+        async send(id, request, op) {
+          try {
+            return await outcome(from(addressed(id, request)), {quiet: true});
+          } catch (error) {
+            win.console.error("Panel send failed.", op, error);
+            return told(refuse("Check the command inputs and try again."), {state: "refused",
+              requestId: null, code: "invalid", reason: "Check the command inputs and try again."});
+          }
+        },
+        edited() {
+          gate.advance("edit");
+          reads.retire(panel);
+        },
+        onOutcome(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        describe: () => describe(panel.split("/")[0], true)
+      };
+    }
+
+    function forget(panel) {
+      reads.retire(panel);
+      hearing.delete(panel);
+      for (const [id, owner] of owned) if (owner === panel) owned.delete(id);
+    }
+
+    const descriptions = new Map();
+    async function describe(slug, again = false) {
+      if (!again && descriptions.has(slug)) return descriptions.get(slug);
+      let found = null;
+      try {
+        const response = await win.fetch("/api/work/describe?page=" + encodeURIComponent(slug),
+          {credentials: "same-origin", cache: "no-store", headers, signal});
+        if (!response.ok) throw new Error("Describe returned HTTP " + response.status);
+        found = await response.json();
+        if (found?.version !== 1 || found.page !== slug || !Array.isArray(found.panels)) {
+          throw new Error("Unreadable description.");
+        }
+      } catch (error) {
+        if (!signal.aborted) win.console.error("Panel description unavailable.", slug, error);
+        found = null;
+      }
+      descriptions.set(slug, found);
+      return found;
+    }
+
+    panelSenders.set(invoke, {sender, described, retire: forget,
+      description: slug => descriptions.get(slug) ?? null});
 
     function requestId() {
       const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -1306,12 +1388,48 @@
       return refuse("Offline. Command was not sent.");
     }
 
-    async function settle(event, quiet = false, own = false, access = snapshot, onResult = outcomes.shown) {
-      if (signal.aborted) return REFUSED;
+    // What settle has always returned for each detailed outcome, so its callers see no change.
+    const legacy = new WeakMap();
+    function told(said, detail) {
+      const frozen = Object.freeze({...detail});
+      legacy.set(frozen, said);
+      return frozen;
+    }
+
+    // The detail of an outcome that came from no reply of the server.
+    function detailOf(said, requestId = null) {
+      if (legacy.has(said)) return said;
+      if (said.state === "done") return told(said, {state: "done", requestId, result: said.result});
+      if (said === UNKNOWN) return told(said, {state: "unknown", requestId});
+      if (said.state === "refused" && said.reason) {
+        return told(said, {state: "refused", requestId, code: "invalid", reason: said.reason});
+      }
+      return told(said, {state: "lost", why: said.state === "stale" ? "superseded" : "cancelled"});
+    }
+
+    // The one way a command is sent and its reply read. Resolves to an Outcome: done, refused
+    // with the server's code and field, unknown, or lost when it is no longer an answer.
+    async function outcome(event, {quiet = false, own = false, access = snapshot, onResult = outcomes.shown} = {}) {
+      const asked = askedBy.get(event);
+      const result = await settled(event, quiet, own, access, onResult);
+      const panel = !asked && owned.get(event.id);
+      if (panel) {
+        const heard = {type: "outcome", op: event.id, command: event.id,
+          requestId: result.requestId ?? null, outcome: result};
+        for (const listener of hearing.get(panel) || []) {
+          try { listener(heard); }
+          catch (error) { win.console.error("Panel outcome listener failed.", error); }
+        }
+      }
+      return result;
+    }
+
+    async function settled(event, quiet, own, access, onResult) {
+      if (signal.aborted) return told(REFUSED, {state: "lost", why: "cancelled"});
       if (event.id === "stop-all") {
         gate.advance("stop");
         for (const dialog of doc.querySelectorAll("dialog[open]:not(#first-use)")) dialog.close();
-        return {state: "done", result: await frame.requestStop()};
+        return detailOf({state: "done", result: await frame.requestStop()});
       }
       const mapCommand = snapshot.capabilities["placeRead." + event.id] === true;
       let command;
@@ -1319,16 +1437,20 @@
         command = access.registry.resolve(event, access);
       } catch {
         command = access.registry.commands?.find(item => item.id === event.id);
-        const told = mapCommand ? REFUSED : refuse(access.registry.reason(event.id, access) ||
+        const said = mapCommand ? REFUSED : refuse(access.registry.reason(event.id, access) ||
           "Check the command inputs and reopen the menu.");
         refreshAfter(command);
-        return told;
+        return detailOf(said);
       }
       try {
-        return await runCommand(event, command, mapCommand, quiet, own, onResult);
+        return detailOf(await runCommand(event, command, mapCommand, quiet, own, onResult));
       } finally {
         refreshAfter(command);
       }
+    }
+
+    async function settle(event, quiet = false, own = false, access = snapshot, onResult = outcomes.shown) {
+      return legacy.get(await outcome(event, {quiet, own, access, onResult}));
     }
 
     function refreshAfter(command) {
@@ -1347,21 +1469,27 @@
       if (command.id === "detach" || command.id === "redock") {
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
-      if (!canSend(command)) return offline();
+      if (!canSend(command)) {
+        return told(offline(), {state: "refused", requestId: null, code: "offline",
+          reason: "Offline. Command was not sent."});
+      }
       const panel = askedBy.get(event) || "shell";
       const lane = CCTickets.laneOf(command);
       if (lane === "stop") gate.advance("stop");
       const ticket = lane === "read" ? reads.take(panel, command.id) : null;
       const act = lane === "act" ? gate.begin(command, panel) : null;
-      if (act?.refused) return refuse(act.refused);
-      let outcome = UNKNOWN;
+      if (act?.refused) {
+        return told(refuse(act.refused), {state: "refused", requestId: null, code: "gate",
+          reason: act.refused});
+      }
+      let said = UNKNOWN;
       try {
         const result = await exchange(event, command, quiet, own, ticket, act);
-        outcome = result.outcome;
+        said = legacy.get(result.outcome);
         if (result.requestId) onResult(result);
-        return outcome;
+        return result.outcome;
       } finally {
-        act?.settle(outcome);
+        act?.settle(said);
       }
     }
 
@@ -1383,9 +1511,10 @@
       // The browser finishes a keepalive request after its document is gone, but refuses one
       // past 64 KiB of bodies in flight; a larger request is sent plainly.
       const keepalive = new TextEncoder().encode(body).length <= 60000;
-      let sentId, key;
+      let sentId, key, posted = null;
       const send = extra => {
         const id = requestId();
+        posted = id;
         if (ran()) sentId = id;
         if (act?.phase !== "committed") return postCommand(body, {signal}, extra, id);
         key = outcomes.sent({requestId: id, label: command.label, page: page.label,
@@ -1407,70 +1536,97 @@
         return lost();
       };
       let response, reply;
-      const finish = (outcome, shown) => ({outcome, key, requestId: sentId,
+      // A reply names the request it answers. One that names another, or another command or
+      // document, is not this request's answer.
+      const misaddressed = () => ({state: "lost", why: "misaddressed"});
+      const elsewhere = () => (reply?.requestId !== undefined && reply.requestId !== posted) ||
+        (reply?.id !== undefined && reply.id !== event.id) ||
+        (reply?.documentId !== undefined && reply.documentId !== event.documentId);
+      const finish = (said, shown, detail) => ({key, requestId: sentId,
+        outcome: detail ? told(said, detail) : detailOf(said, posted),
         heard: heard(shown, event, sentId, response?.ok)});
+      const superseded = {state: "lost", why: "superseded"};
       try {
         response = await send();
         reply = await response.json().catch(() => ({}));
         if (reviewed && response.status === 428 && reply.decision) {
-          if (!current()) return finish(REFUSED);
+          if (!current()) return finish(REFUSED, undefined, superseded);
           act.reviewing();
-          if (!await review(command, event.request, reply.consequences) ||
-              !current()) return finish(REFUSED);
-          if (!canSend(command)) return finish(offline());
+          if (!await review(command, event.request, reply.consequences)) {
+            return finish(REFUSED, undefined, current() ? {state: "lost", why: "cancelled"} : superseded);
+          }
+          if (!current()) return finish(REFUSED, undefined, superseded);
+          if (!canSend(command)) {
+            return finish(offline(), undefined, {state: "refused", requestId: null, code: "offline",
+              reason: "Offline. Command was not sent."});
+          }
           act.commit();
           response = await send({"X-Workspace-Decision": reply.decision, "X-Workspace-Confirm": "true"});
           reply = await response.json().catch(() => ({}));
         }
       } catch {
-        if (ran()) return finish(interrupted());
-        return finish(!current() ? REFUSED :
-          refuse(reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown."));
+        if (ran()) return finish(interrupted(), undefined, {state: "unknown", requestId: posted});
+        if (!current()) return finish(REFUSED, undefined, superseded);
+        const reason = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
+        return finish(refuse(reason), undefined, {state: "refused", requestId: posted,
+          code: "unavailable", reason});
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
-      if (!ran() && !current()) return finish(REFUSED);
+      if (!ran() && !current()) return finish(REFUSED, undefined, superseded);
       if (!response.ok) {
         const given = typeof reply?.error === "string" && reply.error;
+        const refusal = (code, reason) => elsewhere() ? misaddressed() : {state: "refused",
+          requestId: posted, code: reply?.code || code, reason,
+          ...(typeof reply?.field === "string" ? {field: reply.field} : {})};
         if (given && reply.reference) {
           status.textContent = given;
-          return finish(UNKNOWN, reply);
+          return finish(UNKNOWN, reply, elsewhere() ? misaddressed() : {state: "unknown", requestId: posted});
         }
         // A command that may have run did not only when the door refused it, marked "refused",
         // or the app asked for a sign-in or a review instead. Anything else, such as a gateway's
         // timeout with a reason of its own, is unknown.
         if (ran() && (reply?.interrupted ||
             reply?.refused !== true && ![401, 428].includes(response.status))) {
-          return finish(interrupted(), reply);
+          return finish(interrupted(), reply, elsewhere() ? misaddressed() : {state: "unknown", requestId: posted});
         }
         const reason = given || "Command unavailable.";
-        if (reply?.reopen) return finish(offerReopen(reason), reply);
-        let told = refuse(reason, reply?.interrupted ? "" : "Refused. ");
+        if (reply?.reopen) return finish(offerReopen(reason), reply, refusal("closed", reason));
+        let said = refuse(reason, reply?.interrupted ? "" : "Refused. ");
+        let detail = refusal("unavailable", reason);
         if (response.status === 409 && reply?.stale && reviewed) {
-          try { told = await refresh(current) || told; }
+          try { said = await refresh(current) || said; }
           catch (error) {
-            if (current()) told = refuse(error?.older === true ? error.message :
+            if (current()) said = refuse(error?.older === true ? error.message :
               "Could not refresh the command list.", "Refused. ");
           }
+          if (said.reason && detail.state === "refused") detail = {...detail, code: "stale", reason: said.reason};
         }
-        return finish(told, reply);
+        return finish(said, reply, detail);
       }
       if (reply?.documentId !== event.documentId || reply.id !== event.id ||
-          (reviewed && reply.revision !== revision)) return finish(ran() ? interrupted() : REFUSED);
+          (reviewed && reply.revision !== revision)) {
+        return finish(ran() ? interrupted() : REFUSED, undefined, reply?.documentId !== event.documentId ||
+          reply.id !== event.id ? misaddressed() : ran() ? {state: "unknown", requestId: posted} : superseded);
+      }
       if (event.id === "inventory.owners" && route.slug === "inventory") {
         snapshot = {...snapshot, devices: reply.result.devices};
         drawBoards(live.state());
         if (reply.revision !== wireRevision) {
           try { await refresh(current); }
           catch (error) {
-            if (error?.older !== true) return finish(lost());
+            if (error?.older !== true) return finish(lost(), undefined, {state: "unknown", requestId: posted});
             status.textContent = error.message;
-            return finish(UNKNOWN);
+            return finish(UNKNOWN, undefined, {state: "unknown", requestId: posted});
           }
-          if (reply.revision !== wireRevision) return finish(lost());
+          if (reply.revision !== wireRevision) return finish(lost(), undefined, {state: "unknown", requestId: posted});
         }
       }
       if (!quiet) render(reply.result, event.id, own);
-      return finish({state: "done", result: reply.result}, reply);
+      const done = {state: "done", result: reply.result};
+      if (reply.requestId !== posted) return finish(done, reply, misaddressed());
+      return finish(done, reply, {state: "done", requestId: posted, result: reply.result,
+        ...(typeof reply.again === "number" ? {again: reply.again} : {}),
+        ...(typeof reply.expires === "number" ? {expires: reply.expires} : {})});
     }
 
     const pageHost = add(host, "section");
@@ -1510,7 +1666,7 @@
     // Whether panels wired to the app are drawn in the document.
     const panelled = catalog.modules.some(item =>
       [route.slug, initial.scope].includes(item.slug) &&
-      item.panels?.some(panel => panel.name.startsWith("wire-")));
+      item.panels?.some(panel => panel.name.startsWith("wire-") || panel.described));
     const owner = catalog.modules.find(item => item.page && item.slug === initial.scope);
 
     function showStatus(change) {
@@ -1950,7 +2106,13 @@
       detacher = win.CCDetach.mount(host, snapshot);
       views.push(detacher);
     }
-    for (const slug of new Set([route.slug, initial.scope, ...(route.slug === "access" ? ["startup"] : [])])) {
+    const mounting = new Set([route.slug, initial.scope, ...(route.slug === "access" ? ["startup"] : [])]);
+    for (const slug of mounting) {
+      if (catalog.modules.find(item => item.slug === slug)?.panels?.some(panel => panel.described)) {
+        await describe(slug);
+      }
+    }
+    for (const slug of mounting) {
       const module = catalog.modules.find(item => item.slug === slug);
       if (!module?.panels?.length) continue;
       // Inventory keeps its feature panels in the dock. Other pages show every panel in place.
@@ -2071,6 +2233,11 @@
         !snapshot.registry.reason(item.id, snapshot));
       if (!command || command.id === "palette" || command.id === "stop-all") return;
       event.preventDefault();
+      // A described panel withholds the request while a field is open: show that field instead.
+      if (!requests[command.id] && CCPanel.hint(command.id) != null) {
+        CCPanel.focus(command.id);
+        return;
+      }
       if (!event.repeat) deliver(addressed(command.id, requests[command.id] || {}), true);
     }, {signal});
     return {

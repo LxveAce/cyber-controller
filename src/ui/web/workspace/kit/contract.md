@@ -40,6 +40,33 @@ Call the returned page's `update` and `destroy` as usual. Scripts already listed
 by a page stay under that page's control. Declaring the same name again fails
 discovery.
 
+## Described panels
+
+A command declared in Python on a `Panel` (`kit/commands.py`) needs no page
+script. The kit draws its panel from `GET /api/work/describe?page=<slug>`
+beside the page's hand-written panels: fields by their type, one control per
+command id, the last outcome beside the control, and the result by its type.
+The loader lists such a panel as `{"name", "title", "described": true}`.
+A page that wants another arrangement adds `<panel>.panel.js` calling
+`CCPanel.arrange(page, panel, {parts})`; one that needs a drawing the kit
+does not have adds `<view>.view.js` calling `CCPanel.view(name, mount)`.
+Either file with no declared panel to name it stops the start, and so does a
+declared panel with the name of an extension.
+
+A described control sends `CCPanel.resolve`'s request through the kit, which
+takes a read ticket or opens the gate by `CCTickets.laneOf`. A refusal marks
+the field it names. While the panel is mounted it keeps the request of each
+command with no open field and no secret or typed line in
+`context.requests`, so the menu, the palette and a shortcut send the same
+request. While a field is open they show the panel's hint and the shortcut
+moves the focus there. `CCPanel.explain(page, panel)` lists where each field
+of each request comes from; the same facts are on the page as `data-from`
+and `data-why`.
+
+Before a page's script, extension or manifest is deleted, run
+`py scripts/workspace_page_move.py check <page> --delete <paths>` and record
+the step with `record` once it is clear.
+
 ## Service commands
 
 Pair `wire-example.json` and `wire-example.js` in the page or pane directory.

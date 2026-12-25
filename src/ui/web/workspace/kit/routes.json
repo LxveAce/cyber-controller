@@ -62,8 +62,8 @@
     }
   },
   "kit": [
-    "tickets", "outcomes", "routes", "tokens", "frame", "registry", "query", "grid", "run-bar",
-    "tree-split", "dock", "filter", "contract", "menus", "palette", "documents",
+    "tickets", "panel", "outcomes", "routes", "tokens", "frame", "registry", "query", "grid",
+    "run-bar", "tree-split", "dock", "filter", "contract", "menus", "palette", "documents",
     "persistence", "context", "window", "startup", "terminal", "host-adapters",
     "development", "detach", "layouts"
   ],

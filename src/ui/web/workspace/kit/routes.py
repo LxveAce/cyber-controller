@@ -28,6 +28,7 @@ KIT_METADATA = {
     "frame": "menus receipts",
     "registry": "",
     "tickets": "",
+    "panel": "",
     "outcomes": "",
     "query": (
         "authentication comparisons contract corpus csrfHeader field id ip limits method "
@@ -77,7 +78,8 @@ def _approved_modules():
 def _local(root, relative):
     path = root
     for part in relative.split("/"):
-        if not re.fullmatch(r"[a-z][a-z0-9_-]*(?:\.[a-z]+)?|__init__\.py", part):
+        if not re.fullmatch(r"[a-z][a-z0-9_-]*(?:\.(?:panel|view))?(?:\.[a-z]+)?|__init__\.py",
+                            part):
             raise ValueError(f"Invalid local asset: {part}")
         if PureWindowsPath(part).is_reserved():
             raise ValueError(f"Reserved asset: {part}")
@@ -237,6 +239,66 @@ def module_bundles(root, approved=None, *, replacements=None):
         yield module, {"version": 1, "commands": declared}
 
 
+def described(root, modules, declared):
+    """The loader's list once the declared panels are known. A page lists each declared panel
+    that has a command the app serves as {"name", "title", "described": True}, with its
+    `<name>.panel.js` and each `<view>.view.js` of its results when the page's folder holds
+    them. *declared* maps a stem to what commands.collect found."""
+    from .commands import item_of, views_of
+
+    # The app serves what its registry holds, and the registry leaves out fixture commands.
+    def served(command, key):
+        return not any(rule["capability"] == "fixture"
+                       for rule in item_of(command, key)["prerequisites"])
+
+    panels = {}
+    for found in declared.values():
+        for command in found:
+            panel = command.panel
+            entry = panels.setdefault((panel.page, panel.name), {
+                "panel": panel, "views": [], "served": False})
+            entry["views"] += [view for view in views_of(command) if view not in entry["views"]]
+            entry["served"] |= any(served(command, key) for key in command.ids)
+    changed = []
+    for module in modules:
+        page = module["page"]
+        if not page or page != module["slug"]:
+            changed.append(module)
+            continue
+        own = [entry for (slug, _), entry in panels.items() if slug == page]
+        base = f"pages/{PAGES[page][0]}/{page}"
+        folder = _local(root, base)
+        named = {entry["panel"].name + ".panel.js" for entry in own}
+        named |= {view + ".view.js" for entry in own for view in entry["views"]}
+        if folder.is_dir():
+            for path in folder.iterdir():
+                if path.name.endswith((".panel.js", ".view.js")) and path.name not in named:
+                    raise ValueError(f"{base}: no declared panel names {path.name}")
+        listed = {panel["name"] for panel in module.get("panels", [])}
+        extensions = list(module["extensions"])
+        added = []
+        for entry in own:
+            panel = entry["panel"]
+            if panel.name in listed:
+                raise ValueError(f"{base}: declared panel {panel.name} has an extension's name")
+            if not entry["served"]:
+                continue
+            added.append({"name": panel.name, "title": panel.title, "described": True})
+            for name in [panel.name + ".panel.js", *(view + ".view.js" for view in entry["views"])]:
+                path = f"{base}/{name}"
+                file = _local(root, path)
+                if file.is_file():
+                    if file.stat().st_nlink != 1:
+                        raise ValueError(f"Missing workspace script: {path}")
+                    if path not in extensions:
+                        extensions.append(path)
+        if added:
+            module = {**module, "extensions": extensions,
+                      "panels": [*module.get("panels", []), *added]}
+        changed.append(module)
+    return changed
+
+
 def discover(root=ROOT):
     """Discover approved local modules in navigation order without importing code."""
     return [module for module, _ in module_bundles(root)]
@@ -260,7 +322,7 @@ def mount(app, *, requires_auth, render, authorize, resolve_port, enabled=lambda
 
         services = services or dispatch.Services(app.extensions["cc_field"])
         book = bindings.catalogue(root, required=services.required)
-        modules = book.modules
+        modules = described(root, book.modules, book.declared)
         open_document = dispatch.register(app, bp, book, services, requires_auth, authorize)
         status.register(app, bp, services, requires_auth, enabled)
     else:
