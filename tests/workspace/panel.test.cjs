@@ -55,7 +55,11 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.equal(await field("specimen.echo", "shape").evaluate(node => node.tagName), "FIELDSET");
   assert.equal(await field("specimen.boards", "port").locator("option[value=COM7]").count(), 1);
   assert.equal(await field("specimen.boards", "ports").locator("input[value=COM7]").count(), 1);
-  assert.equal(await field("specimen.file", "file").getAttribute("data-control"), "file");
+  // The kit has no file control yet, so the field says so and takes nothing.
+  const file = field("specimen.file", "file");
+  assert.deepEqual([await file.getAttribute("data-control"), await file.isDisabled(), await file.textContent()],
+    ["file", true, "Choosing a file is not available here yet."]);
+  assert.equal(await family("specimen.file").locator("input").count(), 0);
   assert.equal(await field("specimen.key", "runId").textContent(), "missing");
   assert.equal(await press("specimen.key").getAttribute("data-open"), "runId");
   assert.ok(await press("specimen.key").isDisabled());
@@ -123,13 +127,6 @@ test("the specimen panel draws every kind of field and value from its descriptio
     .getByText(boards.reply.result.port, {exact: true}).waitFor();
 
   // A refusal is shown beside its control and marks the field it names.
-  from = view.invokes.length;
-  await field("specimen.file", "file").fill("f-1");
-  await press("specimen.file").click();
-  assert.deepEqual((await arrived(view, "specimen.file", from)).request, {file: "f-1"});
-  await panel.locator("p[data-family='specimen.file']").getByText(/^Refused\./).waitFor();
-  assert.equal(await field("specimen.file", "file").getAttribute("aria-invalid"), "true");
-
   from = view.invokes.length;
   await field("specimen.refuse", "code").selectOption("stale");
   await press("specimen.refuse").click();

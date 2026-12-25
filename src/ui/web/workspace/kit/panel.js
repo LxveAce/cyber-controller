@@ -13,6 +13,8 @@
   const GRID_ROWS = 50;
   const GRADES = {"": "plain", "lab-only": "lab only", "illegal-tx": "illegal TX"};
   const SUFFIX_GRADES = {Lab: "lab-only", Illegal: "illegal-tx"};
+  const PLAIN = new Set(["string", "integer", "number", "boolean"]);
+  const NO_FILE = "Choosing a file is not available here yet.";
 
   const views = new Map();
   const specs = new Map();
@@ -183,6 +185,14 @@
     const commands = new Map();
     const offerButtons = [];
     let viewsOpen = [];
+    // Orders edits and sends. Two of them can share a millisecond, so no clock is read.
+    let ticks = 0;
+    const tick = () => ++ticks;
+    // The tick of each family's last edit. It outlives the family, which a new description
+    // replaces while a send may still be on its way.
+    const edited = new Map();
+    // Where a person is in each long table, kept when another result redraws the panel.
+    const pages = new Map();
     let unhear = () => {};
     let unwatch = () => {};
     let lastSent = null;
@@ -224,9 +234,10 @@
     }
 
     // Inputs, by the field's type. Each gives {node, read(), clear(), focus(), boards()}.
-    // read() is the edit, or undefined while the field has none.
+    // read() is the edit, or undefined while the field has none. `blocked` says why nothing a
+    // person does here can fill the field.
     function input(field, path, family) {
-      const changed = () => edited(family);
+      const changed = () => edit(family);
       const label = field.label || words(field.name);
       const wrap = add(null, "label", null, "ws-field");
       const control = (tag, type) => {
@@ -234,8 +245,8 @@
         const node = add(wrap, tag);
         if (type) node.type = type;
         node.dataset.field = path;
+        // Not "change": a text field also sends that when it is left, with nothing edited.
         node.addEventListener("input", changed, {signal: listeners.signal});
-        node.addEventListener("change", changed, {signal: listeners.signal});
         return node;
       };
       const checklist = (choices, labelOf) => {
@@ -262,6 +273,14 @@
         return {node: set, refill: fill, read: () => boxes.filter(box => box.checked).map(box => box.value),
           clear() {}, focus: () => (boxes[0] || set).focus()};
       };
+      const unavailable = why => {
+        const button = control("button", "button");
+        button.textContent = why;
+        button.disabled = true;
+        button.dataset.control = field.type;
+        wrap.tabIndex = -1;
+        return {node: wrap, blocked: why, read: () => undefined, clear() {}, focus: () => wrap.focus()};
+      };
       const of = field.of;
       switch (field.type) {
         case "board": {
@@ -281,12 +300,8 @@
           return {node: wrap, fill: () => fill(boards()), read: () => select.value || undefined,
             clear() {}, focus: () => select.focus(), boards: true};
         }
-        case "file": {
-          const text = control("input", "text");
-          text.dataset.control = "file";
-          text.placeholder = "Staged file";
-          return {node: wrap, read: () => text.value || undefined, clear() {}, focus: () => text.focus()};
-        }
+        case "file":
+          return unavailable(NO_FILE);
         case "line":
         case "text": {
           const text = control("input", "text");
@@ -356,6 +371,7 @@
             }};
         }
         case "list": {
+          if (of?.type === "file") return unavailable(NO_FILE);
           if (of?.type === "choice") return checklist(of.choices || [], choice => words(choice));
           if (of?.type === "board") {
             const list = checklist(boards().map(board => board.port), port => port);
@@ -377,6 +393,7 @@
           const inner = (Array.isArray(of) ? of : []).map(sub => [sub, input(sub, path + "." + sub.name, family)]);
           for (const [, part] of inner) set.append(part.node);
           return {node: set, inner,
+            blocked: inner.find(([sub, part]) => part.blocked && !sub.nullable)?.[1].blocked,
             read() {
               const value = {};
               for (const [sub, part] of inner) {
@@ -402,10 +419,10 @@
     function familyOf(command) {
       if (!families.has(command.family)) {
         const family = {id: command.family, commands: [], inputs: new Map(), carried: null,
-          result: null, editedAt: 0, resultAt: 0, timer: null, poll: null, debounce: null,
+          result: null, timer: null, poll: null, debounce: null,
           fields: add(null, "div", null, "ws-fields"), controls: add(null, "div", null, "ws-controls"),
           outcome: add(null, "p"), region: add(null, "div", null, "ws-described-result"),
-          placed: new Map()};
+          placed: new Set()};
         family.outcome.setAttribute("aria-live", "polite");
         family.region.dataset.result = command.family;
         family.fields.dataset.family = command.family;
@@ -432,7 +449,20 @@
 
     function resolved(command, offer = null) {
       const family = familyOf(command);
-      return resolve(command, offer, edits(family), family.carried);
+      const found = resolve(command, offer, edits(family), family.carried);
+      for (const name of found.open) {
+        const why = family.inputs.get(name)?.blocked;
+        if (why) found.sources[name].why = why;
+      }
+      return found;
+    }
+
+    // The open field to name. One that cannot be filled goes first, so nobody fills the rest
+    // for a command that still could not be sent.
+    function needed(command, {sources, open}) {
+      const inputs = familyOf(command).inputs;
+      const name = open.find(entry => inputs.get(entry)?.blocked) ?? open[0];
+      return {name, why: sources[name].why};
     }
 
     const hidden = command => command.request.some(field => ["secret", "line"].includes(field.type));
@@ -457,7 +487,8 @@
     // cannot be pressed.
     function mark(family) {
       const first = family.commands[0];
-      const {request, sources, open} = resolved(first);
+      const found = resolved(first);
+      const {request, sources, open} = found;
       for (const [name, made] of family.inputs) {
         const node = made.node.dataset.field ? made.node : made.node.querySelector("[data-field]");
         const source = sources[name];
@@ -473,7 +504,7 @@
       for (const command of family.commands) {
         const button = commands.get(command.id).button;
         const reason = context.registry?.reason?.(command.id, context) || "";
-        const missing = open.length ? first.request.find(field => field.name === open[0]).missing : "";
+        const missing = open.length ? needed(first, found).why : "";
         button.dataset.open = open.join(" ");
         button.disabled = !!(reason || missing);
         button.title = reason || missing;
@@ -484,8 +515,8 @@
       }
     }
 
-    function edited(family) {
-      family.editedAt = Date.now();
+    function edit(family) {
+      edited.set(family.id, tick());
       for (const made of family.inputs.values()) {
         for (const node of [made.node, ...made.node.querySelectorAll("[aria-invalid]")]) {
           node.removeAttribute?.("aria-invalid");
@@ -501,10 +532,12 @@
       }
     }
 
-    // A result older than the last edit of its command's fields no longer matches the fields.
+    // A result asked for before the last edit of its command's fields no longer matches them,
+    // however late its reply came.
     function stale(family) {
-      const old = family.result && family.resultAt < family.editedAt;
-      for (const node of [family.region, ...family.placed.values()]) {
+      const result = family.result;
+      const old = !!result && (result.expired || result.sentAt < (edited.get(family.id) ?? 0));
+      for (const node of [family.region, ...family.placed]) {
         if (old) {
           node.dataset.stale = "true";
           node.style.opacity = "0.5";
@@ -512,9 +545,8 @@
           delete node.dataset.stale;
           node.style.opacity = "";
         }
-        for (const button of node.querySelectorAll("button[data-offer]")) {
-          if (old) button.disabled = true;
-          else button.disabled = !!button.dataset.blocked;
+        for (const control of node.querySelectorAll("[data-offer]")) {
+          control.disabled = old || !!control.dataset.blocked;
         }
       }
     }
@@ -529,6 +561,7 @@
 
     async function send(command, request, sources, op) {
       const family = familyOf(command);
+      const sentAt = tick();
       lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
@@ -539,13 +572,22 @@
         outcome = await context.send(command.id, request, op);
       } finally {
         button?.removeAttribute("aria-busy");
-        if (!closed) mark(family);
+        const now = declaredNow(command);
+        if (now) mark(familyOf(now));
       }
-      took(command, outcome);
+      took(command, outcome, sentAt);
     }
 
-    function took(command, outcome) {
-      if (closed || !outcome) return;
+    // A reply can land after the panel was closed, or drawn again from a description that has
+    // the command changed or no longer has it.
+    function declaredNow(command) {
+      return closed ? null : commands.get(command.id)?.command;
+    }
+
+    // *sentAt* is the tick of the send, or 0 when it is not known: before any edit.
+    function took(sent, outcome, sentAt = 0) {
+      const command = declaredNow(sent);
+      if (!command || !outcome) return;
       const family = familyOf(command);
       const place = family.outcome;
       if (outcome.state === "lost") return;
@@ -572,18 +614,14 @@
         return;
       }
       place.textContent = "Done.";
-      family.result = {value: outcome.result, command: command.id};
-      family.resultAt = Date.now();
+      const result = family.result = {value: outcome.result, command: command.id, sentAt, expired: false};
       redrawAll();
       follow(outcome.result, command.result, command.id, command);
       if (typeof outcome.again === "number" && lane(command.id) === "read") poll(family, command, outcome.again);
       if (typeof outcome.expires === "number") {
-        const at = family.resultAt;
         win.setTimeout(() => {
-          if (!closed && family.resultAt === at) {
-            family.editedAt = Date.now();
-            stale(family);
-          }
+          result.expired = true;
+          if (!closed && family.result === result) stale(family);
         }, outcome.expires * 1000);
       }
     }
@@ -642,11 +680,13 @@
         redrawAll();
         return;
       }
-      const {request, sources, open} = resolved(target, {fixed: offer.fixed, path});
+      const found = resolved(target, {fixed: offer.fixed, path});
+      const {request, sources, open} = found;
       if (open.length) {
+        const {name, why} = needed(target, found);
         family.outcome.className = "ws-warning";
-        family.outcome.textContent = target.request.find(field => field.name === open[0]).missing;
-        family.inputs.get(open[0])?.focus();
+        family.outcome.textContent = why;
+        family.inputs.get(name)?.focus();
         return;
       }
       send(target, request, sources, path);
@@ -674,7 +714,6 @@
         button.dataset.blocked = blocked;
         button.disabled = true;
         button.title = blocked;
-        add(null, "span", blocked);
       }
       if (offer.select && offer.current) button.setAttribute("aria-pressed", "true");
       button.addEventListener("click", () => takeOffer(offer, path), {signal: listeners.signal});
@@ -682,9 +721,11 @@
       return button;
     }
 
-    function empty(type, parent) {
-      if (type.shown?.empty) add(parent, "p", type.shown.empty, "ws-empty");
-      else add(parent, "p", "None.", "ws-empty");
+    function emptyList(type, path, parent, title) {
+      const box = add(parent, "div");
+      box.dataset.path = path;
+      add(box, "span", title);
+      add(box, "p", type.shown?.empty || "None.", "ws-empty");
     }
 
     // One value, the default way, or by its registered view.
@@ -733,19 +774,17 @@
           return;
         }
         case "paged":
-          table(value.rows || [], type.of, path, parent, title, true);
+          if (value.rows?.length) table(value.rows, type.of, path, parent, title, value);
+          else emptyList(type, path, parent, title);
           if (value.next) parent.append(offerButton(value.next, path + ".next"));
           return;
         case "list":
           if (!value.length) {
-            const box = add(parent, "div");
-            box.dataset.path = path;
-            add(box, "span", title);
-            empty(type, box);
+            emptyList(type, path, parent, title);
             return;
           }
           if (type.of?.type === "record") {
-            table(value, type.of, path, parent, title, value.length > GRID_ROWS);
+            table(value, type.of, path, parent, title);
             return;
           }
           if (type.of?.type === "string") {
@@ -788,20 +827,23 @@
       if (shown.unit) add(fact, "span", shown.unit);
     }
 
-    function table(list, type, path, parent, title, grid) {
+    // Rows of plain values, when there are many, are the kit grid's. It draws nothing else, so
+    // rows that hold a press, a list or a drawing stay in a plain table, a page at a time.
+    // *paged* is the value when the app itself gives the list in parts.
+    function table(list, type, path, parent, title, paged = null) {
       const fields = (type?.fields || []).filter(field => field.name !== "id" && !field.of?.shown?.hidden);
       const keyed = list.every(row => row && Object.hasOwn(row, "id"));
       const box = add(parent, "div", null, "table-scroll");
       box.dataset.path = path;
-      if (grid && root.CCGrid) {
-        const plain = fields.filter(field => !["offer", "run", "record", "list"].includes(field.of?.type));
+      const plain = fields.every(field => PLAIN.has(field.of?.type) && !field.of.shown?.view);
+      if (plain && root.CCGrid && (paged || list.length > GRID_ROWS)) {
         const rowsOf = list.map((row, index) => ({"#": keyed ? row.id : index + 1,
-          ...Object.fromEntries(plain.map(field => [field.name, row[field.name]]))}));
+          ...Object.fromEntries(fields.map(field => [field.name, row[field.name]]))}));
         const view = root.CCGrid.mount(box, {documentId: context.documentId, table: key + "/" + path,
           schemaVersion: 1, rowKey: "#", revision,
           fields: [{id: "#", label: "#", unit: null, cardinality: "one", nullable: true, pinned: true,
             type: keyed ? "string" : "number"},
-          ...plain.map(field => ({id: field.name, label: field.of?.shown?.label || words(field.name),
+          ...fields.map(field => ({id: field.name, label: field.of?.shown?.label || words(field.name),
             unit: field.of?.shown?.unit || null, cardinality: "one", nullable: true, pinned: false,
             type: ["integer", "number"].includes(field.of?.type) ? "number"
               : field.of?.type === "boolean" ? "boolean" : "string"}))],
@@ -809,16 +851,18 @@
         viewsOpen.push({instance: view, released: []});
         return;
       }
-      const grid2 = add(box, "table");
-      grid2.createCaption().textContent = title + " · " + list.length;
-      const head = grid2.createTHead().insertRow();
+      const drawn = add(box, "table");
+      drawn.createCaption().textContent = title + " · " + list.length +
+        (paged?.total > list.length ? " of " + paged.total : "");
+      const head = drawn.createTHead().insertRow();
       for (const field of fields) add(head, "th", field.of?.shown?.label || words(field.name)).scope = "col";
-      const body = grid2.createTBody();
-      list.forEach((row, index) => {
+      const body = drawn.createTBody();
+      const selectOf = row => fields.find(field => field.of?.type === "offer" && row[field.name]?.select);
+      const drawRow = (row, index) => {
         const tr = body.insertRow();
         const rowPath = path + "." + (keyed ? row.id : index);
         tr.dataset.path = rowPath;
-        const select = fields.find(field => field.of?.type === "offer" && row[field.name]?.select);
+        const select = selectOf(row);
         if (select) {
           tr.setAttribute("aria-selected", String(!!row[select.name].current));
           if (row[select.name].current) tr.dataset.current = "true";
@@ -828,6 +872,8 @@
           const value = row[field.name];
           if (field.of?.type === "offer") {
             if (value) cell.append(offerButton(value, path + "." + field.name));
+          } else if (field.of?.shown?.view) {
+            drawValue(value, field.of, rowPath + "." + field.name, cell);
           } else if (value === null || value === undefined) {
             cell.textContent = field.of?.shown?.empty || "";
           } else if (typeof value === "object") {
@@ -837,7 +883,49 @@
               (field.of?.shown?.unit ? " " + field.of.shown.unit : "");
           }
         }
-      });
+      };
+      if (list.length <= GRID_ROWS) {
+        list.forEach(drawRow);
+        return;
+      }
+      // Opens on the page of the current row, and again when another row becomes the current
+      // one. Otherwise the person stays on the page they turned to, unless the app gave
+      // another part of the list.
+      const at = list.findIndex(row => row[selectOf(row)?.name]?.current);
+      const current = at < 0 ? null : keyed ? list[at].id : at;
+      const part = paged && keyed ? list[0].id : null;
+      const seen = pages.get(path);
+      const kept = seen && seen.part === part && (current === null || seen.current === current);
+      const last = Math.floor((list.length - 1) / GRID_ROWS) * GRID_ROWS;
+      const pager = add(box, "div", null, "ws-pager");
+      pager.setAttribute("role", "group");
+      pager.setAttribute("aria-label", (title.trim() || "Table") + " pages");
+      const previous = add(pager, "button", "Previous");
+      const where = add(pager, "span");
+      where.setAttribute("aria-live", "polite");
+      const next = add(pager, "button", "Next");
+      let opened = [];
+      const turn = start => {
+        pages.set(path, {start, current, part});
+        closeViews(opened);
+        const before = viewsOpen.length;
+        body.replaceChildren();
+        list.slice(start, start + GRID_ROWS).forEach((row, index) => drawRow(row, start + index));
+        opened = viewsOpen.slice(before);
+        where.textContent = (start + 1) + " to " + Math.min(start + GRID_ROWS, list.length) + " of " + list.length;
+        previous.disabled = start === 0;
+        next.disabled = start === last;
+      };
+      for (const [button, step, other] of [[previous, -GRID_ROWS, next], [next, GRID_ROWS, previous]]) {
+        button.type = "button";
+        button.addEventListener("click", () => {
+          turn(pages.get(path).start + step);
+          if (button.disabled) other.focus();
+          const family = familyOfPath(path);
+          if (family) stale(family);
+        }, {signal: listeners.signal});
+      }
+      turn(kept ? Math.min(seen.start, last) : Math.floor(Math.max(at, 0) / GRID_ROWS) * GRID_ROWS);
     }
 
     // Rows held in the panel, sorted and paged for the kit grid.
@@ -883,8 +971,10 @@
       });
     }
 
-    function closeViews() {
-      for (const {instance, released} of viewsOpen.splice(0)) {
+    function closeViews(closing = viewsOpen) {
+      const open = viewsOpen.filter(entry => closing.includes(entry));
+      viewsOpen = viewsOpen.filter(entry => !open.includes(entry));
+      for (const {instance, released} of open) {
         try { instance.destroy(); }
         catch (error) { win.console.error("View cleanup failed.", error); }
         for (const fn of released) {
@@ -894,8 +984,10 @@
       }
     }
 
-    // The result paths an arrangement places outside their command's region.
-    let placedPaths = new Map();
+    // What an arrangement places outside its command's region, and the result paths that are
+    // then not drawn there again. A choice or one offer of a list does not stand for the list.
+    let placements = [];
+    let placedPaths = new Set();
 
     // The renderer redraws results whole: each command's region and each placed part.
     function redrawAll() {
@@ -908,7 +1000,7 @@
         const command = desc.commands.find(entry => entry.id === result.command);
         drawValue(result.value, command.result, result.command, family.region, " ");
       }
-      for (const [path, slot] of placedPaths) drawPlaced(path, slot);
+      for (const slot of placements) drawPlaced(slot);
       for (const family of families.values()) stale(family);
       showRaw();
     }
@@ -933,7 +1025,7 @@
       return {value, type: typeAt(found.command.result, found.names), family};
     }
 
-    function drawPlaced(path, slot) {
+    function drawPlaced(slot) {
       slot.node.replaceChildren();
       const part = slot.part;
       if ("text" in part) {
@@ -991,7 +1083,9 @@
       host.replaceChildren();
       families.clear();
       commands.clear();
-      placedPaths = new Map();
+      pages.clear();
+      placements = [];
+      placedPaths = new Set();
       for (const command of desc.commands) {
         const family = familyOf(command);
         family.commands.push(command);
@@ -1019,6 +1113,10 @@
       const spec = specs.get(key);
       const problems = spec ? check(spec, desc) : [];
       const placed = [];
+      const place = (slot, path) => {
+        placements.push(slot);
+        if (path) familyOfPath(path)?.placed.add(slot.node);
+      };
       if (spec && problems.length) {
         add(host, "p", "This panel's arrangement names " + problems[0] +
           ", which its commands do not have. It is drawn the default way.", "ws-warning");
@@ -1032,8 +1130,7 @@
                 const found = split(entry.field, desc.commands);
                 row.append(familyOf(found.command).inputs.get(found.names[0]).node);
               } else {
-                const slot = {node: add(row, "span"), part: entry};
-                placedPaths.set(entry.offer || entry.choose, slot);
+                place({node: add(row, "span"), part: entry}, entry.offer || entry.choose);
               }
             }
             placed.push(row);
@@ -1041,12 +1138,9 @@
             placed.push(familyOf(desc.commands.find(command => command.id === part.result)).region);
           } else {
             const slot = {node: add(null, "div"), part};
-            const path = part.table || part.facts || part.notes || part.of || "text:" + placed.length;
-            placedPaths.set(path, slot);
-            if (part.table || part.facts || part.notes || part.of) {
-              const family = familyOfPath(path);
-              family?.placed.set(path, slot.node);
-            }
+            const path = part.table || part.facts || part.notes || part.of;
+            place(slot, path);
+            if (path) placedPaths.add(path);
             placed.push(slot.node);
           }
         }
@@ -1086,21 +1180,18 @@
       hint(id) {
         const entry = commands.get(id);
         if (!entry) return null;
-        const {open} = resolved(entry.command);
-        if (open.length) {
-          const field = entry.command.request.find(item => item.name === open[0]);
-          return desc.title + ": " + field.missing;
-        }
+        const found = resolved(entry.command);
+        if (found.open.length) return desc.title + ": " + needed(entry.command, found).why;
         if (hidden(entry.command)) return "Use the " + desc.title + " panel to send this.";
         return "";
       },
       focus(id) {
         const entry = commands.get(id);
         if (!entry) return false;
-        const {open} = resolved(entry.command);
+        const found = resolved(entry.command);
         const family = familyOf(entry.command);
-        const field = open[0] ?? entry.command.request.find(item =>
-          ["secret", "line"].includes(item.type))?.name;
+        const field = found.open.length ? needed(entry.command, found).name
+          : entry.command.request.find(item => ["secret", "line"].includes(item.type))?.name;
         if (field && family.inputs.has(field)) family.inputs.get(field).focus();
         else entry.button.focus();
         return true;
@@ -1129,8 +1220,8 @@
     for (const command of desc.commands) owners.set(command.id, instance);
     unhear = context.onOutcome?.(event => {
       const command = desc.commands.find(entry => entry.id === event.command);
-      if (command) took(command, event.outcome);
-    }) || (() => {});
+      if (command) took(command, event.outcome, event.stamp);
+    }, tick) || (() => {});
     unwatch = context.live?.watch?.(() => {
       for (const family of families.values()) {
         for (const made of family.inputs.values()) made.fill?.();

@@ -15,18 +15,18 @@ async function until(check, what) {
   }
 }
 
-async function menuRow(page) {
+async function menuRow(page, name = /^Note\b/, group = "Specimen") {
   await page.locator("#menus").getByRole("menuitem", {name: "Tools", exact: true}).click();
-  for (const label of ["Operate", "Broadcast", "Specimen"]) {
+  for (const label of ["Operate", "Broadcast", group]) {
     await page.getByRole("menu").getByText(label, {exact: true}).click();
   }
-  return page.getByRole("menu").getByRole("menuitem", {name: /^Note\b/});
+  return page.getByRole("menu").getByRole("menuitem", {name});
 }
 
-async function paletteRow(page) {
+async function paletteRow(page, words = "Note") {
   await page.locator("body").press("Control+K");
   const input = page.getByRole("combobox", {name: "Find a page or command"});
-  await input.fill("Note");
+  await input.fill(words);
   return input;
 }
 
@@ -119,5 +119,36 @@ test("an act on screen is acknowledged, and one whose reply never came stays lis
   assert.equal(entry.id, "specimen.note");
   assert.equal(entry.state, "done");
   assert.ok(!entries.some(item => item.requestId === shown.requestId));
+  assert.deepEqual(view.errors, []);
+});
+
+test("a command that needs a file says so on its button, in the menu and in the palette", {timeout: 60000}, async t => {
+  const view = await open(t, {second: true});
+  if (!view) return;
+  const {page} = view;
+  const why = "Choosing a file is not available here yet.";
+  // The second one takes a list of files and a name, and the name is still open as well.
+  for (const {title, id, label} of [
+    {title: "Specimen", id: "specimen.file", label: "File"},
+    {title: "Second", id: "second.send", label: "Send files"}
+  ]) {
+    const panel = page.locator(`section:has(> h2:text-is('${title}'))`);
+    const button = panel.locator(`button[data-command='${id}']`);
+    await button.waitFor();
+    assert.deepEqual([await button.isDisabled(), await button.getAttribute("title")], [true, why]);
+    assert.equal(await panel.locator(`[data-family='${id}'] button[data-control]`).textContent(), why);
+    const row = await menuRow(page, new RegExp("^" + label + "\\b"), title);
+    assert.equal(await row.getAttribute("aria-disabled"), "true");
+    assert.ok((await row.textContent()).includes(title + ": " + why));
+    // Three levels of the menu, then the menu itself.
+    for (let level = 0; level < 4; level++) await page.keyboard.press("Escape");
+    await paletteRow(page, label);
+    const option = page.getByRole("option", {name: new RegExp("^" + label + "\\b")}).filter({hasText: title + ": "});
+    assert.ok((await option.textContent()).includes(title + ": " + why));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.getByRole("combobox", {name: "Find a page or command"}).waitFor({state: "detached"});
+  }
+  assert.deepEqual(view.invokes.filter(entry => /file|send/.test(entry.id)), []);
   assert.deepEqual(view.errors, []);
 });

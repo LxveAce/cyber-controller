@@ -4,7 +4,8 @@ and output.
 The app is the real one with the simulated serial board of the broadcast tests on COM7: every
 line a board is sent lands in its own list, and nothing reaches a port or a radio. The
 specimen commands have their fixture gate lifted, as bench.workspace_app does, so the app's
-own registry, description and invoke route serve them.
+own registry, description and invoke route serve them. With `--second` the page has the
+described panel of second_panel.py beside it.
 """
 
 import copy
@@ -18,7 +19,7 @@ import pytest
 
 from src.config import settings as app_settings
 from src.ui.web.workspace.kit import bindings, envelope, routes
-from tests.workspace import bench
+from tests.workspace import bench, second_panel
 from tests.workspace.test_wire_broadcast_send import Boards
 
 
@@ -30,7 +31,14 @@ def respond(client, request):
                     body=response.get_data(as_text=True))
 
 
-def serve():
+def with_second(module):
+    found = bench._open_specimen(module)
+    if module.__name__.endswith(".specimen"):
+        found += bench.COLLECT(second_panel)
+    return found
+
+
+def serve(collect):
     mount = routes.mount
     record = envelope.Outcomes(time.time)
 
@@ -43,7 +51,7 @@ def serve():
     apps = []
     with (pytest.MonkeyPatch.context() as changes,
           patch.object(routes, "mount", mounted),
-          patch.object(bindings.commands, "collect", bench._open_specimen)):
+          patch.object(bindings.commands, "collect", collect)):
         changes.setattr(app_settings, "load_settings", lambda: copy.deepcopy(settings))
         rig = Boards(changes, apps)
         try:
@@ -61,4 +69,4 @@ def serve():
 
 
 if __name__ == "__main__":
-    serve()
+    serve(with_second if "--second" in sys.argv[1:] else bench._open_specimen)
