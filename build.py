@@ -207,7 +207,9 @@ def _workspace_files():
     for path in paths:
         if not path.is_file():
             raise ValueError(f"Missing workspace asset: {path.name}")
-    return paths, [PACKAGE, *(f"{PACKAGE}.{stem}" for stem in book.declarations)]
+    # A declared module has no manifest beside it, so only its name brings it into the build.
+    stems = [*book.declarations, *book.declared]
+    return paths, [PACKAGE, *(f"{PACKAGE}.{stem}" for stem in stems)]
 
 
 def _assemble_command(onedir: bool, *, available=_module_available,

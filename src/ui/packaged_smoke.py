@@ -53,6 +53,16 @@ def _emit(text: str, stream, fd: int) -> None:
         view = view[written:]
 
 
+def workspace_report() -> dict[str, object]:
+    """What the packaged workspace binds, to compare with the source tree's own catalogue."""
+    from src.ui.web.workspace.kit.bindings import catalogue
+    from src.ui.web.workspace.kit.dispatch import Services
+    from src.ui.web.workspace.kit.routes import ROOT
+
+    book = catalogue(ROOT)
+    return {"workspace_digest": book.digest(), "workspace_bound": len(book.bind(Services(None)))}
+
+
 def make_fixture():
     from flask import Flask, render_template
     from flask_socketio import SocketIO
@@ -210,6 +220,7 @@ def run() -> int:
     from src.ui.launcher import LauncherDialog
     from src.ui.qt.screen import enable_high_dpi
 
+    workspace = workspace_report()
     fixture, served = make_fixture()
     server = make_server("127.0.0.1", 0, fixture, threaded=True)
     lease = _ListenerLease()
@@ -307,6 +318,7 @@ def run() -> int:
         raise failure
 
     result["shutdown"] = shutdown
+    result.update(workspace)
     if cleanup_errors:
         result["cleanup_errors"] = cleanup_errors
     clean = shutdown.startswith("complete") and outcome.error is None and not cleanup_errors
