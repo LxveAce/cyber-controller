@@ -53,6 +53,10 @@ class CaptureCorrelator:
     def fence(self) -> None:
         self._subscriptions.fence()
 
+    def in_callback(self) -> bool:
+        """Whether the calling thread is inside an event that a close would wait for."""
+        return self._subscriptions.in_callback()
+
     def close(self, timeout: float | None = 5.0) -> None:
         """Detach shared event subscriptions without changing the shared bus."""
         self._subscriptions.close(timeout)

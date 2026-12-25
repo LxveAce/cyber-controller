@@ -171,25 +171,34 @@ class CrossCommHub:
     def fence(self) -> None:
         """Stop admitting new callbacks before runtime teardown waits for committed work."""
         self._callbacks.fence()
-        for service in (self.ingestor, self.router, self.correlator):
-            if service is not None:
-                service.fence()
+        for service in self._services():
+            service.fence()
+
+    def _services(self) -> tuple:
+        """The services with callbacks of their own, in the order they close. A hub that never
+        finished starting lacks some."""
+        return tuple(service for service in (self.ingestor, self.router, self.correlator)
+                     if service is not None)
+
+    def in_callback(self) -> bool:
+        """Whether the calling thread is inside a call that a close would wait for, of the hub's
+        own or of one of its services."""
+        return self._callbacks.in_callback() or any(
+            service.in_callback() for service in self._services())
 
     def close(self, timeout: float | None = 5.0) -> None:
         """Remove this hub's subscriptions without closing shared devices or connections.
 
-        A handler of the feed cannot ask from inside its own call, which the ingestor's close
-        would wait for. It is refused with a ``RuntimeError`` before anything has changed."""
-        # Asked before the fence below, which closes the ingestor's too. The ingestor's own
+        A call the close would wait for cannot ask for it. It is refused with a
+        ``RuntimeError`` before anything has changed."""
+        # Asked before the fence below, which closes the services' too. A service's own
         # refusal would come after it, with no line read any more and the feed still up.
-        # A hub that never finished starting has no ingestor, and so no feed to ask.
-        if self.ingestor is not None and self.feed.in_handler():
-            raise RuntimeError("a handler cannot close the hub from inside its own call")
+        if self.in_callback():
+            raise RuntimeError("the hub cannot close from inside a callback its close would wait for")
         self.fence()
         self._callbacks.close(timeout)
-        for service in (self.ingestor, self.router, self.correlator):
-            if service is not None:
-                service.close(timeout)
+        for service in self._services():
+            service.close(timeout)
         for port in tuple(self._mesh_conns):
             self._detach_stream_backend(port)
 

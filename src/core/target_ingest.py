@@ -406,18 +406,24 @@ class TargetIngestor:
     def fence(self) -> None:
         self._callbacks.fence()
 
+    def in_callback(self) -> bool:
+        """Whether the calling thread is inside a call that a close would wait for: a line of a
+        board, with the observers it reaches, or a handler of the feed."""
+        return self._callbacks.in_callback() or self.feed.in_handler()
+
     def close(self, timeout: float | None = 5.0) -> None:
         """Fence pending line callbacks, detach each connection owned by this ingestor, then
         shut its feed down. *timeout* is one deadline for all of it: a mailbox that drains is
         given what is left of it by then. Once the fence has closed the feed is shut down on
         every way out, and an error from an earlier step is the one that leaves.
 
-        A handler of the feed cannot ask from inside its own call, which the close would
-        wait for. It is refused with a ``RuntimeError`` before anything has changed."""
+        A call the close would wait for cannot ask for it. It is refused with a
+        ``RuntimeError`` before anything has changed."""
         # Asked before the fence. Left to its shutdown, the feed would refuse a handler on
         # a mailbox's thread with the fence closed by then, and stay up behind it.
-        if self.feed.in_handler():
-            raise RuntimeError("a handler cannot close the ingestor from inside its own call")
+        if self.in_callback():
+            raise RuntimeError(
+                "the ingestor cannot close from inside a callback its close would wait for")
         began = time.monotonic()
         try:
             self._callbacks.close(timeout)

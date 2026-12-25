@@ -378,6 +378,10 @@ class AutoRouter:
     def fence(self) -> None:
         self._subscriptions.fence()
 
+    def in_callback(self) -> bool:
+        """Whether the calling thread is inside a route that a close would drain."""
+        return self._subscriptions.in_callback()
+
     def add_rule(self, rule: RoutingRule) -> None:
         with self._lock:
             self._rules.append(rule)

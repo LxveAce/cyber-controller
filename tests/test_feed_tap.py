@@ -1229,13 +1229,13 @@ def test_a_close_that_a_connection_would_not_let_go_of_still_shuts_the_feed(rig)
 
 
 def test_a_close_refused_from_inside_a_line_callback_leaves_the_feed_up(rig):
-    """A callback cannot close its own scope. The close is refused before anything is
+    """The close would wait for the callback that asks. It is refused before anything is
     fenced, lines are still read afterwards, and so their records are still published."""
     ingestor, connection = rig.wire()
     refused = []
 
     def close(event, port):
-        with pytest.raises(RuntimeError, match="its own active callback"):
+        with pytest.raises(RuntimeError, match="the ingestor cannot close from inside"):
             ingestor.close()
         refused.append(port)
 
@@ -1277,7 +1277,8 @@ def test_a_close_from_inside_a_handler_of_the_feed_is_refused_before_anything_is
     settle(ingestor.feed)
 
     assert [heard.seq for heard in box.heards] == [1, 2], "a refused close fenced the lines"
-    assert answers == ["a handler cannot close the ingestor from inside its own call"] * 2
+    assert answers == [
+        "the ingestor cannot close from inside a callback its close would wait for"] * 2
     assert ingestor.feed_closing is None
     listen(ingestor.feed)
 
@@ -1418,7 +1419,8 @@ def test_a_close_of_the_hub_from_inside_a_handler_of_the_feed_is_refused_before_
             "a refused close stopped the hub's route")
         assert [(heard.port, heard.seq) for heard in box.heards] == [
             ("COM_W", 1), ("COM_W", 2), ("COM_X", 1)], "a refused close fenced the hub"
-        assert answers == ["a handler cannot close the hub from inside its own call"] * 2
+        assert answers == [
+            "the hub cannot close from inside a callback its close would wait for"] * 2
         assert hub.ingestor.feed_closing is None
         listen(hub.feed)
     finally:

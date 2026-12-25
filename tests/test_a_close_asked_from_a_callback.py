@@ -1,0 +1,328 @@
+"""A close waits for the calls that are running, so it cannot be asked for from inside one of them.
+Such a close is refused before anything has changed: the pages answer, the boards are read, and
+the same close asked for from outside still works.
+
+Every case runs against the desktop's real server on loopback, with a board made in the test.
+"""
+from __future__ import annotations
+
+import http.client
+import socket
+import threading
+
+import pytest
+
+from src.core.cross_comm import RoutingRule
+from src.core.flash_engine import FlashEngine
+from src.core.observe.feed import AtClose
+from src.models.device import Device
+from src.protocols.events import BoardSaid, record
+from src.ui.web import app as webapp
+from tests.ports import identified
+from tests.test_hub_lifecycle import InertConnection, environment
+
+#: Longer than anything here takes unless it is broken. Nothing waits this long when it works.
+PATIENCE = 10.0
+AP_LINE = "AP: Current BSSID: DE:AD:BE:EF:00:%02X Ch: 6 RSSI: -42"
+WORD = "a test's own word"
+TARGET = "02:00:00:00:00:01"
+
+#: What each owner says when it refuses.
+REFUSAL = {
+    "ingestor": "the ingestor cannot close from inside a callback its close would wait for",
+    "hub": "the hub cannot close from inside a callback its close would wait for",
+}
+
+#: What each owner's close shuts, by the names ``Rig.shut`` gives.
+SHUT_BY = {"ingestor": {"ingestor", "feed"}}
+SHUT_BY["hub"] = SHUT_BY["ingestor"] | {"hub", "router", "correlator"}
+
+
+@record
+class Ready(BoardSaid):
+    """Something a board says of itself."""
+
+
+class MeshConnection(InertConnection):
+    """A Meshtastic node's port. What the app writes to it goes nowhere."""
+
+    port = "COM_MESH_TEST"
+
+    def write_bytes(self, _payload):
+        pass
+
+
+class SaysReady:
+    """A parser for a board that says it is ready, whatever the line."""
+
+    protocol_name = "made-in-test"
+
+    def parse_line(self, _line):
+        return Ready()
+
+
+class Ask:
+    """Asks *owner* to close, the first time it is called, and keeps what came of it."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.done = threading.Event()
+        self.answer = None
+        self._asked = False
+
+    def __call__(self, *_args):
+        if self._asked:
+            return
+        self._asked = True
+        try:
+            self.owner.close()
+            self.answer = "closed"
+        except BaseException as error:  # noqa: BLE001 - the test looks at whatever was raised
+            self.answer = error
+        finally:
+            self.done.set()
+
+
+class Elsewhere:
+    """Runs *call* on a thread that is inside nothing."""
+
+    def __init__(self, call):
+        self.error = None
+        self._call = call
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            self._call()
+        except BaseException as error:  # noqa: BLE001 - raised again by the test
+            self.error = error
+
+    def finish(self):
+        self._thread.join(PATIENCE)
+        assert not self._thread.is_alive(), "it never came back"
+        if self.error is not None:
+            raise self.error
+
+
+class Rig:
+    """The desktop's server with one board on it."""
+
+    def __init__(self):
+        self.threads = set(threading.enumerate())
+        self.dm, self.bus, self.pool, self.board = environment()
+        self.asked_by_request = lambda: None
+        self.server = webapp.create_desktop_server(self.dm, FlashEngine(), self.bus, self.pool,
+                                                   desktop_token="synthetic-bootstrap")
+        app = self.server.app
+        self.runtime = app.config["cc_runtime_cleanup"]
+        self.hub = app.config["cc_hub"]
+        self.ingestor = self.hub.ingestor
+        app.add_url_rule("/a-test-asks", "a_test_asks", self._request)
+        app.add_url_rule("/a-test-looks", "a_test_looks", lambda: "here")
+        self.server.start()
+        assert self.server.wait_ready()
+        self.dm._fire_conn_opened(self.board.port, self.board)
+
+    def _request(self):
+        self.asked_by_request()
+        return "asked"
+
+    def get(self, path):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=PATIENCE)
+        try:
+            connection.request("GET", path)
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    def answers(self):
+        """Whether the server takes a request, and the app does."""
+        try:
+            return self.get("/a-test-looks") == 200
+        except OSError:
+            return False
+
+    def reads(self, last):
+        """Whether the board's next line, of an access point not seen before, adds it."""
+        for callback in tuple(self.board.lines):
+            callback(AP_LINE % last)
+        return f"DE:AD:BE:EF:00:{last:02X}" in [target.mac.upper() for target in self.pool.all()]
+
+    def shut(self):
+        """What has stopped taking work or has begun to close."""
+        scopes = {"app": self.runtime.callbacks, "hub": self.hub._callbacks,
+                  "ingestor": self.ingestor._callbacks,
+                  "router": self.hub.router._subscriptions,
+                  "correlator": self.hub.correlator._subscriptions}
+        names = {name for name, scope in scopes.items() if scope.closed}
+        names |= {f"fence of {name}" for name in self.runtime._fenced}
+        if self.ingestor.feed_closing is not None:
+            names.add("feed")
+        if self.server._stop_requested.is_set():
+            names.add("server")
+        return names
+
+    def assert_nothing_runs(self, ask):
+        """The server and everything under it is gone, and only the test's own remains."""
+        assert self.runtime.closed and not self.server.alive
+        with socket.socket() as probe:
+            # A listener on loopback takes a connection at once. Windows goes on trying a port
+            # nobody listens on for two seconds.
+            probe.settimeout(0.2)
+            assert probe.connect_ex(("127.0.0.1", self.server.port)) != 0
+        assert self.dm._on_conn_opened == self.dm._on_changed == self.dm._on_connected == []
+        assert self.board.lines == []
+        assert [callback for callbacks in self.bus._subscribers.values() for callback in callbacks
+                if callback is not ask] == []
+        assert self.ingestor.feed_closing.wait(PATIENCE)
+        for thread in set(threading.enumerate()) - self.threads:
+            thread.join(PATIENCE)
+            assert not thread.is_alive(), f"{thread.name} still runs"
+
+
+@pytest.fixture
+def rig(monkeypatch, tmp_path):
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "close-test")
+    monkeypatch.setenv("CC_WEB_PASS", "synthetic-test-credential")
+    made = Rig()
+    yield made
+    made.server.close()
+
+
+def an_event_observer(rig, ask):
+    rig.ingestor.add_event_observer(ask)
+    rig.reads(1)
+
+
+def a_word_of_the_router(rig, ask):
+    rig.hub.router._send = lambda _port, _command: None
+    rig.hub.router.add_rule(RoutingRule(name="a test's rule", device_port=rig.board.port,
+                                        command_template="stopscan", cooldown=0))
+    rig.bus.subscribe("route.fired", ask)
+    rig.bus.publish("target.added", {"mac": TARGET, "rssi": -30})
+
+
+def a_word_of_the_correlator(rig, ask):
+    rig.bus.subscribe("capture.confirmed", ask)
+    rig.bus.publish("action.executed", {"chain_events": ["handshake"], "target_mac": TARGET,
+                                        "port": rig.board.port, "action": "a test's action"})
+    rig.bus.publish("capture.added", {"bssid": TARGET, "device_source": rig.board.port})
+
+
+def a_word_of_the_hub(rig, ask):
+    """A Meshtastic node's status, which the hub publishes while it takes the node's port."""
+    rig.bus.subscribe("mesh.config_status", ask)
+    node = MeshConnection()
+    rig.dm.add_device(Device(port=node.port, firmware="meshtastic"))
+    rig.dm._connections[node.port] = node
+    identified(rig.dm, node.port)
+    rig.dm._fire_conn_opened(node.port, node)
+
+
+def a_handler_on_the_readers_thread(rig, ask):
+    board = InertConnection()
+    board.port = "COM_READY_TEST"
+    rig.ingestor.feed.on(ask, Ready, name="a handler that closes")
+    rig.ingestor.attach(board, SaysReady())
+    for callback in tuple(board.lines):
+        callback("ready")
+
+
+def a_handler_on_a_mailboxs_thread(rig, ask):
+    rig.ingestor.feed.on(ask, name="a mailbox that closes", queue=4, at_close=AtClose.DROP)
+    rig.reads(1)
+
+
+def a_callback_of_the_app(rig, ask):
+    rig.runtime.callbacks.register(lambda callback: rig.bus.subscribe(WORD, callback),
+                                   lambda callback: rig.bus.unsubscribe(WORD, callback), ask)
+    rig.bus.publish(WORD)
+
+
+def a_request(rig, ask):
+    rig.asked_by_request = ask
+    rig.get("/a-test-asks")
+
+
+def a_subscriber_of_nobodys(rig, ask):
+    rig.bus.subscribe(WORD, ask)
+    rig.bus.publish(WORD)
+
+
+#: Each way into a callback, with the owners whose close waits for it.
+WAITED_FOR = {
+    an_event_observer: ("ingestor", "hub"),
+    a_handler_on_the_readers_thread: ("ingestor", "hub"),
+    a_handler_on_a_mailboxs_thread: ("ingestor", "hub"),
+    a_word_of_the_router: ("hub",),
+    a_word_of_the_correlator: ("hub",),
+    a_word_of_the_hub: ("hub",),
+    a_callback_of_the_app: (),
+    a_request: (),
+    a_subscriber_of_nobodys: (),
+}
+
+
+def cells(waited_for):
+    return [pytest.param(way, door, id=f"{way.__name__}-{door}")
+            for way, doors in WAITED_FOR.items() for door in REFUSAL
+            if (door in doors) is waited_for]
+
+
+@pytest.mark.parametrize("way, door", cells(waited_for=True))
+def test_a_close_asked_for_from_inside_a_call_it_would_wait_for_changes_nothing(rig, way, door):
+    owner = getattr(rig, door)
+    ask = Ask(owner)
+
+    way(rig, ask)
+
+    assert ask.done.wait(PATIENCE), "nothing asked"
+    assert rig.shut() == set(), "a refused close had begun"
+    assert rig.answers(), "a refused close stopped the pages"
+    assert rig.reads(2), "a refused close stopped the reading of a board"
+    assert type(ask.answer) is RuntimeError and str(ask.answer) == REFUSAL[door]
+
+    Elsewhere(owner.close).finish()
+    assert rig.shut() == SHUT_BY[door]
+    Elsewhere(rig.server.close).finish()
+    rig.assert_nothing_runs(ask)
+
+
+@pytest.mark.parametrize("way, door", cells(waited_for=False))
+def test_a_close_asked_for_from_inside_a_call_it_does_not_wait_for_is_done(rig, way, door):
+    ask = Ask(getattr(rig, door))
+
+    way(rig, ask)
+
+    assert ask.done.wait(PATIENCE), "nothing asked"
+    assert ask.answer == "closed"
+    assert rig.shut() == SHUT_BY[door]
+    Elsewhere(rig.server.close).finish()
+    rig.assert_nothing_runs(ask)
+
+
+@pytest.mark.parametrize("door", ["ingestor", "hub"])
+def test_a_finished_close_asked_for_again_from_a_call_that_outlived_it(rig, door):
+    """A mailbox that drops lets the close finish with its handler still inside a call. Neither
+    owner keeps that it has closed, so each asks again."""
+    inside, go_on = threading.Event(), threading.Event()
+    ask = Ask(getattr(rig, door))
+
+    def handler(_event, _heard):
+        inside.set()
+        assert go_on.wait(PATIENCE)
+        ask()
+
+    rig.ingestor.feed.on(handler, name="a slow mailbox", queue=4, at_close=AtClose.DROP)
+    rig.reads(1)
+    assert inside.wait(PATIENCE)
+    Elsewhere(rig.server.close).finish()
+    assert rig.runtime.closed and rig.ingestor.feed_closing.in_flight == 1
+
+    go_on.set()
+
+    assert ask.done.wait(PATIENCE)
+    assert str(ask.answer) == REFUSAL[door]
+    rig.assert_nothing_runs(ask)

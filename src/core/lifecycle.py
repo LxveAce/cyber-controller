@@ -105,6 +105,11 @@ class CallbackScope:
                 del self._active[ident]
             self._condition.notify_all()
 
+    def in_callback(self) -> bool:
+        """Whether the calling thread is inside a call of this scope, which a close waits for."""
+        with self._condition:
+            return threading.get_ident() in self._active
+
     def guard(self, callback: Callable[..., Any], *, closed_result: Any = None) -> Callable[..., Any]:
         """Return a callback that becomes inert when this scope starts closing."""
         @wraps(callback)
@@ -168,7 +173,7 @@ class CallbackScope:
         """
         deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
         with self._condition:
-            if self._active.get(threading.get_ident(), 0):
+            if self.in_callback():
                 raise RuntimeError("cannot close a scope from its own active callback")
             self._closing = True
             while self._active:
