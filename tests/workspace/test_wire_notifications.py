@@ -4,10 +4,9 @@ import json
 import os
 import sys
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from unittest.mock import Mock, patch
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -191,6 +190,31 @@ def test_local_start_day_and_edges(instant, active, change):
     assert quiet_hours.timing(NIGHT, now) == (active, change + "+00:00")
 
 
+class NewYork2026(tzinfo):
+    standard = timedelta(hours=-5)
+    hour = timedelta(hours=1)
+    gap = datetime(2026, 3, 8, 2)
+    repeat = datetime(2026, 11, 1, 1)
+
+    def fromutc(self, dt):
+        standard = dt.replace(tzinfo=None) + self.standard
+        if self.gap <= standard < self.repeat:
+            return (standard + self.hour).replace(tzinfo=self)
+        repeated = self.repeat <= standard < self.repeat + self.hour
+        return standard.replace(tzinfo=self, fold=int(repeated))
+
+    def dst(self, dt):
+        local = dt.replace(tzinfo=None)
+        if self.gap <= local < self.gap + self.hour:
+            return self.hour if dt.fold else timedelta(0)
+        if self.repeat <= local < self.repeat + self.hour:
+            return timedelta(0) if dt.fold else self.hour
+        return self.hour if self.gap <= local < self.repeat else timedelta(0)
+
+    def utcoffset(self, dt):
+        return self.standard + self.dst(dt)
+
+
 @pytest.mark.parametrize("utc, start, end, active, change", [
     ("2026-03-08T06:59", "02:15", "03:30", False, "2026-03-08T03:00-04:00"),
     ("2026-03-08T07:00", "02:15", "03:30", True, "2026-03-08T03:30-04:00"),
@@ -198,7 +222,7 @@ def test_local_start_day_and_edges(instant, active, change):
     ("2026-11-01T06:00", "01:30", "02:00", False, "2026-11-01T01:30-05:00"),
 ])
 def test_skipped_and_repeated_local_minutes(tmp_path, utc, start, end, active, change):
-    now = datetime.fromisoformat(utc + "+00:00").astimezone(ZoneInfo("America/New_York"))
+    now = datetime.fromisoformat(utc + "+00:00").astimezone(NewYork2026())
     hours = dict(NIGHT, days=[6], start=start, end=end)
     assert quiet_hours.timing(hours, now) == (active, change)
     watch = _watch(tmp_path, hours)
