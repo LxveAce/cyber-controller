@@ -14,6 +14,7 @@ from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.recon import ReconMode
 from tests.test_recon_mode import Context
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/evidence"
@@ -164,7 +165,7 @@ def test_keyboard_download_and_refusals_in_shell(desktop):
     client, _, engine = desktop
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True, encoding="utf-8") as driver:
-        for line in driver.stdout:
+        for line in lines_of(driver):
             event = json.loads(line)
             if event == {"replay": True}:
                 replay(engine, 58, 59)

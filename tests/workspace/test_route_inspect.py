@@ -10,6 +10,7 @@ import pytest
 
 from src.ui.web.offline_metadata_api import MAX_INSPECTION_BYTES
 from tests.test_inspect_workspace import PCAP, PCAPNG, SIGMF
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/offline"
@@ -92,7 +93,7 @@ def test_keyboard_inspection_in_shell(workspace):
     env = dict(os.environ, INSPECT_FILES=json.dumps(samples))
     with subprocess.Popen(["node", "-e", BROWSER], text=True, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as driver:
-        for line in driver.stdout:
+        for line in lines_of(driver):
             call = json.loads(line)
             path = call["path"]
             assert path in (PAGE, INVOKE, COMMANDS) or path.startswith("/work/assets/")

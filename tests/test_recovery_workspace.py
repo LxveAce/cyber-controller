@@ -16,6 +16,7 @@ from flask import Flask
 from src.core.hostradio import ble_host, deepscan, recovery, service
 from src.core.sdr.owner import ReceiverOwner
 from src.ui.web import hostradio_api
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_input_state import COMMAND, HOME, desktop
 
@@ -589,7 +590,7 @@ def test_mounted_receivers_refresh_shows_engine_recovery_and_refusal(radio, monk
         desk.field._services["deepscan"] = radio.scan
         desk.field.service("hostradio")._adapters = [radio.adapter]
         inventory.setattr(recovery.wifi_inventory, "wifi_adapters", lambda: [radio.adapter])
-        for line in browser.stdout:
+        for line in lines_of(browser):
             request = json.loads(line)
             path = request["path"]
             assert path.startswith("/work/assets/") or path in (HOME, COMMANDS, INVOKE)

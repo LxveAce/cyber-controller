@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_compass_workspace import EAST, NORTH
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/map"
@@ -81,7 +82,7 @@ def test_keyboard_ownership_reset_and_estimates_in_shell(workspace):
     env = dict(os.environ, COURSES=json.dumps([EAST, NORTH]))
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, env=env) as browser:
-        for line in browser.stdout:
+        for line in lines_of(browser):
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {TRAILS, INVOKE, COMMANDS}

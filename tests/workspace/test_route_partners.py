@@ -9,6 +9,7 @@ import pytest
 
 from src.ui.web.workspace.handlers.route_partners import bind
 from tests.test_partners_workspace import CHILD, SECOND, WIFI, SimulatedHub
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_coverage import PAGE, desktop
 
@@ -85,7 +86,7 @@ def test_signed_in_session_review_and_foreign_reports():
 def test_mounted_partner_controls_and_reports():
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as browser, session() as (desk, rig):
-        for line in browser.stdout:
+        for line in lines_of(browser):
             message = json.loads(line)
             if message == "biscuit":
                 rig.introduce(CHILD, "biscuit")

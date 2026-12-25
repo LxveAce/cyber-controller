@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_remote_id_workspace import BASIC, PACK, REPORT
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/analyze/offline"
@@ -94,7 +95,7 @@ def test_keyboard_files_masks_and_refusal_in_shell(workspace):
     samples = dict(pack=PACK.hex(), report=REPORT, basic=BASIC.hex())
     with subprocess.Popen(["node", "-e", BROWSER], text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, env={**os.environ, "SAMPLES": json.dumps(samples)}) as driver:
-        for line in driver.stdout:
+        for line in lines_of(driver):
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {PAGE, COMMANDS, INVOKE}

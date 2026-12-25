@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core import suicide_setup
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/devices/protection"
@@ -148,7 +149,7 @@ def test_keyboard_in_shell(desktop, tmp_path):
     statuses = []
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as browser:
-        for line in browser.stdout:
+        for line in lines_of(browser):
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {

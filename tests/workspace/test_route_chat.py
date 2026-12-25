@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.test_chat_workspace import chat  # noqa: F401
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/operate/messages"
@@ -139,7 +140,7 @@ def test_keyboard_chat_through_shell(desk):
     sim = desk.chat
     with subprocess.Popen(["node", "-e", BROWSER], text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as driver:
-        for line in driver.stdout:
+        for line in lines_of(driver):
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {PAGE, COMMANDS, INVOKE}

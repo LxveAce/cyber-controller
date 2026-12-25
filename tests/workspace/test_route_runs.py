@@ -10,6 +10,7 @@ import pytest
 from src.core.drive.store import SessionStore
 from src.core.qmnode.run import ScannerRun
 from tests.test_qm_run import Links, Ticket, real_registry
+from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_coverage import PAGE, desktop
 
@@ -83,7 +84,7 @@ def test_keyboard_in_scanner_shell(tmp_path):
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as browser, running(tmp_path) as (desk, owner):
         posts = []
-        for line in browser.stdout:
+        for line in lines_of(browser):
             message = json.loads(line)
             if message == "change":
                 change_report(desk)
