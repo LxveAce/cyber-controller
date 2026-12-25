@@ -120,6 +120,19 @@ def begin(desk, hz=99500000):
     return target(row)
 
 
+def finish(desk, request):
+    writer = desk.stream.session.writer
+    row, = desk.send(END, request).json["result"]["rows"]
+    if row["state"] == "finishing":
+        # The writer sets done before it saves the receipt used by the file list.
+        writer._thread.join()
+        row, = desk.send(LIST, {"runId": request["runId"]}).json["result"]["rows"]
+    assert row["state"] == "closed" and target(row) == request
+    status = desk.audio.status(request["runId"])
+    assert not status["recording"] and not status["finishing"]
+    return row
+
+
 def test_early_eof_stays_partial_and_active_removal_is_refused(tmp_path):
     with desktop(tmp_path) as desk:
         request = begin(desk)
@@ -141,8 +154,7 @@ def test_early_eof_stays_partial_and_active_removal_is_refused(tmp_path):
 def test_closed_file_review_and_exact_restore_after_reopen(tmp_path, hz):
     with desktop(tmp_path) as desk:
         request = begin(desk, hz)
-        row, = desk.send(END, request).json["result"]["rows"]
-        assert row["state"] == "closed" and target(row) == request
+        row = finish(desk, request)
         path = tmp_path / "recordings" / row["name"]
         original = path.read_bytes()
         assert len(original) == 44 + len(PCM) and any(original[44:])
@@ -164,7 +176,7 @@ def test_closed_file_review_and_exact_restore_after_reopen(tmp_path, hz):
 def test_changed_audio_and_occupied_name_refuse_confirmation(tmp_path):
     with desktop(tmp_path) as desk:
         request = begin(desk)
-        row, = desk.send(END, request).json["result"]["rows"]
+        row = finish(desk, request)
         path = tmp_path / "recordings" / row["name"]
         original = path.read_bytes()
         decision = desk.send(REMOVE, request).json["decision"]
