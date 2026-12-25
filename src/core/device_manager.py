@@ -1531,8 +1531,13 @@ class DeviceManager:
             with self._released:
                 wanted = self._owed_stops.get(port)
                 if wanted is None or wanted["state"] not in _STOP_WANTED:
-                    asked = {"port": port, "state": "waiting", "_before": wanted}
+                    asked = {"port": port, "state": "waiting", "_before": wanted, "_relying": 1}
                     self._owed_stops[port] = asked
+                elif wanted["state"] == "waiting":
+                    # Another STOP ALL waits for this port too: the stop stays wanted until
+                    # the last of them is done.
+                    wanted["_relying"] += 1
+                    asked = wanted
                 if self._hold_owner.get(port, owner) != owner:
                     holder = self._hold_on_stop.pop(port, None)
         try:
@@ -1611,18 +1616,22 @@ class DeviceManager:
                         if on_stop is not None and self._hold_on_stop.get(port) is on_stop:
                             del self._hold_on_stop[port]
                         # Its stop is written once STOP ALL lets go: a run let in after is
-                        # not told.
+                        # not told, unless another STOP ALL still waits.
                         self._settle_asked(port, asked)
+                        asked = None
                         self._released.notify_all()
         finally:
             with self._released:
                 self._settle_asked(port, asked)
 
     def _settle_asked(self, port: str, asked: dict | None) -> None:
-        """End the wish for a stop that STOP ALL recorded for *port* as it began, if no owed stop
-        took its place, and put back the record it stood in front of. Call with the lock
-        held."""
-        if asked is not None and self._owed_stops.get(port) is asked:
+        """Count off one STOP ALL that relied on the wish for a stop recorded for *port*. When
+        none is left and no owed stop took its place, end it and put back the record it stood in
+        front of. Call with the lock held, once for each STOP ALL."""
+        if asked is None:
+            return
+        asked["_relying"] -= 1
+        if asked["_relying"] == 0 and self._owed_stops.get(port) is asked:
             if asked["_before"] is None:
                 del self._owed_stops[port]
             else:

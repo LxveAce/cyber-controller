@@ -150,7 +150,7 @@ class _Run:
     is told to stop, and leaving when told unless *stays*."""
 
     def __init__(self, bench, bound, told: list[str], name: str, *, stays: bool = False,
-                 stay: float = WAIT):
+                 stay: float = WAIT, order: list[str] | None = None):
         from src.core.device_manager import PortRunning
 
         self.inside, self.leave = threading.Event(), threading.Event()
@@ -163,6 +163,8 @@ class _Run:
         def body():
             try:
                 with bench.dm.hold("COM3", bound, wait=WAIT, on_stop=on_stop):
+                    if order is not None:
+                        order.append(name)
                     self.inside.set()
                     self.leave.wait(stay)
             except PortRunning:
@@ -285,3 +287,76 @@ def test_a_run_after_a_stop_all_whose_line_failed_is_not_told(bench):
     assert later.inside.wait(WAIT)
     later.done()
     assert told == [] and bench.dm.owed_stops() == []
+
+
+def _overlap(bench, bound) -> tuple[list[str], list[str]]:
+    """Two STOP ALLs and a run wait for a held port, in that order of asking: who took the
+    port in turn, and who was told."""
+    told: list[str] = []
+    order: list[str] = []
+    holder = _Run(bench, bound, told, "holder", stays=True)
+    assert holder.inside.wait(WAIT)
+
+    def stop_all(name):
+        assert _stop_all(bench, bound, write=lambda: order.append(name))
+
+    first = threading.Thread(target=stop_all, args=("first",))
+    first.start()
+    _until(lambda: told == ["holder"])
+    time.sleep(0.1)
+    run = _Run(bench, bound, told, "run", stay=1, order=order)
+    time.sleep(0.1)
+    second = threading.Thread(target=stop_all, args=("second",))
+    second.start()
+    time.sleep(0.1)
+    holder.done()
+    for thread in (first, second, run.thread):
+        thread.join(WAIT * 2)
+    return order, told
+
+
+def test_a_run_let_in_while_a_second_stop_all_still_waits_is_told(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    between = 0
+    # Which waiter takes the port first is the system's choice, so the case comes in tries.
+    for _ in range(10):
+        order, told = _overlap(bench, bound)
+        if order.index("run") == 1:
+            # One STOP ALL wrote its line and let go while the other still waited.
+            between += 1
+            assert told == ["holder", "run"]
+        assert bench.dm.owed_stops() == []
+        if between >= 3:
+            break
+    assert between
+
+    later_told: list[str] = []
+    later = _Run(bench, bound, later_told, "later", stays=True)
+    assert later.inside.wait(WAIT)
+    later.done()
+    assert later_told == [] and bench.dm.owed_stops() == []
+
+
+def test_a_second_stop_all_that_gives_up_leaves_the_first_one_s_wish(bench):
+    from src.core.device_manager import PortRunning
+
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    told: list[str] = []
+    holder = _Run(bench, bound, told, "holder", stays=True)
+    assert holder.inside.wait(WAIT)
+    first = threading.Thread(target=_stop_all, args=(bench, bound))
+    first.start()
+    _until(lambda: told == ["holder"])
+
+    # A second STOP ALL for another firmware cannot owe its stop, so it gives up at once.
+    with bench.dm.preparing_owed_stop("COM3", bound, "flipper", ("\x03",), {}):
+        with pytest.raises(PortRunning):
+            with bench.dm.hold("COM3", bound, wait=0):
+                pass
+
+    assert bench.dm._owed_stops["COM3"]["state"] == "waiting"
+    holder.done()
+    first.join(WAIT)
+    assert "COM3" not in bench.dm._owed_stops and bench.dm.owed_stops() == []
