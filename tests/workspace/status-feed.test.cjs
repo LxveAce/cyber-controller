@@ -246,6 +246,44 @@ test("server age survives clock skew, renewal and a new app instance", async t =
   assert.equal(await lamp.textContent(), "SAFE");
 });
 
+test("a connected socket retries a failed or unanswered refresh every five seconds", async t => {
+  const page = await feed(t);
+  const lamp = page.locator("#lamp");
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.evaluate(async () => {
+    testSocket.connected = true;
+    pushStatus(2, {armed: false, sure: true});
+    const fetch = window.fetch;
+    window.reads = 0;
+    window.fetch = (url, options) => {
+      if (url !== "/api/work/status") return fetch(url, options);
+      if (++reads === 1) return Promise.resolve(Response.json({}, {status: 503}));
+      if (reads === 2) return new Promise((_, reject) => {
+        options.signal.addEventListener("abort", () => reject(options.signal.reason));
+      });
+      const at = Date.now() / 1000;
+      return Promise.resolve(Response.json({instance: "a", at, revision: 6,
+        safety: {at, good_for: 30, value: {armed_rules: ["current"]}}}));
+    };
+    document.getElementById("refresh").click();
+  });
+  await page.clock.runFor(1);
+  assert.match(await lamp.getAttribute("title"), /503/);
+  await page.evaluate(() => {
+    for (let n = 3; n <= 5; n++) pushStatus(n, {armed: false, sure: true});
+  });
+  assert.equal(await lamp.textContent(), "NOT SURE");
+  await page.clock.runFor(4998);
+  assert.equal(await page.evaluate(() => reads), 1);
+  await page.clock.runFor(2);
+  assert.equal(await page.evaluate(() => reads), 2);
+  await page.clock.runFor(5000);
+  assert.equal(await page.evaluate(() => reads), 3);
+  assert.equal(await lamp.textContent(), "ARMED");
+  await page.clock.runFor(5000);
+  assert.equal(await page.evaluate(() => reads), 3);
+});
+
 test("a connected socket that falls quiet gets a watchdog poll", async t => {
   const page = await feed(t);
   await page.evaluate(() => {

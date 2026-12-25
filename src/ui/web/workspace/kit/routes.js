@@ -667,14 +667,20 @@
   }
 
   function statusFeed(win, live, headers, signal, show, failed) {
-    let last, pending, timer;
+    let last, pending, timer, request;
     let again = false;
     let waiting = false;
 
     function schedule() {
       win.clearTimeout(timer);
-      const delay = live.connected() ? (last?.safety?.good_for || 30) * 500 : 5000;
-      timer = win.setTimeout(tick, delay);
+      const delay = !waiting && live.connected() ? (last?.safety?.good_for || 30) * 500 : 5000;
+      timer = win.setTimeout(() => {
+        if (waiting && pending && !win.document.hidden) {
+          again = true;
+          request.abort();
+        }
+        tick();
+      }, delay);
     }
 
     function receive(next) {
@@ -700,9 +706,10 @@
       do {
         again = false;
         const before = last;
+        request = new AbortController();
         try {
           const response = await win.fetch("/api/work/status",
-            {credentials: "same-origin", cache: "no-store", headers, signal});
+            {credentials: "same-origin", cache: "no-store", headers, signal: request.signal});
           if (!response.ok) throw new Error("HTTP " + response.status);
           const next = await response.json();
           if (again || (last !== before && last.instance !== next.instance)) continue;
@@ -724,6 +731,7 @@
     function refresh() {
       // A push or an earlier request may predate the command that just settled.
       waiting = true;
+      schedule();
       if (pending) again = true;
       return read();
     }
@@ -739,7 +747,7 @@
     win.document.addEventListener("visibilitychange", () => {
       if (!win.document.hidden) tick();
     }, {signal});
-    signal.addEventListener("abort", () => { win.clearTimeout(timer); off(); }, {once: true});
+    signal.addEventListener("abort", () => { win.clearTimeout(timer); request?.abort(); off(); }, {once: true});
     tick();
     return refresh;
   }
