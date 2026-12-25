@@ -28,6 +28,7 @@ from src.core.field.source import FileKind
 ROW_FILES = (
     "observations", "track", "mesh_packets", "alerts", "aircraft", "mesh_nodes", "evidence",
 )
+_KNOWN_FILES = {"session.json", "journal.json", *(f"{name}.jsonl" for name in ROW_FILES)}
 _KINDS = {
     "observations": Observation, "alerts": Alert, "mesh_packets": MeshPacket, "track": TrackPoint,
 }
@@ -66,16 +67,19 @@ class OldFolder:
     boards: tuple[Mapping, ...]
 
 
-def _check_path(path: Path):
+def _check_path(path: Path, role: str | None = None):
     if path.is_symlink() or path.is_junction():
-        raise FolderUnreadable(f"unexpected link in session storage: {path.name}")
+        if role:
+            raise FolderUnreadable(f"unexpected link at {role}")
+        raise FolderUnreadable("unexpected link in session storage")
 
 
 def _files(root: Path) -> Iterator[Path]:
     pending = [root]
     while pending:
         for path in pending.pop().iterdir():
-            _check_path(path)
+            role = path.name if path.parent == root and path.name in _KNOWN_FILES else None
+            _check_path(path, role)
             if path.is_dir():
                 pending.append(path)
             else:
@@ -86,7 +90,7 @@ def file_lines(folder: OldFolder, name: str) -> Iterator[Line]:
     if name not in ROW_FILES:
         raise ValueError("invalid session stream")
     path = folder.path / f"{name}.jsonl"
-    _check_path(path)
+    _check_path(path, f"{name}.jsonl")
     if not path.exists():
         return
     with path.open("rb") as stream:
@@ -148,18 +152,20 @@ def _boards(manifest: DriveSession, journal: dict) -> tuple[Mapping, ...]:
 def read_folder(path: Path) -> OldFolder:
     _check_path(path)
     session = path / "session.json"
-    _check_path(session)
+    _check_path(session, "session.json")
     try:
         documents = {"session.json": session.read_bytes()}
         manifest = DriveSession.from_json(json.loads(documents["session.json"]))
-    except (OSError, ValueError, RecursionError) as exc:
-        raise FolderUnreadable(f"cannot read session.json: {exc}") from exc
+    except OSError:
+        raise FolderUnreadable("session.json is missing or unreadable") from None
+    except (ValueError, RecursionError):
+        raise FolderUnreadable("invalid session.json") from None
     if manifest.id != path.name:
         raise FolderUnreadable("session id mismatch")
     interrupted = (manifest.origin != "import"
                    and manifest.state in ("waiting", "running", "stopping"))
     checkpoint = path / "journal.json"
-    _check_path(checkpoint)
+    _check_path(checkpoint, "journal.json")
     journal = {}
     if checkpoint.exists():
         documents["journal.json"] = checkpoint.read_bytes()

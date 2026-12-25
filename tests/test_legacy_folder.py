@@ -345,8 +345,21 @@ def test_pages_read_each_stream_once_and_keep_physical_cursors(tmp_path, monkeyp
     assert len(opened) <= 2
 
 
-@pytest.mark.parametrize("problem", ["missing", "json", "record", "id", "link"])
-def test_unreadable_folder_has_reason(tmp_path, problem):
+def _assert_private_error(error):
+    assert error.reason
+    for message in (error.reason, str(error), repr(error)):
+        assert "private-marker" not in message
+
+
+@pytest.mark.parametrize(("problem", "reason"), [
+    ("missing", "session.json is missing or unreadable"),
+    ("json", "invalid session.json"),
+    ("record", "invalid session.json"),
+    ("id", "session id mismatch"),
+    ("link", "unexpected link at journal.json"),
+], ids=["missing", "json", "record", "id", "link"])
+def test_unreadable_folder_has_reason(tmp_path, problem, reason):
+    tmp_path = tmp_path / "private-marker"
     if problem == "link":
         path = drives.journal_link(tmp_path)
     elif problem == "missing":
@@ -356,24 +369,43 @@ def test_unreadable_folder_has_reason(tmp_path, problem):
         file = path / "session.json"
         record = json.loads(file.read_bytes())
         record["id"] += "-1"
-        invalid = {"json": b"{", "record": b"{}", "id": json.dumps(record).encode()}
+        invalid = {"json": b"private-marker", "record": b'{"id":"private-marker"}',
+                   "id": json.dumps(record).encode()}
         file.write_bytes(invalid[problem])
     with pytest.raises(FolderUnreadable) as exc:
         read_folder(path)
-    assert exc.value.reason
+    _assert_private_error(exc.value)
+    assert exc.value.reason == reason
+
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("originals/private-marker.csv", "unexpected link in session storage"),
+    ("session.json", "unexpected link at session.json"),
+    ("journal.json", "unexpected link at journal.json"),
+    ("track.jsonl", "unexpected link at track.jsonl"),
+])
+def test_link_error_omits_original_name(tmp_path, monkeypatch, name, reason):
+    path = drives.clean_full(tmp_path / "private-marker")
+    original = path / name
+    original.touch()
+    monkeypatch.setattr(Path, "is_symlink", lambda file: file == original)
+    with pytest.raises(FolderUnreadable) as exc:
+        read_folder(path)
+    _assert_private_error(exc.value)
+    assert exc.value.reason == reason
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows junction")
 def test_junction_anywhere_in_folder_is_refused(tmp_path):
     import _winapi
 
-    path = drives.clean_full(tmp_path)
+    path = drives.clean_full(tmp_path / "private-marker")
     target = tmp_path / "outside"
     target.mkdir()
-    _winapi.CreateJunction(str(target), str(path / "originals" / "nested"))
+    _winapi.CreateJunction(str(target), str(path / "originals" / "private-marker"))
     with pytest.raises(FolderUnreadable) as exc:
         read_folder(path)
-    assert exc.value.reason
+    _assert_private_error(exc.value)
 
 
 def test_reading_the_same_folder_twice_keeps_both_page_caches_alive(tmp_path):
