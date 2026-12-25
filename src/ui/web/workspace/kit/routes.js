@@ -1628,12 +1628,15 @@
       const name = /^CC\w+\.mount$/.test(owner?.entry || "") ? owner.entry.slice(0, -6) :
         "CC" + initial.scope.split("-").map(part => part[0].toUpperCase() + part.slice(1)).join("");
       const caps = snapshot.capabilities;
+      // The page sends as itself for its whole life, from every snapshot it is given.
+      const ownPanel = "page/" + initial.scope;
+      const own = sender(ownPanel);
       const context = {...snapshot, route, refs: route.refs, pane: route.refs.pane, manifest: catalog,
         theme: doc.body.dataset.theme || "dark", density: doc.body.dataset.density || "default",
         local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
         table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
         onEvent: pageEvent, stopAll: () => invoke("stop-all", {}),
-        openTerminal: event => settle(event), ...sender("page/" + initial.scope)};
+        openTerminal: event => settle(event), ...own};
       if (!owner) {
         notice.textContent = page.label + " has no page in this build yet.";
         pageHost.append(notice);
@@ -1649,12 +1652,12 @@
         const protocols = initial.scope === "protocols" && initial.hasTable;
         if (panelled && !protocols && !pageHost.querySelector(".cc-grid")) {
           view.destroy();
-          reads.retire("page/" + initial.scope);
+          reads.retire(ownPanel);
           pageHost.replaceChildren();
           pageHost.dataset.view = "panels";
           return;
         }
-        views.push(view);
+        views.push({update: next => view.update({...next, ...own}), destroy: () => view.destroy()});
         unconnected();
         new win.MutationObserver(unconnected).observe(pageHost, {childList: true, subtree: true,
           characterData: true});

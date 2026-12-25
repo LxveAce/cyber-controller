@@ -1,7 +1,8 @@
 "use strict";
 
 // Reads, reviews and stops on one page, through the app's own registry, dispatch and fetch.
-// lanes_shell.py binds four benign commands on the Wi-Fi page and two panels that send them.
+// lanes_shell.py binds four benign commands on the Wi-Fi page, with a page view and two panels
+// that send them.
 // A reply is held back here, after the server has run the command and before the page sees it.
 
 const assert = require("node:assert/strict");
@@ -13,7 +14,8 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 
 const origin = "https://workspace.invalid";
-const panelsScript = readFileSync(join(__dirname, "lanes-panels.js"), "utf8");
+const scripts = Object.fromEntries(["lanes-panels.js", "lanes-page.js"].map(name =>
+  ["/work/assets/pages/scan/wifi/" + name, readFileSync(join(__dirname, name), "utf8")]));
 let browser, child, lines, exit, chain = Promise.resolve();
 
 test.before(async () => {
@@ -54,6 +56,7 @@ async function open(t) {
   const sent = [];
   const log = [];
   const holds = [];
+  const stops = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.reviews = [];
@@ -67,18 +70,24 @@ async function open(t) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === "/work/assets/pages/scan/wifi/lanes-panels.js") {
-      return route.fulfill({contentType: "text/javascript", body: panelsScript});
+    if (scripts[url.pathname]) {
+      return route.fulfill({contentType: "text/javascript", body: scripts[url.pathname]});
     }
     const body = request.postData();
     const event = url.pathname === "/api/work/invoke" ? JSON.parse(body) : null;
     const confirm = !!request.headers()["x-workspace-decision"];
-    if (event?.id.startsWith("lanes.")) {
-      sent.push({id: event.id, confirm});
+    const entry = event?.id.startsWith("lanes.") && {id: event.id, confirm};
+    if (entry) {
+      sent.push(entry);
       log.push("sent " + event.id + (confirm ? " confirmed" : ""));
+    }
+    if (url.pathname === "/api/broadcast/intent") {
+      stops.push(JSON.parse(body).verb);
+      log.push("sent stop " + stops.length);
     }
     const reply = await serve({method: request.method(), path: url.pathname + url.search,
       headers: request.headers(), body});
+    if (entry) entry.status = reply.status;
     const index = event ? holds.findIndex(item => item.match(event, confirm)) : -1;
     if (index >= 0) {
       const held = holds.splice(index, 1)[0];
@@ -104,7 +113,7 @@ async function open(t) {
   const review = page.locator("dialog[open]").filter({hasText: "Mark sample"});
   const status = page.locator("#command-announcement");
   const reviews = () => page.evaluate(() => window.reviews.filter(name => name === "Mark sample").length);
-  return {page, sent, log, errors, hold, attempt, review, status, reviews};
+  return {page, sent, stops, log, errors, hold, attempt, review, status, reviews};
 }
 
 const challenge = (event, confirm) => event.id === "lanes.mark" && !confirm;
@@ -258,3 +267,41 @@ test("a panel, the menu, the palette and a shortcut each still send their comman
   assert.deepEqual(sent.map(item => item.id), ["lanes.read", "lanes.read", "lanes.count", "lanes.count"]);
   assert.deepEqual(view.errors, []);
 });
+
+// Moves the page's display revision on, as a host's update does. It also sets the document
+// digest the page sends to a number the server never issued.
+const update = view => view.page.evaluate(() => {
+  const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+  return window.workspace.update({documentId: boot.documentId, revision: boot.revision + 1});
+});
+const raw = view => view.page.locator("#work-raw").textContent();
+
+async function palette(view, name) {
+  await view.page.locator("body").press("Control+K");
+  const input = view.page.getByRole("combobox", {name: "Find a page or command"});
+  await input.fill(name);
+  await input.press("Enter");
+}
+
+async function until(check, what) {
+  for (let tries = 0; !await check(); tries++) {
+    assert.ok(tries < 200, what);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
+
+test("the page keeps its own reads after an update, beside a palette read of the same command",
+  {timeout: 45000}, async t => {
+    const view = await open(t);
+    assert.equal(await update(view), true);
+    const held = view.hold(event => event.id === "lanes.read");
+    const pageRead = view.page.evaluate(() => window.lanesPage.latest.attempt("lanes.read")
+      .then(outcome => outcome.state + " " + outcome.result?.count));
+    // The server counts every call, so the palette's read is the one after the page's.
+    const count = JSON.parse((await held.arrived).body).result.count;
+    await palette(view, "Read sample");
+    await until(async () => (await raw(view)).includes('"count": ' + (count + 1)),
+      "the palette read was not drawn");
+    held.release();
+    assert.equal(await pageRead, "done " + count);
+  });

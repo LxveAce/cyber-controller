@@ -13,6 +13,7 @@ from src.ui.web.workspace.kit import bindings
 from tests.workspace.test_wire_wifi_survey import desktop
 
 PANELS = "pages/scan/wifi/lanes-panels.js"
+PAGE = "pages/scan/wifi/lanes-page.js"
 HOSTS = ["browser", "webview", "qtwebengine"]
 
 
@@ -56,9 +57,9 @@ def bundles(real):
     def module_bundles(root, *args, **kwargs):
         for module, bundle in real(root, *args, **kwargs):
             if module["slug"] == "wifi":
-                module = {**module, "extensions": [*module["extensions"], PANELS],
-                          "panels": [*module.get("panels", []),
-                                     {"name": "lanes-a", "title": "Lanes A"},
+                # The page's own view stays beside the panels only when none is wired.
+                module = {**module, "script": PAGE, "extensions": [PANELS],
+                          "panels": [{"name": "lanes-a", "title": "Lanes A"},
                                      {"name": "lanes-b", "title": "Lanes B"}]}
                 bundle = {**bundle, "commands": [*bundle["commands"], *COMMANDS]}
             yield module, bundle
