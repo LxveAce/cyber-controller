@@ -10,8 +10,8 @@ import time
 import pytest
 
 from src.core.macro_recorder import (
+    MAX_MACHINE,
     MAX_PATTERN,
-    MAX_STATES,
     PATTERN_STATES,
     REPLY_SEARCHED,
     compile_reply_pattern,
@@ -145,7 +145,13 @@ ONCE_SLOW = {
     "boundaries after an open repeat": "[ab ]{0,3}.*" + "\\b" * 120 + "X",
     "empty groups after an open repeat": ".*" + "()" * 120 + "X",
     "a negated class of emoji": "[^" + WIDE + "]*X",
-    "the most states allowed": ".{0,%d}X" % ((MAX_STATES - 2) // 2),
+    "the largest machine allowed": "(?:\\w|\\b){0,%d}X" % ((MAX_MACHINE - 2) // 10),
+    "many empty choices under a count": "(?:" + "|" * 40 + "){0,22}X",
+    "many empty choices under two counts": "(?:(?:" + "|" * 40 + "){0,4}){0,4}X",
+    "many empty choices under two counts, nothing after": "(?:(?:" + "|" * 40 + "){0,4}){0,4}",
+    "many empty choices under two counts of ten": "(?:(?:" + "|" * 48 + "){0,10}){0,10}X",
+    "many empty choices under two large counts": "(?:(?:" + "|" * 40 + "){0,30}){0,30}X",
+    "one choice many times": "(?:" + "|".join(["a"] * 20) + "){0,38}X",
     "two open repeats": ".*.*.*X",
 }
 
@@ -189,6 +195,8 @@ def test_a_once_slow_pattern_is_refused_or_answered_without_holding_the_app(patt
         assert refusal == PATTERN_STATES or len(pattern) > MAX_PATTERN
         return
     machine = compile_reply_pattern(pattern)
+    # Each character follows each state and edge at most once; the match state is not counted.
+    assert machine.size <= MAX_MACHINE + 1
 
     def run():
         for reply in _worst_replies():
@@ -264,3 +272,51 @@ def test_a_counted_empty_part_is_refused_or_built_without_holding_the_app(patter
 def test_an_empty_part_a_person_writes_is_still_accepted(pattern):
     assert pattern_refusal(pattern) == ""
     assert compile_reply_pattern(pattern).search("ab") == (re.search(pattern, "ab") is not None)
+
+
+def test_a_stop_ends_a_search_at_the_bound_within_a_character():
+    machine = compile_reply_pattern("(?:\\w|\\b){0,%d}X" % ((MAX_MACHINE - 2) // 10))
+    reply = "a" * REPLY_SEARCHED
+    stop = threading.Event()
+    set_at = []
+
+    def stop_soon():
+        time.sleep(0.005)
+        set_at.append(time.perf_counter())
+        stop.set()
+
+    threading.Thread(target=stop_soon, daemon=True).start()
+    found = machine.search(reply, stop.is_set)
+    returned = time.perf_counter()
+
+    assert found is None
+    # Measured well under a millisecond; the ceiling leaves room for a busy machine.
+    assert returned - set_at[0] < 0.02
+
+
+def test_a_stop_during_a_reply_check_ends_the_run_by_the_stop_path(tmp_path):
+    from src.core.macro_recorder import Macro, MacroRecorder, MacroStep
+    from tests.support.macro_runs import NO_BOARD
+
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    macro = Macro("m", device_protocol="marauder", steps=[
+        MacroStep("scanap", 0, "(?:\\w|\\b){0,%d}X" % ((MAX_MACHINE - 2) // 10)),
+        MacroStep("sniffbeacon"), MacroStep("stopscan")])
+    sent: list[str] = []
+    ended: list[tuple[bool, str]] = []
+
+    def reply(_timeout):
+        def stop_soon():
+            time.sleep(0.005)
+            recorder.stop_playback()
+        threading.Thread(target=stop_soon, daemon=True).start()
+        return "a" * REPLY_SEARCHED
+
+    recorder.play(macro, sent.append, armed=True, async_=False, read_response=reply,
+                  complete_callback=lambda ok, message: ended.append((ok, message)),
+                  **{**NO_BOARD, "firmware": "marauder"})
+
+    assert sent == ["scanap", "stopscan"]
+    [(ok, message)] = ended
+    assert ok is False and message.startswith("Stopped at step 1/3")
+    assert "did not match" not in message

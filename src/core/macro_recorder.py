@@ -359,9 +359,10 @@ def _speed_refusal(speed: object) -> str:
 MAX_PATTERN = 256
 REPLY_SEARCHED = 1024
 MAX_COUNT = 1000
-#: The most states a reply pattern's machine may hold. A reply is run through every state at
-#: once, one character at a time, so a check costs at most the characters times the states.
-MAX_STATES = 400
+#: The most states and edges a reply pattern's machine may hold. A reply is run through every
+#: state at once, one character at a time, following each edge at most once a character, so a
+#: check costs at most the characters times these.
+MAX_MACHINE = 900
 
 _C = _re_constants
 _ONE_CHARACTER = (_C.LITERAL, _C.NOT_LITERAL, _C.ANY, _C.IN)
@@ -407,35 +408,36 @@ class _Refused(Exception):
 
 
 def _size(items) -> int:
-    """How many states the machine for *items* holds, at the least, refusing what is not allowed
-    by name. Each copy of a repeated body counts, even one with no state, as building it is work
-    too. It stops counting once the bound is passed, so a pattern of nested counts is never
-    built."""
+    """How many states and edges the machine for *items* holds, at the most, refusing what is
+    not allowed by name. Each copy of a repeated body counts, even one with no state, as building
+    it is work too, and each choice counts, even an empty one. It stops counting once the bound
+    is passed, so a pattern of nested counts is never built."""
     total = 0
     for op, av in items:
         if op in _ONE_CHARACTER:
-            total += 1
+            total += 2
         elif op is _C.AT:
             if av in PATTERN_ANCHOR:
                 raise _Refused(PATTERN_ANCHOR[av])
             if av not in (_C.AT_BEGINNING, _C.AT_END, _C.AT_BOUNDARY):
                 raise _Refused(PATTERN_PARTS)
-            total += 1
+            total += 2
         elif op in _REPEATS:
             low, high, body = av
             if low > MAX_COUNT or (high != _C.MAXREPEAT and high > MAX_COUNT):
                 raise _Refused(PATTERN_COUNT)
             # A body with no state of its own is still built once per count, so it costs one.
             each = max(_size(body), 1)
-            extra = each + 1 if high == _C.MAXREPEAT else (high - low) * (each + 1)
+            # A choice to go round again or on is one state and two edges.
+            extra = each + 3 if high == _C.MAXREPEAT else (high - low) * (each + 3)
             total += low * each + extra
         elif op is _C.SUBPATTERN:
             total += _size(av[3])
         elif op is _C.BRANCH:
-            total += 1 + sum(_size(branch) for branch in av[1])
+            total += 1 + len(av[1]) + sum(_size(branch) for branch in av[1])
         else:
             raise _Refused(_REFUSED_BY_KIND.get(op, PATTERN_PARTS))
-        if total > MAX_STATES:
+        if total > MAX_MACHINE:
             raise _Refused(PATTERN_STATES)
     return total
 
@@ -462,7 +464,7 @@ class ReplyPattern:
     def _state(self, kind: int, test=None, outs=None) -> int:
         self._kinds.append(kind)
         self._tests.append(test)
-        self._outs.append(outs if outs is not None else [])
+        self._outs.append(list(dict.fromkeys(outs)) if outs is not None else [])
         return len(self._kinds) - 1
 
     def _test(self, op, av, flags: int) -> Callable[[str], bool]:
@@ -514,7 +516,9 @@ class ReplyPattern:
         body = list(body)
         if high == _C.MAXREPEAT:
             loop = self._state(_SPLIT, None, [])
-            self._outs[loop][:] = [self._build(body, flags, loop), following]
+            # A body that matches nothing leads straight back here, which adds no way on.
+            again = self._build(body, flags, loop)
+            self._outs[loop][:] = [again, following] if again != loop else [following]
             following = loop
         else:
             end = following
@@ -524,13 +528,21 @@ class ReplyPattern:
             following = self._build(body, flags, following)
         return following
 
-    def search(self, text: str) -> bool:
-        """Whether *text* holds a match anywhere."""
+    @property
+    def size(self) -> int:
+        """The states and edges of the machine, which bound the work of each character."""
+        return len(self._kinds) + sum(len(outs) for outs in self._outs)
+
+    def search(self, text: str, stopped: Callable[[], bool] | None = None) -> bool | None:
+        """Whether *text* holds a match anywhere, or ``None`` once *stopped* says the run was
+        stopped: it is asked before each character, so a stop waits on no more than one."""
         kinds, tests, outs = self._kinds, self._tests, self._outs
         size = len(text)
         seen = [-1] * len(kinds)
         moved: list[int] = []
         for at in range(size + 1):
+            if stopped is not None and stopped():
+                return None
             waiting = []
             stack = moved
             stack.append(self._start)
@@ -582,7 +594,7 @@ def pattern_refusal(pattern: str, *, length: bool = True) -> str:
     """Why *pattern* may not be a step's expected reply, or ``""``, in words that say what to
     write instead. Only what is allowed by name passes: characters, classes, the dot, repeats,
     groups, choices, and the anchors ^, $ and \\b, and its machine may hold at most
-    :data:`MAX_STATES` states. A pattern longer than :data:`MAX_PATTERN` (when *length*) is
+    :data:`MAX_MACHINE` states and edges. A pattern longer than :data:`MAX_PATTERN` (when *length*) is
     refused. The words never quote the pattern, which can hold a password."""
     if length and len(pattern) > MAX_PATTERN:
         return PATTERN_LONG
@@ -1419,7 +1431,13 @@ class MacroRecorder:
                                               type(exc).__name__)
                                     ended_early(i + 1, REPLY_NOT_READ.format(step=i + 1, total=total))
                                     return
-                                if not step.expect.search(resp[-REPLY_SEARCHED:]):
+                                found = step.expect.search(resp[-REPLY_SEARCHED:],
+                                                           stopped.is_set)
+                                if found is None:
+                                    log.info("Macro playback stopped at step %d/%d", i + 1, total)
+                                    ended_early(i + 1, f"Stopped at step {i + 1}/{total}")
+                                    return
+                                if not found:
                                     log.info("Macro step %d response did not match", i + 1)
                                     ended_early(i + 1, REPLY_NOT_MET.format(step=i + 1, total=total))
                                     return
