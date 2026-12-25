@@ -65,7 +65,9 @@ Nothing in this beta has been tried on hardware. Most of the new workspace pages
 
 ### Fixed
 
-- Wrong web passwords from one machine lock out only that machine. Before, five of them refused every new sign-in, the owner's included, until the cooldown ended. Addresses that signed in before stay open while guessers fill the list.
+- Wrong web passwords no longer lock the owner out. Before, five of them from anywhere refused every new sign-in, the owner's included, until the cooldown ended. Now the last sixteen addresses that signed in, and this computer, each have a count of their own; every other address shares one, and a refused one is told to sign in from a device that has signed in before, or at this computer.
+- Web sign-ins sent at the same moment each count before their password is checked, so sending many at once gets no more tries.
+- The access gate's state says how many of the app's files could not be made owner-only, and, at this computer, what each is and why.
 - Unlock answers sent at the same moment each count toward the cooldown before they are checked, so sending many at once gets no more tries.
 - A change of the access gate's settings that cannot take the lock it shares with the gate command in a terminal now fails with the reason instead of going ahead without it.
 - The Rayhunter card accepts only an Orbic address on a local network, and says why it refused any other before anything is fetched or the installer starts.
