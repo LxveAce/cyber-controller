@@ -367,3 +367,201 @@ def test_a_graded_command_checks_its_grade_even_outside_the_free_text_set(declar
     assert sys.modules["broken_specimen"].ran == []
     assert pressed("specimen.xLab", "lab") == {"ok": True}
     assert pressed("specimen.x", "plain") == {"ok": True}
+
+
+# Every specimen command through POST /api/work/invoke on the app's own registry.
+
+ECHO = dict(flag=True, count=2, level=0.5, mode="loud", spare=None, tags=["red"],
+            shape={"width": 2, "tall": False})
+
+
+@pytest.fixture
+def bench():
+    from tests.workspace.bench import signed_in, workspace_app
+
+    with workspace_app() as app:
+        yield signed_in(app, "broadcast")
+
+
+def refused(outcome, code, field=None):
+    assert outcome.state == "refused", outcome
+    assert (outcome.code, outcome.field) == (code, field), outcome
+    return outcome
+
+
+def test_echo_reads_every_request_kind_and_returns_every_result_kind(bench):
+    done = bench.send("specimen.echo", **ECHO)
+    assert done.state == "done" and len(done.request_id) == 16
+    assert (done.again, done.expires) == (5.0, 60.0)
+    result = done.result
+    assert result["text"] == "loud 2" and result["words"] == ["red"]
+    assert result["shape"] == {"width": 2, "tall": False}
+    assert result["rows"] == [{"name": "row 1", "size": 10}, {"name": "row 2", "size": 20}]
+    assert result["fetch"] == {"$offer": "specimen.key", "label": "Open run",
+                               "fixed": {"runId": "r-0001"}, "blocked": "", "grade": "",
+                               "select": False, "current": False}
+    assert result["choose"]["select"] and result["choose"]["current"]
+    assert result["run"]["$run"] == "r-0001" and result["run"]["stop"]["$offer"] == "specimen.stop"
+    assert bench.send("specimen.echo", **ECHO | {"spare": 3, "tags": []}).state == "done"
+
+
+@pytest.mark.parametrize("change, field", [
+    ({"count": 11}, "count"), ({"count": -1}, "count"), ({"level": 0}, "level"),
+    ({"level": 1.5}, "level"), ({"mode": "other"}, "mode"), ({"tags": ["purple"]}, "tags.0"),
+    ({"shape": {"width": 0, "tall": False}}, "shape.width"),
+    ({"shape": {"width": 1}}, "shape.tall"), ({"shape": {"width": 1, "tall": 1}}, "shape.tall"),
+])
+def test_echo_refuses_a_value_its_parser_cannot_take(bench, change, field):
+    refused(bench.send("specimen.echo", **ECHO | change), "invalid", field)
+
+
+@pytest.mark.parametrize("change", [
+    {"flag": 1}, {"count": 1.5}, {"count": True}, {"level": "a"}, {"mode": 3},
+    {"spare": "x"}, {"tags": "red"}, {"shape": []},
+])
+def test_echo_refuses_a_value_of_the_wrong_registry_kind(bench, change):
+    # The registry refuses these before the parser sees them, with the core's own reply.
+    outcome = refused(bench.send("specimen.echo", **ECHO | change), "conflict")
+    assert outcome.reason == "Invalid command." and outcome.status == 409
+
+
+def test_page_returns_rows_and_an_offer_for_the_next(bench):
+    first = bench.send("specimen.page", start=0).result
+    assert [row["name"] for row in first["rows"]] == ["row 1", "row 2"] and first["total"] == 5
+    second = bench.send(first["next"])
+    assert second.sources == {"start": "fixed"} and second.result["rows"][0]["name"] == "row 3"
+    assert bench.send("specimen.page", start=4).result["next"] is None
+    refused(bench.send("specimen.page", start=-1), "invalid", "start")
+    with pytest.raises(TypeError):
+        bench.send(first["next"], start=1)
+
+
+def test_boards_resolve_connected_boards_of_the_document(bench):
+    ids = {device["port"]: device["id"] for device in bench.boot["devices"]}
+    done = bench.send("specimen.boards", port="USB-A", ports=["USB-A"])
+    assert done.result == {"port": ids["USB-A"], "ports": [ids["USB-A"]]}
+    refused(bench.send("specimen.boards", port="USB-B", ports=[]), "missing", "port")
+    refused(bench.send("specimen.boards", port="USB-A", ports=["USB-A", "COM99"]), "missing",
+            "ports.1")
+    refused(bench.send("specimen.boards", port=3, ports=[]), "conflict")
+
+
+def test_a_file_is_one_this_user_staged_in_this_document(bench):
+    refused(bench.send("specimen.file", file="k1"), "unavailable", "file")
+    seen = []
+
+    class Staged:
+        def find(self, user, document_id, key):
+            seen.append((user, document_id, key))
+            return commands.FileRef(key, "capture.pcap", 42) if key == "k1" else None
+
+    bench.client.application.extensions["cc_staged"] = Staged()
+    assert bench.send("specimen.file", file="k1").result == {"name": "capture.pcap", "size": 42}
+    assert seen[-1][1:] == (bench.document, "k1")
+    refused(bench.send("specimen.file", file="k2"), "missing", "file")
+    refused(bench.send("specimen.file", file=""), "invalid", "file")
+
+
+def test_a_key_is_filled_by_an_offer_and_checked_by_its_pattern(bench):
+    offer = bench.send("specimen.echo", **ECHO).result["fetch"]
+    done = bench.send(offer)
+    assert done.result == {"runId": "r-0001", "state": "running"}
+    assert done.sources == {"runId": "fixed"}
+    refused(bench.send("specimen.key", runId="../etc"), "invalid", "runId")
+    refused(bench.send("specimen.key", runId="r-9999"), "missing", "runId")
+
+
+def test_a_note_is_reviewed_and_written(bench):
+    from src.ui.web.workspace.handlers import specimen
+
+    specimen.NOTES.clear()
+    done = bench.send("specimen.note", note="hello")
+    assert done.result == {"count": 1} and "Keeps a note of 5 characters" in done.review
+    assert list(specimen.NOTES.values()) == [["hello"]]
+    refused(bench.send("specimen.note", note=""), "invalid", "note")
+    refused(bench.send("specimen.note", note="x" * 201), "invalid", "note")
+    assert bench.send("specimen.note", note="kept", confirm=False).review
+    assert sum(map(len, specimen.NOTES.values())) == 1
+
+
+def test_a_line_is_graded_reviewed_and_never_written(bench):
+    done = bench.send("specimen.line", command="scan", port="USB-A", consent=True)
+    assert done.result == {"lines": "[withheld]", "written": 0} and done.review
+    lab = bench.send("specimen.lineLab", command="scan lab", port="USB-A", consent=True)
+    assert lab.state == "done" and "LAB-ONLY" in lab.review
+    outcome = refused(bench.send("specimen.line", command="scan lab", port="USB-A",
+                                 consent=True), "regraded")
+    assert outcome.status == 403 and not outcome.review
+    refused(bench.send("specimen.lineIllegal", command="scan", port="USB-A", consent=True),
+            "regraded")
+    refused(bench.send("specimen.line", command="scan", port="USB-A", consent=False),
+            "invalid", "consent")
+    refused(bench.send("specimen.line", command="a\nb", port="USB-A", consent=True),
+            "invalid", "command")
+    refused(bench.send("specimen.line", command="scan", port="USB-B", consent=True),
+            "missing", "port")
+
+
+def test_a_graded_command_with_no_free_text_is_still_graded(bench):
+    # A number and a choice only: the core grades it because the catalogue lists it.
+    outcome = refused(bench.send("specimen.tone", level=1.0, band="lab"), "regraded")
+    assert outcome.status == 403 and not outcome.review
+    assert outcome.reason == "Command classification missing or inconsistent."
+    refused(bench.send("specimen.toneLab", level=1.0, band="illegal"), "regraded")
+    assert bench.send("specimen.toneLab", level=1.0, band="lab").result == {"level": 1.0}
+    refused(bench.send("specimen.tone", level=0, band="plain"), "invalid", "level")
+
+
+def test_a_secret_is_checked_and_never_echoed(bench, monkeypatch, caplog):
+    from src.ui.web.workspace.handlers import specimen
+
+    done = bench.send("specimen.secret", password="correct horse")
+    assert done.result == {"accepted": True, "length": 13}
+    assert "correct horse" not in json.dumps(done.result) + done.review
+
+    def fails(password):
+        raise RuntimeError(f"could not check {password}")
+
+    monkeypatch.setattr(specimen, "_check", fails)
+    failed = bench.send("specimen.secret", password="hunter2-battery")
+    assert failed.state == "unknown" and failed.status == 503
+    assert "could not check" in caplog.text and "hunter2-battery" not in caplog.text
+
+
+def test_stop_refuse_and_unsure(bench):
+    assert bench.send("specimen.stop").result == {"stopped": True}
+    for code, status in commands.envelope.WHY.items():
+        outcome = refused(bench.send("specimen.refuse", code=code), code, "code")
+        assert outcome.status == status and outcome.reason == f"Refused as {code}."
+    unsure = bench.send("specimen.unsure")
+    assert unsure.state == "unknown" and unsure.status == 503 and unsure.review
+
+
+def test_the_description_lists_the_specimen_in_declaration_order(bench):
+    description = bench.description()
+    assert description["version"] == 1 and description["page"] == "broadcast"
+    assert description["registryRevision"] == bench.snapshot()["revision"]
+    (panel,) = description["panels"]
+    assert (panel["name"], panel["title"], panel["dock"], panel["views"]) == (
+        "specimen", "Specimen", "main", ["gauge"])
+    ids = [command["id"] for command in panel["commands"]]
+    assert ids[:4] == ["specimen.echo", "specimen.page", "specimen.boards", "specimen.file"]
+    assert ids[6:9] == ["specimen.line", "specimen.lineLab", "specimen.lineIllegal"]
+    echo = panel["commands"][0]
+    assert {field["name"]: field["type"] for field in echo["request"]} == {
+        "flag": "boolean", "count": "integer", "level": "number", "mode": "choice",
+        "spare": "integer", "tags": "list", "shape": "record"}
+    assert echo["result"]["type"] == "record" and echo["result"]["name"] == "Echoed"
+    assert bench.get("/api/work/describe?page=nowhere").status_code == 404
+
+
+def test_a_production_view_holds_no_specimen_command():
+    from tests.workspace.bench import signed_in, workspace_app
+
+    with workspace_app(specimen=False) as app:
+        bench = signed_in(app, "broadcast")
+        snapshot = bench.snapshot()
+        assert snapshot["version"] == 1
+        assert not [c["id"] for c in snapshot["commands"] if c["id"].startswith("specimen.")]
+        assert bench.description()["panels"] == []
+        refused(bench.send("specimen.echo", **ECHO), "denied")

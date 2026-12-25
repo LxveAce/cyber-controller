@@ -1,0 +1,152 @@
+from itertools import count
+from types import SimpleNamespace
+
+import pytest
+from flask import Flask
+from werkzeug.exceptions import Conflict
+
+from src.ui.web.workspace.kit import commands, envelope
+from tests.workspace.bench import Bench, signed_in, workspace_app
+
+
+@pytest.fixture
+def app():
+    with workspace_app() as app:
+        yield app
+
+
+def other_user(app, bench):
+    """A client of another signed-in user: the same sign-in state under another name."""
+    client = app.test_client()
+    with bench.client.session_transaction() as source, client.session_transaction() as session:
+        session.update(dict(source), user="someone-else")
+    return client
+
+
+def test_an_act_the_page_did_not_hear_is_listed_for_the_next_page(app):
+    first = signed_in(app, "broadcast")
+    sent = first.send("specimen.note", note="kept", request_id="note-request-1")
+    assert sent.state == "done" and sent.request_id == "note-request-1"
+    second = Bench(first.client, "broadcast")
+    assert second.document != first.document
+    (entry,) = second.unseen()
+    assert entry["requestId"] == "note-request-1" and entry["documentId"] == first.document
+    assert (entry["id"], entry["label"], entry["lane"], entry["state"], entry["reason"]) == (
+        "specimen.note", "Note", "act", "done", None)
+    assert entry["started"] <= entry["finished"]
+    assert second.acknowledge("note-request-1") == ["note-request-1"]
+    assert second.unseen() == [] and second.acknowledge("note-request-1") == []
+    outcomes = first.get("/api/work/outcomes").json
+    assert outcomes == {"version": 1, "unseen": [], "dropped": 0}
+
+
+def test_reads_and_acts_refused_before_they_started_are_not_listed(app):
+    bench = signed_in(app, "broadcast")
+    assert bench.send("specimen.page", start=0).state == "done"
+    assert bench.send("specimen.key", runId="r-9999").state == "refused"
+    assert bench.send("specimen.note", note="").code == "invalid"
+    assert bench.send("specimen.tone", level=1.0, band="lab").code == "regraded"
+    assert bench.send("specimen.note", note="never", confirm=False).state == "refused"
+    assert bench.unseen() == []
+
+
+def test_an_act_whose_handler_raised_is_unknown(app):
+    bench = signed_in(app, "broadcast")
+    sent = bench.send("specimen.unsure")
+    assert sent.state == "unknown"
+    (entry,) = bench.unseen()
+    assert entry["requestId"] == sent.request_id and entry["state"] == "unknown"
+    assert entry["reason"] == envelope.UNKNOWN
+
+
+def test_another_user_sees_none_of_it(app):
+    bench = signed_in(app, "broadcast")
+    sent = bench.send("specimen.stop")
+    assert [entry["lane"] for entry in bench.unseen()] == ["stop"]
+    stranger = other_user(app, bench)
+    assert stranger.get("/api/work/outcomes").json["unseen"] == []
+    seen = stranger.post("/api/work/outcomes/seen", json={"requestIds": [sent.request_id]},
+                         headers={"X-CSRF-Token": bench.csrf})
+    assert seen.json == {"seen": []}
+    assert len(bench.unseen()) == 1
+
+
+def test_one_document_holds_at_most_64_and_counts_what_it_dropped(app):
+    bench = signed_in(app, "broadcast")
+    sent = [bench.send("specimen.stop", request_id=f"stop-{index:04d}").request_id
+            for index in range(envelope.PER_DOCUMENT + 3)]
+    outcomes = bench.get("/api/work/outcomes").json
+    assert len(outcomes["unseen"]) == envelope.PER_DOCUMENT and outcomes["dropped"] == 3
+    assert [entry["requestId"] for entry in outcomes["unseen"]] == sent[3:]
+
+
+def test_the_seen_list_is_checked(app):
+    bench = signed_in(app, "broadcast")
+    for body in ({"requestIds": "abc"}, {"requestIds": ["short"]}, {"ids": []},
+                 {"requestIds": ["x" * 65]}):
+        reply = bench.client.post("/api/work/outcomes/seen", json=body,
+                                  headers={"X-CSRF-Token": bench.csrf})
+        assert reply.status_code == 400
+    assert bench.client.post("/api/work/outcomes/seen", json={"requestIds": []}).status_code \
+        in (400, 403)
+
+
+def test_a_malformed_request_id_is_replaced_never_refused(app):
+    bench = signed_in(app, "broadcast")
+    for sent in ("short", "has space in it", "x" * 65):
+        outcome = bench.send("specimen.page", start=0, request_id=sent)
+        assert outcome.state == "done" and outcome.request_id != sent
+        assert envelope.REQUEST_ID.fullmatch(outcome.request_id)
+
+
+def invocation(user, document, id="specimen.note"):
+    return SimpleNamespace(user=user, document_id=document,
+                           command={"id": id, "label": id, "dangerClass": ["WRITES"],
+                                    "confirmation": "required", "outputs": []})
+
+
+NUMBERS = count()
+
+
+def record(outcomes, handler, *calls):
+    wrapped = outcomes.recording(handler, commands.lane_of)
+    app = Flask(__name__)
+    results = []
+    for user, document in calls:
+        number = next(NUMBERS)
+        with app.test_request_context(headers={envelope.REQUEST_HEADER: f"request-{number:04d}"}):
+            try:
+                results.append(wrapped(invocation(user, document)))
+            except Exception as error:
+                results.append(error)
+    return results
+
+
+def test_the_wrapper_closes_each_way_out_and_keeps_what_the_core_reads():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+
+    def refuse(call):
+        raise Conflict("Busy.")
+
+    refuse.classify = classify = object()
+    wrapped = outcomes.recording(refuse, commands.lane_of)
+    assert wrapped.classify is classify and not hasattr(wrapped, "review")
+    (error,) = record(outcomes, refuse, ("ace", "doc"))
+    assert isinstance(error, Conflict)
+    (entry,) = outcomes.unseen("ace")
+    assert (entry.state, entry.reason) == ("refused", "Busy.")
+
+
+def test_a_user_holds_at_most_256_and_seen_entries_go_first():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    calls = [("ace", f"doc-{index % 8}") for index in range(envelope.PER_USER)]
+    record(outcomes, lambda call: {}, *calls)
+    assert len(outcomes.unseen("ace")) == envelope.PER_USER and outcomes.dropped("ace") == 0
+    picked = [outcomes.unseen("ace")[index].request_id for index in (5, 9)]
+    assert outcomes.acknowledge("ace", picked + ["unknown-id"]) == picked
+    record(outcomes, lambda call: {}, *[("ace", "doc-new")] * 2)
+    assert outcomes.dropped("ace") == 0
+    record(outcomes, lambda call: {}, ("ace", "doc-new"))
+    assert outcomes.dropped("ace") == 1 and len(outcomes.unseen("ace")) == envelope.PER_USER
+    assert picked[0] not in {entry.request_id for entry in outcomes.unseen("ace")}
+    assert outcomes.unseen("other") == () and outcomes.dropped("other") == 0

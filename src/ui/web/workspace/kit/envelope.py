@@ -92,8 +92,9 @@ def after_invoke(response):
     if response.status_code == 200 and "result" in body:
         body.update({key: extras[key] for key in ("type", "again", "expires") if key in extras})
     elif body.get("refused"):
-        body["code"] = extras.get("code") or (
-            "stale" if body.get("stale") else CODE_OF_STATUS.get(response.status_code, "invalid"))
+        body["code"] = (extras.get("code") or ("closed" if body.get("reopen") else None)
+                        or ("stale" if body.get("stale") else None)
+                        or CODE_OF_STATUS.get(response.status_code, "invalid"))
         if extras.get("field"):
             body["field"] = extras["field"]
     response.set_data(current_app.json.dumps(body))
