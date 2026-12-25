@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from typing import Any
 
+from flask import current_app, has_request_context, request
+
 log = logging.getLogger(__name__)
 
 RETRY_SECONDS = 30
@@ -41,6 +43,21 @@ SERVICE_MODULES = {
     "uploads": "src.core.uploads.queue",
     "upload_stats": "src.core.uploads.stats",
 }
+
+
+def _startup_reason(name, error):
+    if isinstance(error, ImportError):
+        cause = "a required dependency could not load"
+    elif isinstance(error, PermissionError):
+        cause = "access was denied"
+    elif isinstance(error, OSError):
+        cause = "a required resource could not be opened"
+    elif isinstance(error, ValueError):
+        cause = "startup data was invalid"
+    else:
+        cause = "initialization failed"
+    return (f"The {name} service could not start because {cause}. "
+            f"The app retries on the next request after {RETRY_SECONDS} seconds.")
 
 
 def _new_hub():
@@ -89,6 +106,10 @@ class FieldContext:
             failure = self._failed.get(name)
             return failure[1] if failure else None
 
+    def _report_failure(self, name):
+        if has_request_context():
+            request.environ.setdefault("cc.field_failures", {})[name] = self.service_error(name)
+
     def service(self, name: str) -> object | None:
         module = SERVICE_MODULES.get(name)
         if module is None:
@@ -100,6 +121,7 @@ class FieldContext:
                 return self._services.get(name)
             failure = self._failed.get(name)
             if failure and time.monotonic() < failure[0]:
+                self._report_failure(name)
                 return None
             self._attempted.add(name)
             try:
@@ -109,9 +131,10 @@ class FieldContext:
             except Exception as error:
                 self._attempted.remove(name)
                 self.build_failures += 1
-                reason = f"{name} unavailable: {type(error).__name__}: {error}"
+                reason = _startup_reason(name, error)
                 self._failed[name] = time.monotonic() + RETRY_SECONDS, reason
                 log.exception("Cannot start field service %s", name)
+                self._report_failure(name)
                 return None
             self._failed.pop(name, None)
             self._services[name] = instance
@@ -241,6 +264,33 @@ def upload_stopped(ctx, admission):
     return upload_stop_count(ctx, queue, admission) != (queue.admit() if queue is not None else 0)
 
 
+def _explain_unavailable(response, failures):
+    """Keep the route's status and error codes, replacing only its public explanation."""
+    data = response.get_json()
+    if not isinstance(data, dict) or data.get("interrupted"):
+        return response
+    reason = " ".join(failures.values())
+    if response.status_code == 200 and request.endpoint == "hostradio_state":
+        for name, key in (("hostradio", "wifi"), ("host_ble", "ble"), ("deepscan", "deepscan")):
+            if name in failures and data.get(key, {}).get("available") is False:
+                data[key]["reason"] = failures[name]
+    elif response.status_code == 200 and request.endpoint == "drive_hardware":
+        for name in failures.keys() & data.keys():
+            data[name] = failures[name]
+    elif data.get("available") is False or response.status_code == 503 or (
+            response.status_code == 409 and "listen" in failures):
+        if "message" in data or data.get("error") == "not_available":
+            data["message"] = reason
+        elif "error" in data:
+            data["error"] = reason
+        else:
+            data["reason"] = reason
+    else:
+        return response
+    response.set_data(current_app.json.dumps(data))
+    return response
+
+
 def register_field_routes(app, ctx: FieldContext) -> None:
     from src.ui.web import (
         aircraft_api,
@@ -262,11 +312,26 @@ def register_field_routes(app, ctx: FieldContext) -> None:
     if credentials is not None and ctx.account_names is tuple:
         ctx.account_names = lambda: (credentials.username,)
 
+    existing = set(app.view_functions)
     for api in (
         drive_api, geo_api, hostradio_api, scanners_api, qm_import_api, qm_link_api,
         sdr_api, sdr_listen_api, aircraft_api, lora_api, alerts_api, uploads_api,
     ):
         api.register(app, ctx)
+
+    endpoints = (set(app.view_functions) - existing) | {"workspace.invoke"}
+
+    @app.after_request
+    def explain_service_failure(response):
+        if (request.endpoint not in endpoints
+                or response.status_code not in (200, 409, 503) or not response.is_json):
+            return response
+        failures = request.environ.get("cc.field_failures", {})
+        # Scanner links are obtained at route registration, before any request exists.
+        if not failures and request.endpoint in {"scanners_state", "scanners_link", "scanners_control"}:
+            if reason := ctx.service_error("qm_links"):
+                failures = {"qm_links": reason}
+        return _explain_unavailable(response, failures) if failures else response
 
     for service in ("position", "qm_links", "dragon"):
         ctx.service(service)

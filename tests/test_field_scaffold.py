@@ -6,13 +6,14 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from flask import Flask
 
 from src.core import install, wardrive
 from src.core.field import files
 from src.core.field.codec import csv_field
 from src.core.field.node import NodeHealth, NodePlan, ScannerNode
 from src.ui.web.app import create_app
-from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext
+from src.ui.web.field_wiring import SERVICE_MODULES, FieldContext, register_field_routes
 
 
 def test_field_state_requires_sign_in():
@@ -68,7 +69,8 @@ def test_services_build_once_and_close_after_their_users(monkeypatch, caplog):
     assert ctx.build_failures == 1
     broken.assert_called_once_with(ctx)
     assert any("hostradio" in r.message and r.exc_info for r in caplog.records)
-    assert "driver missing" in ctx.service_error("hostradio")
+    assert "driver missing" not in ctx.service_error("hostradio")
+    assert "hostradio" in ctx.service_error("hostradio")
     now[0] += 60
     assert ctx.service("hostradio") is available
     assert ctx.service_error("hostradio") is None
@@ -76,6 +78,55 @@ def test_services_build_once_and_close_after_their_users(monkeypatch, caplog):
     ctx.stop_all()
     ctx.close_all()
     assert calls == ["stop", "drive", "store"]
+
+
+def test_failed_services_explain_their_own_routes_without_exception_text(monkeypatch):
+    app = Flask(__name__)
+
+    def unchanged(view):
+        return view
+
+    ctx = FieldContext(
+        requires_auth=unchanged, requires_csrf=unchanged, requires_csrf_header=unchanged,
+        audit=Mock(), limited=Mock(), starting=Mock(), local_only=True, behind_proxy=False,
+        load_settings=dict, patch_settings=Mock(), device_manager=None, event_bus=None,
+        ingestor=None, gps_tracker=None, health=Mock(), vault=Mock(), work_dispatch=Mock(),
+        app_version="test", hub=None,
+    )
+    failed = Mock(side_effect=ImportError("private driver path"))
+    monkeypatch.setattr("src.ui.web.field_wiring.import_module",
+                        lambda name: SimpleNamespace(build=failed))
+    register_field_routes(app, ctx)
+    client = app.test_client()
+    for path, status, name, key in [
+        ("lora/state", 200, "lora", "message"),
+        ("aircraft/state", 503, "aircraft", "reason"),
+        ("geo/layers", 503, "drive_store", "error"),
+        ("alerts/state", 200, "alert_watch", "reason"),
+        ("uploads/state", 503, "uploads", "message"),
+        ("scanners/state", 200, "qm_links", "reason"),
+    ]:
+        response = client.get("/api/" + path)
+        assert response.status_code == status
+        assert "private driver path" not in response.get_data(as_text=True)
+        reason = response.json[key]
+        assert name in reason and "dependency" in reason and "30 seconds" in reason
+        assert reason == ctx.service_error(name)
+    assert client.get("/api/uploads/state").json["error"] == "not_available"
+    for _ in range(2):
+        state = client.get("/api/hostradio/state?brief=1").json
+        assert state["wifi"]["reason"] == ctx.service_error("hostradio")
+        assert state["ble"]["reason"] == ctx.service_error("host_ble")
+        assert state["deepscan"]["reason"] == ctx.service_error("deepscan")
+    assert "reason" not in client.get("/api/geo/state").json
+    assert "dependency" in client.get("/api/drive/hardware").json["position"]
+    assert client.get("/api/aircraft/state").status_code == 503
+    failed.side_effect = None
+    failed.return_value = SimpleNamespace(status=lambda: {"available": True})
+    monkeypatch.setattr("src.ui.web.field_wiring.time",
+                        SimpleNamespace(monotonic=lambda: float("inf")))
+    assert client.get("/api/aircraft/state").json == {"available": True}
+    assert ctx.service_error("aircraft") is None
 
 
 def test_field_csv_cells_keep_the_capture_exports_quoting_and_formula_guards():
