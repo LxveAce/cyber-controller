@@ -267,8 +267,6 @@ def flash_local_image(img_path: str, target: sd.DriveTarget, on_line: Line,
 
 def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=False) -> int:
     """Interactive CLI for ``cyber-controller --flash-tails``. Destructive — erases the target USB."""
-    import tempfile
-
     from src.core import os_catalog
 
     def on(s):
@@ -287,8 +285,8 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
                   "then: cyber-controller --flash-tails --tails-image <path.img> [--tails-sha256 <hex>]",
                   file=sys.stderr)
             return 1
-        cache = os.path.join(tempfile.gettempdir(), "cc_tails")
         try:
+            cache = sd.private_cache_dir("tails_images")
             img = download_image(info["url"], cache, on)
         except (requests.RequestException, ValueError, OSError) as exc:
             print(f"Download failed: {exc}\nDownload manually from tails.net and use --tails-image.",

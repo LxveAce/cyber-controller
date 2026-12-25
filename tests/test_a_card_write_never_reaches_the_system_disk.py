@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import plistlib
+import stat
 import threading
 from types import SimpleNamespace
 
@@ -69,11 +70,13 @@ class Device:
     records each raw write that would have reached a disk."""
 
     def __init__(self, monkeypatch, system: str, *, lsblk=None, diskutil=None,
-                 unmount_fails: str = ""):
+                 unmount_fails: str = "", mounted_again: bool = False, raw: bool = False):
         self.system = system
         self.lsblk = lsblk
         self.diskutil = diskutil or (None, None)
         self.unmount_fails = unmount_fails
+        self.mounted_again = mounted_again
+        self.unmounted: set[str] = set()
         self.started: list[list[str]] = []
         self.written: list[str] = []
         monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: system))
@@ -82,7 +85,8 @@ class Device:
         monkeypatch.setattr(sd, "subprocess", SimpleNamespace(
             run=self.run, Popen=self.popen, PIPE=-1, STDOUT=-2, DEVNULL=-3))
         monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
-        monkeypatch.setattr(sd, "_write_direct", self.raw_write)
+        if not raw:
+            monkeypatch.setattr(sd, "_write_direct", self.raw_write)
         monkeypatch.setattr(sd, "_write_windows", self.raw_write)
         monkeypatch.setattr(sd, "verify_write", lambda *_a, **_k: True)
 
@@ -107,12 +111,16 @@ class Device:
             if "-J" in argv:
                 out = json.dumps({"blockdevices": [{
                     "name": disk["name"], "mountpoint": None,
-                    "children": [{"name": c["name"], "mountpoint": c["mountpoints"][0]}
+                    "children": [{"name": c["name"],
+                                  "mountpoint": (None if c["mountpoints"][0] in self.unmounted
+                                                 else c["mountpoints"][0])}
                                  for c in disk["children"]]}]})
             else:
                 out = "\n".join(c["mountpoints"][0] for c in disk["children"]) + "\n"
         elif argv[0] == "umount" and self.unmount_fails:
             err, code = self.unmount_fails, 32
+        elif argv[0] == "umount" and not self.mounted_again:
+            self.unmounted.add(argv[1])
         elif argv[:2] == ["diskutil", "list"]:
             out = plistlib.dumps(self.diskutil[0]).decode()
         elif argv[:2] == ["diskutil", "info"]:
@@ -159,6 +167,7 @@ def write_through_tails(image, target):
 
 
 def write_through_pi_image(image, target, monkeypatch):
+    monkeypatch.setattr(sd, "sd_cache_dir", lambda: str(image.parent))
     monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
     monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
     asset = {"name": image.name, "url": "https://example.invalid/an-image.img"}
@@ -385,3 +394,140 @@ def test_a_complete_tails_download_is_kept(tmp_path, monkeypatch):
                                str(tmp_path), lambda _l: None)
     with open(out, "rb") as fh:
         assert fh.read() == b"abcdef"
+
+
+def test_a_partition_mounted_again_after_its_unmount_is_refused(monkeypatch, tmp_path):
+    device = Device(monkeypatch, "Linux", lsblk=LSBLK_CARD, mounted_again=True)
+    target = the_picked_drive("Linux")
+
+    with pytest.raises(ValueError, match="still mounted") as refused:
+        sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True)
+
+    assert "/dev/sdc1 at /media/user/DATA" in str(refused.value)
+    assert device.written == []
+
+
+CARD_SIZE = 16_000_000_000
+
+
+def a_disk(tmp_path, disk_id_hex: str):
+    """A file standing in for the card: an MBR whose disk id is *disk_id_hex*."""
+    header = bytearray(4096)
+    header[440:444] = bytes.fromhex(disk_id_hex)[::-1]
+    header[510:512] = b"\x55\xaa"
+    disk = tmp_path / "the-card"
+    disk.write_bytes(bytes(header))
+    return disk
+
+
+@pytest.fixture()
+def opened_as_listed(monkeypatch, tmp_path):
+    """The raw open and the size call are fakes; everything else of _write_direct is real.
+    Returns the disk file and the size the open device answers with, to be set by the test."""
+    answers = {"size": CARD_SIZE}
+    disk_file = {}
+
+    def open_device(path):
+        assert path == "/dev/sdc"
+        return os.open(disk_file["path"], os.O_RDWR | getattr(os, "O_BINARY", 0))
+
+    monkeypatch.setattr(sd, "_open_device", open_device)
+    monkeypatch.setattr(sd, "_device_size", lambda fd, path: answers["size"])
+    return disk_file, answers
+
+
+def test_the_opened_card_is_written_when_it_is_the_one_listed(monkeypatch, tmp_path,
+                                                               opened_as_listed):
+    disk_file, _answers = opened_as_listed
+    disk = a_disk(tmp_path, "5e6f7a8b")
+    disk_file["path"] = str(disk)
+    Device(monkeypatch, "Linux", lsblk=LSBLK_CARD, raw=True)
+    target = the_picked_drive("Linux")
+
+    assert sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True) == 0
+    assert disk.read_bytes().startswith(b"\x5a" * 4096)
+
+
+def test_a_card_of_another_size_at_open_is_refused(monkeypatch, tmp_path, opened_as_listed):
+    disk_file, answers = opened_as_listed
+    disk = a_disk(tmp_path, "5e6f7a8b")
+    before = disk.read_bytes()
+    disk_file["path"] = str(disk)
+    answers["size"] = 8_000_000_000
+    Device(monkeypatch, "Linux", lsblk=LSBLK_CARD, raw=True)
+    target = the_picked_drive("Linux")
+
+    with pytest.raises(ValueError, match="8000000000 bytes as opened"):
+        sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True)
+    assert disk.read_bytes() == before
+
+
+def test_a_card_with_another_disk_id_at_open_is_refused(monkeypatch, tmp_path,
+                                                         opened_as_listed):
+    disk_file, _answers = opened_as_listed
+    disk = a_disk(tmp_path, "deadbeef")
+    before = disk.read_bytes()
+    disk_file["path"] = str(disk)
+    Device(monkeypatch, "Linux", lsblk=LSBLK_CARD, raw=True)
+    target = the_picked_drive("Linux")
+
+    with pytest.raises(ValueError, match="different identity"):
+        sd.write_image(str(an_image(tmp_path)), target, lambda _l: None, confirmed=True)
+    assert disk.read_bytes() == before
+
+
+def test_a_regular_file_is_not_taken_for_a_disk(monkeypatch, tmp_path):
+    monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: "Linux"))
+    plain = tmp_path / "plain"
+    plain.write_bytes(b"x" * 512)
+    fd = os.open(str(plain), os.O_RDONLY)
+    try:
+        with pytest.raises(ValueError, match="not a block device"):
+            sd._device_size(fd, str(plain))
+    finally:
+        os.close(fd)
+
+
+def test_linux_opens_the_disk_exclusively(monkeypatch):
+    monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: "Linux"))
+    flags = []
+    with monkeypatch.context() as m:
+        m.setattr(sd.os, "open", lambda path, how: flags.append(how) or 7)
+        assert sd._open_device("/dev/sdc") == 7
+    assert flags[0] & os.O_EXCL
+
+
+@pytest.mark.parametrize("mode, uid, problem", [
+    (stat.S_IFDIR | 0o700, 1000, ""),
+    (stat.S_IFLNK | 0o777, 1000, "is a link"),
+    (stat.S_IFREG | 0o600, 1000, "is not a folder"),
+    (stat.S_IFDIR | 0o700, 0, "belongs to user 0, not 1000"),
+    (stat.S_IFDIR | 0o777, 1000, "can be written by others (mode 777)"),
+    (stat.S_IFDIR | 0o720, 1000, "can be written by others (mode 720)"),
+])
+def test_the_image_folder_must_be_private(mode, uid, problem):
+    assert sd._private_dir_problem(mode, uid, 1000) == problem
+
+
+def test_a_cached_image_that_changed_is_unpacked_again(tmp_path, monkeypatch, an_archive):
+    cache = tmp_path / "cache"
+    said = []
+    out = sd.decompress(str(an_archive), str(cache), said.append)
+    changed = bytearray(IMAGE_BYTES)
+    changed[100] ^= 0xFF
+    with open(out, "wb") as fh:
+        fh.write(changed)
+
+    again = sd.decompress(str(an_archive), str(cache), said.append)
+
+    with open(again, "rb") as fh:
+        assert fh.read() == IMAGE_BYTES
+    assert any("changed since it was unpacked" in line for line in said)
+
+
+def test_an_unchanged_cached_image_is_reused(tmp_path, monkeypatch, an_archive):
+    cache = tmp_path / "cache"
+    said = []
+    sd.decompress(str(an_archive), str(cache), said.append)
+    sd.decompress(str(an_archive), str(cache), said.append)
+    assert any("already unpacked" in line for line in said)

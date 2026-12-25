@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import plistlib
@@ -280,62 +279,44 @@ def test_card_swap_in_one_reader_changes_the_medium_identity(monkeypatch):
     assert first["medium_id"] != second["medium_id"]
 
 
-def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatch):
-    import builtins
+def _raw_disk(tmp_path, monkeypatch, disk_id_hex: str):
+    """A file standing in for the raw device; only its open and its size call are fakes."""
+    header = bytearray(2048)
+    header[440:444] = bytes.fromhex(disk_id_hex)
+    header[510:512] = b"\x55\xaa"
+    disk = tmp_path / "fake-disk"
+    disk.write_bytes(bytes(header))
+    monkeypatch.setattr(sd, "_open_device", lambda path: os.open(
+        str(disk), os.O_RDWR | getattr(os, "O_BINARY", 0)))
+    monkeypatch.setattr(sd, "_device_size", lambda fd, path: 2048)
+    return disk, bytes(header)
 
+
+def _listed(disk_id: str) -> "sd.DriveTarget":
+    return sd.DriveTarget.from_card({"device": "fake-disk", "size": 2048, "disk_id": disk_id})
+
+
+def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatch):
     image = tmp_path / "arch.iso"
     image.write_bytes(b"image bytes")
-    header = bytearray(1024)
-    header[440:444] = bytes.fromhex("78563412")
-    header[510:512] = b"\x55\xaa"
-
-    class FakeDisk(io.BytesIO):
-        def close(self):
-            pass
-
-    disk = FakeDisk(header + b"\x00" * 1024)
-    actual_open = builtins.open
-
-    def fake_open(path, *args, **kwargs):
-        if path == "fake-disk":
-            return disk
-        return actual_open(path, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "open", fake_open)
+    disk, header = _raw_disk(tmp_path, monkeypatch, "78563412")
     opened = []
     with pytest.raises(ValueError, match="medium"):
         sd._write_direct(str(image), "fake-disk", lambda _line: None,
-                         expected_disk_id="aabbccdd", on_open=lambda: opened.append(True))
-    assert disk.getvalue() == header + b"\x00" * 1024
+                         target=_listed("aabbccdd"), on_open=lambda: opened.append(True))
+    assert disk.read_bytes() == header
     assert opened == []
 
 
 def test_raw_handle_writes_only_after_its_medium_signature_matches(tmp_path, monkeypatch):
-    import builtins
-
     image = tmp_path / "arch.iso"
     image.write_bytes(b"image bytes")
-    header = bytearray(1024)
-    header[440:444] = bytes.fromhex("78563412")
-    header[510:512] = b"\x55\xaa"
-
-    class FakeDisk(io.BytesIO):
-        def close(self):
-            pass
-
-        def fileno(self):
-            return 1
-
-    disk = FakeDisk(header + b"\x00" * 1024)
-    actual_open = builtins.open
-    monkeypatch.setattr(builtins, "open", lambda path, *a, **k:
-                        disk if path == "fake-disk" else actual_open(path, *a, **k))
-    monkeypatch.setattr(sd.os, "fsync", lambda _fd: None)
+    disk, _header = _raw_disk(tmp_path, monkeypatch, "78563412")
     opened = []
     assert sd._write_direct(str(image), "fake-disk", lambda _line: None,
-                            expected_disk_id="12345678", on_open=lambda: opened.append(True)) == 0
+                            target=_listed("12345678"), on_open=lambda: opened.append(True)) == 0
     assert opened == [True]
-    assert disk.getvalue().startswith(b"image bytes")
+    assert disk.read_bytes().startswith(b"image bytes")
 
 
 def test_macos_external_disk_carries_volume_labels(monkeypatch):

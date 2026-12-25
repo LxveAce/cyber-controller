@@ -248,7 +248,8 @@ def test_unfinished_note_stays_with_its_medium_after_other_card_succeeds(tmp_pat
     assert "bootfs" in question
 
 
-def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_path):
+def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_path,
+                                                                        monkeypatch):
     header = bytearray(1024)
     header[440:444] = bytes.fromhex("efbeadde")
     header[510:512] = b"\x55\xaa"
@@ -259,15 +260,20 @@ def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_pat
     image.write_bytes(b"NEW-IMAGE")
     fake_drive = tmp_path / "hybrid-stick.bin"
     fake_drive.write_bytes(header)
+    monkeypatch.setattr(sd, "_device_size", lambda fd, path: len(header))
+
+    def listed(disk_id):
+        return sd.DriveTarget.from_card({"device": str(fake_drive), "size": len(header),
+                                         "disk_id": disk_id})
 
     opened = []
     with pytest.raises(ValueError, match="read a different identity for this drive"):
         _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
-                             expected_disk_id="cafebabe", on_open=lambda: opened.append(True))
+                             target=listed("cafebabe"), on_open=lambda: opened.append(True))
     assert opened == [] and fake_drive.read_bytes() == header
 
     assert _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
-                                expected_disk_id="deadbeef",
+                                target=listed("deadbeef"),
                                 on_open=lambda: opened.append(True)) == 0
     assert opened == [True]
     assert fake_drive.read_bytes().startswith(b"NEW-IMAGE")

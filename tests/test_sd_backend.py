@@ -1,7 +1,5 @@
 """SD safety checks use temporary files and never write to a card."""
 
-import os
-
 import pytest
 
 sd = pytest.importorskip("src.core.backends.sd_backend")
@@ -152,17 +150,17 @@ def test_decompress_unsupported_format_raises(tmp_path):
 def test_decompress_xz_dispatch_and_name(tmp_path, monkeypatch):
     calls = {}
 
-    def fake_xz(src, dest, on_line, on_progress):
-        calls["dest"] = dest
-        return dest
+    def fake_xz(src, fout, on_line, on_progress):
+        calls["out"] = fout
+        fout.write(b"image")
 
     monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
     (tmp_path / "kali.img.xz").write_bytes(b"archive")
     out = sd.decompress(str(tmp_path / "kali.img.xz"), str(tmp_path / "out"), lambda _l: None)
     assert out.endswith("kali.img")
-    # The image is unpacked beside its final name and moved there whole.
-    assert calls["dest"] != out
-    assert os.path.dirname(calls["dest"]) == os.path.dirname(out)
+    # The image is unpacked into a file it was handed, then moved to its name whole.
+    with open(out, "rb") as fh:
+        assert fh.read() == b"image"
 
 
 def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
@@ -170,15 +168,14 @@ def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
     # extensions.
     routed = {}
 
-    def fake_xz(src, dest, on_line, on_progress):
-        routed["dest"] = dest
-        return dest
+    def fake_xz(src, fout, on_line, on_progress):
+        routed["out"] = fout
 
     monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
     (tmp_path / "Raspyjack-v2.0.IMG.XZ").write_bytes(b"archive")
     out = sd.decompress(str(tmp_path / "Raspyjack-v2.0.IMG.XZ"), str(tmp_path / "out"), lambda _l: None)
     assert out.endswith("Raspyjack-v2.0.IMG")
-    assert "dest" in routed
+    assert "out" in routed
 
 
 def test_decompress_uppercase_img_passthrough(tmp_path):

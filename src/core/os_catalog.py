@@ -683,7 +683,6 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
                      sig: Optional[str] = None, assume_yes: bool = False, offline: bool = False) -> int:
     """Interactive CLI for ``cyber-controller --flash-os <id>``. Destructive — erases the target USB."""
     import sys
-    import tempfile
 
     def on(s: str) -> None:
         print(s)
@@ -698,8 +697,8 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
     print(f"=== Cyber Controller — flash {entry.name} to USB ===")
     print("Writes a verified bootable OS image to a removable USB. The ENTIRE target USB is erased.\n")
 
-    cache = os.path.join(tempfile.gettempdir(), f"cc_os_{entry.id}")
     try:
+        cache = sd.private_cache_dir(f"os_{entry.id}")
         prepared = prepare_os_image(entry, cache, on, local_image=image, sig_path=sig,
                                     online=not offline)
     except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:

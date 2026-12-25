@@ -14,6 +14,7 @@ Safety invariants enforced BEFORE any write:
 """
 
 import ctypes
+import errno
 import gzip
 import hashlib
 import json
@@ -22,6 +23,7 @@ import lzma
 import os
 import platform
 import re
+import stat
 import subprocess
 import tempfile
 import threading
@@ -31,9 +33,11 @@ import zipfile
 from contextlib import ExitStack
 from dataclasses import dataclass
 from subprocess import TimeoutExpired
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
+
+from src.core import kept_files
 
 log = logging.getLogger(__name__)
 Line = Callable[[str], None]
@@ -196,16 +200,20 @@ def download_image(url: str, dest_dir: str, on_line: Line,
     return dest
 
 
-def _publish(dest: str, fill: Callable[[str], None]) -> None:
-    """Have *fill* write a temporary file beside *dest*, then move it to *dest* whole.
+def _publish(dest: str, fill: Callable[[BinaryIO], None]) -> None:
+    """Have *fill* write into a new temporary file beside *dest*, then move it to *dest* whole.
 
+    *fill* gets the file ``mkstemp`` opened, and nothing is opened by its name before the move:
+    a link put in its place in between would turn a write by root onto the file it points at.
     Another job may be reading *dest*; it never sees a truncated or half-written file. What
     *fill* raises leaves *dest* as it was."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or ".",
                                prefix=os.path.basename(dest) + ".", suffix=".part")
-    os.close(fd)
     try:
-        fill(tmp)
+        with os.fdopen(fd, "wb") as f:
+            fill(f)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, dest)
     except BaseException:
         try:
@@ -227,18 +235,15 @@ def save_download(resp, dest: str, on_progress: Optional[Callable[[float], None]
         raise ValueError("download has no known content length")
     written = 0
 
-    def fill(path: str) -> None:
+    def fill(f: BinaryIO) -> None:
         nonlocal written
-        with open(path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=_CHUNK):
-                if cancelled and cancelled():
-                    raise RuntimeError("download cancelled before writing")
-                f.write(chunk)
-                written += len(chunk)
-                if on_progress and total > 0:
-                    on_progress(min(written / total, 1.0))
-            f.flush()
-            os.fsync(f.fileno())
+        for chunk in resp.iter_content(chunk_size=_CHUNK):
+            if cancelled and cancelled():
+                raise RuntimeError("download cancelled before writing")
+            f.write(chunk)
+            written += len(chunk)
+            if on_progress and total > 0:
+                on_progress(min(written / total, 1.0))
         if total and written != total:
             raise ValueError(f"incomplete download: got {written} of {total} bytes")
 
@@ -246,66 +251,60 @@ def save_download(resp, dest: str, on_progress: Optional[Callable[[float], None]
     return written
 
 
-def _decompress_xz(src: str, dest: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Decompress .xz to dest, streaming chunk-by-chunk."""
+def _copy_out(fin, fout: BinaryIO, on_progress: Optional[Callable[[float], None]],
+              total: int) -> None:
+    written = 0
+    for chunk in iter(lambda: fin.read(_CHUNK), b""):
+        fout.write(chunk)
+        written += len(chunk)
+        if on_progress and total > 0:
+            on_progress(min(written / total, 1.0))
+
+
+def _decompress_xz(src: str, fout: BinaryIO, on_line: Line,
+                   on_progress: Optional[Callable[[float], None]] = None) -> None:
+    """Decompress .xz into *fout*, streaming chunk-by-chunk."""
     on_line(f"[decompress] xz: {os.path.basename(src)}")
-    src_size = os.path.getsize(src)
-    read_total = 0
-    with lzma.open(src, "rb") as fin, open(dest, "wb") as fout:
-        while True:
-            chunk = fin.read(_CHUNK)
-            if not chunk:
-                break
-            fout.write(chunk)
-            read_total += len(chunk)
-            if on_progress and src_size > 0:
-                # compressed-read position is approximate; clamp to 1.0
-                on_progress(min(read_total / (src_size * 3), 1.0))
-    return dest
+    # The compressed size is a rough measure of the image; progress is clamped to 1.0.
+    with lzma.open(src, "rb") as fin:
+        _copy_out(fin, fout, on_progress, os.path.getsize(src) * 3)
 
 
-def _decompress_gz(src: str, dest: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Decompress .gz to dest, streaming chunk-by-chunk."""
+def _decompress_gz(src: str, fout: BinaryIO, on_line: Line,
+                   on_progress: Optional[Callable[[float], None]] = None) -> None:
+    """Decompress .gz into *fout*, streaming chunk-by-chunk."""
     on_line(f"[decompress] gz: {os.path.basename(src)}")
-    src_size = os.path.getsize(src)
-    read_total = 0
-    with gzip.open(src, "rb") as fin, open(dest, "wb") as fout:
-        while True:
-            chunk = fin.read(_CHUNK)
-            if not chunk:
-                break
-            fout.write(chunk)
-            read_total += len(chunk)
-            if on_progress and src_size > 0:
-                on_progress(min(read_total / (src_size * 3), 1.0))
-    return dest
+    with gzip.open(src, "rb") as fin:
+        _copy_out(fin, fout, on_progress, os.path.getsize(src) * 3)
 
 
-def _decompress_zip(src: str, dest: str, on_line: Line,
-                    on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Extract first .img from a zip archive, streaming."""
+def _decompress_zip(src: str, fout: BinaryIO, on_line: Line,
+                    on_progress: Optional[Callable[[float], None]] = None) -> None:
+    """Extract the first .img of a zip archive into *fout*, streaming."""
     on_line(f"[decompress] zip: {os.path.basename(src)}")
     with zipfile.ZipFile(src, "r") as zf:
         imgs = [n for n in zf.namelist() if n.lower().endswith(".img")]
         if not imgs:
             raise ValueError(f"no .img file found inside {src}")
         img_name = imgs[0]
-        info = zf.getinfo(img_name)
-        total = info.file_size
+        total = zf.getinfo(img_name).file_size
         on_line(f"[decompress] extracting {img_name} ({total} bytes)")
-        written = 0
-        with zf.open(img_name) as fin, open(dest, "wb") as fout:
-            while True:
-                chunk = fin.read(_CHUNK)
-                if not chunk:
-                    break
-                fout.write(chunk)
-                written += len(chunk)
-                if on_progress and total > 0:
-                    on_progress(min(written / total, 1.0))
-    return dest
+        with zf.open(img_name) as fin:
+            _copy_out(fin, fout, on_progress, total)
+
+
+class _Hashing:
+    """A binary file that also takes the SHA-256 and the length of what is written to it."""
+
+    def __init__(self, f: BinaryIO):
+        self._f = f
+        self.sha256 = hashlib.sha256()
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self.sha256.update(data)
+        self.size += len(data)
+        return self._f.write(data)
 
 
 def decompress(src: str, dest_dir: str, on_line: Line,
@@ -335,17 +334,32 @@ def decompress(src: str, dest_dir: str, on_line: Line,
     else:
         unpack = _decompress_zip
     # Jobs on different cards can write the same image at once. One unpacks while the other
-    # waits, then finds the finished image and reads it as it is.
+    # waits, then finds the finished image and reuses it. The card is checked against this
+    # same file afterwards, so a reused image is hashed again and must be what was unpacked.
     with _image_lock(dest):
-        source = _sha256_of(src)
-        stamp = dest + ".source"
-        if os.path.isfile(dest) and _read_stamp(stamp) == source:
-            on_line(f"[decompress] {os.path.basename(dest)} is already unpacked from this archive")
-            return dest
-        if os.path.exists(stamp):
-            os.unlink(stamp)
-        _publish(dest, lambda tmp: unpack(src, tmp, on_line, on_progress))
-        _publish(stamp, lambda tmp: _write_text(tmp, source))
+        archive = _sha256_of(src)
+        stamp_path = dest + ".source"
+        stamp = _read_stamp(stamp_path)
+        if stamp.get("archive") == archive and os.path.isfile(dest):
+            if (os.path.getsize(dest) == stamp.get("size")
+                    and _sha256_of(dest) == stamp.get("image")):
+                on_line(f"[decompress] {os.path.basename(dest)} is already unpacked from "
+                        "this archive")
+                return dest
+            on_line(f"[decompress] {os.path.basename(dest)} changed since it was unpacked; "
+                    "unpacking it again")
+        if os.path.exists(stamp_path):
+            os.unlink(stamp_path)
+        image: Dict[str, object] = {}
+
+        def fill(f: BinaryIO) -> None:
+            out = _Hashing(f)
+            unpack(src, out, on_line, on_progress)
+            image.update(image=out.sha256.hexdigest(), size=out.size)
+
+        _publish(dest, fill)
+        record = json.dumps({"archive": archive, **image}).encode("ascii")
+        _publish(stamp_path, lambda f: f.write(record))
     on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
     return dest
 
@@ -368,17 +382,18 @@ def _sha256_of(path: str) -> str:
     return h.hexdigest()
 
 
-def _read_stamp(path: str) -> str:
+def _read_stamp(path: str) -> Dict:
+    """What the stamp beside an unpacked image says it was unpacked from; empty when there is
+    no stamp or it cannot be read, which unpacks the image again."""
     try:
         with open(path, "r", encoding="ascii") as fh:
-            return fh.read().strip()
+            stamp = json.loads(fh.read())
     except FileNotFoundError:
-        return ""
-
-
-def _write_text(path: str, text: str) -> None:
-    with open(path, "w", encoding="ascii") as fh:
-        fh.write(text)
+        return {}
+    except ValueError as exc:
+        log.warning("unreadable stamp %s, unpacking again: %s", path, exc)
+        return {}
+    return stamp if isinstance(stamp, dict) else {}
 
 
 def _medium_id(disk_id, volumes) -> str:
@@ -734,14 +749,59 @@ def _validate_write_target(target: DriveTarget, cards: List[Dict]) -> Dict:
     return card
 
 
+def _open_device(path: str) -> int:
+    """Open the raw device *path* for reading and writing and return its descriptor."""
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
+    if platform.system() == "Linux":
+        # On a block device O_EXCL makes the kernel refuse the open while any partition of the
+        # disk is mounted or held, so the disk the computer runs from cannot be opened for this
+        # write whatever the listing said.
+        flags |= os.O_EXCL
+    try:
+        return os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.EBUSY:
+            raise ValueError(f"{path} is mounted or held by the system; "
+                             "nothing was written") from exc
+        raise
+
+
+def _device_size(fd: int, path: str) -> int:
+    """The size in bytes of the disk open on *fd*. Raise when it is not a disk device."""
+    mode = os.fstat(fd).st_mode
+    if platform.system() == "Darwin":
+        # /dev/rdiskN, the raw node written on macOS, is a character device, and seeking to
+        # its end gives no size; the disk ioctls give the block size and count.
+        if not stat.S_ISCHR(mode):
+            raise ValueError(f"{path} is not a raw disk device; nothing was written")
+        import fcntl
+        import struct
+        block = struct.unpack("I", fcntl.ioctl(fd, 0x40046418, b"\0" * 4))[0]
+        count = struct.unpack("Q", fcntl.ioctl(fd, 0x40086419, b"\0" * 8))[0]
+        return block * count
+    if not stat.S_ISBLK(mode):
+        raise ValueError(f"{path} is not a block device; nothing was written")
+    size = os.lseek(fd, 0, os.SEEK_END)
+    os.lseek(fd, 0, os.SEEK_SET)
+    return size
+
+
 def _write_direct(img_path: str, device: str, on_line: Line, *,
-                  expected_disk_id: str,
+                  target: DriveTarget,
                   on_progress: Optional[Callable[[float], None]] = None,
                   on_open: Optional[Callable[[], None]] = None) -> int:
+    """Write img to the raw *device* once the open device itself is shown to be *target*:
+    a disk device, of the size listed, with the disk id listed. The path alone can name
+    another disk by the time it is opened."""
     image_size = os.path.getsize(img_path)
-    with open(device, "r+b", buffering=0) as fh:
-        observed = _disk_id_from_header(fh.read(1024), expected_disk_id)
-        if observed != expected_disk_id:
+    fd = _open_device(device)
+    with os.fdopen(fd, "r+b", buffering=0) as fh:
+        size = _device_size(fh.fileno(), device)
+        if size != target.size:
+            raise ValueError(f"{device} holds {size} bytes as opened, but the chosen drive "
+                             f"held {target.size}; nothing was written")
+        observed = _disk_id_from_header(fh.read(1024), target.disk_id)
+        if observed != target.disk_id:
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
         fh.seek(0)
@@ -761,6 +821,28 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
     return 0
 
 
+def _linux_mounts(device: str) -> List[Tuple[str, str]]:
+    """Each (partition, mount point) mounted from *device*, as lsblk lists them."""
+    try:
+        r = subprocess.run(["lsblk", "-J", "-o", "NAME,MOUNTPOINT", device],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, TimeoutExpired) as exc:
+        raise ValueError(f"could not list the mounts on {device}: {exc}; "
+                         "nothing was written") from exc
+    if r.returncode != 0:
+        raise ValueError(f"could not list the mounts on {device}: "
+                         f"{(r.stderr or '').strip() or 'lsblk failed'}; nothing was written")
+    try:
+        nodes = list(json.loads(r.stdout).get("blockdevices") or [])
+    except ValueError as exc:
+        raise ValueError(f"could not read the mounts on {device}: {exc}; "
+                         "nothing was written") from exc
+    for node in nodes:
+        nodes.extend(node.get("children") or [])
+    return [(f"/dev/{node.get('name')}", node["mountpoint"])
+            for node in nodes if node.get("mountpoint")]
+
+
 def _unmount_or_refuse(device: str, on_line: Line) -> None:
     """Unmount every volume on *device*. Raise, naming what is still mounted and what the
     system said holds it, when any volume stays mounted: a raw write under a mounted volume
@@ -778,27 +860,7 @@ def _unmount_or_refuse(device: str, on_line: Line) -> None:
                              "nothing was written")
         return
     on_line(f"[sd] unmounting partitions on {device}...")
-    try:
-        r = subprocess.run(["lsblk", "-J", "-o", "NAME,MOUNTPOINT", device],
-                           capture_output=True, text=True, timeout=10)
-    except (OSError, TimeoutExpired) as exc:
-        raise ValueError(f"could not list the mounts on {device}: {exc}; "
-                         "nothing was written") from exc
-    if r.returncode != 0:
-        raise ValueError(f"could not list the mounts on {device}: "
-                         f"{(r.stderr or '').strip() or 'lsblk failed'}; nothing was written")
-    try:
-        nodes = list(json.loads(r.stdout).get("blockdevices") or [])
-    except ValueError as exc:
-        raise ValueError(f"could not read the mounts on {device}: {exc}; "
-                         "nothing was written") from exc
-    for node in nodes:
-        nodes.extend(node.get("children") or [])
-    for node in nodes:
-        mount = node.get("mountpoint")
-        if not mount:
-            continue
-        part = f"/dev/{node.get('name')}"
+    for part, mount in _linux_mounts(device):
         try:
             u = subprocess.run(["umount", mount], capture_output=True, text=True, timeout=10)
         except (OSError, TimeoutExpired) as exc:
@@ -808,17 +870,24 @@ def _unmount_or_refuse(device: str, on_line: Line) -> None:
             said = (u.stderr or u.stdout or "").strip() or f"umount exited {u.returncode}"
             raise ValueError(f"could not unmount {part} at {mount}: {said}; "
                              "nothing was written")
+    # A partition mounted at two places, or mounted again by a desktop automounter, is still
+    # mounted after its umount succeeded.
+    left = _linux_mounts(device)
+    if left:
+        raise ValueError("still mounted after unmounting: "
+                         + ", ".join(f"{part} at {mount}" for part, mount in left)
+                         + "; nothing was written")
 
 
 def _write_posix(img_path: str, device: str, on_line: Line,
                  on_progress: Optional[Callable[[float], None]] = None,
                  on_open: Optional[Callable[[], None]] = None, *,
-                 expected_disk_id: str) -> int:
+                 target: DriveTarget) -> int:
     """Unmount *device* and write img to it on Linux or macOS. Returns exit code."""
     _unmount_or_refuse(device, on_line)
     # macOS: rdiskN is the raw (unbuffered) device.
     raw_dev = device.replace("/dev/disk", "/dev/rdisk") if platform.system() == "Darwin" else device
-    return _write_direct(img_path, raw_dev, on_line, expected_disk_id=expected_disk_id,
+    return _write_direct(img_path, raw_dev, on_line, target=target,
                          on_progress=on_progress, on_open=on_open)
 
 
@@ -1005,12 +1074,14 @@ def write_image(img_path: str, target: DriveTarget, on_line: Line,
 
     system = platform.system()
     if system == "Windows":
+        # The Windows writer reads the disk id from the open handle; this code has no size
+        # call for a handle, so the size is checked only against the second listing.
         return _write_windows(img_path, target.device, on_line, on_progress, on_open=on_open,
                               volume_paths=card.get("volume_paths") or [],
                               expected_disk_id=target.disk_id)
     if system in ("Linux", "Darwin"):
         return _write_posix(img_path, target.device, on_line, on_progress, on_open=on_open,
-                            expected_disk_id=target.disk_id)
+                            target=target)
     on_line(f"[error] unsupported platform for SD write: {system}")
     return 1
 
@@ -1163,10 +1234,45 @@ def verify_write(img_path: str, device: str, on_line: Line,
 
 
 def sd_cache_dir() -> str:
-    """Return (and create) the temp cache directory for Pi image downloads."""
-    d = os.path.join(tempfile.gettempdir(), "uf_sd_images")
-    os.makedirs(d, exist_ok=True)
+    """Return the folder Pi images are downloaded and unpacked in, made on first use."""
+    return private_cache_dir("sd_images")
+
+
+def private_cache_dir(name: str) -> str:
+    """The folder *name* in the app's own folder for this account, made on first use and
+    checked to be private.
+
+    Images to be written to a drive are kept here, not in the shared temp folder: on Linux and
+    macOS a drive is written as root, and a folder another account made or can write in would
+    let that account swap the image or plant a link that root then writes through."""
+    d = kept_files.Kept(name, "").folder()
+    _require_private_dir(d)
     return d
+
+
+def _require_private_dir(path: str) -> None:
+    """Refuse *path* unless it is a real folder of the effective user that no one else can
+    write in. POSIX only: on Windows the app's folder is in the person's own profile, and
+    ``kept_files`` keeps it to the account with an owner-only ACL."""
+    if os.name != "posix":
+        return
+    st = os.lstat(path)
+    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid())
+    if problem:
+        raise ValueError(f"refusing the image folder {path}: it {problem}")
+
+
+def _private_dir_problem(mode: int, uid: int, euid: int) -> str:
+    """What makes a folder with *mode* and owner *uid* unsafe for user *euid*; "" for none."""
+    if stat.S_ISLNK(mode):
+        return "is a link"
+    if not stat.S_ISDIR(mode):
+        return "is not a folder"
+    if uid != euid:
+        return f"belongs to user {uid}, not {euid}"
+    if mode & 0o022:
+        return f"can be written by others (mode {stat.S_IMODE(mode):o})"
+    return ""
 
 
 def flash_sd(profile_id: str, asset: Dict, target: DriveTarget, on_line: Line,
