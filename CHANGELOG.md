@@ -7,7 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
-- Evidence, under Analyze, lists a drive's saved alert evidence, its alert history and the recordings they refer to, with how many notices were delayed, dropped or suppressed. A reviewed export saves the listed rows as a private JSON file that holds no address and no network or device name.
+- Evidence, under Analyze, reviews what was saved: the latest drive or another saved recording, recent drive notices or recent survey notices. It shows how many alert candidates were queued over a second or dropped, how many notices were suppressed and what a recording lost, and lists a saved recording's references. A redacted export saves a fixed set of fields from each row shown as a private JSON file. Names, addresses, locations, source IDs and report text are left out.
 
 ### Fixed
 
