@@ -94,7 +94,7 @@ def test_a_web_lockout_dated_in_the_future_lasts_one_cooldown(state, monkeypatch
     now = 1_700_000_000.0
     monkeypatch.setattr(pk, "_now", lambda: now + 365 * 86400)
     for _ in range(pk._LOCKOUT_AFTER):
-        web_lockout.record_failure("127.0.0.1")
+        web_lockout.take_attempt("127.0.0.1")
 
     monkeypatch.setattr(pk, "_now", lambda: now)        # the clock went back a year
     assert web_lockout.status("127.0.0.1")["remaining_secs"] == pk._LOCKOUT_BASE_SECS
@@ -107,12 +107,14 @@ HERE = "127.0.0.1"
 
 
 def kept(count: str) -> bytes:
-    return ('{"clients": {"%s": %s}}' % (HERE, count)).encode()
+    return ('{"counts": {"this computer": %s}}' % count).encode()
 
 
 @pytest.mark.parametrize("written", [
-    b"{", b"[]", b'{"clients": []}',
+    b"{", b"[]", b'{"counts": []}',
     b'{"failed_attempts": 9, "last_failure_ts": 0}',
+    b'{"clients": {"127.0.0.1": {"failed_attempts": 9, "last_failure_ts": 0}}}',
+    b'{"counts": {"10.0.0.9": {"failed_attempts": 9, "last_failure_ts": 0}}}',
     kept('{"failed_attempts": "9", "last_failure_ts": 0}'),
     kept('{"failed_attempts": true, "last_failure_ts": 0}'),
     kept('{"failed_attempts": 1000001, "last_failure_ts": 0}'),
@@ -120,15 +122,16 @@ def kept(count: str) -> bytes:
     kept('{"failed_attempts": 9, "last_failure_ts": -1}'),
     kept('{"failed_attempts": 9, "last_failure_ts": 0}') + b" " * 40000],
     ids=["not JSON", "a list", "a table that is a list", "the one count of an older version",
+         "the table by address of an older version", "a count of an address never known",
          "a count that is text", "a count that is true", "a count beyond the limit",
          "a count below zero", "a time before time", "a file too large"])
 def test_a_count_file_that_is_not_one_reads_as_no_failures_and_is_replaced(state, written):
     (state / "web_lockout.json").write_bytes(written)
 
     assert web_lockout.status(HERE) == {"failed_attempts": 0, "locked": False,
-                                        "remaining_secs": 0}
+                                        "remaining_secs": 0, "shared": False}
 
-    web_lockout.record_failure(HERE)
+    web_lockout.take_attempt(HERE)
     assert web_lockout.status(HERE)["failed_attempts"] == 1
 
 
@@ -136,6 +139,6 @@ def test_the_web_count_stops_at_its_limit(state):
     (state / "web_lockout.json").write_bytes(
         kept('{"failed_attempts": %d, "last_failure_ts": %d}' % (pk._MAX_COUNTER, pk._now())))
 
-    web_lockout.record_failure(HERE)
+    web_lockout.take_attempt(HERE)
 
     assert web_lockout.status(HERE)["failed_attempts"] == pk._MAX_COUNTER

@@ -120,7 +120,7 @@ def test_the_new_password_is_not_taken_for_the_current_one(rig):
 
 
 def test_the_current_password_sets_a_new_one_and_starts_the_count_again(rig):
-    web_lockout.record_failure("127.0.0.1")
+    web_lockout.take_attempt("127.0.0.1")
 
     answer = rig.change({**CHANGES["set"], "current_password": PASS})
 
@@ -152,7 +152,7 @@ def test_a_locked_sign_in_refuses_the_change_even_with_the_current_password(rig,
     for _ in range(50):
         if web_lockout.status("127.0.0.1")["locked"]:
             break
-        web_lockout.record_failure("127.0.0.1")
+        web_lockout.take_attempt("127.0.0.1")
     locked = web_lockout.status("127.0.0.1")
     assert locked["locked"], "the web sign-in did not lock"
 

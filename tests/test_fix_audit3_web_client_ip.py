@@ -64,9 +64,10 @@ def _client_trusting_localhost(monkeypatch, tmp_path, clock):
     # and lock the sign-in of every web test after it.
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     # Take that count out of the decision, so that only the limiter per address is at work.
-    monkeypatch.setattr(app_mod.web_lockout, "status",
-                        lambda _address: {"locked": False, "remaining_secs": 0,
-                                                 "failed_attempts": 0})
+    open_count = {"locked": False, "remaining_secs": 0, "failed_attempts": 0, "shared": False}
+    monkeypatch.setattr(app_mod.web_lockout, "status", lambda _address: open_count)
+    monkeypatch.setattr(app_mod.web_lockout, "take_attempt", lambda _address: open_count)
+    monkeypatch.setattr(app_mod.web_lockout, "record_success", lambda _address: None)
     dm, fe = DeviceManager(), FlashEngine()
     bus = EventBus()
     pool = TargetPool(bus)

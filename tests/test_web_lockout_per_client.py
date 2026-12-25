@@ -1,8 +1,12 @@
-"""Wrong web passwords lock out the address they came from, and only that address. The owner
-signing in from another address is never refused because someone else guessed."""
+"""Wrong web passwords lock out the addresses that have not signed in before, together, and only
+those. The owner signing in from an address that signed in before, or at this computer, is never
+refused because someone else guessed. Each sign-in takes its attempt before the password is
+checked, so sign-ins sent together cannot all pass the cooldown test."""
 from __future__ import annotations
 
 import base64
+import threading
+import time
 
 import pytest
 
@@ -15,13 +19,14 @@ from src.ui.web.app import create_app
 
 GUESSER = "192.168.4.66"
 OWNER = "192.168.4.10"
+PASS = "test-pass-123"
 
 
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
-    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    monkeypatch.setenv("CC_WEB_PASS", PASS)
     return tmp_path
 
 
@@ -39,75 +44,82 @@ def sign_in(app, address: str, password: str):
                       environ_base={"REMOTE_ADDR": address})
 
 
-def test_a_guesser_locked_out_does_not_lock_out_the_owner(state):
+def test_a_guesser_locked_out_does_not_lock_out_a_known_owner(state):
     app = server()
+    assert sign_in(app, OWNER, PASS).status_code == 302
     for _ in range(pk._LOCKOUT_AFTER):
         assert sign_in(app, GUESSER, "wrong").status_code == 401
 
-    assert sign_in(app, OWNER, "test-pass-123").status_code == 302
-    refused = sign_in(app, GUESSER, "test-pass-123")
+    assert sign_in(app, OWNER, PASS).status_code == 302
+    refused = sign_in(app, GUESSER, PASS)
     assert refused.status_code == 429 and b"Locked" in refused.data
-    assert web_lockout.status(GUESSER)["locked"] is True
-    assert web_lockout.status(OWNER) == {"failed_attempts": 0, "locked": False,
-                                         "remaining_secs": 0}
 
 
-def test_the_owner_signing_in_does_not_clear_the_guessers_count(state):
+def test_the_owner_at_this_computer_is_not_refused(state):
     app = server()
     for _ in range(pk._LOCKOUT_AFTER):
         sign_in(app, GUESSER, "wrong")
 
-    sign_in(app, OWNER, "test-pass-123")
+    assert sign_in(app, "127.0.0.1", PASS).status_code == 302
+
+
+def test_a_new_address_refused_is_told_where_it_can_sign_in(state):
+    app = server()
+    for _ in range(pk._LOCKOUT_AFTER):
+        sign_in(app, GUESSER, "wrong")
+
+    refused = sign_in(app, "192.168.4.77", PASS)
+
+    words = refused.get_data(as_text=True)
+    assert refused.status_code == 429
+    assert "a device that has signed in here before" in words
+    assert "at this computer" in words
+
+
+def test_the_owner_signing_in_does_not_clear_the_guessers_count(state):
+    app = server()
+    sign_in(app, OWNER, PASS)
+    for _ in range(pk._LOCKOUT_AFTER):
+        sign_in(app, GUESSER, "wrong")
+
+    sign_in(app, OWNER, PASS)
 
     assert web_lockout.status(GUESSER)["failed_attempts"] == pk._LOCKOUT_AFTER
 
 
-def test_an_address_lock_survives_a_restart(state):
+def test_a_lock_survives_a_restart(state):
+    sign_in(server(), OWNER, PASS)
     for _ in range(pk._LOCKOUT_AFTER):
         sign_in(server(), GUESSER, "wrong")
 
-    assert sign_in(server(), GUESSER, "test-pass-123").status_code == 429
-    assert sign_in(server(), OWNER, "test-pass-123").status_code == 302
+    assert sign_in(server(), GUESSER, PASS).status_code == 429
+    assert sign_in(server(), OWNER, PASS).status_code == 302
 
 
-def test_ipv6_addresses_of_one_network_share_a_count(state):
-    for host in range(pk._LOCKOUT_AFTER):
-        web_lockout.record_failure(f"2001:db8:1:2::{host + 1}")
+def test_parallel_wrong_sign_ins_are_held_to_the_limit(state):
+    app = server()
+    creds = app.extensions["cc_web_credentials"]
+    checked = []
+    real = creds.verify_generation
 
-    assert web_lockout.status("2001:db8:1:2::ffff")["locked"] is True
-    assert web_lockout.status("2001:db8:1:3::1")["locked"] is False
+    def slow(*args, **kwargs):
+        checked.append(1)
+        time.sleep(0.3)     # as long as a real check of the password takes, and more
+        return real(*args, **kwargs)
+    creds.verify_generation = slow
 
+    answers = []
+    start = threading.Barrier(20)
 
-def test_addresses_past_the_table_share_one_count(state, monkeypatch):
-    monkeypatch.setattr(web_lockout, "_MAX_CLIENTS", 4)
-    for n in range(4):
-        for _ in range(pk._LOCKOUT_AFTER):
-            web_lockout.record_failure(f"10.0.0.{n + 1}")
+    def answer():
+        start.wait()
+        answers.append(sign_in(app, GUESSER, "wrong").status_code)
+    threads = [threading.Thread(target=answer) for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
 
-    for n in range(pk._LOCKOUT_AFTER):
-        web_lockout.record_failure(f"10.0.1.{n + 1}")
-
-    # Every address beyond the table is charged to the one shared count, so a guesser with
-    # many addresses is held to the table's size times one address's allowance.
-    assert web_lockout.status("10.0.2.1")["locked"] is True
-    assert web_lockout.status("10.0.0.1")["locked"] is True
-
-
-def test_counts_past_their_keeping_time_are_forgotten_and_make_room(state, monkeypatch):
-    monkeypatch.setattr(web_lockout, "_MAX_CLIENTS", 2)
-    now = 1_700_000_000.0
-    monkeypatch.setattr(pk, "_now", lambda: now)
-    web_lockout.record_failure("10.0.0.1")
-    for _ in range(pk._LOCKOUT_AFTER):
-        web_lockout.record_failure("10.0.0.2")
-
-    monkeypatch.setattr(pk, "_now", lambda: now + web_lockout._RETAIN_SECS - 1)
-    web_lockout.record_failure("10.0.0.3")
-    assert web_lockout.status("10.0.0.4")["failed_attempts"] == 1, "the table was not full"
-
-    monkeypatch.setattr(pk, "_now", lambda: now + web_lockout._RETAIN_SECS + 1)
-    web_lockout.record_failure("10.0.0.5")
-
-    assert web_lockout.status("10.0.0.5")["failed_attempts"] == 1
-    assert web_lockout.status("10.0.0.2")["failed_attempts"] == 0
-    assert web_lockout.status("10.0.0.1")["failed_attempts"] == 0
+    assert len(answers) == 20
+    assert len(checked) == pk._LOCKOUT_AFTER, "more sign-ins were checked than the limit allows"
+    assert web_lockout.status(GUESSER)["failed_attempts"] == pk._LOCKOUT_AFTER

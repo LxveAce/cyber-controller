@@ -1,4 +1,4 @@
-"""The web login's own count of failed sign-ins, kept per client address.
+"""The web login's own count of failed sign-ins.
 
 It is kept in a file, so a program that restarts the server and goes on guessing gains nothing.
 It is not the access gate's count. A web password guessed wrong from the network must not lock
@@ -6,16 +6,14 @@ the owner out of the unlock at the machine, and a wrong password at the machine 
 the web login. The cooldown is the gate's: nothing after five failures in a row, then 30 seconds,
 doubling to an hour.
 
-Each address has its own count, so a guesser locks out only itself and the owner signing in from
-elsewhere is never refused for it. An IPv6 client is counted by its /64, the block one host is
-usually given whole.
+Every address that has not signed in before shares one count, so a guesser on any number of
+addresses gets one allowance in all. The last ``_MAX_KNOWN`` addresses that signed in (an IPv6
+one by its /64) and this computer each keep a count of their own, and are never refused for the
+guesser. The owner at an address that never signed in is refused while the shared count is
+locked: that is the price of a limit that does not depend on the address.
 
-The table has a size. At most ``_MAX_CLIENTS`` addresses keep a count of their own, and every
-other address shares one count, so a guesser holding any number of addresses is held to
-``_MAX_CLIENTS + 1`` addresses' allowance. The last ``_MAX_KNOWN`` addresses that signed in are
-always counted on their own, so a table filled by guessers never puts the owner in the shared
-count. A count, the shared one too, is forgotten only once its last failure is ``_RETAIN_SECS``
-old, whether or not it reached the lockout.
+A sign-in takes its attempt before the password is checked, in one step with the cooldown test,
+and a right password gives it back. Tested after the check, sign-ins sent together all passed.
 """
 
 from __future__ import annotations
@@ -34,17 +32,17 @@ from src.security.encrypted_storage import parse_bounded_json
 from src.security.win_acl import owner_only, secure_dir
 
 _NAME = "web_lockout.json"
-_MAX_CLIENTS = 256
 _MAX_KNOWN = 16
-# Forgetting sooner than this would pay a guesser for waiting. An address quiet below the
-# lockout and then forgotten has had at most four guesses in a day; one that keeps guessing
-# while locked gets about thirty-four, five, then one at the end of each cooldown up to the
-# hour. Forgetting a count that reached the lockout is no gift either: it starts again at five.
-# A full table of fresh counts sends new addresses to the shared count, never a known one.
-_RETAIN_SECS = 24 * 3600
-# The shared count of every address past the table. Not an address, so no client can be it.
 _OTHERS = "others"
-_MAX_BYTES = 128 * (_MAX_CLIENTS + _MAX_KNOWN + 1) + 64 * _MAX_KNOWN + 64
+# Behind a proxy on this computer that is not named as trusted, every client arrives from
+# loopback and shares this count. That is how every client was counted before counts were kept
+# apart, and it is still one count with the same cooldown, so the limit holds.
+_HERE = "this computer"
+# A shared count that never forgot would leave every new device one try an hour for good after
+# a single attack, since no sign-in resets it. A day of quiet is longer than the longest cooldown,
+# so a guesser who waits a day for five more tries gets fewer than one who keeps guessing.
+_RETAIN_SECS = 24 * 3600
+_MAX_BYTES = 128 * (_MAX_KNOWN + 2) + 64 * _MAX_KNOWN + 64
 _LOCK = threading.Lock()
 _EMPTY = {"failed_attempts": 0, "last_failure_ts": 0}
 
@@ -53,16 +51,17 @@ def _path() -> Path:
     return pk._config_path().with_name(_NAME)
 
 
-def client_key(address: str) -> str:
-    """The name *address* is counted under: an IPv4 address as it is, an IPv6 one by its /64,
-    and anything that is not an address as itself."""
+def _client(address: str) -> str:
+    """*address* as it is remembered: this computer as one, an IPv6 address by its /64."""
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return str(address)
+    if parsed.version == 6 and parsed.ipv4_mapped is not None:
+        parsed = parsed.ipv4_mapped
+    if parsed.is_loopback:
+        return _HERE
     if parsed.version == 6:
-        if parsed.ipv4_mapped is not None:
-            return str(parsed.ipv4_mapped)
         return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
     return str(parsed)
 
@@ -79,8 +78,8 @@ def _count(kept: object) -> dict | None:
 
 
 def _read() -> tuple[dict[str, dict], list[str]]:
-    """Every count kept by client key, and the addresses that signed in last, newest first.
-    Both empty when there is no file, or one that is not what this app writes."""
+    """The counts by slot and the addresses that signed in last, newest first. Both empty when
+    there is no file, or one that is not what this app writes."""
     path = _path()
     try:
         if path.stat().st_size > _MAX_BYTES:
@@ -90,17 +89,14 @@ def _read() -> tuple[dict[str, dict], list[str]]:
         return {}, []
     if type(kept) is not dict:
         return {}, []
-    clients, known = kept.get("clients"), kept.get("known", [])
-    if (type(clients) is not dict or len(clients) > _MAX_CLIENTS + _MAX_KNOWN + 1
-            or type(known) is not list or len(known) > _MAX_KNOWN
-            or not all(type(k) is str for k in known)):
+    counts, known = kept.get("counts"), kept.get("known", [])
+    if (type(counts) is not dict or type(known) is not list or len(known) > _MAX_KNOWN
+            or not all(type(k) is str for k in known)
+            or not set(counts) <= {_OTHERS, _HERE, *known}):
         return {}, []
-    table = {}
-    for key, value in clients.items():
-        count = _count(value)
-        if type(key) is not str or count is None:
-            return {}, []
-        table[key] = count
+    table = {key: _count(value) for key, value in counts.items()}
+    if None in table.values():
+        return {}, []
     return table, known
 
 
@@ -110,7 +106,7 @@ def _write(table: dict[str, dict], known: list[str]) -> None:
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as out:
-            out.write(json.dumps({"clients": table, "known": known}).encode("utf-8"))
+            out.write(json.dumps({"counts": table, "known": known}).encode("utf-8"))
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, path)
@@ -123,55 +119,73 @@ def _write(table: dict[str, dict], known: list[str]) -> None:
     owner_only(path)
 
 
-def _slot(table: dict[str, dict], known: list[str], key: str) -> str:
-    """The key *key* is counted under: its own, or the shared one when the table is full.
-    Counts past their keeping time are dropped from *table* first."""
-    now = pk._now()
-    for old in [k for k, c in table.items() if now - c["last_failure_ts"] > _RETAIN_SECS]:
-        del table[old]
-    if key in table or key in known:
-        return key
-    strangers = sum(1 for k in table if k != _OTHERS and k not in known)
-    return key if strangers < _MAX_CLIENTS else _OTHERS
+def _slot(address: str, known: list[str]) -> str:
+    client = _client(address)
+    return client if client == _HERE or client in known else _OTHERS
+
+
+def _current(table: dict[str, dict], slot: str) -> dict:
+    count = dict(table.get(slot, _EMPTY))
+    if pk._now() - count["last_failure_ts"] > _RETAIN_SECS:
+        return dict(_EMPTY)
+    return count
+
+
+def _status(count: dict, slot: str) -> dict:
+    remaining = pk._lockout_remaining(count)
+    return {"failed_attempts": count["failed_attempts"], "locked": remaining > 0,
+            "remaining_secs": remaining, "shared": slot == _OTHERS}
 
 
 def status(address: str) -> dict:
-    """``{"failed_attempts", "locked", "remaining_secs"}`` for sign-ins from *address*."""
+    """``{"failed_attempts", "locked", "remaining_secs", "shared"}`` for sign-ins from
+    *address*; ``shared`` is true for an address counted with every other new one."""
     with _LOCK:
         table, known = _read()
-        slot = _slot(table, known, client_key(address))
-        count = table.get(slot, dict(_EMPTY))
-        now = pk._now()
-        if count["last_failure_ts"] > now:
+        slot = _slot(address, known)
+        count = _current(table, slot)
+        if count["last_failure_ts"] > pk._now():
             # The clock went back since the failure. The wait is one cooldown from now, and that
             # is written down, or it would start again at every look.
-            count["last_failure_ts"] = now
+            count["last_failure_ts"] = pk._now()
             table[slot] = count
             with contextlib.suppress(OSError):
                 _write(table, known)
-        remaining = pk._lockout_remaining(count)
-    return {"failed_attempts": count["failed_attempts"], "locked": remaining > 0,
-            "remaining_secs": remaining}
+        return _status(count, slot)
 
 
-def record_failure(address: str) -> None:
-    """A sign-in from *address* with a wrong name or password was made."""
+def take_attempt(address: str) -> dict:
+    """Count a sign-in from *address* before its password is checked, unless its count is
+    locked. Returns the status the sign-in met: ``locked`` true when it is refused and nothing
+    was counted, false when its attempt was counted."""
     with _LOCK:
         table, known = _read()
-        slot = _slot(table, known, client_key(address))
-        count = table.get(slot, _EMPTY)
-        table[slot] = {"failed_attempts": min(count["failed_attempts"] + 1, pk._MAX_COUNTER),
-                       "last_failure_ts": pk._now()}
-        _write(table, known)
+        slot = _slot(address, known)
+        count = _current(table, slot)
+        met = _status(count, slot)
+        if not met["locked"]:
+            table[slot] = {"failed_attempts": min(count["failed_attempts"] + 1, pk._MAX_COUNTER),
+                           "last_failure_ts": pk._now()}
+            _write(table, known)
+        return met
 
 
 def record_success(address: str) -> None:
-    """A sign-in from *address* succeeded: its count starts again, and it is known from now on.
-    The shared count is left as it is: one address knowing the password says nothing of the
-    others."""
-    key = client_key(address)
+    """A sign-in from *address* had the right password. Its own count starts again, or the
+    shared count gets back the one attempt it took, and the address is known from now on."""
     with _LOCK:
         table, known = _read()
-        now_known = [key, *(k for k in known if k != key)][:_MAX_KNOWN]
-        if table.pop(key, None) is not None or now_known != known:
-            _write(table, now_known)
+        before = (json.dumps(table, sort_keys=True), known)
+        slot = _slot(address, known)
+        if slot == _OTHERS:
+            if slot in table:
+                taken = table[slot]
+                table[slot] = {**taken, "failed_attempts": max(taken["failed_attempts"] - 1, 0)}
+        else:
+            table.pop(slot, None)
+        client = _client(address)
+        if client != _HERE:
+            known = [client, *(k for k in known if k != client)][:_MAX_KNOWN]
+        table = {k: v for k, v in table.items() if k in (_OTHERS, _HERE, *known)}
+        if (json.dumps(table, sort_keys=True), known) != before:
+            _write(table, known)

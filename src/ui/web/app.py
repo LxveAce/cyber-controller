@@ -470,6 +470,16 @@ def create_app(
             g._csp_nonce = nonce
         return nonce
 
+    def _locked_words(lockout: dict) -> str:
+        """What a refused sign-in is told: when to try again, and, for an address counted with
+        every other new one, where the owner can sign in meanwhile."""
+        words = f"Locked: too many failed attempts. Try again in {lockout['remaining_secs']}s."
+        if lockout.get("shared"):
+            words += (" Wrong passwords from addresses that have not signed in here before are"
+                      " counted together. To sign in now, use a device that has signed in here"
+                      " before, or sign in at this computer.")
+        return words + "\n"
+
     def requires_auth(f):
         @functools.wraps(f)
         def decorated(*args, **kwargs):
@@ -486,15 +496,15 @@ def create_app(
                 return Response("Too many attempts. Try again later.\n", 429)
             # Restarting resets the per-IP limiter. The web login has a separate persistent
             # lockout so failed guesses here can't lock the local access gate or vice versa.
-            # It is kept per address: a guesser's failures refuse only the guesser.
-            lockout = web_lockout.status(ip)
+            auth = request.authorization
+            # Browsers often send a first request without credentials. Counting it would
+            # let anyone lock the login just by linking to the page. A sign-in that presents
+            # a password takes its attempt first, so sign-ins sent together are each counted
+            # before any is checked; a right password gives the attempt back.
+            lockout = web_lockout.take_attempt(ip) if auth else web_lockout.status(ip)
             if lockout["locked"]:
                 _audit_counted("web_auth_locked", remaining=lockout["remaining_secs"])
-                return Response(
-                    f"Locked: too many failed attempts. Try again in {lockout['remaining_secs']}s.\n",
-                    429,
-                )
-            auth = request.authorization
+                return Response(_locked_words(lockout), 429)
             # Verify and read the generation together. A concurrent password change mustn't
             # stamp a session for the new password after verifying the old one.
             login_generation = creds.verify_generation(auth.username, auth.password) if auth else None
@@ -508,10 +518,6 @@ def create_app(
                 session["cred_gen"] = login_generation
                 _audit("web_auth_ok", user=auth.username)
                 return f(*args, **kwargs)
-            # Browsers often send a first request without credentials. Counting it would
-            # let anyone lock the login just by linking to the page.
-            if auth:
-                web_lockout.record_failure(ip)
             # A mistyped username could be a password. Record only a known name.
             named = bool(auth) and hmac.compare_digest(
                 (auth.username or "").encode("utf-8"), creds.username.encode("utf-8"))
@@ -3410,19 +3416,20 @@ def create_app(
         from src.security import web_auth
         data = _json_body()
         ip = _client_ip()
-        lockout = web_lockout.status(ip)
+        current = data.get("current_password")
+        typed = isinstance(current, str) and bool(current)
+        # A typed password takes its attempt before it is checked, as a sign-in does.
+        lockout = web_lockout.take_attempt(ip) if typed else web_lockout.status(ip)
         if lockout["locked"]:
             _audit_counted("web_password_refused", why="locked",
                            remaining=lockout["remaining_secs"])
             return jsonify({"error": "The web sign-in is locked after too many failed attempts. "
                                      f"Try again in {lockout['remaining_secs']}s. "
                                      "Nothing was changed."}), 429
-        current = data.get("current_password")
-        if not isinstance(current, str) or not current:
+        if not typed:
             return jsonify({"error": "Type the current web login password to change it. "
                                      "Nothing was changed."}), 403
         if not creds.verify(creds.username, current):
-            web_lockout.record_failure(ip)
             _audit_counted("web_password_refused", user=session.get("user"), why="wrong")
             return jsonify({"error": "That is not the current web login password. "
                                      "Nothing was changed."}), 403
