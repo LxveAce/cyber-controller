@@ -9,7 +9,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
 - Evidence, under Analyze, reviews the latest or another saved Drive recording, recent Drive notices, or recent survey notices. It shows how many alert candidates were queued over a second or dropped, how many notices were suppressed and what a recording lost, and lists a saved recording's references. A redacted export saves a fixed set of fields from each row shown as a private JSON file. Names, addresses, locations, source IDs and report text are left out.
 - The workspace's status line counts recordings, running jobs and transmissions as the app reads them. A `+` after a count means it may be higher, and "Unknown" means there is no reliable count.
-- The dock's Tasks, Log and Alerts panes show running tasks, recent log entries and current alerts, and a task that can be stopped has a Stop button. They used to say they were unavailable.
+- The dock's Tasks, Log and Alerts panes show running tasks, recent log headings (time, level and source) with launcher faults, and current alerts. A task that can be stopped has a Stop button. They used to say they were unavailable.
 - A command still in flight when you leave its page is noted on the next page: its result was not seen, and you are asked to check before repeating it.
 
 
