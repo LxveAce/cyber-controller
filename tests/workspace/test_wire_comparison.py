@@ -145,6 +145,16 @@ def test_the_unknown_count_follows_the_one_label_rule(opened):
     assert counts == [0, 0, 1, 2, 3]
 
 
+def test_bluetooth_rows_do_not_change_the_unknown_wifi_count(opened):
+    send, store, _, _headers = opened
+    wifi = sighting(1, auth="")
+    a = save(store, [wifi])
+    b = save(store, [wifi, sighting(2, kind="ble", auth=""), sighting(3, kind="bt", auth="unknown")])
+    sources = send(COMPARE, dict(a=a, b=b, ticket=1)).json["result"]["sources"]
+    assert sources["B"]["kinds"] == {"wifi": 1, "ble": 1, "bt": 1}
+    assert (sources["A"]["unknown"], sources["B"]["unknown"]) == (1, 1)
+
+
 def test_counts_grade_findings_peaks_and_estimates(opened):
     send, store, (a, _, broken, hidden), _headers = opened
     result = send(READ, request_for(a)).json["result"]

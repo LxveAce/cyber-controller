@@ -67,6 +67,34 @@ def test_an_alert_is_one_marker_at_its_last_revision(tmp_path):
     ]
 
 
+def test_alert_revisions_across_pages_leave_one_marker_at_the_last_position(tmp_path):
+    store = SessionStore(tmp_path)
+    sid = store.create("live", "Alerts").id
+    store.append(sid, "alerts", [
+        dict(id="a", receiver=dict(lat=1, lon=2), time_utc=i, label="First page")
+        for i in range(layers._BATCH)
+    ])
+    store.append(sid, "alerts", [
+        dict(id="a", receiver=dict(lat=3, lon=4), time_utc=layers._BATCH, label="Moved"),
+    ])
+    view = layers.points(store, layers.WORLD, ["alert"], sid)
+    assert view["total"] == 1
+    point, = view["points"]
+    assert (point["lat"], point["lon"], point["time"], point["label"]) == (3, 4, layers._BATCH, "Moved")
+
+
+def test_alert_is_excluded_when_its_last_revision_moves_out_of_bounds(tmp_path):
+    store = SessionStore(tmp_path)
+    sid = store.create("live", "Alerts").id
+    store.append(sid, "alerts", [
+        dict(id="a", receiver=dict(lat=1, lon=2), label="Old position"),
+        dict(id="b", receiver=dict(lat=3, lon=4), label="Still inside"),
+        dict(id="a", receiver=dict(lat=11, lon=2), label="Moved outside"),
+    ])
+    view = layers.points(store, (0, 0, 10, 10), ["alert"], sid)
+    assert [point["label"] for point in view["points"]] == ["Still inside"]
+
+
 def test_non_dict_alert_rows_keep_separate_unplaced_markers():
     page = SimpleNamespace(rows=[None, {"label": "Middle"}, []], next_cursor=3)
     store = SimpleNamespace(read=lambda *args: page)
