@@ -119,6 +119,7 @@ class Sources:
     instance: str = field(default_factory=lambda: uuid4().hex)
     lock: Lock = field(default_factory=Lock)
     last: Status | None = None
+    causes: dict[str, tuple[type, str]] = field(default_factory=dict, repr=False)
 
 
 def _drive(drive):
@@ -218,6 +219,7 @@ def snapshot(services: Sources, *, home=False) -> Status:
     with services.lock:
         previous = services.last
         failures = []
+        causes = {}
 
         def read(name, query, *, optional=False):
             try:
@@ -226,11 +228,19 @@ def snapshot(services: Sources, *, home=False) -> Status:
                     return Reading(value, services.clock())
                 if optional:
                     return Reading(None, None, unknown_because=f"{name} unavailable")
-                reason = "unavailable"
-            except Exception:
-                logger.exception("Workspace status could not read %s", name)
-                reason = "read failed"
-            if not any(failure.name == name for failure in failures):
+                failure = None
+            except Exception as error:
+                failure = error
+            reason = "unavailable" if failure is None else "read failed"
+            # A service can supply several readings, any of which may still be failing.
+            if name not in causes:
+                cause = (type(failure), str(failure))
+                if services.causes.get(name) != cause:
+                    if failure is None:
+                        logger.warning("Workspace status source unavailable: %s", name)
+                    else:
+                        logger.error("Workspace status could not read %s", name, exc_info=failure)
+                causes[name] = cause
                 failures.append(ServiceFailure(name, reason))
             return Reading(None, None, unknown_because=f"{name} {reason}")
 
@@ -296,7 +306,12 @@ def snapshot(services: Sources, *, home=False) -> Status:
         uploads = service("uploads", _uploads, dict(waiting=[], running=False))
         faults = read("launcher log", services.faults, optional=True)
         alerts = service("alert_watch", _alerts, ())
+        # Include recovery in this sample so the log tail does not change the next revision.
+        for name in sorted(services.causes.keys() - causes.keys() - {"log"}):
+            logger.info("Workspace status source recovered: %s", name)
         log = read("log", services.log)
+        if "log" in services.causes and "log" not in causes:
+            logger.info("Workspace status source recovered: log")
         if faults.value:
             events = tuple(f'{row["stage"]} · {row["error"]}' for row in faults.value)
             log = Reading(events + (log.value or ()), min(faults.at, log.at or faults.at))
@@ -313,7 +328,10 @@ def snapshot(services: Sources, *, home=False) -> Status:
             alerts=alerts, log=log, uploads=uploads, free_bytes=storage,
             receivers=receivers, faults=faults, failures=tuple(failures),
         )
-        services.last = status if status == previous else replace(status, revision=revision + 1)
+        if status != previous or services.causes != causes:
+            status = replace(status, revision=revision + 1)
+        services.causes = causes
+        services.last = status
         return services.last
 
 

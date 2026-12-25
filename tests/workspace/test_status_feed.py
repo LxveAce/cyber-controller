@@ -40,6 +40,48 @@ def test_status_uses_workspace_access_and_only_replies_to_the_requester():
         other.disconnect()
 
 
+def test_status_logs_and_revises_only_on_failure_transitions(monkeypatch, caplog):
+    import logging
+    from dataclasses import asdict
+
+    from src.core import diagnostics
+    from src.ui.web.workspace.kit import status
+
+    ring = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "get_ring_handler", lambda: ring)
+    caplog.set_level(logging.INFO, logger=status.logger.name)
+    status.logger.addHandler(ring)
+    try:
+        for log in (status._log_tail, tuple):
+            caplog.clear()
+            listen = Mock(running=lambda: False, active_recordings=lambda: ())
+            lookup = Mock(return_value=listen)
+            sources = status.Sources(
+                safety=lambda: dict(still_running=[], sure=True, not_known=[]),
+                service=lambda name: lookup() if name == "listen" else None,
+                work=tuple, macro=lambda: False, log=log,
+            )
+            initial = status.snapshot(sources)
+            lookup.side_effect = OSError("private cause A")
+            failures = [status.snapshot(sources) for _ in range(20)]
+            assert len(caplog.records) == 1
+            assert caplog.records[0].exc_info and "listen" in caplog.records[0].message
+            assert {s.revision for s in failures} == {initial.revision + 1}
+            lookup.side_effect = OSError("private cause B")
+            changed = status.snapshot(sources)
+            assert len(caplog.records) == 2 and caplog.records[-1].exc_info
+            assert changed.revision == initial.revision + 2
+            assert "private cause" not in str(asdict(changed))
+            lookup.side_effect = None
+            recovered = status.snapshot(sources)
+            assert not recovered.failures and recovered.revision == initial.revision + 3
+            assert status.snapshot(sources).revision == recovered.revision
+            assert len(caplog.records) == 3
+            assert "listen" in caplog.records[-1].message and not caplog.records[-1].exc_info
+    finally:
+        status.logger.removeHandler(ring)
+
+
 def test_revisions_change_only_for_new_evidence():
     from src.ui.web.workspace.kit.status import Sources, snapshot
 
