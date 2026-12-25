@@ -183,8 +183,8 @@ JOB_LABELS = {
     "hostradio": "this computer's radios", "host_ble": "this computer's Bluetooth LE scan",
     "deepscan": "the deep scan", "scanners": "the scanner nodes",
     "alert_watch": "the Drive alert watch", "recon": "the field survey",
-    "finder": "the signal finder", "uploads": "the upload queue", "qm_hub": "Partner session",
-    "live_capture": "Live capture", "audio": "Audio recording", "macro_recording": "Macro recording",
+    "finder": "the signal finder", "uploads": "the upload queue", "qm_hub": "the partner session",
+    "live_capture": "the live capture", "audio": "Audio recording", "macro_recording": "Macro recording",
     "image": "OS image", "wifi": "Wi-Fi survey", "bluetooth": "Bluetooth survey",
     "scan": "Scan", "work": "Background work",
 }

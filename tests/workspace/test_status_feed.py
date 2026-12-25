@@ -7,7 +7,7 @@ import pytest
 from tests.workspace.test_dispatch import factory, sign_in
 
 PATH = "/api/work/status"
-ACTIVITY_LOG = Path(__file__).resolve().parents[2] / "src/ui/web/static/activity_log.js"
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_status_uses_workspace_access_and_only_replies_to_the_requester():
@@ -161,13 +161,28 @@ def test_job_sources_log_and_alerts_fail_independently():
     assert "private" not in str(status)
 
 
-def test_a_stop_receipt_names_the_apps_work_as_the_activity_log_does():
+def _services_a_stop_can_name():
+    """A STOP ALL reply names a field service that stops and says whether it is running."""
+    from src.ui.web.field_wiring import SERVICE_MODULES
+
+    def source(module):
+        return (ROOT / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8")
+
+    return {name for name, module in SERVICE_MODULES.items()
+            if "def cancel_all(" in source(module) and "def running(" in source(module)}
+
+
+@pytest.mark.parametrize("script", ["activity_log.js", "stop_all.js"])
+def test_every_place_names_work_a_stop_all_reply_can_list_alike(script):
     from src.ui.web.workspace.kit.status import JOB_LABELS
 
-    table = ACTIVITY_LOG.read_text(encoding="utf-8").split("const APP_WORK = new Map([", 1)[1]
-    logged = dict(re.findall(r'\["(\w+)", "([^"]+)"\]', table.split(";", 1)[0]))
-    assert "macro" in logged and "uploads" in logged
-    assert {name: JOB_LABELS.get(name) for name in logged} == logged
+    text = (ROOT / "src/ui/web/static" / script).read_text(encoding="utf-8")
+    table = text.split("const APP_WORK = new Map([", 1)[1].split(";", 1)[0]
+    named = dict(re.findall(r'\["(\w+)", "([^"]+)"\]', table))
+    stoppable = _services_a_stop_can_name()
+    assert {"uploads", "qm_hub", "live_capture"} <= stoppable
+    assert stoppable | {"macro"} == set(named)
+    assert {name: JOB_LABELS.get(name) for name in named} == named
 
 
 def test_only_exact_stop_requests_and_no_private_work_labels():

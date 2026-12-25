@@ -69,7 +69,8 @@
     ["hostradio", "this computer's radios"], ["host_ble", "this computer's Bluetooth LE scan"],
     ["deepscan", "the deep scan"], ["scanners", "the scanner nodes"],
     ["alert_watch", "the Drive alert watch"], ["recon", "the field survey"],
-    ["finder", "the signal finder"], ["uploads", "the upload queue"]]);
+    ["finder", "the signal finder"], ["uploads", "the upload queue"],
+    ["qm_hub", "the partner session"], ["live_capture", "the live capture"]]);
 
   const PASSED_WITH = {
     "password": "with the password", "key": "with the USB key",
