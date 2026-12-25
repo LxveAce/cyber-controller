@@ -132,13 +132,15 @@ COLLECT = commands.collect
 
 @contextmanager
 def workspace_app(*, specimen: bool = True, outcomes: bool = True, clock=time.time):
-    """The real app with its workspace served. *outcomes* records started acts, as the
-    service composition does once it passes an Outcomes."""
+    """The real app with its workspace served. With *outcomes* the record of started acts is
+    one this test holds, on *clock*; without it, the one the service composition mounts."""
     mount = routes.mount
     record = envelope.Outcomes(clock) if outcomes else None
 
     def mounted(app, *, services, **kwargs):
-        mount(app, services=dataclasses.replace(services, outcomes=record), **kwargs)
+        if record is not None:
+            services = dataclasses.replace(services, outcomes=record)
+        mount(app, services=services, **kwargs)
 
     with (patch.object(routes, "mount", mounted),
           patch.object(bindings.commands, "collect", _open_specimen if specimen else COLLECT),

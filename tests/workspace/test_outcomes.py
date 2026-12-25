@@ -150,3 +150,12 @@ def test_a_user_holds_at_most_256_and_seen_entries_go_first():
     assert outcomes.dropped("ace") == 1 and len(outcomes.unseen("ace")) == envelope.PER_USER
     assert picked[0] not in {entry.request_id for entry in outcomes.unseen("ace")}
     assert outcomes.unseen("other") == () and outcomes.dropped("other") == 0
+
+
+def test_the_app_as_mounted_records_each_act_under_its_request_id():
+    with workspace_app(outcomes=False) as app:
+        bench = signed_in(app, "broadcast")
+        assert bench.send("specimen.note", note="kept", request_id="mounted-act-1").state == "done"
+        (entry,) = Bench(bench.client, "broadcast").unseen()
+        assert (entry["requestId"], entry["id"], entry["state"]) == (
+            "mounted-act-1", "specimen.note", "done")

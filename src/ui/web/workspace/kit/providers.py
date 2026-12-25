@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import time
 from dataclasses import replace
 
 from flask import abort, session
@@ -281,7 +282,7 @@ class FieldDocuments:
 
 def mount(app, field):
     from ..handlers.wire_frames import Captures
-    from . import development, routes
+    from . import development, envelope, routes
 
     captures = Captures()
     documents = FieldDocuments(field, captures)
@@ -300,7 +301,7 @@ def mount(app, field):
                         table_pages=("inventory", *RECORDING_PAGES),
                         decisions=Reviews(), subjects=documents.subjects,
                         required=("context.filter",), captures=captures, boards=documents.boards,
-                        open_files=documents.open_files)
+                        open_files=documents.open_files, outcomes=envelope.Outcomes(time.time))
     routes.mount(app, requires_auth=field.requires_auth, render=None, services=services,
                  authorize=documents.authorize, resolve_port=documents.resolve_port,
                  enabled=lambda: development.served(app.config),
