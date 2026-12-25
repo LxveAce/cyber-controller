@@ -12,6 +12,12 @@ _BUILT_IN = frozenset(item for item in vars(builtins).values()
 _CARRIED = "_workspace_failure_where"
 
 
+class _Where(str):
+    """Text only `carrying` makes. A plain string under the same attribute name could have
+    been filled from data by any exception, so `where` takes this exact type and no other."""
+    __slots__ = ()
+
+
 def where(error):
     """Where *error* and each exception it came from were raised, in text fixed before any run.
 
@@ -32,7 +38,7 @@ def where(error):
         frames = "".join(frame_line(*item) for item in traceback.walk_tb(error.__traceback__))
         parts.append(f"{kind.__name__}\n{frames}")
         carried = getattr(error, _CARRIED, None)
-        if isinstance(carried, str):
+        if type(carried) is _Where:
             parts.append(carried)
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
     return "raised while handling\n".join(parts) + ("more omitted\n" if error is not None else "")
@@ -42,5 +48,5 @@ def carrying(error, cause):
     """*error*, holding as text where *cause* failed, so it can be raised `from None` and a
     traceback printer never shows the cause's message. `from None` only hides the cause from
     the printer: `__context__` still holds it, so code that walks it must not write messages."""
-    setattr(error, _CARRIED, where(cause))
+    setattr(error, _CARRIED, _Where(where(cause)))
     return error

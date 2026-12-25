@@ -729,3 +729,31 @@ def test_an_error_carries_where_its_cause_failed_and_not_the_cause():
                         r"ValueError\n  [\w.]+:\d+\n", text), text
     assert carried.__cause__ is None and carried.__suppress_context__
     assert "words from the request" not in "".join(traceback.format_exception(carried)) + text
+
+
+def test_a_handler_error_with_a_text_where_the_carrier_goes_is_not_written(
+        bench, monkeypatch, caplog):
+    from src.ui.web.workspace.handlers import specimen
+
+    def fails(password):
+        error = RuntimeError("could not check")
+        error._workspace_failure_where = f"  planted {password}:1\n"
+        raise error
+
+    monkeypatch.setattr(specimen, "_check", fails)
+    failed = bench.send("specimen.secret", password="hunter2-battery")
+    assert failed.state == "unknown"
+    assert "Workspace command specimen.secret failed" in caplog.text
+    assert "hunter2-battery" not in caplog.text and "planted" not in caplog.text
+
+
+def test_where_ignores_a_plain_string_where_the_carrier_goes():
+    from src.ui.web.workspace.kit import failure_text
+
+    try:
+        raise ValueError("inner")
+    except ValueError as error:
+        plain = error
+    plain._workspace_failure_where = "  planted request text:1\n"
+    text = failure_text.where(plain)
+    assert "planted" not in text and re.fullmatch(r"ValueError\n  [\w.]+:\d+\n", text), text
