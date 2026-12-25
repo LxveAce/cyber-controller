@@ -93,6 +93,36 @@ def test_an_access_point_with_an_address_a_number_and_no_run_has_neither():
     assert type(other) is ApSeen and (other.run, other.number) == (None, None)
 
 
+def test_an_access_points_name_cut_to_its_bound_is_marked_incomplete():
+    one, other = "n" * 64 + " upstairs", "n" * 64 + " downstairs"
+
+    seen = [typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", "ssid": name})
+            for name in (one, other)]
+    listed = [typed("ap_found", {"index": 1, "run": 1, "ssid": name}) for name in (one, other)]
+
+    for pair, kind in ((seen, ApSeen), (listed, ApListed)):
+        assert [type(made) for made in pair] == [kind, kind]
+        assert [made.name for made in pair] == ["n" * 64, "n" * 64]
+        assert [made.name_incomplete for made in pair] == [True, True], (
+            "two names that differ past the bound arrived as one whole name")
+        assert [made.data["name_incomplete"] for made in pair] == [True, True]
+
+
+@pytest.mark.parametrize("given, expected", [
+    ({"ssid": "n" * 64}, False),
+    ({"ssid": ""}, False),
+    ({}, False),
+    ({"ssid": "n" * 64, "name_incomplete": True}, True),
+    ({"ssid": "n" * 65, "name_incomplete": False}, True),
+    ({"ssid": "short", "name_incomplete": 1}, True),
+], ids=repr)
+def test_a_whole_name_is_incomplete_only_when_the_board_said_so(given, expected):
+    seen = typed("ap_found", {"bssid": "aa:bb:cc:dd:ee:ff", **given})
+    listed = typed("ap_found", {"index": 1, "run": 1, **given})
+
+    assert (seen.name_incomplete, listed.name_incomplete) == (expected, expected)
+
+
 def test_a_station_is_read_field_by_field():
     given = {"client_mac": "11:22:33:44:55:66", "ap_mac": "aa:bb:cc:dd:ee:ff", "channel": 1,
              "rssi": -55, "run": 2, "index": 9, "station_index": 4, "vendor": "Someone"}

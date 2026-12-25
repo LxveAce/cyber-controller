@@ -32,6 +32,13 @@ def _text(value: object, most: int) -> str | None:
     return str.__str__(value)[:most] if isinstance(value, str) else None
 
 
+def _name(value: object) -> tuple[str | None, bool]:
+    """A name as far as a record keeps one, and whether that is short of the name given. Two
+    names that differ only past that length would else arrive as one whole name."""
+    kept = _text(value, 64)
+    return kept, kept is not None and len(value) > 64
+
+
 def _word(value: object) -> str:
     """*value* when it is printable text of at most 32 characters, else empty."""
     if isinstance(value, str) and len(value) <= 32 and value.isprintable():
@@ -103,18 +110,19 @@ def _place(data: dict) -> tuple[int | None, int | None]:
 def _access_point(name: str, data: dict) -> ApSeen | ApListed | None:
     address = Mac.of(data.get("bssid"))
     run, number = _place(data)
-    incomplete = bool(data.get("name_incomplete"))
+    said, cut = _name(data.get("ssid"))
+    incomplete = cut or bool(data.get("name_incomplete"))
     channel, rssi = _channel(data), rssi_of(data.get("rssi"))
     if address is not None:
         band = data.get("band")
-        return ApSeen(address=address, name=_text(data.get("ssid"), 64),
+        return ApSeen(address=address, name=said,
                       name_incomplete=incomplete, channel=channel, rssi=rssi, auth=_auth(data),
                       band=str.__str__(band) if isinstance(band, str) else "",
                       rogue=name == "rogue_ap", run=run, number=number)
     # With no address, the run and the place are all that tell one listed row from another.
     if name == "rogue_ap" or run is None:
         return None
-    return ApListed(run=run, number=number, name=_text(data.get("ssid"), 64) or "",
+    return ApListed(run=run, number=number, name=said or "",
                     name_incomplete=incomplete,
                     said_address=_text(data.get("said_bssid"), 32) or "", channel=channel,
                     rssi=rssi)
