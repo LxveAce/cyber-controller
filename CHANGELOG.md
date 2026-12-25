@@ -22,12 +22,13 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
-- Offline recordings keep the source interfaces and snapshot lengths in one PCAPNG section.
+- Offline recordings keep source interfaces and snapshot lengths. Merging simple packets from different interfaces uses separate PCAPNG sections when required.
 - Packets opens complete frames before a cut record and shows the offset where reading stopped.
-- Capture history lists interrupted recordings after restart. Older files with no recorded owner stay unassigned.
+- The map rejects cut captures so a partial list of places cannot appear complete.
+- Capture history labels recovered recordings and counts only yours. The sole configured account can review and remove older recordings without an owner. If ownership is unclear, the page shows the folder instead.
 - Update checks read further release pages when needed and can report the latest installed version as up to date.
 - A failed configuration migration leaves the previous version recorded for a retry on the next start.
-- An unavailable field service logs its name and cause and retries on the first request after 30 seconds.
+- Field services explain startup failures without showing exception details and retry on the first request after 30 seconds.
 - Saving notification preferences keeps other changes made in Alert audio, and vice versa.
 - The analyzer file pickers now reject the same reserved Windows names.
 
