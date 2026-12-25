@@ -536,68 +536,94 @@ def test_an_unchanged_cached_image_is_reused(tmp_path, monkeypatch, an_archive):
 
 @pytest.fixture()
 def homes(monkeypatch, tmp_path):
-    """A person's home whose app folder belongs to uid 501, and root's home as the password
-    database gives it. Platform, effective user, password database and lstat are fakes; the
-    lstat answer for a path can be set by the test."""
+    """A person's home (uid 501) that $HOME names, and root's home as the password database
+    gives it. Platform, effective user, password database and lstat are fakes; lstat answers
+    for an existing path from the owner given in ``owners`` or the home it lies in, and the
+    test can set a mode for a path. mkdir is recorded, chmod is refused."""
     person, root_home = tmp_path / "person", tmp_path / "root-home"
-    (person / ".cyber-controller").mkdir(parents=True)
+    person.mkdir()
     root_home.mkdir()
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(person))
-    answers = {}
+    modes, made = {}, []
     euid = {"uid": 0}
-    real_lstat = os.lstat
+    real_lstat, real_mkdir = os.lstat, os.mkdir
 
     def lstat(path, *a, **k):
+        found = real_lstat(path, *a, **k)
         path = os.path.normpath(str(path))
-        if path in answers:
-            mode, uid = answers[path]
-        elif path.startswith(str(person)):
-            mode, uid = stat.S_IFDIR | 0o700, 501
-        elif path.startswith(str(root_home)):
-            mode, uid = stat.S_IFDIR | 0o700, euid["uid"]
-        else:
-            return real_lstat(path, *a, **k)
-        return SimpleNamespace(st_mode=mode, st_uid=uid)
+        uid = 501 if path.startswith(str(person)) else 0
+        return SimpleNamespace(st_mode=modes.get(path, stat.S_IFDIR | 0o700), st_uid=uid,
+                               real=found)
+
+    def mkdir(path, mode=0o777):
+        made.append(os.path.normpath(str(path)))
+        real_mkdir(path, mode)
 
     monkeypatch.setattr(sd, "platform", SimpleNamespace(system=lambda: "Darwin"))
     monkeypatch.setattr(os, "geteuid", lambda: euid["uid"], raising=False)
-    monkeypatch.setattr(sd, "_own_home", lambda uid: str(root_home) if uid == 0 else str(person))
+    monkeypatch.setattr(sd, "_own_home", lambda uid: str(root_home) if uid == 0 else "/nowhere")
     monkeypatch.setattr(sd.os, "lstat", lstat)
+    monkeypatch.setattr(sd.os, "mkdir", mkdir)
+    monkeypatch.setattr(sd.os, "chmod", lambda *_a, **_k: pytest.fail("chmod"))
     monkeypatch.setattr(sd, "_CACHES_ANNOUNCED", set())
-    monkeypatch.setattr(sd, "kept_files", SimpleNamespace(Kept=lambda name, ending: SimpleNamespace(
-        folder=lambda: str(person / ".cyber-controller" / name))))
-    return SimpleNamespace(person=person, root_home=root_home, answers=answers, euid=euid)
+    monkeypatch.setattr(sd, "kept_files", SimpleNamespace(
+        Kept=lambda *_a: pytest.fail("Kept.folder creates before the checks")))
+    return SimpleNamespace(person=person, root_home=root_home, modes=modes, made=made,
+                           euid=euid)
 
 
-def test_root_keeps_its_images_in_its_own_home_when_the_app_folder_is_the_persons(homes):
+def test_root_uses_its_own_home_whatever_is_in_the_home_that_HOME_names(homes):
+    # Root made this folder in the person's home on an earlier run with HOME kept.
+    (homes.person / ".cyber-controller" / "sd_images").mkdir(parents=True)
     said = []
+
     folder = sd.private_cache_dir("sd_images", said.append)
 
-    assert folder == os.path.join(str(homes.root_home), ".cyber-controller", "sd_images")
+    assert folder == os.path.join(os.path.realpath(homes.root_home), ".cyber-controller",
+                                  "sd_images")
     assert os.path.isdir(folder)
-    assert any("belongs to another user" in line and folder in line for line in said)
-    assert any("until removed" in line and folder in line for line in said)
-
-
-def test_the_owner_of_the_app_folder_keeps_the_usual_folder(homes):
-    homes.euid["uid"] = 501
-    said = []
-    folder = sd.private_cache_dir("sd_images", said.append)
-
-    assert folder == str(homes.person / ".cyber-controller" / "sd_images")
-    assert not any("belongs to another user" in line for line in said)
     assert said == [f"[cache] images are kept in {folder} until removed; they used to sit in "
                     "the system's temp folder"]
 
 
-@pytest.mark.parametrize("mode, problem", [
-    (stat.S_IFLNK | 0o777, "is a link"),
-    (stat.S_IFDIR | 0o770, "can be written by others"),
-])
-def test_a_root_home_folder_that_is_not_private_is_refused(homes, mode, problem):
-    folder = os.path.join(str(homes.root_home), ".cyber-controller", "sd_images")
-    homes.answers[os.path.normpath(folder)] = (mode, 0)
+def test_a_user_with_a_healthy_home_uses_the_usual_folder(homes):
+    homes.euid["uid"] = 501
 
-    with pytest.raises(ValueError, match=problem):
+    folder = sd.private_cache_dir("sd_images", lambda _l: None)
+
+    assert folder == os.path.join(os.path.realpath(homes.person), ".cyber-controller",
+                                  "sd_images")
+    assert os.path.isdir(folder)
+
+
+def test_a_home_others_can_write_in_is_refused(homes):
+    homes.euid["uid"] = 501
+    homes.modes[os.path.normpath(os.path.realpath(homes.person))] = stat.S_IFDIR | 0o757
+
+    with pytest.raises(ValueError, match="can be written by others"):
         sd.private_cache_dir("sd_images", lambda _l: None)
+    assert homes.made == []
+
+
+def test_an_app_folder_that_is_a_link_is_refused_before_anything_is_made(homes):
+    homes.euid["uid"] = 501
+    app = homes.person / ".cyber-controller"
+    app.mkdir()
+    homes.modes[os.path.normpath(os.path.realpath(app))] = stat.S_IFLNK | 0o777
+    homes.made.clear()
+
+    with pytest.raises(ValueError, match="is a link"):
+        sd.private_cache_dir("sd_images", lambda _l: None)
+    assert homes.made == []
+
+
+def test_a_root_cache_folder_that_others_can_write_in_is_refused(homes):
+    folder = os.path.realpath(homes.root_home) + "/.cyber-controller/sd_images"
+    os.makedirs(folder)
+    homes.modes[os.path.normpath(folder)] = stat.S_IFDIR | 0o770
+    homes.made.clear()
+
+    with pytest.raises(ValueError, match="can be written by others"):
+        sd.private_cache_dir("sd_images", lambda _l: None)
+    assert homes.made == []

@@ -1243,42 +1243,34 @@ _CACHES_ANNOUNCED: set = set()
 
 
 def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
-    """The folder *name* in the app's own folder for this account, made on first use and
-    checked to be private. *on_line* is told where it is the first time a run uses it.
+    """The folder *name* in the app's own folder for this account, checked to be private and
+    made on first use. *on_line* is told where it is the first time a run uses it.
 
     Images to be written to a drive are kept here, not in the shared temp folder: on Linux and
     macOS a drive is written as root, and a folder another account made or can write in would
     let that account swap the image or plant a link that root then writes through."""
-    say = on_line or log.info
-    usual = os.path.join(os.path.expanduser("~"), _APP_FOLDER)
-    if platform.system() in ("Linux", "Darwin") and _owner_of(usual) != os.geteuid():
-        # sudo keeps HOME on macOS and on some Linux setups, so a root run would write through
-        # the person's folder. Root keeps its images in its own home, from the password
-        # database and never from $HOME.
-        root = os.path.join(_own_home(os.geteuid()), _APP_FOLDER)
-        d = os.path.join(root, name)
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        _require_private_dir(root)
-        _require_private_dir(d)
-        if d not in _CACHES_ANNOUNCED:
-            say(f"[cache] {usual} belongs to another user; images for this run are kept in {d}")
+    if platform.system() in ("Linux", "Darwin"):
+        euid = os.geteuid()
+        # Root never goes by $HOME: sudo keeps it on macOS and on some Linux setups, and the
+        # person who owns that home could swap a folder in it between the check and the write.
+        home = os.path.realpath(_own_home(0) if euid == 0 else os.path.expanduser("~"))
+        app = os.path.join(home, _APP_FOLDER)
+        d = os.path.join(app, name)
+        # Everything that exists is checked before anything is made, so nothing is created or
+        # changed inside a folder another account controls. Kept.folder() is not used here
+        # because it creates and chmods first.
+        _require_private_dir(home, others_only=True)
+        missing = [path for path in (app, d) if not _private_if_there(path)]
+        for path in missing:
+            os.mkdir(path, 0o700)
+            _require_private_dir(path)
     else:
         d = kept_files.Kept(name, "").folder()
-        _require_private_dir(d)
     if d not in _CACHES_ANNOUNCED:
         _CACHES_ANNOUNCED.add(d)
-        say(f"[cache] images are kept in {d} until removed; they used to sit in the "
-            "system's temp folder")
+        (on_line or log.info)(f"[cache] images are kept in {d} until removed; they used to sit "
+                              "in the system's temp folder")
     return d
-
-
-def _owner_of(app_folder: str) -> int:
-    """The owner of the app's folder, or of the home it would be made in when it is not there
-    yet."""
-    try:
-        return os.lstat(app_folder).st_uid
-    except FileNotFoundError:
-        return os.lstat(os.path.dirname(app_folder)).st_uid
 
 
 def _own_home(uid: int) -> str:
@@ -1287,27 +1279,35 @@ def _own_home(uid: int) -> str:
     return pwd.getpwuid(uid).pw_dir
 
 
-def _require_private_dir(path: str) -> None:
+def _private_if_there(path: str) -> bool:
+    """False when *path* does not exist; raise when it exists and is not private."""
+    try:
+        _require_private_dir(path)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _require_private_dir(path: str, *, others_only: bool = False) -> None:
     """Refuse *path* unless it is a real folder of the effective user that no one else can
-    write in. Linux and macOS only: on Windows the app's folder is in the person's own
-    profile, and ``kept_files`` keeps it to the account with an owner-only ACL."""
-    if platform.system() not in ("Linux", "Darwin"):
-        return
+    write in; with *others_only*, as for a home, a group that can write is allowed."""
     st = os.lstat(path)
-    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid())
+    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid(),
+                                   0o002 if others_only else 0o022)
     if problem:
         raise ValueError(f"refusing the image folder {path}: it {problem}")
 
 
-def _private_dir_problem(mode: int, uid: int, euid: int) -> str:
-    """What makes a folder with *mode* and owner *uid* unsafe for user *euid*; "" for none."""
+def _private_dir_problem(mode: int, uid: int, euid: int, writers: int = 0o022) -> str:
+    """What makes a folder with *mode* and owner *uid* unsafe for user *euid*, when the
+    *writers* bits must be clear; "" for none."""
     if stat.S_ISLNK(mode):
         return "is a link"
     if not stat.S_ISDIR(mode):
         return "is not a folder"
     if uid != euid:
         return f"belongs to user {uid}, not {euid}"
-    if mode & 0o022:
+    if mode & writers:
         return f"can be written by others (mode {stat.S_IMODE(mode):o})"
     return ""
 
