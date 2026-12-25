@@ -1031,10 +1031,18 @@
       const accept = add(dialog, "button", "Confirm");
       const stop = add(dialog, "button", "STOP ALL");
       stop.className = "emergency";
-      cancel.onclick = () => dialog.close();
-      accept.onclick = () => dialog.close("confirm");
       stop.onclick = () => invoke("stop-all", {});
       return new Promise(resolve => {
+        // The browser reports a closed dialog only with its next frame, and a key can arrive
+        // before that. The answer is taken at the press, so the act is over or sent by then.
+        const answer = value => {
+          if (!dialog.open) return;
+          dialog.close(value);
+          resolve(value === "confirm");
+        };
+        cancel.onclick = () => answer("");
+        accept.onclick = () => answer("confirm");
+        dialog.oncancel = () => answer("");
         dialog.onclose = () => {
           dialog.remove();
           if (pending === dialog) pending = null;

@@ -201,6 +201,65 @@ test("a stop closes an open review and is sent at once", {timeout: 45000}, async
   assert.deepEqual(marks(view.sent), [false]);
 });
 
+// The browser reports a closed dialog with its next frame, and a frame can be late. Here the
+// report is kept back until the test lets it through, so what the page does at the press is
+// told apart from what it does at the report.
+async function lateReport(view) {
+  await view.page.evaluate(() => {
+    const kept = [];
+    window.addEventListener("close", event => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      kept.push(event.target);
+    }, true);
+    window.reportClosed = () => {
+      for (const dialog of kept.splice(0)) dialog.dispatchEvent(new Event("close"));
+    };
+  });
+  return () => view.page.evaluate(() => window.reportClosed());
+}
+const asked = view => view.page.evaluate(() =>
+  window.invokes.filter(item => item.id === "lanes.mark").map(item => item.confirm));
+
+test("a declined review is over at the press, so its command can be asked again before the next frame",
+  {timeout: 45000}, async t => {
+    const view = await open(t);
+    const report = await lateReport(view);
+    const cancel = () => view.review.getByRole("button", {name: "Cancel", exact: true}).click();
+    let outcome = view.attempt("lanes-a", "lanes.mark");
+    await view.review.waitFor();
+    for (const decline of [cancel, () => view.page.keyboard.press("Escape")]) {
+      await decline();
+      const again = view.attempt("lanes-b", "lanes.mark");
+      const first = await Promise.race([again.then(state => "outcome " + state),
+        view.review.waitFor().then(() => "review open")]);
+      assert.equal(first, "review open", await view.status.textContent());
+      assert.equal(await outcome, "refused");
+      outcome = again;
+    }
+    await cancel();
+    assert.equal(await outcome, "refused");
+    await report();
+    assert.equal(await view.reviews(), 3);
+    assert.deepEqual(await asked(view), [false, false, false]);
+    assert.deepEqual(view.errors, []);
+  });
+
+test("a confirmed review is sent at the press, and once, however late its dialog is reported closed",
+  {timeout: 45000}, async t => {
+    const view = await open(t);
+    const report = await lateReport(view);
+    const outcome = view.attempt("lanes-a", "lanes.mark");
+    await view.review.waitFor();
+    await view.review.getByRole("button", {name: "Confirm", exact: true}).click();
+    assert.deepEqual(await asked(view), [false, true]);
+    assert.equal(await outcome, "done");
+    await report();
+    assert.deepEqual(await asked(view), [false, true]);
+    assert.deepEqual(marks(view.sent), [false, true]);
+    assert.deepEqual(view.errors, []);
+  });
+
 test("a newer read replaces only the same panel's read of the same command", {timeout: 45000}, async t => {
   const view = await open(t);
   const first = view.hold(event => event.id === "lanes.read");
