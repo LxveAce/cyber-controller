@@ -144,6 +144,8 @@ def catalogue(root, *, preview=False, required=()):
         for item in bundle["commands"]:
             try:
                 validate_command(item)
+                if item["handler"] == "browser" and item["dangerClass"] != ["READ"]:
+                    raise ValueError("browser handler requires READ")
                 if not set(item["roles"]) <= ROLES:
                     raise ValueError("unknown role")
                 if not set(item["context"]) <= CONTEXTS | {"global"}:

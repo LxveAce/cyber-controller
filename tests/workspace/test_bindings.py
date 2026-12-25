@@ -39,6 +39,14 @@ def pair(root, name, *, slug="inventory", page="inventory", classes=None):
     return path
 
 
+def test_browser_handler_cannot_claim_writes(installed):
+    item = command(id="inventory.change", page="inventory", handler="browser",
+                   prerequisites=[], shortcut=None, dangerClass=["WRITES"])
+    module(installed, "pages/devices/inventory", commands=[item])
+    with pytest.raises(ValueError, match="browser.*READ"):
+        bindings.catalogue(installed)
+
+
 def test_installed_commands_and_preview():
     prod = bindings.catalogue(routes.ROOT, required={"context.filter"})
     preview = bindings.catalogue(routes.ROOT, preview=True)
