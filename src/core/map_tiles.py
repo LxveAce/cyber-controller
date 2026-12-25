@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from src.core import kept_files, local_paths
 from src.core.field import files
+from src.core.storage import paths
 
 # Earth's equatorial circumference in metres. This must match flock_heatmap_tab._WORLD_PX or
 # map tiles and camera markers will drift apart.
@@ -186,10 +187,7 @@ def tiles_for_viewport(wx0: float, wy0: float, wx1: float, wy1: float, world_per
 def default_cache_root() -> Path:
     """Where cached tiles live: ``$CC_MAP_TILE_DIR`` or ``~/.cyber-controller/map-tiles``. Mirrors the
     wordlist/tools/macros dirs so all persistent CC state sits under one home folder."""
-    env = os.environ.get("CC_MAP_TILE_DIR")
-    if env:
-        return Path(env)
-    return Path.home() / ".cyber-controller" / "map-tiles"
+    return paths.dir("tile-cache")
 
 
 def image_mime(data: bytes) -> Optional[str]:
@@ -324,7 +322,7 @@ _PUBLISH_LOCK = Lock()
 
 def _plain_folders(folder: Path) -> bool:
     """Reject links and junctions before following them to the next component."""
-    current = Path.home()
+    current = paths.root().parent
     try:
         for part in folder.relative_to(current).parts:
             current /= part
@@ -342,7 +340,7 @@ def _plain_folders(folder: Path) -> bool:
 def web_cache_available() -> bool:
     """Only the app's own local cache may receive new tiles from the workspace."""
     root = default_cache_root()
-    return (root == Path.home() / ".cyber-controller" / _WEB_TILES.name
+    return (root == paths.kept(_WEB_TILES.name)
             and not local_paths.refusal(str(root), folder=True) and _plain_folders(root))
 
 

@@ -18,7 +18,6 @@ from __future__ import annotations
 import functools
 import hashlib
 import re
-from pathlib import Path
 from typing import Callable, Optional
 
 from flask import jsonify, request, session
@@ -27,6 +26,7 @@ from src.core import (
     downloads, firmware_artifact, firmware_file, firmware_files, flash_core, profile_loader,
 )
 from src.core.resources import resource_path
+from src.core.storage import paths
 from src.ui.web.gate_api import asked_here, refusals
 
 _MEDIA_TYPE = "application/octet-stream"
@@ -114,7 +114,7 @@ def _payload_status(profile: dict) -> tuple[str, str]:
         return "Unverified", "The file list or its SHA-256 checksums are incomplete."
 
     # The usual cache lookup creates the folder and can repair interrupted downloads.
-    home = Path.home() / ".cyber-controller"
+    home = paths.root()
     try:
         for name, pin in pins.items():
             relative = "downloads/" + name

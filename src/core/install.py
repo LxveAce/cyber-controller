@@ -14,19 +14,19 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from src.core.storage import paths
 from src.version import __version__, parse_recorded_version, parse_version
 
 log = logging.getLogger(__name__)
 
 # Overridable for tests.
-_CONFIG_DIR = Path.home() / ".cyber-controller"
+_CONFIG_DIR = paths.root()
 
 # Files that mark a *real* existing install (not just an empty/auto-created dir).
 _STATE_MARKERS = (
@@ -76,68 +76,48 @@ def config_dir() -> Path:
     return _CONFIG_DIR
 
 
-def captures_dir() -> Path:
-    """The one canonical folder for Wi-Fi captures: ``$CC_CAPTURES_DIR`` or ``~/.cyber-controller/captures``.
-
-    This unifies the capture->crack workflow around a single place: a raw ``.pcap``/``.pcapng`` retrieved
-    from a device, the ``.hc22000`` an auto-EAPOL convert writes, and Crack Lab's Browse default all point
-    here — so a just-captured file is one click from cracking (and one click from a WiGLE/WGD upload later).
-    Created on first use; falls back to the path even if the mkdir fails (a picker just opens elsewhere)."""
-    env = os.environ.get("CC_CAPTURES_DIR")
-    d = Path(env) if env else (_CONFIG_DIR / "captures")
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        log.debug("could not create captures dir %s", d, exc_info=True)
-    return d
-
-
-def recon_dir() -> Path:
-    """The folder for Recon scans: ``$CC_RECON_DIR`` or ``~/.cyber-controller/recon``.
-
-    Every scan the Recon view runs or imports is kept under it until the user deletes it.
-    Created on first use; falls back to the path even if the mkdir fails."""
-    env = os.environ.get("CC_RECON_DIR")
-    d = Path(env) if env else (_CONFIG_DIR / "recon")
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        log.debug("could not create recon dir %s", d, exc_info=True)
-    return d
-
-
-def _field_dir(variable: str, folder: str) -> Path:
-    override = os.environ.get(variable)
-    path = Path(override) if override else config_dir() / folder
+def _field_dir(place: str) -> Path:
+    """The folder *place*, made on first use. A caller gets the path when it cannot be made, too."""
+    path = paths.dir(place, root=config_dir())
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError:
-        log.debug("could not create field storage folder")
+        log.debug("could not create the data folder %s", place, exc_info=True)
     return path
 
 
+def captures_dir() -> Path:
+    """The one folder for Wi-Fi captures, which the crack page and the uploads read from too."""
+    return _field_dir("captures")
+
+
+def recon_dir() -> Path:
+    """The folder for Recon scans, which are kept until the user deletes them."""
+    return _field_dir("recon")
+
+
 def drive_dir() -> Path:
-    return _field_dir("CC_DRIVE_DIR", "drive")
+    return _field_dir("drive")
 
 
 def sdr_dir() -> Path:
-    return _field_dir("CC_SDR_DIR", "sdr")
+    return _field_dir("sdr")
 
 
 def aircraft_dir() -> Path:
-    return _field_dir("CC_AIRCRAFT_DIR", "aircraft")
+    return _field_dir("aircraft")
 
 
 def alerts_dir() -> Path:
-    return _field_dir("CC_ALERTS_DIR", "alerts")
+    return _field_dir("alerts")
 
 
 def uploads_dir() -> Path:
-    return _field_dir("CC_UPLOADS_DIR", "uploads")
+    return _field_dir("uploads")
 
 
 def qm_import_dir() -> Path:
-    return _field_dir("CC_QM_IMPORT_DIR", "qm-import")
+    return _field_dir("qm-import")
 
 
 def _version_file() -> Path:

@@ -37,6 +37,7 @@ from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 import requests
 
 from src.core import downloads, flash_core, kept_files, releases, tool_process
+from src.core.storage import paths
 
 Line = Callable[[str], None]
 
@@ -137,8 +138,7 @@ def find_adb() -> Optional[str]:
     if path:
         return path
     exe = "adb.exe" if sys.platform == "win32" else "adb"
-    tools_dir = os.environ.get("CC_TOOLS_DIR") or os.path.join(
-        os.path.expanduser("~"), ".cyber-controller", "tools")
+    tools_dir = str(paths.dir("tools"))
     candidates: List[str] = [
         os.path.join(tools_dir, "platform-tools", exe),
         os.path.join(tools_dir, exe),
@@ -977,9 +977,7 @@ def full_install(on_line: Line, serial: Optional[str] = None,
 
 def installer_tools_dir() -> str:
     """Where CC keeps the provisioned rayhunter installer (~/.cyber-controller/tools/rayhunter)."""
-    base = os.environ.get("CC_TOOLS_DIR") or os.path.join(
-        os.path.expanduser("~"), ".cyber-controller", "tools")
-    return os.path.join(base, "rayhunter")
+    return os.path.join(str(paths.dir("tools")), "rayhunter")
 
 
 #: The active version takes precedence over stale installers in the tools directory.

@@ -17,6 +17,8 @@ from typing import NamedTuple, Optional
 
 import psutil
 
+from src.core.storage import paths
+
 #: The names Windows keeps for its devices (Microsoft, "Naming Files, Paths, and Namespaces").
 _DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]",
                      re.IGNORECASE)
@@ -236,7 +238,7 @@ class Kept(NamedTuple):
         Keeping a path to one account starts a program on Windows, and this is asked with
         every name that is looked up. So it is done when this run of the app first asks for
         the folder, and again whenever the folder has to be made."""
-        d = os.path.join(os.path.expanduser("~"), ".cyber-controller", self.name)
+        d = str(paths.kept(self.name))
         if d not in _KEPT_TO_THE_ACCOUNT or not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)
             secure_dir(d)

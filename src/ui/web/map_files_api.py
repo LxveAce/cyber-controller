@@ -13,6 +13,7 @@ from flask import jsonify, request
 
 from src.core import flock_osm, kept_files, local_paths, wardrive, wardrive_import, wardrive_planner
 from src.core.field import files
+from src.core.storage import paths
 from src.core.wardrive_import import POINT_LIMIT, TEXT_FILE_LIMIT, ImportFailure
 from src.ui.web import gate_api
 
@@ -108,7 +109,7 @@ _CAMERA_FORMATS = (".geojson", ".json")
 
 
 def _camera_folder() -> Path:
-    folder = Path.home() / ".cyber-controller" / _CAMERA_EXPORTS.name
+    folder = paths.kept(_CAMERA_EXPORTS.name)
     for directory in (folder.parent, folder):
         try:
             info = directory.lstat()

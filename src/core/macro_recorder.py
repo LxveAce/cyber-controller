@@ -29,10 +29,11 @@ from src.core.command_secrets import (
     is_hub_command,
     lines_without_secrets,
 )
+from src.core.storage import paths
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_MACROS_DIR = Path.home() / ".cyber-controller" / "macros"
+_DEFAULT_MACROS_DIR = paths.dir("macros")
 
 _VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
 _INPUT = re.compile(r"""(["']?)\{\{\w+\}\}\1\s*""")

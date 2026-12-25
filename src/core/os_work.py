@@ -17,6 +17,7 @@ from typing import Callable
 
 from src.core import os_catalog
 from src.core.backends import sd_backend as sd
+from src.core.storage import paths
 
 _DISK_FIELDS = ("identity", "medium_id", "disk_id", "device", "name",
                 "size", "bus", "system", "boot", "fixed", "labels", "labels_known")
@@ -83,7 +84,7 @@ class OSWorkService:
         key = digest.hexdigest()
         root = self._note_root
         if root is None:
-            root = Path.home() / ".cyber-controller" / "os-writes"
+            root = paths.dir("os-writes")
         return root / f"{key}.json"
 
     @classmethod

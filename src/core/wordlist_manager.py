@@ -31,6 +31,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from src.core.storage import paths
+
 from . import kept_files
 from .crack_pipeline import validate_wordlist  # BYO reuses the same non-empty-file guard
 from .resources import resource_path  # locate the bundled tiny WPA core (dev + frozen)
@@ -127,10 +129,7 @@ def spec_by_id(wid: str) -> Optional[WordlistSpec]:
 def default_wordlist_dir() -> str:
     """Where installed wordlists live. Honors ``CC_WORDLIST_DIR``; else ``~/.cyber-controller/wordlists``.
     A plain user-writable dir -- no admin, and outside the app bundle so it survives reinstalls."""
-    env = os.environ.get("CC_WORDLIST_DIR")
-    if env:
-        return env
-    return os.path.join(os.path.expanduser("~"), ".cyber-controller", "wordlists")
+    return str(paths.dir("wordlists"))
 
 
 def bundled_wordlist_dir() -> str:

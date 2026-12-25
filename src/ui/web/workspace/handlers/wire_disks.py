@@ -5,12 +5,12 @@ import json
 import re
 import stat
 from dataclasses import asdict
-from pathlib import Path
 
 from flask import abort, current_app, session
 
 from src.core import kept_files, local_paths, os_catalog
 from src.core.backends import sd_backend
+from src.core.storage import paths
 from src.core.toolkit import disk_layout
 from src.ui.web.os_api import _PREPARATION_ERRORS, _image_details
 from src.ui.web.workspace.kit.dispatch import Invocation
@@ -39,7 +39,7 @@ def _image_ref(call, path):
 
 
 def _images(call):
-    folder = Path.home() / ".cyber-controller" / "os-images"
+    folder = paths.dir("os-images")
     if not local_paths.is_local_path(str(folder), folder=True):
         abort(403, "Choose a local image folder.")
     try:

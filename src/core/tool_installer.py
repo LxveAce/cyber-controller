@@ -31,6 +31,8 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from src.core.storage import paths
+
 from .crack_pipeline import AIRCRACK, CONVERTER, HASHCAT
 
 Line = Callable[[str], None]
@@ -58,10 +60,7 @@ def default_tools_dir() -> str:
     """Where installed tool binaries live. Honors ``CC_TOOLS_DIR``; else ``~/.cyber-controller/tools``.
     User-writable (no admin), outside the app bundle so it survives reinstalls — parallel to the
     wordlist dir."""
-    env = os.environ.get("CC_TOOLS_DIR")
-    if env:
-        return env
-    return os.path.join(os.path.expanduser("~"), ".cyber-controller", "tools")
+    return str(paths.dir("tools"))
 
 
 #: Executable basenames per crack-pipeline tool name (any of these on disk counts as that tool).

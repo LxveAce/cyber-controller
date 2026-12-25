@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from src.core.storage import paths
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -44,8 +45,7 @@ DEFAULTS: dict[str, Any] = {
         "dedup_by_mac": True,
     },
     "vault": {
-        # Keep this path in sync with firmware_vault._DEFAULT_VAULT_DIR.
-        "dir": str(Path.home() / ".cyber-controller" / "firmware_vault"),
+        "dir": str(paths.dir("firmware-vault")),
     },
     # Warnings let the user proceed. suppress_all_warnings disables them without changing which
     # commands are available.
@@ -171,7 +171,7 @@ DEFAULTS: dict[str, Any] = {
     "_disclaimer_ack": False,
 }
 
-SETTINGS_DIR = Path.home() / ".cyber-controller"
+SETTINGS_DIR = paths.root()
 SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 
 # Coordinates reads and writes inside this process. Other processes and callers holding an old

@@ -16,10 +16,10 @@ import re
 import stat
 from contextlib import nullcontext
 from datetime import datetime
-from pathlib import Path
 from typing import List, Optional
 
 from src.core import diagnostics, kept_files
+from src.core.storage import paths
 
 #: How large a file of the log grows before it is set aside.
 FILE_BYTES = 1024 * 1024
@@ -183,7 +183,7 @@ class KeptLogHandler(logging.FileHandler):
 
 
 def folder() -> str:
-    return os.path.join(Path.home(), ".cyber-controller", "logs")
+    return str(paths.dir("logs"))
 
 
 def writing() -> Optional[KeptLogHandler]:

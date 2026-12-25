@@ -38,6 +38,7 @@ from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 import requests
 
 from src.core import kept_files
+from src.core.storage import paths
 
 log = logging.getLogger(__name__)
 Line = Callable[[str], None]
@@ -1238,7 +1239,6 @@ def sd_cache_dir(on_line: Optional[Line] = None) -> str:
     return private_cache_dir("sd_images", on_line)
 
 
-_APP_FOLDER = ".cyber-controller"
 _CACHES_ANNOUNCED: set = set()
 
 
@@ -1250,11 +1250,9 @@ def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
     macOS a drive is written as root, and a folder another account made or can write in would
     let that account swap the image or plant a link that root then writes through."""
     if platform.system() in ("Linux", "Darwin"):
-        euid = os.geteuid()
-        # Root never goes by $HOME: sudo keeps it on macOS and on some Linux setups, and the
-        # person who owns that home could swap a folder in it between the check and the write.
-        home = os.path.realpath(_own_home(0) if euid == 0 else os.path.expanduser("~"))
-        app = os.path.join(home, _APP_FOLDER)
+        app = str(paths.cache_root(system=platform.system(), euid=os.geteuid(),
+                                   own_home=_own_home))
+        home = os.path.dirname(app)
         d = os.path.join(app, name)
         # Everything that exists is checked before anything is made, so nothing is created or
         # changed inside a folder another account controls. Kept.folder() is not used here
@@ -1274,9 +1272,7 @@ def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
 
 
 def _own_home(uid: int) -> str:
-    import pwd
-
-    return pwd.getpwuid(uid).pw_dir
+    return paths.own_home(uid)
 
 
 def _private_if_there(path: str) -> bool:

@@ -9,8 +9,9 @@ import tempfile
 from pathlib import Path
 
 from src.core import local_paths
+from src.core.storage import paths
 
-_DEFAULT_VAULT_DIR = Path.home() / ".cyber-controller" / "firmware_vault"
+_DEFAULT_VAULT_DIR = paths.dir("firmware-vault")
 
 
 def configured_vault_dir() -> Path:

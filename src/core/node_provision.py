@@ -29,6 +29,7 @@ from typing import Any, Optional
 from src.core.node_crypto import _MAX_U16, _MAX_U32, KEY_LEN, NonceExhaustedError
 from src.core.node_enrollment import EnrollmentAdapter, deliver_key
 from src.core.node_link import NodeLink
+from src.core.storage import paths
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ _OPEN_LINKS: weakref.WeakKeyDictionary[NodeLink, bytes] = weakref.WeakKeyDiction
 
 
 def _lock_dir() -> Path:
-    return Path(os.environ.get("CC_VAULT_DIR") or (Path.home() / ".cyber-controller"))
+    return paths.dir("vault")
 
 
 def _stat_if_stale(path: Path, stale: float) -> Optional[tuple]:

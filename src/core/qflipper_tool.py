@@ -37,6 +37,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable, Iterator, NamedTuple, Optional
 
+from src.core.storage import paths
+
 from . import downloads, flash_core, tool_process
 
 Line = Callable[[str], None]
@@ -96,10 +98,7 @@ def default_qflipper_dir() -> str:
     """Where a CC-provisioned qFlipper lives. Honors ``CC_QFLIPPER_DIR``; else
     ``~/.cyber-controller/tools/qflipper`` (parallel to the crack-tools dir; user-writable, no admin,
     survives app reinstalls)."""
-    env = os.environ.get("CC_QFLIPPER_DIR")
-    if env:
-        return env
-    return os.path.join(os.path.expanduser("~"), ".cyber-controller", "tools", "qflipper")
+    return str(paths.dir("qflipper"))
 
 
 #: Prefer the headless CLI to avoid a popup during flashing. Keep the GUI for file-picker
