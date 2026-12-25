@@ -33,8 +33,9 @@ from src.models.device import BoardType, Device
 
 log = logging.getLogger(__name__)
 
-#: How many runs, one after another on a port, one STOP ALL tells to stop.
-_TOLD_AT_MOST = 8
+#: The states of a port's stop record while its stop is still wanted: STOP ALL waits for the
+#: port, the stop is owed to the run's end, or it is being sent.
+_STOP_WANTED = ("waiting", "owed", "sending")
 
 DeviceCallback = Callable[[Device], None]
 # Check immediately before delivery and return the callback for a completed write.
@@ -627,10 +628,8 @@ class DeviceManager:
         self._held: set[str] = set()
         self._released = threading.Condition(self._lock)
         self._hold_owner: dict[str, int] = {}
-        # What a run holding a port is told when STOP ALL comes for that port, by port, with the
-        # number of its hold, so a run that took the port after another is told on its own.
-        self._hold_on_stop: dict[str, tuple[int, Callable[[], None]]] = {}
-        self._holds_made = 0
+        # What a run holding a port is told when STOP ALL comes for that port, by port.
+        self._hold_on_stop: dict[str, Callable[[], None]] = {}
         self._owed_stops: dict[str, dict] = {}
         self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
@@ -1513,10 +1512,11 @@ class DeviceManager:
         second run on *port* waits up to *wait* seconds for the first to let go, and is refused
         if it has not.
 
-        A run that would stop for STOP ALL gives *on_stop*: when STOP ALL comes for *port* while
-        the run holds it, the run is told once, before STOP ALL waits for it, so the stop line
-        goes when the run lets go and not when it would have ended. A flash, erase or restore
-        gives none and is never interrupted.
+        A run that would stop for STOP ALL gives *on_stop*, and is told once while a stop is
+        wanted for *port*: STOP ALL tells the run holding the port when it begins, and a run let
+        in while the stop is wanted is told as it is let in, before its first line. Both read
+        and write the port's stop record under one lock, so no run slips between them. A flash,
+        erase or restore gives none and is never interrupted.
 
         Raises:
             PortRunning: Another run held *port* for the whole of *wait*. Nothing was written.
@@ -1524,88 +1524,116 @@ class DeviceManager:
         owner = threading.get_ident()
         owed_event = None
         candidate = getattr(self._stop_request, "candidate", None)
-        if candidate is not None and candidate[0] == port:
-            # A run told to stop can let go and another take the port before the telling is
-            # done, so whoever holds it afterwards is told too, each run once.
-            for _ in range(_TOLD_AT_MOST):
-                with self._released:
-                    if self._hold_owner.get(port, owner) == owner:
-                        break
-                    told = self._hold_on_stop.pop(port, None)
-                if told is None:
-                    break
-                try:
-                    told[1]()
-                except Exception:
-                    log.exception("The run holding %s could not be told to stop", port)
-        with self._released:
-            candidate = getattr(self._stop_request, "candidate", None)
-            # Waiting for a holder that already owes this stop would send it twice on release.
-            if (candidate is not None and candidate[:2] == (port, bound)
-                    and getattr(self._owed_owner, "port", None) != port
-                    and (pending := self._pending_stop_id(port, bound)) is not None):
-                self._stop_request.owed_id = pending
-                raise PortRunning(port)
-            busy = not self._released.wait_for(
-                lambda: port not in self._held or (
-                    self._hold_owner.get(port) == owner
-                    and getattr(self._owed_owner, "port", None) == port), wait)
-            if busy:
-                if (candidate is not None and candidate[0] == port and candidate[1] == bound
-                        and self._connections.get(port) is bound.conn
-                        and getattr(bound.conn, "is_connected", False)
-                        and self._devices.get(port) is not None
-                        and self._devices[port].firmware == candidate[2]
-                        and not (bound.wire is not None and bound.wire.watch.gated)
-                        and (port not in self._owed_stops or self._owed_stops[port]["state"]
-                             not in ("owed", "sending"))):
-                    self._owed_id += 1
-                    stop = {"port": port, "binding": bound, "firmware": candidate[2],
-                            "owed_id": self._owed_id,
-                            "lines": candidate[3], "audit": candidate[4],
-                            "firmware_chosen": self._devices[port].firmware_forced,
-                            "firmware_unproven": self._state(
-                                bound.conn, bound.wire) is not PortState.IDENTIFIED,
-                            "_announced": threading.Event(),
-                            "since": time.time(), "state": "owed", "detail": ""}
-                    self._owed_stops[port] = stop
-                    owed_event = stop.copy()
-                    self._stop_request.created = True
-                    self._stop_request.owed_id = stop["owed_id"]
-            nested = (not busy and self._hold_owner.get(port) == owner
-                      and getattr(self._owed_owner, "port", None) == port)
-            made = None
-            if not busy and not nested:
-                self._held.add(port)
-                self._hold_owner[port] = owner
-                if on_stop is not None:
-                    self._holds_made += 1
-                    made = self._holds_made
-                    self._hold_on_stop[port] = (made, on_stop)
-        if busy:
-            if owed_event is not None:
-                try:
-                    self._owed_event(owed_event)
-                finally:
-                    owed_event["_announced"].set()
-            raise PortRunning(port)
+        stopping = candidate is not None and candidate[0] == port
+        asked: dict | None = None
+        holder: Callable[[], None] | None = None
+        if stopping:
+            with self._released:
+                wanted = self._owed_stops.get(port)
+                if wanted is None or wanted["state"] not in _STOP_WANTED:
+                    asked = {"port": port, "state": "waiting", "_before": wanted}
+                    self._owed_stops[port] = asked
+                if self._hold_owner.get(port, owner) != owner:
+                    holder = self._hold_on_stop.pop(port, None)
         try:
-            # The lock every write to that connection is made under. It is re-entrant, so the
-            # run's own writes, on this thread, go through.
-            with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
-                try:
-                    yield
-                finally:
-                    if not nested:
-                        self._send_owed_stop(port)
+            if holder is not None:
+                self._tell(port, holder)
+            told_on_entry = None
+            with self._released:
+                candidate = getattr(self._stop_request, "candidate", None)
+                # Waiting for a holder that already owes this stop would send it twice on
+                # release.
+                if (candidate is not None and candidate[:2] == (port, bound)
+                        and getattr(self._owed_owner, "port", None) != port
+                        and (pending := self._pending_stop_id(port, bound)) is not None):
+                    self._stop_request.owed_id = pending
+                    raise PortRunning(port)
+                busy = not self._released.wait_for(
+                    lambda: port not in self._held or (
+                        self._hold_owner.get(port) == owner
+                        and getattr(self._owed_owner, "port", None) == port), wait)
+                if busy:
+                    if (candidate is not None and candidate[0] == port and candidate[1] == bound
+                            and self._connections.get(port) is bound.conn
+                            and getattr(bound.conn, "is_connected", False)
+                            and self._devices.get(port) is not None
+                            and self._devices[port].firmware == candidate[2]
+                            and not (bound.wire is not None and bound.wire.watch.gated)
+                            and (port not in self._owed_stops or self._owed_stops[port]["state"]
+                                 not in ("owed", "sending"))):
+                        self._owed_id += 1
+                        stop = {"port": port, "binding": bound, "firmware": candidate[2],
+                                "owed_id": self._owed_id,
+                                "lines": candidate[3], "audit": candidate[4],
+                                "firmware_chosen": self._devices[port].firmware_forced,
+                                "firmware_unproven": self._state(
+                                    bound.conn, bound.wire) is not PortState.IDENTIFIED,
+                                "_announced": threading.Event(),
+                                "since": time.time(), "state": "owed", "detail": ""}
+                        self._owed_stops[port] = stop
+                        owed_event = stop.copy()
+                        self._stop_request.created = True
+                        self._stop_request.owed_id = stop["owed_id"]
+                nested = (not busy and self._hold_owner.get(port) == owner
+                          and getattr(self._owed_owner, "port", None) == port)
+                if not busy and not nested:
+                    self._held.add(port)
+                    self._hold_owner[port] = owner
+                    if on_stop is not None:
+                        wanted = self._owed_stops.get(port)
+                        if wanted is not None and wanted["state"] in _STOP_WANTED:
+                            told_on_entry = on_stop
+                        else:
+                            self._hold_on_stop[port] = on_stop
+            if busy:
+                if owed_event is not None:
+                    try:
+                        self._owed_event(owed_event)
+                    finally:
+                        owed_event["_announced"].set()
+                raise PortRunning(port)
+            if told_on_entry is not None:
+                self._tell(port, told_on_entry)
+            try:
+                # The lock every write to that connection is made under. It is re-entrant, so
+                # the run's own writes, on this thread, go through.
+                with (bound.wire.lock if bound.wire is not None else self._unwired_lock):
+                    try:
+                        yield
+                    finally:
+                        if not nested:
+                            self._send_owed_stop(port)
+            finally:
+                if not nested:
+                    with self._released:
+                        self._held.discard(port)
+                        self._hold_owner.pop(port, None)
+                        if on_stop is not None and self._hold_on_stop.get(port) is on_stop:
+                            del self._hold_on_stop[port]
+                        # Its stop is written once STOP ALL lets go: a run let in after is
+                        # not told.
+                        self._settle_asked(port, asked)
+                        self._released.notify_all()
         finally:
-            if not nested:
-                with self._released:
-                    self._held.discard(port)
-                    self._hold_owner.pop(port, None)
-                    if made is not None and self._hold_on_stop.get(port, (None,))[0] == made:
-                        self._hold_on_stop.pop(port)
-                    self._released.notify_all()
+            with self._released:
+                self._settle_asked(port, asked)
+
+    def _settle_asked(self, port: str, asked: dict | None) -> None:
+        """End the wish for a stop that STOP ALL recorded for *port* as it began, if no owed stop
+        took its place, and put back the record it stood in front of. Call with the lock
+        held."""
+        if asked is not None and self._owed_stops.get(port) is asked:
+            if asked["_before"] is None:
+                del self._owed_stops[port]
+            else:
+                self._owed_stops[port] = asked["_before"]
+
+    @staticmethod
+    def _tell(port: str, on_stop: Callable[[], None]) -> None:
+        try:
+            on_stop()
+        except Exception:
+            log.exception("The run holding %s could not be told to stop", port)
 
     def set_owed_stop_sender(self, sender: Callable[[dict], dict]) -> None:
         self._owed_sender = sender
@@ -1628,8 +1656,8 @@ class DeviceManager:
 
     def _pending_stop_id(self, port: str, bound: ConnectionBinding) -> int | None:
         pending = self._owed_stops.get(port)
-        if (pending is not None and pending["binding"] == bound
-                and pending["state"] in ("owed", "sending")):
+        if (pending is not None and pending["state"] in ("owed", "sending")
+                and pending["binding"] == bound):
             return pending["owed_id"]
         return None
 
@@ -1642,9 +1670,12 @@ class DeviceManager:
 
     def owed_stops(self) -> list[dict]:
         with self._lock:
+            # A stop STOP ALL still waits for is not owed yet: the record shown is the one before.
+            shown = [stop["_before"] if stop["state"] == "waiting" else stop
+                     for stop in self._owed_stops.values()]
             return [{key: value for key, value in stop.items()
                      if key not in ("binding", "audit", "_announced")}
-                    for stop in self._owed_stops.values()]
+                    for stop in shown if stop is not None]
 
     def withdraw_owed_stop(self, port: str, owed_id: int | None = None) -> dict | None:
         with self._lock:

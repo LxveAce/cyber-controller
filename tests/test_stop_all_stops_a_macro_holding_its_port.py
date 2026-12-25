@@ -145,52 +145,143 @@ def test_a_hold_that_gives_no_stop_keeps_the_port_and_the_stop_is_owed(bench):
     worker.join(WAIT)
 
 
-def test_a_run_that_takes_the_port_while_the_last_holder_is_told_is_told_too(bench):
+class _Run:
+    """A run that holds COM3 on its own thread for at most *stay* seconds, keeping each time it
+    is told to stop, and leaving when told unless *stays*."""
+
+    def __init__(self, bench, bound, told: list[str], name: str, *, stays: bool = False,
+                 stay: float = WAIT):
+        from src.core.device_manager import PortRunning
+
+        self.inside, self.leave = threading.Event(), threading.Event()
+
+        def on_stop():
+            told.append(name)
+            if not stays:
+                self.leave.set()
+
+        def body():
+            try:
+                with bench.dm.hold("COM3", bound, wait=WAIT, on_stop=on_stop):
+                    self.inside.set()
+                    self.leave.wait(stay)
+            except PortRunning:
+                pass
+
+        self.thread = threading.Thread(target=body)
+        self.thread.start()
+
+    def done(self) -> None:
+        self.leave.set()
+        self.thread.join(WAIT)
+
+
+def _stop_all(bench, bound, *, wait: float = WAIT, write=None) -> bool:
+    """STOP ALL for COM3 as the broadcast engine sends it: whether its line went now."""
     from src.core.device_manager import PortRunning
 
+    with bench.dm.preparing_owed_stop("COM3", bound, "marauder", ("stopscan",), {}):
+        try:
+            with bench.dm.hold("COM3", bound, wait=wait):
+                if write is not None:
+                    write()
+        except PortRunning:
+            return False
+    return True
+
+
+def test_every_run_that_takes_the_port_while_stop_all_waits_is_told_once(bench):
     bench.plug("COM3", "marauder")
     bound = bench.dm.bind("COM3")
-    inside_one, leave_one = threading.Event(), threading.Event()
-    inside_two, leave_two = threading.Event(), threading.Event()
-    told_two: list[int] = []
+    told: list[str] = []
+    runs: list[_Run] = []
 
-    def run_one():
-        with bench.dm.hold("COM3", bound, on_stop=leave_one.set):
-            inside_one.set()
-            leave_one.wait(WAIT)
+    def first_told():
+        # STOP ALL calls this between marking its stop and waiting for the port: the first run
+        # lets go, and twelve more take the port one after another before STOP ALL waits.
+        told.append("first")
+        first.done()
+        for number in range(12):
+            run = _Run(bench, bound, told, f"run {number}", stay=0.3)
+            runs.append(run)
+            assert run.inside.wait(WAIT)
+            run.thread.join(WAIT)
 
-    def run_two():
-        def stop_two():
-            told_two.append(1)
-            leave_two.set()
-        with bench.dm.hold("COM3", bound, wait=WAIT, on_stop=stop_two):
-            inside_two.set()
-            leave_two.wait(WAIT)
+    inside, leave = threading.Event(), threading.Event()
 
-    one = threading.Thread(target=run_one)
-    one.start()
-    assert inside_one.wait(WAIT)
-    two = threading.Thread(target=run_two)
+    class _First:
+        def done(self):
+            leave.set()
+            holder.join(WAIT)
 
-    def told_one():
-        # The first run lets go and a second takes the port after the first was picked to be
-        # told and before it was.
-        leave_one.set()
-        one.join(WAIT)
-        two.start()
-        assert inside_two.wait(WAIT)
+    first = _First()
 
-    with bench.dm._released:
-        made, _ = bench.dm._hold_on_stop["COM3"]
-        bench.dm._hold_on_stop["COM3"] = (made, told_one)
-    try:
-        with bench.dm.preparing_owed_stop("COM3", bound, "marauder", ("stopscan",), {}):
-            with bench.dm.hold("COM3", bound, wait=WAIT):
-                pass
-    except PortRunning:
-        pass
-    finally:
-        leave_two.set()
-        two.join(WAIT)
+    def hold_first():
+        with bench.dm.hold("COM3", bound, on_stop=first_told):
+            inside.set()
+            leave.wait(WAIT)
 
-    assert told_two == [1]
+    holder = threading.Thread(target=hold_first)
+    holder.start()
+    assert inside.wait(WAIT)
+
+    assert _stop_all(bench, bound) is True
+
+    assert told == ["first", *(f"run {number}" for number in range(12))]
+    # The stop went, so a run that takes the port now is not told.
+    later = _Run(bench, bound, told, "later", stays=True)
+    assert later.inside.wait(WAIT)
+    later.done()
+    assert told[-1] != "later" and bench.dm.owed_stops() == []
+
+
+def test_a_run_is_told_once_however_many_times_stop_all_comes(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    told: list[str] = []
+    run = _Run(bench, bound, told, "run", stays=True)
+    assert run.inside.wait(WAIT)
+
+    assert _stop_all(bench, bound, wait=0) is False
+    assert _stop_all(bench, bound, wait=0) is False
+
+    assert told == ["run"]
+    run.done()
+
+
+def test_a_run_after_an_owed_stop_that_failed_to_send_is_not_told(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    told: list[str] = []
+
+    def failing(_stop):
+        raise OSError("the port went away")
+
+    bench.dm.set_owed_stop_sender(failing)
+    run = _Run(bench, bound, told, "run", stays=True)
+    assert run.inside.wait(WAIT)
+    assert _stop_all(bench, bound, wait=0) is False
+    run.done()
+    assert [stop["state"] for stop in bench.dm.owed_stops()] == ["unknown"]
+
+    later = _Run(bench, bound, told, "later", stays=True)
+    assert later.inside.wait(WAIT)
+    later.done()
+    assert told == ["run"]
+
+
+def test_a_run_after_a_stop_all_whose_line_failed_is_not_told(bench):
+    bench.plug("COM3", "marauder")
+    bound = bench.dm.bind("COM3")
+    told: list[str] = []
+
+    def broken():
+        raise OSError("the port went away")
+
+    with pytest.raises(OSError):
+        _stop_all(bench, bound, write=broken)
+
+    later = _Run(bench, bound, told, "later", stays=True)
+    assert later.inside.wait(WAIT)
+    later.done()
+    assert told == [] and bench.dm.owed_stops() == []
