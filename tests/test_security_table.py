@@ -27,6 +27,8 @@ LABELS = [
     ("[RSN-CCMP][ESS]", Security.WPA2, "WPA2", "[RSN-CCMP][ESS]", False, "strong"),
     ("WPA2", Security.WPA2, "WPA2", "WPA2", False, "strong"),
     ("[RSN-SAE-CCMP][ESS]", Security.WPA3, "WPA3", "[RSN-SAE-CCMP][ESS]", False, "strong"),
+    ("[WPA-PSK-TKIP][RSN-SAE-CCMP][ESS]", Security.WPA3, "WPA2/3", "WPA", False, "strong"),
+    ("[WPA2-PSK-CCMP][WPA3-SAE-CCMP][ESS]", Security.WPA3, "WPA2/3", "WPA3/WPA2", False, "strong"),
     ("WPA2/WPA3", Security.WPA3, "WPA2/3", "WPA2/WPA3", False, "strong"),
     ("WPA2_WPA3_PSK", Security.WPA3, "WPA2/3", "WPA2_WPA3_PSK", False, "strong"),
     ("OWE", Security.WPA3, "OWE", "OWE", False, "unknown"),
@@ -173,6 +175,22 @@ def test_suite_labels(privacy, wps, ibss):
             expected = prefix + SUFFIXES[wps, ibss]
             label = SecurityLabel.from_suites(suites, privacy=privacy, wps=wps, ibss=ibss)
             assert label.text == wifi_sweep._security(suites, privacy, wps, ibss) == expected, suites
+
+
+@pytest.mark.parametrize("protocol, last", [("WPA", "[WPA-PSK-CCMP]"), ("RSN", "")])
+def test_suite_limit_keeps_whole_tokens_and_suffix(protocol, last):
+    suites = [
+        ("RSN", ("PSK", "SAE", "EAP"), "GCMP-256"),
+        ("WPA", ("PSK", "EAP"), "GCMP-256"),
+        ("RSN", ("FT-PSK", "FT-SAE"), "GCMP-256"),
+        (protocol, ("PSK",), "CCMP"),
+    ]
+    # The cap counts the 134 characters already written plus the next token before brackets.
+    prefix = (
+        "[WPA2-PSK-GCMP-256][RSN-SAE-GCMP-256][WPA2-EAP-GCMP-256]"
+        "[WPA-PSK-GCMP-256][WPA-EAP-GCMP-256][RSN-FT-PSK-GCMP-256][RSN-FT-SAE-GCMP-256]"
+    )
+    assert SecurityLabel.from_suites(suites, wps=True).text == prefix + last + "[WPS][ESS]"
 
 
 def test_label_rejects_inconsistent_fields():
