@@ -53,6 +53,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator, TypedDict
 
+from src.core.storage import paths
 from src.security.file_lock import advisory_lock
 
 log = logging.getLogger(__name__)
@@ -1354,7 +1355,7 @@ class AuditTrail:
 
 def default_path() -> Path:
     """Where the app keeps its activity log."""
-    return Path.home() / ".cyber-controller" / "audit-trail.jsonl"
+    return paths.file("audit-trail")
 
 
 @lru_cache(maxsize=1)

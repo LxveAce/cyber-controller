@@ -21,11 +21,11 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
+from src.core.storage import paths
 from src.security.win_acl import owner_only, secure_dir
 
-_CONFIG_DIR = Path.home() / ".cyber-controller"
+_CONFIG_DIR = paths.root()
 _SECRET_KEY_FILE = _CONFIG_DIR / "web_secret.key"
 #: Persisted web password the user set from the UI: username + a salted scrypt hash (NEVER plaintext),
 #: owner-only (0600). Its presence means "the user picked a password here" and it wins over the env var

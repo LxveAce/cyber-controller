@@ -31,6 +31,7 @@ from typing import Optional
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from src.core.storage import paths
 from src.security.encrypted_storage import (
     editor_directory,
     fixed_hex,
@@ -40,7 +41,7 @@ from src.security.encrypted_storage import (
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 from src.security.win_acl import owner_only, secure_dir
 
-_DEFAULT_DIR = Path.home() / ".cyber-controller"
+_DEFAULT_DIR = paths.root()
 _HDR_NAME = "vault.hdr.json"   # keyslots + salt + check token (no secrets, no DEK in the clear)
 _DATA_NAME = "vault.enc"       # AES-256-GCM(DEK) over the JSON payload
 _CHECK_TOKEN = b"cyber-controller-vault-v1"
@@ -94,7 +95,7 @@ class JoinInDoubt(Exception):
 
 
 def _dir() -> Path:
-    return Path(os.environ.get("CC_VAULT_DIR") or _DEFAULT_DIR)
+    return paths.dir("vault", root=_DEFAULT_DIR)
 
 
 _MAX_EDITOR_HEADER_BYTES = 64 * 1024

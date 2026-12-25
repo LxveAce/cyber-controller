@@ -31,6 +31,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from src.core.storage import paths
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 
 if TYPE_CHECKING:
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _KEY_ENTRY = "secure_container_key"
-_DIR = Path.home() / ".cyber-controller" / "secure"
+_DIR = paths.dir("secure")
 
 _MACRO_DIR = _DIR / "macros"
 _MAX_MACRO_CIPHERTEXT_BYTES = 256 * 1024 + 50

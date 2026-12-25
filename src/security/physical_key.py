@@ -38,6 +38,7 @@ import threading
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from src.core.storage import paths
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
@@ -50,8 +51,7 @@ KEY_FILENAME = ".cyber-controller-key.json"
 #: The name a new key is written under until it takes the key file's place.
 STAGED_KEY_FILENAME = KEY_FILENAME + ".new"
 _KEY_NOTE = "Cyber Controller physical key — keep this USB safe; do not share."
-_CONFIG_NAME = "access_gate.json"
-_CONFIG_DIR = Path.home() / ".cyber-controller"
+_CONFIG_DIR = paths.root()
 
 # scrypt work factors (interactive-unlock grade; matches encrypted_storage).
 _N, _R, _P, _DKLEN = 2 ** 15, 8, 1, 32
@@ -77,8 +77,7 @@ _OPEN_BYTES = 32
 
 
 def _config_path() -> Path:
-    override = os.environ.get("CC_GATE_CONFIG")
-    return Path(override) if override else (_CONFIG_DIR / _CONFIG_NAME)
+    return paths.file("gate", root=_CONFIG_DIR)
 
 
 def _scrypt(data: bytes, salt: bytes) -> bytes:
