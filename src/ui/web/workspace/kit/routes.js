@@ -762,7 +762,8 @@
       win.console.error("Could not read the previous stop status.", error);
     }
 
-    let mapRead, viewport;
+    let viewport;
+    const mapReads = new Map();
     let resources = new AbortController();
     let mapUsed = false;
     function subscribe(type, listener) {
@@ -1004,7 +1005,8 @@
     }
 
     function closeMap() {
-      mapRead?.abort();
+      for (const read of mapReads.values()) read.abort();
+      mapReads.clear();
       viewport?.abort();
       viewport = null;
       resources.abort();
@@ -1060,18 +1062,22 @@
       return result;
     }
 
-    async function readMap(event) {
+    async function readMap(event, ticket) {
       if (!local() || event.revision !== snapshot.revision) return REFUSED;
       mapUsed = true;
-      mapRead?.abort();
-      mapRead = new AbortController();
-      const active = mapRead.signal;
+      // Only a newer read of the same panel and command makes this request useless.
+      const key = JSON.stringify([ticket.panel, ticket.id]);
+      mapReads.get(key)?.abort();
+      const read = new AbortController();
+      mapReads.set(key, read);
+      const active = read.signal;
       const revision = wireRevision;
       try {
         const response = await postCommand(JSON.stringify({...event, revision}),
           {mode: "same-origin", redirect: "error", signal: active});
         const reply = await response.json();
-        if (active.aborted || reply.stale || (response.ok && reply.revision !== revision)) {
+        if (active.aborted || !reads.current(ticket) || reply.stale ||
+            (response.ok && reply.revision !== revision)) {
           return {state: "stale"};
         }
         if (reply.reference) {
@@ -1088,6 +1094,8 @@
         return {state: "done", result: reply.result};
       } catch {
         return active.aborted ? {state: "stale"} : UNKNOWN;
+      } finally {
+        if (mapReads.get(key) === read) mapReads.delete(key);
       }
     }
 
@@ -1174,7 +1182,7 @@
       if (mapCommand) {
         if (command.page !== route.slug || command.confirmation !== "none" ||
             command.dangerClass.length !== 1 || command.dangerClass[0] !== "READ") return REFUSED;
-        return readMap(event);
+        return readMap(event, reads.take(askedBy.get(event) || "shell", command.id));
       }
       if (command.id === "palette") return {state: "done", result: palette.open()};
       if (command.id === "detach" || command.id === "redock") {
