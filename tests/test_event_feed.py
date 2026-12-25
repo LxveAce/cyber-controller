@@ -340,10 +340,12 @@ def test_a_record_published_after_its_session_closed_reaches_nobody(feed):
 
 
 def test_closing_a_session_twice_or_one_never_opened_does_nothing(feed):
-    feed.close(1)
-    feed.close(1)
-    feed.close(42)
+    closings = [feed.close(1), feed.close(1), feed.close(42)]
 
+    for closing in closings:
+        assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (
+            0, 0, True, ())
+        assert closing.wait(0) is True
     feed.open(2)
     got = []
     feed.on(lambda event, heard: got.append(heard.session), Ready, name="said")
@@ -366,7 +368,19 @@ def test_a_session_number_is_never_used_twice(feed):
     feed.open(6)
 
 
-def test_closing_a_session_waits_for_its_inline_handler_and_for_no_mailbox(feed, held):
+def closed_from_another_thread(feed, session):
+    """What closing *session* gives. A thread of its own makes the call, so a close that
+    waits fails its test and does not hold it."""
+    given = []
+    closer = threading.Thread(target=lambda: given.append(feed.close(session)), daemon=True)
+    closer.start()
+    closer.join(0.5)
+    assert given, "the close waited for a handler"
+    return given[0]
+
+
+def test_closing_a_session_waits_for_nothing_and_what_it_gives_follows_the_running_call(
+        feed, held):
     inline, boxed = held(), held()
     feed.on(inline, Ready, name="said")
     feed.on(boxed, ApSeen, name="box", queue=4, at_close=AtClose.DRAIN)
@@ -374,23 +388,62 @@ def test_closing_a_session_waits_for_its_inline_handler_and_for_no_mailbox(feed,
     assert boxed.entered.wait(PATIENCE)
     threading.Thread(target=feed.publish, args=(ready(), heard(1, 2), ""), daemon=True).start()
     assert inline.entered.wait(PATIENCE)
-    closed = threading.Event()
 
-    def close():
-        feed.close(1)
-        closed.set()
+    closing = closed_from_another_thread(feed, 1)
+    again = feed.close(1)
 
-    threading.Thread(target=close, daemon=True).start()
-
-    assert not closed.wait(0.2), "the session closed under its running inline handler"
+    for each in (closing, again):
+        assert (each.lost, each.in_flight, each.resolved, each.names) == (0, 1, False, ("said",))
+        assert each.wait(0.01) is False
     inline.free.set()
-    assert closed.wait(PATIENCE), "the close waited for a mailbox"
+    assert closing.wait(PATIENCE) is True, "the wait took a mailbox's call for the handler's"
+    assert again.wait(PATIENCE) is True
+    assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (0, 0, True, ())
     assert not boxed.free.is_set()
 
 
-def test_an_inline_handler_may_close_its_own_session(feed):
-    got = []
-    feed.on(lambda event, heard: feed.close(heard.session), Ready, name="closer")
+def test_from_a_sessions_close_on_no_handler_is_called_for_it_though_one_still_runs(
+        feed, held):
+    first, got = held(), []
+    feed.on(first, Ready, name="first")
+    second = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="second")
+    box = feed.on(lambda event, heard: got.append(heard.seq), name="box", queue=4,
+                  at_close=AtClose.DRAIN)
+    reader = threading.Thread(target=feed.publish, args=(ready(), heard(1, 1), ""), daemon=True)
+    reader.start()
+    assert first.entered.wait(PATIENCE)
+
+    closing = closed_from_another_thread(feed, 1)
+    feed.publish(ready(), heard(1, 2), "")
+    first.free.set()
+    reader.join(PATIENCE)
+
+    assert closing.wait(PATIENCE) and feed.idle(PATIENCE)
+    assert first.got == [1] and got == [], "a handler was called for a session that had closed"
+    assert (second.state().late, box.state().late) == (2, 2)
+
+
+def test_a_sessions_close_follows_no_call_made_for_another_session(feed, held):
+    inline = held()
+    feed.on(inline, Ready, name="said")
+    feed.open(2)
+    threading.Thread(target=feed.publish, args=(ready(), heard(2, 1), ""), daemon=True).start()
+    assert inline.entered.wait(PATIENCE)
+
+    closing = feed.close(1)
+
+    assert (closing.in_flight, closing.resolved, closing.names) == (0, True, ())
+    assert closing.wait(0) is True
+
+
+def test_an_inline_handler_may_close_its_own_session_and_is_not_kept_waiting_for_itself(feed):
+    got, waited = [], []
+
+    def closer(event, heard):
+        closing = feed.close(heard.session)
+        waited.append((closing.wait(PATIENCE), closing.resolved, closing.names))
+
+    feed.on(closer, Ready, name="closer")
     after = feed.on(lambda event, heard: got.append(heard.seq), Ready, name="after")
     box = feed.on(lambda event, heard: got.append(heard.seq), name="box", queue=2,
                   at_close=AtClose.DROP)
@@ -398,6 +451,8 @@ def test_an_inline_handler_may_close_its_own_session(feed):
     feed.publish(ready(), heard(1, 1), "")
     assert feed.idle(PATIENCE)
 
+    assert waited == [(True, False, ("closer",))], (
+        "a handler that closed its own session waited for its own call to end")
     assert got == [], "a handler ran for a session after its close returned"
     assert (after.state().late, box.state().late) == (1, 1)
 

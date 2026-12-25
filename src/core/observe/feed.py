@@ -144,8 +144,8 @@ class _Reader:
         #: The mailbox's thread has left its loop. A handler with no mailbox has none to leave.
         self.ended = queue == 0
         self.closing: Closing | None = None
-        #: The thread of each call that has started and not ended.
-        self.running: list[int] = []
+        #: Each call that has started and not ended: its thread, and its record's session.
+        self.running: list[tuple[int, int]] = []
         self.dropped = self.raw_dropped = self.late = self.lost = self.failed = 0
         self.slowest_ms = 0.0
 
@@ -215,7 +215,7 @@ class Closing:
     def in_flight(self) -> int:
         """Calls that had started before the close and have not ended."""
         with self._quiet:
-            return sum(len(reader.running) for reader in self._readers)
+            return sum(len(self._calls(reader)) for reader in self._readers)
 
     @property
     def resolved(self) -> bool:
@@ -225,17 +225,47 @@ class Closing:
 
     @property
     def names(self) -> tuple[str, ...]:
-        """The listenings that have not resolved."""
+        """The listenings that have not resolved. Where a session closed, those with a call
+        still running for it."""
         with self._quiet:
-            return tuple(reader.name for reader in self._readers if not reader.resolved())
+            return tuple(reader.name for reader in self._readers
+                         if not self._settled(reader, None))
 
     def wait(self, timeout: float | None = None) -> bool:
-        """Wait until it has resolved. False when *timeout* seconds pass first."""
+        """Wait until it has resolved. False when *timeout* seconds pass first. Where a
+        session closed, a thread that waits from inside one of that session's calls is not
+        kept waiting for its own, which could not end meanwhile."""
+        me = threading.get_ident()
         with self._quiet:
-            return self._quiet.wait_for(self._done, timeout)
+            return self._quiet.wait_for(lambda: self._done(me), timeout)
 
-    def _done(self) -> bool:
-        return all(reader.resolved() for reader in self._readers)
+    def _done(self, me: int | None = None) -> bool:
+        return all(self._settled(reader, me) for reader in self._readers)
+
+    def _calls(self, reader: _Reader) -> list[tuple[int, int]]:
+        """The calls of *reader* this close follows."""
+        return reader.running
+
+    def _settled(self, reader: _Reader, me: int | None) -> bool:
+        return reader.resolved()
+
+
+class _SessionClosing(Closing):
+    """What the close of a session left behind: the calls readers' threads were inside for
+    its records. No more start once it has closed, and no listening closes with it."""
+
+    __slots__ = ("_session",)
+
+    def __init__(self, readers: tuple[_Reader, ...], quiet: threading.Condition,
+                 session: int) -> None:
+        super().__init__(readers, 0, quiet)
+        self._session = session
+
+    def _calls(self, reader: _Reader) -> list[tuple[int, int]]:
+        return [call for call in reader.running if call[1] == self._session]
+
+    def _settled(self, reader: _Reader, me: int | None) -> bool:
+        return all(thread == me for thread, _ in self._calls(reader))
 
 
 class Listening:
@@ -288,7 +318,8 @@ class EventFeed:
         self._lock = threading.Lock()
         #: Told when a mailbox empties, a call ends or a close settles.
         self._quiet = threading.Condition(self._lock)
-        #: The lock of each open session, by its number.
+        #: The lock of each open session, by its number. A session's records are published
+        #: under it, one at a time.
         self._open: dict[int, threading.RLock] = {}
         self._highest: int | None = None
         #: Each listening that is open or whose close has not resolved, in registration order.
@@ -314,15 +345,26 @@ class EventFeed:
             self._highest = session
             self._open[session] = threading.RLock()
 
-    def close(self, session: int) -> None:
-        """End a session. When this returns, no handler on a reader's thread is running for it
-        or will run. It waits for no mailbox, and a session that is not open is left alone."""
+    def close(self, session: int) -> Closing:
+        """End a session at once, and wait for nothing.
+
+        From here a record published for it reaches nobody and is counted late, and no
+        handler is called for it again. ``publish`` looks for the session under the lock
+        this takes, so nothing is admitted in between, and whoever closes a session where
+        it gives up the session's source needs no check of its own before it publishes.
+
+        A call that a reader's thread is inside for the session goes on. The ``Closing``
+        follows those calls and nothing else, and ``wait`` on it returns once no handler on
+        a reader's thread is running for the session. A caller that holds a lock such a
+        handler may ask for waits after it has released that lock. No mailbox is waited
+        for and nothing is lost: a record that waits in one is handed over or counted
+        late, as the mailbox says. A session that is not open is left alone, and closing
+        one again gives a ``Closing`` that follows the same calls.
+        """
         with self._lock:
-            lock = self._open.get(session)
-        if lock is None:
-            return
-        with lock, self._lock:
             self._open.pop(session, None)
+            inline = tuple(reader for reader in self._readers if not reader.queue)
+            return _SessionClosing(inline, self._quiet, session)
 
     def on(self, handler: Callable[..., object], *types: type[Event], name: str, queue: int = 0,
            at_close: AtClose | None = None, raw: bool = False) -> Listening:
@@ -413,7 +455,7 @@ class EventFeed:
                 with self._lock:
                     if not self._reaches(reader, event, heard):
                         continue
-                    reader.running.append(threading.get_ident())
+                    reader.running.append((threading.get_ident(), heard.session))
                 self._deliver(reader, [event, heard, raw])
             # Which classes a mailbox takes never changes, so this needs no lock.
             if not any(reader.queue and reader.takes(event) for reader in readers):
@@ -485,7 +527,7 @@ class EventFeed:
 
     def _not_inside(self, readers: tuple[_Reader, ...], act: str) -> None:
         me = threading.get_ident()
-        if any(me in reader.running for reader in readers):
+        if any(me == thread for reader in readers for thread, _ in reader.running):
             raise RuntimeError(f"a handler cannot {act} from inside its own call")
 
     def _is_idle(self) -> bool:
@@ -493,7 +535,8 @@ class EventFeed:
 
     def _reaches(self, reader: _Reader, event: Event, heard: Heard) -> bool:
         """Whether the record goes to *reader* now. The session is looked at again for each
-        handler, since one before it may have closed it. The lock is held."""
+        handler: a handler before it may have closed it, and so may another thread, which
+        does not wait for this one. The lock is held."""
         if reader.closed or not reader.takes(event):
             return False
         if heard.session not in self._open:
@@ -542,7 +585,7 @@ class EventFeed:
                     call = self._next(reader)
                     if call is None:
                         return
-                    reader.running.append(threading.get_ident())
+                    reader.running.append((threading.get_ident(), call[1].session))
                 self._deliver(reader, call)
         finally:
             with self._lock:
@@ -571,8 +614,9 @@ class EventFeed:
     def _deliver(self, reader: _Reader, call: list) -> None:
         """Call the handler once, with no lock held, and count how the call went. *call* is
         the record, its ``Heard`` and its line, and is empty afterwards. The caller has
-        listed this thread in ``running``."""
+        listed the call in ``running``."""
         failed = False
+        mine = (threading.get_ident(), call[1].session)
         began = time.perf_counter()
         try:
             if reader.raw:
@@ -591,7 +635,7 @@ class EventFeed:
             del call[:]
             took_ms = (time.perf_counter() - began) * 1000.0
             with self._lock:
-                reader.running.remove(threading.get_ident())
+                reader.running.remove(mine)
                 if failed:
                     reader.failed += 1
                 reader.slowest_ms = max(reader.slowest_ms, took_ms)

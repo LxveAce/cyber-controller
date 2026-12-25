@@ -96,6 +96,49 @@ class StuckOnce(FakeConnection):
         super().remove_line_callback(callback)
 
 
+class HeldBeforePublishing(FakeConnection):
+    """A connection whose reader's stamp the test can hold. The ingestor reads the stamp
+    after a line's parser has returned and just before the line's record is published, so a
+    record waits there. Taking a callback off it can be held too, which the ingestor does
+    with the lock all ports share held, once the attachment is no longer the port's."""
+
+    def __init__(self, port: str = PORT) -> None:
+        super().__init__(port)
+        self.hold = False
+        self.made = threading.Event()
+        self.publish = threading.Event()
+        self.gone = threading.Event()
+        self.let_go = threading.Event()
+
+    @property
+    def heard_at(self) -> float:
+        if self.hold:
+            self.made.set()
+            assert self.publish.wait(PATIENCE), "the test never let its record go"
+        return 1.0
+
+    def remove_line_callback(self, callback) -> None:
+        if self.hold:
+            self.gone.set()
+            assert self.let_go.wait(PATIENCE), "the test never let the port go"
+        super().remove_line_callback(callback)
+
+
+class HeldOnInstall(FakeConnection):
+    """A connection that holds whoever gives it a callback. The ingestor gives it one with
+    the lock all ports share held, before the attachment is the port's."""
+
+    def __init__(self, port: str = PORT) -> None:
+        super().__init__(port)
+        self.installing = threading.Event()
+        self.install = threading.Event()
+
+    def on_line(self, callback) -> None:
+        self.installing.set()
+        assert self.install.wait(PATIENCE), "the test never let the attach go on"
+        super().on_line(callback)
+
+
 class NodeConnection(NodeLink):
     """A node link as far as its class goes. It is made with no gateway and no key."""
 
@@ -222,6 +265,41 @@ def faults(caplog) -> list:
     """What each error the ingestor logged was handed beside its words."""
     return [entry.args for entry in caplog.records
             if entry.name == target_ingest.__name__ and entry.levelno >= logging.ERROR]
+
+
+def drain(feed: EventFeed) -> Inbox:
+    """A mailbox that hands over what it accepted, whatever became of the session since."""
+    inbox = Inbox()
+    inbox.listening = feed.on(inbox, name="a test's drain", queue=8, at_close=AtClose.DRAIN)
+    return inbox
+
+
+def published_while_its_port_is_given_up(ingestor, old: HeldBeforePublishing, give_up,
+                                         monkeypatch) -> None:
+    """Hold the record of the line ``held`` after its parser returned. Start *give_up*, which
+    replaces or removes *old*'s attachment, and hold it where the attachment is no longer the
+    port's and the lock all ports share is still held, so nothing has yet waited for the old
+    session's handlers. Publish the record there, then let both go on."""
+    real, published = ingestor.feed.publish, threading.Event()
+
+    def publish(event, heard, raw):
+        real(event, heard, raw)
+        published.set()
+
+    old.hold = True
+    reader = threading.Thread(target=old.feed, args=("held",), daemon=True)
+    reader.start()
+    assert old.made.wait(PATIENCE), "the record was never made"
+    giving_up = threading.Thread(target=give_up, daemon=True)
+    giving_up.start()
+    assert old.gone.wait(PATIENCE), "the port was never given up"
+    monkeypatch.setattr(ingestor.feed, "publish", publish)
+    old.publish.set()
+    assert published.wait(PATIENCE), "the record was never published"
+    old.let_go.set()
+    for thread in (reader, giving_up):
+        thread.join(PATIENCE)
+        assert not thread.is_alive()
 
 
 def ble_line(last: int) -> str:
@@ -536,6 +614,30 @@ def test_a_line_parsed_for_an_attachment_that_is_no_longer_current_takes_no_numb
     assert [heard.seq for heard in inbox.heards] == [1, 2]
 
 
+def test_a_record_the_parser_made_as_its_link_lapsed_is_still_of_its_open_session(rig):
+    """Nothing tells the ingestor that a link dropped, so the session of such a port stays
+    open. A record its parser made from a line read before the drop is published there. The
+    old route asks the port's owner about the link once more and refuses the record, and the
+    feed has no such instant to refuse it at."""
+    current = [True]
+
+    def lapse():
+        current[0] = False
+        return Stopped(word="last")
+
+    ingestor, connection = rig.ingestor(), FakeConnection()
+    ingestor.reconcile(connection, Says({"lapsed": lapse}), is_current=lambda: current[0])
+    routed = []
+    ingestor.add_event_observer(lambda event, port: routed.append(event.event_type))
+    box = drain(ingestor.feed)
+
+    connection.feed("lapsed")
+    settle(ingestor.feed)
+
+    assert [(made.word, heard.seq) for made, heard in box.got] == [("last", 1)]
+    assert routed == [] and box.listening.state().late == 0
+
+
 def test_each_record_cut_from_one_line_has_its_own_number_in_the_order_of_the_cut(rig):
     ingestor, connection = rig.wire()
     inbox = listen(ingestor.feed, raw=True)
@@ -583,6 +685,137 @@ def test_after_a_replaced_sessions_close_returned_nothing_of_it_reaches_a_handle
 
     assert len(inbox.got) == 1 and told == []
     assert (inline.state().late, inbox.listening.state().late) == (1, 1)
+
+
+GIVE_UP = {
+    "taken again": lambda ingestor, old: ingestor.attach(FakeConnection(), Says({})),
+    "detached": lambda ingestor, old: ingestor.detach(old),
+}
+
+
+@pytest.mark.parametrize("how", GIVE_UP)
+def test_a_record_made_before_its_port_was_given_up_and_published_after_reaches_nobody(
+        rig, monkeypatch, how):
+    """The feed ends a session inside the lock in which its attachment stops being the
+    port's. A record the old parser had already made is then for a closed session, before
+    anything has waited for that session's handlers, and the old route refuses it as well."""
+    old = HeldBeforePublishing()
+    ingestor, _ = rig.wire(
+        Says({"before": Stopped(word="before"), "held": Stopped(word="held")}), old)
+    told, routed = [], []
+    inline = ingestor.feed.on(lambda event, heard: told.append(event.word), Stopped,
+                              name="a test's handler")
+    box = drain(ingestor.feed)
+    ingestor.add_event_observer(lambda event, port: routed.append(event.data["message"]))
+    old.feed("before")
+    settle(ingestor.feed)
+
+    published_while_its_port_is_given_up(
+        ingestor, old, lambda: GIVE_UP[how](ingestor, old), monkeypatch)
+    settle(ingestor.feed)
+
+    assert told == ["before"] and [made.word for made in box.records] == ["before"], (
+        "a record reached a handler after its attachment stopped being the port's")
+    assert routed == ["before"], "the old route took what the feed refused"
+    assert (inline.state().late, box.listening.state().late) == (1, 1)
+
+
+@pytest.mark.parametrize("how", GIVE_UP)
+def test_a_sighting_the_old_route_took_is_late_when_its_port_is_given_up_before_it_is_published(
+        rig, monkeypatch, how):
+    """A sighting is published once the lock all ports share is released, so its port can be
+    given up in between. The pool then has the sighting and the feed counts it late. The two
+    roads differ by the sightings that were on their way at that instant, each one counted."""
+    old = HeldBeforePublishing()
+    ingestor, _ = rig.wire(Says({"before": ap_event, "held": ap_event}), old)
+    routed = []
+    ingestor.add_event_observer(lambda event, port: routed.append(event.event_type))
+    box = drain(ingestor.feed)
+    old.feed("before")
+    settle(ingestor.feed)
+
+    published_while_its_port_is_given_up(
+        ingestor, old, lambda: GIVE_UP[how](ingestor, old), monkeypatch)
+    settle(ingestor.feed)
+
+    assert routed == ["ap_found", "ap_found"], "the old route did not take the sighting"
+    assert [heard.seq for heard in box.heards] == [1], (
+        "a sighting was delivered for a session whose attachment was no longer the port's")
+    assert box.listening.state().late == 1
+
+
+def test_taking_a_port_again_waits_for_the_old_sessions_handler_only_after_the_shared_lock(rig):
+    """A handler on the reader's thread may ask for the lock all ports share. The attach that
+    replaces its session ends the session with that lock held, so it waits for nothing
+    there. It waits for the handler once the lock is released."""
+    old, new = FakeConnection(), HeldOnInstall()
+    ingestor, _ = rig.wire(Says({"said": Stopped(word="said")}), old)
+    running, ask, order = threading.Event(), threading.Event(), []
+
+    def handler(event, heard):
+        running.set()
+        assert ask.wait(PATIENCE)
+        with ingestor._attachment_lock:
+            order.append("the handler took the lock")
+
+    def attach():
+        ingestor.attach(new, Says({}))
+        order.append("the attach returned")
+
+    ingestor.feed.on(handler, Stopped, name="a test's handler")
+    reader = threading.Thread(target=old.feed, args=("said",), daemon=True)
+    reader.start()
+    assert running.wait(PATIENCE)
+    attaching = threading.Thread(target=attach, daemon=True)
+    attaching.start()
+    assert new.installing.wait(PATIENCE)
+
+    ask.set()
+    new.install.set()
+    for thread in (attaching, reader):
+        thread.join(PATIENCE)
+
+    assert not attaching.is_alive() and not reader.is_alive(), (
+        "the attach waited for the handler with the lock all ports share held")
+    assert order == ["the handler took the lock", "the attach returned"], (
+        "the attach did not wait for the old session's handler")
+
+
+def test_detaching_a_port_waits_for_its_sessions_handler_only_after_the_shared_lock(rig):
+    old = HeldBeforePublishing()
+    ingestor, _ = rig.wire(Says({"said": Stopped(word="said")}), old)
+    running, ask, order = threading.Event(), threading.Event(), []
+
+    def handler(event, heard):
+        running.set()
+        # Longer than the test waits for the detach, so a detach that waits here for this
+        # handler is what fails the test.
+        assert ask.wait(2 * PATIENCE)
+        with ingestor._attachment_lock:
+            order.append("the handler took the lock")
+
+    def detach():
+        ingestor.detach(old)
+        order.append("the detach returned")
+
+    ingestor.feed.on(handler, Stopped, name="a test's handler")
+    reader = threading.Thread(target=old.feed, args=("said",), daemon=True)
+    reader.start()
+    assert running.wait(PATIENCE)
+    old.hold = True
+    detaching = threading.Thread(target=detach, daemon=True)
+    detaching.start()
+    assert old.gone.wait(PATIENCE), (
+        "the detach waited for the handler with the lock all ports share held")
+
+    ask.set()
+    old.let_go.set()
+    for thread in (detaching, reader):
+        thread.join(PATIENCE)
+
+    assert not detaching.is_alive() and not reader.is_alive()
+    assert order == ["the handler took the lock", "the detach returned"], (
+        "the detach did not wait for its session's handler")
 
 
 def test_a_board_that_returns_on_a_new_connection_starts_a_session_and_ends_the_old_one(rig):

@@ -21,7 +21,7 @@ from src.core.ble_fact_projection import (
 from src.core.crack_pipeline import bssid_from_hashline, essid_from_hashline, is_wpa_hashline
 from src.core.node_link import NodeLink
 from src.core.observe.bridge import OldView, typed
-from src.core.observe.feed import EventFeed, Heard, Link
+from src.core.observe.feed import Closing, EventFeed, Heard, Link
 from src.core.wifi_analyzer import client_assoc_bssid
 from src.models.capture import CaptureRecord
 from src.models.target import Target, TargetType
@@ -132,9 +132,9 @@ class TargetIngestor:
         | None`` (e.g. ``src.protocols.marauder.MarauderProtocol``). Returns the callback (for detach)."""
         with self._callbacks.activity():
             with self._attachment_lock:
-                callback, replaced = self._attach(conn, protocol)
+                callback, ended = self._attach(conn, protocol)
             self._forget_numbers(getattr(conn, "port", "?"))
-            self._end_session(replaced)
+            self._wait_out(ended)
             return callback
 
     def reconcile(self, conn: Any, protocol: Any, *, is_current: Callable[[], bool]) -> Any:
@@ -150,17 +150,18 @@ class TargetIngestor:
                         and type(self._parsers.get(port)) is type(protocol)
                         and (previous_check is None or previous_check())):
                     return self._attached[port]
-                callback, replaced = self._attach(conn, protocol, is_current=is_current)
+                callback, ended = self._attach(conn, protocol, is_current=is_current)
             self._forget_numbers(port)
-            self._end_session(replaced)
+            self._wait_out(ended)
             return callback
 
-    def _end_session(self, session: int | None) -> None:
-        """Close the feed's session of an attachment that is gone. Its caller has released
-        the shared lock: the feed waits here for a handler that runs on a reader's thread,
-        and that handler may be waiting for the shared lock."""
-        if session is not None:
-            self.feed.close(session)
+    @staticmethod
+    def _wait_out(ended: Closing | None) -> None:
+        """Wait until no handler on a reader's thread is running for a session the feed has
+        closed. The caller has released the shared lock, which such a handler may be
+        waiting for."""
+        if ended is not None:
+            ended.wait()
 
     def _remove_pending(self, entry: tuple[Any, Callable]) -> None:
         conn, callback = entry
@@ -170,9 +171,10 @@ class TargetIngestor:
         self._pending_removals.remove(entry)
 
     def _attach(self, conn: Any, protocol: Any, *,
-                is_current=None) -> tuple[Callable[[str], None] | None, int | None]:
-        """Attach *conn* and give its callback with the session it replaced on the port, each
-        None where there is none. The caller closes that session once the lock is released."""
+                is_current=None) -> tuple[Callable[[str], None] | None, Closing | None]:
+        """Attach *conn* and give its callback, with what closing the session it replaced on
+        the port left to wait for. Each is None where there is none. The caller waits once
+        the lock is released."""
         port = getattr(conn, "port", "?")
         prev = self._attached.get(port)
         with self._ble_lock:
@@ -287,7 +289,9 @@ class TargetIngestor:
             else:
                 # A record the parser made goes out before the old route, so that what a
                 # board says of itself never waits for it. The feed's own check of the
-                # session stands in for the second check of the attachment below.
+                # session stands in for the second check of the attachment below: the
+                # session closes in the lock hold that gives the port up, so a record
+                # published after that is late.
                 heard = heard_now()
                 publish(ev, heard, line)
                 try:
@@ -336,6 +340,8 @@ class TargetIngestor:
                 self._notify_observers(ev, port)
             # The old route still decides for a sighting, so its record goes out last, and
             # with the lock released: no handler and no full mailbox is ever met inside it.
+            # A port given up in between has closed the session, and the feed then counts
+            # the record late though the route took it.
             if snapshot is not None:
                 publish(snapshot, heard_now(), line)
 
@@ -361,6 +367,13 @@ class TargetIngestor:
         self._pending_removals.remove(pending)
         with self._ble_lock:
             self._ble_sessions[port] = (connection_epoch, connection_epoch, conn)
+        # A session is open in the feed exactly while its attachment is the port's: this
+        # one opened above and the old one closes here, both in the lock hold that changes
+        # whose the port is. A record an old parse publishes after this is for a closed
+        # session and is counted late. So the feed's own check is the admission, and
+        # nothing is decided twice. This close waits for nothing: the old session's
+        # handlers are waited for by the caller, with this lock released.
+        ended = None if previous_session is None else self.feed.close(previous_session[0])
         self._attached[port] = on_line
         self._parsers[port] = protocol
         if hearing is None:
@@ -377,7 +390,7 @@ class TargetIngestor:
             except Exception:
                 log.exception("TargetIngestor: retired callback cleanup will be retried on close")
         log.info("TargetIngestor attached to %s via %s", port, type(protocol).__name__)
-        return on_line, None if previous_session is None else previous_session[0]
+        return on_line, ended
 
     def fence(self) -> None:
         self._callbacks.fence()
@@ -555,7 +568,9 @@ class TargetIngestor:
                         return
                     self._ble_sessions.pop(port, None)
                 if current is not None:
-                    ended = current[0]
+                    # Closed in the lock hold that took the attachment off the port, as
+                    # where one is replaced.
+                    ended = self.feed.close(current[0])
                 cb = self._attached.pop(port, None)
                 self._parsers.pop(port, None)
                 self._records.pop(port, None)
@@ -574,8 +589,9 @@ class TargetIngestor:
                         "TargetIngestor: detached callback cleanup will be retried on close")
         finally:
             # Once the session was popped it is gone from the port on every way out, also
-            # when a cleanup raised. So it is closed on each of them, with the lock released.
-            self._end_session(ended)
+            # when a cleanup raised. So its handlers are waited for on each of them, with
+            # the lock released.
+            self._wait_out(ended)
 
     def parser_for(self, port: str) -> Any:
         """The protocol/parser instance the ingestor attached for *port* (or None). Lets the command
