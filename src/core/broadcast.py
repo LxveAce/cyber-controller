@@ -307,6 +307,45 @@ BROADCAST_ACTIONS: dict[BroadcastVerb, BroadcastAction] = {
 }
 
 
+class _StopAnswer:
+    """The first line a board printed, once the last line of a stop began to go to it, that its
+    firmware reads as an answer to a stop. The listener is on before the write so that no line
+    after it is missed; a line heard before the write answers something earlier, so it is
+    dropped."""
+
+    def __init__(self) -> None:
+        self.module: Any = None
+        #: The board's line as a person reads it, and what its firmware means by it.
+        self.answer: list[tuple[str, str]] = []
+        self.heard = Event()
+        self._lock = Lock()
+        self._written = False
+        self._open = True
+
+    def on_line(self, line: str) -> None:
+        module = self.module
+        meaning = None if module is None else module.stop_answer(line)
+        if meaning is None:
+            return
+        with self._lock:
+            if self._open and self._written and not self.answer:
+                self.answer.append((module.without_colour(line), meaning))
+                self.heard.set()
+
+    def before_write(self) -> Callable[[], None]:
+        """Called as each line of the stop is about to be written: only a line heard after the
+        last one began to go can answer the stop."""
+        with self._lock:
+            self._written = True
+            self.answer.clear()
+            self.heard.clear()
+        return lambda: None
+
+    def close(self) -> None:
+        with self._lock:
+            self._open = False
+
+
 class BroadcastEngine:
     """Resolves a verb to per-device native commands and fans them out simultaneously."""
 
@@ -335,15 +374,11 @@ class BroadcastEngine:
         if self._dm.bind(port) != binding:
             return {"state": "not_sent", "detail": "The connection changed. Nothing was sent."}
         module = get_protocol_module(owed["firmware"])
-        answer: list[tuple[str, str]] = []
-        heard = Event()
+        listener = _StopAnswer()
+        listener.module = module
+        answer = listener.answer
+        on_line = listener.on_line
         conn = binding.conn
-
-        def on_line(line: str) -> None:
-            meaning = module.stop_answer(line)
-            if meaning is not None and not answer:
-                answer.append((module.without_colour(line), meaning))
-                heard.set()
 
         listen = (callable(getattr(module, "stop_answer", None))
                   and binding.wire is not None and binding.wire.conn is conn
@@ -359,11 +394,13 @@ class BroadcastEngine:
 
         try:
             sent = send_chosen_stop(self._dm, port, binding, lines_for, Origin.BROADCAST,
-                                    wait=0.0, stopping=Stop())
+                                    wait=0.0, stopping=Stop(),
+                                    before_write=listener.before_write)
             if listen and sent.outcome == "sent" and not sent.detail:
-                heard.wait(self._answer_seconds)
+                listener.heard.wait(self._answer_seconds)
         finally:
             if listen:
+                listener.close()
                 conn.remove_line_callback(on_line)
         state = {"sent": "sent", "refused": "not_sent", "partly": "not_sent",
                  "unknown": "unknown", "busy": "not_sent"}[sent.outcome]
@@ -647,22 +684,9 @@ class BroadcastEngine:
                     module = None
                     conn = cc.binding.conn
                     listen = False
-                    answer = []
-                    heard = Event()
-                    answer_lock = Lock()
-                    active = True
-
-                    def on_line(line: str) -> None:
-                        nonlocal active
-                        meaning = module.stop_answer(line)
-                        if meaning is None:
-                            return
-                        with answer_lock:
-                            if not active or answer:
-                                return
-                            answer.append((module.without_colour(line), meaning))
-                            heard.set()
-                        conn.remove_line_callback(on_line)
+                    listener = _StopAnswer()
+                    answer = listener.answer
+                    on_line = listener.on_line
 
                     try:
                         if stop:
@@ -674,7 +698,7 @@ class BroadcastEngine:
                                     kind = KIND_FIRMWARE_UNKNOWN
                                     return (), (f"STOP ALL was skipped for {cc.port}: "
                                                 "its firmware is unknown.")
-                                module = get_protocol_module(fw)
+                                module = listener.module = get_protocol_module(fw)
                                 _, row = broadcast_capability(fw, BroadcastVerb.STOP_ALL)
                                 if row is None:
                                     kind = KIND_UNSUPPORTED
@@ -695,7 +719,8 @@ class BroadcastEngine:
                                     plan.audit):
                                 stop_run = send_chosen_stop(
                                     self._dm, cc.port, cc.binding, lines_for,
-                                    origin, wait=wait, stopping=stopping)
+                                    origin, wait=wait, stopping=stopping,
+                                    before_write=listener.before_write)
                                 owed_id, owed_created = self._dm.owed_stop_request()
                             outcome, written, detail = (stop_run.outcome, stop_run.written,
                                                         stop_run.detail)
@@ -715,11 +740,10 @@ class BroadcastEngine:
                                 self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
                                 before_write=plan.before_write)
                         if listen and outcome == "sent" and not detail:
-                            heard.wait(self._answer_seconds)
+                            listener.heard.wait(self._answer_seconds)
                     finally:
                         if listen:
-                            with answer_lock:
-                                active = False
+                            listener.close()
                             conn.remove_line_callback(on_line)
                     status = _STATUS[outcome]
                     if stop and not selected_lines:

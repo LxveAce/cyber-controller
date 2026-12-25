@@ -159,3 +159,60 @@ def test_after_the_app_started_something_that_prints_from_the_air_an_answer_ends
 
     assert result.status == "sent"
     _work_kept(device)
+
+
+def _prints_before_the_presses(bench, monkeypatch, board, line):
+    """*board* prints *line* once the STOP ALL listener is on and before the presses go: an
+    earlier command's line that arrives late."""
+    press = bench.dm.send_interrupt
+
+    def late_line_then_press(*args, **kwargs):
+        board.prints(line)
+        return press(*args, **kwargs)
+
+    monkeypatch.setattr(bench.dm, "send_interrupt", late_line_then_press)
+
+
+def _stop_all(engine, bench, monkeypatch, *, owed, after_write=None):
+    if not owed:
+        if after_write is not None:
+            bench.boards[PORT].on_write = after_write
+        result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        return result.status, result.said
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+        [owed_result] = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=PERSON)
+        assert owed_result.status is BroadcastStatus.OWED
+        if after_write is not None:
+            bench.boards[PORT].on_write = after_write
+    [stop] = bench.dm.owed_stops()
+    return stop["state"], stop.get("said")
+
+
+@pytest.mark.parametrize("owed", [False, True], ids=["live", "owed"])
+def test_an_answer_heard_before_the_presses_went_ends_nothing(
+        bench, monkeypatch, joined_to_the_end, owed):  # noqa: F811
+    board, device, engine = _flipper_with_work(bench)
+    assert bench.ingestor.prints_from_air(PORT) == ()
+    _prints_before_the_presses(bench, monkeypatch, board, "Emulation stopped")
+
+    state, said = _stop_all(engine, bench, monkeypatch, owed=owed)
+
+    assert state == "sent"
+    assert said is None
+    _work_kept(device)
+
+
+@pytest.mark.parametrize("owed", [False, True], ids=["live", "owed"])
+def test_a_line_before_the_presses_and_one_after_end_the_work_on_the_second(
+        bench, monkeypatch, joined_to_the_end, owed):  # noqa: F811
+    board, device, engine = _flipper_with_work(bench)
+    assert bench.ingestor.prints_from_air(PORT) == ()
+    _prints_before_the_presses(bench, monkeypatch, board, "Reading stopped")
+
+    state, said = _stop_all(engine, bench, monkeypatch, owed=owed,
+                            after_write=lambda: board.prints("Emulation stopped"))
+
+    assert state == "sent"
+    assert said == "Emulation stopped"
+    assert device.app_work is None

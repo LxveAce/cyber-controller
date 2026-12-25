@@ -673,8 +673,10 @@ class ChosenStopRun:
 
 def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
                      lines_for: Callable[[str], tuple[tuple[str, ...], str]],
-                     origin: Origin, *, wait: float, stopping: Stop) -> ChosenStopRun:
-    """Select STOP ALL under the port hold, then admit each line against that generation."""
+                     origin: Origin, *, wait: float, stopping: Stop,
+                     before_write: BeforeWrite | None = None) -> ChosenStopRun:
+    """Select STOP ALL under the port hold, then admit each line against that generation.
+    *before_write* is called as each line is about to be written (see ``_write_lines``)."""
     written, heard = 0, True
     selection = None
     lines: tuple[str, ...] = ()
@@ -694,7 +696,7 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
                 if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
                     return done("refused", 0, refusal)
                 went, refusal, uncertain, heard = _write_lines(
-                    dm, port, binding, lines[:1], origin, stopping)
+                    dm, port, binding, lines[:1], origin, stopping, before_write)
                 written += went
             for line in lines[1:] if written else ():
                 try:
@@ -711,7 +713,7 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
                             f"lines went to {port}. No later line went. "
                             "The board may still be transmitting."))
                     went, refusal, uncertain, line_heard = _write_lines(
-                        dm, port, binding, (line,), origin, stopping)
+                        dm, port, binding, (line,), origin, stopping, before_write)
                     written += went
                     heard = heard and line_heard
                 if not went:
