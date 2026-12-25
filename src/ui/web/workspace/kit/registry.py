@@ -31,6 +31,12 @@ TYPES = {
     "integer": lambda v: type(v) is int and abs(v) <= MAX_INTEGER,
     "number": lambda v: type(v) in (int, float) and abs(v) <= MAX_INTEGER and math.isfinite(v),
 }
+# Only a declared command may use these. A trailing "?" also accepts null, so an absent
+# optional value still arrives under its key.
+KINDS = {**TYPES, "list": lambda v: isinstance(v, list), "record": lambda v: isinstance(v, dict)}
+KINDS.update({kind + "?": (lambda check: lambda v: v is None or check(v))(check)
+              for kind, check in list(KINDS.items())})
+BUNDLE_KINDS = {1: TYPES, 2: KINDS}
 
 
 @dataclass(frozen=True)
@@ -97,7 +103,7 @@ def _names(values, field, allowed=None, *, empty=False):
         _require(set(values) <= allowed, field)
 
 
-def validate_command(item):
+def validate_command(item, kinds=TYPES):
     _require(isinstance(item, dict) and item.keys() == FIELDS, "command fields")
     _require(_identifier(item["id"]), "id")
     _require(_text(item["label"]), "label")
@@ -138,7 +144,7 @@ def validate_command(item):
     schema = item["requestSchema"]
     _require(isinstance(schema, dict), "requestSchema")
     for name, kind in schema.items():
-        _require(_identifier(name) and isinstance(kind, str) and kind in TYPES, "requestSchema")
+        _require(_identifier(name) and isinstance(kind, str) and kind in kinds, "requestSchema")
     _require(isinstance(item["outputs"], list), "outputs")
     for out in item["outputs"]:
         _require(isinstance(out, dict) and out.keys() == {"type", "redact"}, "outputs")
@@ -156,10 +162,11 @@ class Registry:
         for bundle in manifests:
             _require(isinstance(bundle, dict) and bundle.keys() == {"version", "commands"},
                      "manifest")
-            _require(type(bundle["version"]) is int and bundle["version"] == VERSION, "version")
+            _require(type(bundle["version"]) is int and bundle["version"] in BUNDLE_KINDS,
+                     "version")
             _require(isinstance(bundle["commands"], list), "commands")
             for item in deepcopy(bundle["commands"]):
-                validate_command(item)
+                validate_command(item, BUNDLE_KINDS[bundle["version"]])
                 _require(item["page"] in pages, "page")
                 _require(item["handler"] in handlers, "handler")
                 _require(set(item["roles"]) <= roles, "roles")
@@ -203,7 +210,9 @@ class Registry:
                 if access.capabilities.get(rule["capability"]) is not rule["equals"]:
                     disabled[item["id"]] = rule["reason"]
                     break
-        view = {"version": VERSION, "commands": commands, "disabled": disabled}
+        extended = any(kind not in TYPES for item in commands
+                       for kind in item["requestSchema"].values())
+        view = {"version": 2 if extended else VERSION, "commands": commands, "disabled": disabled}
         state = [access.role, access.host, access.audience, access.capabilities, view]
         content = json.dumps(state, sort_keys=True).encode()
         view["revision"] = hashlib.sha256(content).hexdigest()
@@ -230,7 +239,7 @@ class Registry:
         data = event["request"]
         schema = item["requestSchema"]
         _require(isinstance(data, dict) and data.keys() == schema.keys(), "request")
-        _require(all(TYPES[kind](data[key]) for key, kind in schema.items()), "request")
+        _require(all(KINDS[kind](data[key]) for key, kind in schema.items()), "request")
         return deepcopy(item)
 
 

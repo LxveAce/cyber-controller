@@ -137,3 +137,63 @@ test('resolution rejects stale, unknown and untyped requests', () => {
     { request: { row: '4' } }, { request: { row: 4, extra: 1 } }, { request: {} },
   ]) assert.throws(() => book.resolve({ ...event, ...changes }, current));
 });
+
+const kinds = require('./kinds.json');
+
+function snapshotWith(version, schema) {
+  // A version 2 snapshot carries a command that needs it; the row under test sits beside it.
+  const extra = action({
+    id: 'listed', menuPath: ['Tools', 'Listed'], shortcut: null, context: ['document'],
+    requestSchema: { rows: 'list' },
+  });
+  const commands = [action({ requestSchema: schema }), ...(version === 2 ? [extra] : [])];
+  return { version, revision: 'rev1', commands, disabled: {} };
+}
+
+for (const row of kinds.manifest) {
+  test('kind ' + row.kind + ' is allowed by the snapshot version alone', () => {
+    for (const version of [1, 2]) {
+      const make = () => createRegistry(snapshotWith(version, { value: row.kind }), catalog);
+      if (row['v' + version]) assert.ok(make());
+      else assert.throws(make, /requestSchema/);
+    }
+  });
+}
+
+for (const row of kinds.values) {
+  test('kind ' + row.kind + ' judges ' + JSON.stringify(row.value), () => {
+    const book = createRegistry(snapshotWith(2, { value: row.kind }), catalog);
+    const sent = () => book.resolve({ ...event, request: { value: row.value } }, current);
+    if (row.accepts) assert.equal(sent().id, 'sample');
+    else assert.throws(sent, /request/);
+  });
+}
+
+test('the version must match whether a command needs version 2', () => {
+  assert.throws(() => createRegistry({ ...snapshotWith(1, { row: 'integer' }), version: 2 }, catalog),
+    /registry/);
+  const listed = snapshotWith(2, { row: 'integer' });
+  assert.throws(() => createRegistry({ ...listed, version: 1 }, catalog), /requestSchema/);
+  assert.throws(() => createRegistry({ ...listed, version: 3 }, catalog), /registry/);
+});
+
+test('the registry of the base revision refuses a version 2 snapshot and keeps version 1', () => {
+  const { execFileSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const base = '3b045cf6151672f28ed7276b439a077fab5a6d3b';
+  const source = execFileSync('git', ['show', base + ':src/ui/web/workspace/kit/registry.js'],
+    { cwd: path.join(__dirname, '..', '..'), encoding: 'utf8' });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-registry-'));
+  try {
+    fs.writeFileSync(path.join(folder, 'registry.js'), source);
+    const old = require(path.join(folder, 'registry.js'));
+    assert.throws(() => old.createRegistry(snapshotWith(2, { row: 'integer' }), catalog), /registry/);
+    const plain = snapshotWith(1, { row: 'integer' });
+    assert.equal(old.createRegistry(plain, catalog).resolve(event, current).id, 'sample');
+    assert.equal(createRegistry(plain, catalog).resolve(event, current).id, 'sample');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

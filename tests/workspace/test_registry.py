@@ -1,3 +1,4 @@
+import json
 from functools import wraps
 from pathlib import Path
 
@@ -69,10 +70,51 @@ def test_manifest_cannot_replace_a_field_with_a_second_value(monkeypatch):
         registry.load_manifests({"kit/registry.json"})
 
 
-@pytest.mark.parametrize("version", [True, 2, "1"])
+@pytest.mark.parametrize("version", [True, 0, 3, "1", "2", 2.0])
 def test_reject_unknown_bundle_versions(version):
     with pytest.raises(ValueError):
         from_bundles([{"version": version, "commands": [command()]}])
+
+
+KINDS = json.loads((Path(__file__).parent / "kinds.json").read_text("utf-8"))
+
+
+@pytest.mark.parametrize("row", KINDS["manifest"], ids=lambda row: row["kind"])
+def test_a_kind_is_allowed_by_the_bundle_version_alone(row):
+    item = command(requestSchema={"value": row["kind"]}, outputs=[])
+    for version in (1, 2):
+        if row[f"v{version}"]:
+            assert from_bundles([{"version": version, "commands": [item]}])
+        else:
+            with pytest.raises(ValueError, match="requestSchema"):
+                from_bundles([{"version": version, "commands": [item]}])
+
+
+@pytest.mark.parametrize("row", KINDS["values"], ids=lambda row: f"{row['kind']}={row['value']}")
+def test_a_value_is_judged_by_its_kind(row):
+    assert registry.KINDS[row["kind"]](row["value"]) is row["accepts"]
+    item = command(requestSchema={"value": row["kind"]}, prerequisites=[])
+    book = from_bundles([{"version": 2, "commands": [item]}])
+    event = {"id": item["id"], "registryRevision": book.snapshot(ACCESS)["revision"],
+             "documentId": "draft", "revision": 3, "request": {"value": row["value"]}}
+    current = dict(access=ACCESS, context="document", document_id="draft", revision=3)
+    if row["accepts"]:
+        assert book.resolve(event, **current) == item
+    else:
+        with pytest.raises(ValueError, match="request"):
+            book.resolve(event, **current)
+
+
+def test_the_snapshot_says_version_2_only_when_a_command_needs_it():
+    plain = command(prerequisites=[])
+    listed = command(id="file.list", menuPath=["File", "List"], shortcut=None, context=["grid"],
+                     prerequisites=[], requestSchema={"rows": "list"})
+    assert from_bundles([{"version": 2, "commands": [plain]}]).snapshot(ACCESS)["version"] == 1
+    both = from_bundles([{"version": 1, "commands": [plain]},
+                         {"version": 2, "commands": [listed]}])
+    assert both.snapshot(ACCESS)["version"] == 2
+    viewer = registry.Access("viewer", "browser", {})
+    assert both.snapshot(viewer) == {**both.snapshot(viewer), "version": 1, "commands": []}
 
 
 def test_stop_shortcut_cannot_be_claimed_by_a_focused_stop():

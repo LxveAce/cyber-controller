@@ -19,6 +19,13 @@
     integer: Number.isSafeInteger,
     number: value => Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER,
   };
+  // Only a declared command may use these, and only in a version 2 snapshot. A trailing "?"
+  // also accepts null, so an absent optional value still arrives under its key.
+  const kinds = { ...types, list: Array.isArray, record };
+  for (const [kind, accepts] of Object.entries(kinds)) {
+    kinds[kind + '?'] = value => value === null || accepts(value);
+  }
+  const versions = { 1: types, 2: kinds };
 
   function check(ok, field) {
     if (!ok) throw new Error(field);
@@ -50,7 +57,7 @@
     }
   }
 
-  function validate(item, catalog) {
+  function validate(item, catalog, allowed = types) {
     check(record(item) && Object.hasOwn(item, 'dangerClass'), 'dangerClass');
     check(shape(item, fields), 'command fields');
     check(identifier(item.id) && text(item.label), 'command');
@@ -83,7 +90,7 @@
     }
     check(record(item.requestSchema), 'requestSchema');
     for (const [name, kind] of Object.entries(item.requestSchema)) {
-      check(identifier(name) && typeof kind === 'string' && Object.hasOwn(types, kind), 'requestSchema');
+      check(identifier(name) && typeof kind === 'string' && Object.hasOwn(allowed, kind), 'requestSchema');
     }
     check(Array.isArray(item.outputs), 'outputs');
     for (const output of item.outputs) {
@@ -102,14 +109,16 @@
 
   function createRegistry(snapshot, catalog, {serverChecks = false} = {}) {
     check(shape(snapshot, ['version', 'revision', 'commands', 'disabled'])
-      && snapshot.version === 1 && text(snapshot.revision)
+      && Object.hasOwn(versions, snapshot.version) && text(snapshot.revision)
       && Array.isArray(snapshot.commands) && record(snapshot.disabled), 'registry');
-    const { commands, revision, disabled } = structuredClone(snapshot);
+    const { version, commands, revision, disabled } = structuredClone(snapshot);
+    let extended = false;
     const byId = new Map();
     const paths = [];
     const shortcuts = new Map();
     for (const item of commands) {
-      validate(item, catalog);
+      validate(item, catalog, versions[version]);
+      extended ||= Object.values(item.requestSchema).some(kind => !Object.hasOwn(types, kind));
       check(!byId.has(item.id), 'duplicate id');
       byId.set(item.id, item);
       const path = item.menuPath.map(part => part.toLowerCase().replace(/\s+/g, ' '));
@@ -124,6 +133,8 @@
         shortcuts.set(item.shortcut, used);
       }
     }
+    // The server sends version 2 exactly when a command needs a kind version 1 cannot carry.
+    check(extended === (version === 2), 'registry');
     for (const [id, reason] of Object.entries(disabled)) {
       check(byId.has(id) && text(reason), 'disabled');
     }
@@ -158,7 +169,7 @@
       }
       check(shape(event.request, Object.keys(item.requestSchema)), 'request');
       for (const [key, kind] of Object.entries(item.requestSchema)) {
-        check(types[kind](event.request[key]), 'request');
+        check(kinds[kind](event.request[key]), 'request');
       }
       return item;
     }
