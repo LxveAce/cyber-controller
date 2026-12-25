@@ -115,7 +115,7 @@ function specimen() {
     catalog, registry, bindings, serial, host, streams: [stream.export("run-04")],
     documentId: "recording", revision: 1, runId: "run-04", device: "reader",
     log: ["Opened recording 04"], tasks: [{ kind: "replay", label: "Recording 04" }],
-    alerts: [{ id: "link", severity: "Warning", message: "Reader link lost" }],
+    alerts: [{ severity: "Warning", message: "Reader link lost" }],
     access: { role: "operator", host: "browser",
       capabilities: { serial: true, hostShell: true, localOnly: true } },
   };
@@ -135,14 +135,10 @@ function mountFixture() {
       window.review = { event, label: descriptor.label, current, opener, consequence };
     },
   });
-  window.report = (revision, quiet) => {
-    const at = Date.now() / 1000;
-    const reading = value => ({at, good_for: 30, value});
-    dock.setStatus({instance: "fixture", revision, at, log: reading(data.log), quiet,
-      jobs: {...reading(data.tasks), complete: true},
-      alerts: reading([{...data.alerts[0], acknowledged: quiet}])});
-  };
-  report(1, false);
+  const at = Date.now() / 1000;
+  const reading = value => ({at, good_for: 30, value});
+  dock.setStatus({instance: "fixture", revision: 1, at, log: reading(data.log),
+    jobs: {...reading(data.tasks), complete: true}, alerts: reading(data.alerts)});
   get("row").onclick = () => dock.open("terminal", get("row"));
   get("warnings").onclick = () => document.dispatchEvent(new CustomEvent("openDock", {
     detail: { ...identity, pane: "alerts" },
@@ -207,9 +203,7 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     await page.focus("#warnings");
     await press("Enter");
     assert.match(await pane.innerText(), /Reader link lost/);
-    await press("q");
-    await press("Delete");
-    assert.match(await pane.innerText(), /Reader link lost/);
+    assert.equal(await pane.getByRole("button").count(), 0);
     await press("Escape");
     assert.equal(await active(), "warnings");
     await page.focus("#row");
@@ -260,7 +254,7 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     await press("Escape");
     assert.equal(await active(), "row");
     const events = await page.evaluate(() => window.events);
-    assert.deepEqual(events.map(e => e.name), ["find", "follow", "quiet", "acknowledge", "returnToRow", "returnToRow"]);
+    assert.deepEqual(events.map(e => e.name), ["find", "follow", "returnToRow", "returnToRow"]);
     assert.ok(events.every(e => e.documentId === "recording" && e.revision));
     await page.setViewportSize({ width: 512, height: 384 });
     await page.evaluate(() => document.body.dataset.theme = "light");
@@ -276,7 +270,6 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     await page.evaluate(() => dock.update({ ...fixture, revision: 3,
       bindings: [{ ...fixture.bindings[0], device: "replacement" },
         { ...fixture.bindings[2], link: "closed" }] }));
-    await page.evaluate(() => report(2, true));
     assert.equal(await page.evaluate(() => review.current()), false);
     assert.equal(await select.inputValue(), "");
     assert.doesNotMatch(await pane.innerText(), /First/);
@@ -285,15 +278,12 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     assert.equal(await page.evaluate(() => review.event.id), "terminal.reopen");
     await press("a");
     assert.match(await pane.innerText(), /Reader link lost/);
-    assert.match(await pane.innerText(), /Acknowledged/);
-    await button("Resume").click();
-    assert.equal(await page.evaluate(() => events.at(-1).minutes), 0);
     await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent("openDock", {
         detail: { documentId: fixture.documentId, revision: 2, pane: "terminal" },
       }));
     });
-    assert.match(await pane.innerText(), /Acknowledged/);
+    assert.match(await pane.innerText(), /Reader link lost/);
     await page.evaluate(() => dock.update({ ...fixture, revision: 4 }));
     await tab.click();
     await select.selectOption("a");

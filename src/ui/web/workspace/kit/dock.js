@@ -783,9 +783,6 @@
     // With the app's board list and stream the terminal is live. A preview keeps its bindings.
     const terminalPane = context.live ? liveTerminal(panes.terminal, context.live, () => snapshot)
       : terminal(panes.terminal, context, () => snapshot);
-    const actions = add(panes.alerts, "div", "", "dock-line");
-    const quiet = button(actions, "", () => emit("quiet", { minutes: status.quiet ? 0 : 10 }));
-    const faults = add(panes.alerts, "div");
 
     function find() {
       if (handle.hidden) open(active, doc.activeElement);
@@ -883,26 +880,13 @@
           });
         }
       }
-      actions.hidden = typeof status?.quiet !== "boolean";
-      quiet.textContent = actions.hidden ? "" : status.quiet ? "Resume" : "Quiet 10 min";
-      disable(quiet, (actions.hidden || !context.emit || !alerts) && "Alerts unavailable. Use the existing pages to manage notifications.");
-      const focused = doc.activeElement?.dataset.fault;
-      faults.replaceChildren();
-      if (!alerts?.length) add(faults, "div", alerts ? "No current alerts" : unknown("alerts"));
+      panes.alerts.replaceChildren();
+      if (!alerts?.length) add(panes.alerts, "div", alerts ? "No current alerts" : unknown("alerts"));
       for (const fault of alerts || []) {
-        const row = add(faults, "div", "", "dock-line");
+        const row = add(panes.alerts, "div", "", "dock-line");
         add(row, "strong", fault.severity || "Unknown", "ws-warning");
         add(row, "span", fault.message);
-        if (!fault.id) continue;
-        if (fault.acknowledged) add(row, "span", "Acknowledged", "ws-secondary");
-        else {
-          const dismiss = button(row, "Dismiss", () => emit("acknowledge", { id: fault.id }));
-          dismiss.dataset.fault = fault.id;
-          disable(dismiss, !context.emit && "Acknowledgment unavailable");
-          if (focused === fault.id) dismiss.focus();
-        }
       }
-      if (focused && !faults.contains(doc.activeElement)) tabs.alerts.focus();
     }
 
     function show(collapsed) {
@@ -965,13 +949,7 @@
         open(key === "Home" ? names[0] : key === "End" ? names.at(-1)
           : names[(index + step + names.length) % names.length]);
       } else if (key.toLowerCase() === "a") open("alerts");
-      else if (active === "alerts" && !handle.hidden && key.toLowerCase() === "q" && !quiet.disabled) {
-        if (!e.repeat) quiet.click();
-      } else if (active === "alerts" && !handle.hidden && (key === "Delete" || key === "Backspace")) {
-        const dismiss = faults.contains(e.target) ? e.target : faults.querySelector("button:enabled");
-        if (!dismiss) return;
-        if (!e.repeat) dismiss.click();
-      } else return;
+      else return;
       e.preventDefault();
     };
 
