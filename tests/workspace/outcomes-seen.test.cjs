@@ -245,10 +245,11 @@ test("a failed acknowledgement is logged and rides on the next POST", async t =>
 
 const reload = "This page is older than the app. Reload it.";
 
-test("a newer command list at boot asks for a reload", async t => {
+test("a newer command list at boot reports the version mismatch", async t => {
   const view = await open(t, {newer: true});
   await view.page.waitForFunction(() => document.getElementById("command-announcement").textContent);
-  assert.equal(await view.status.textContent(), reload);
+  assert.equal(await view.status.textContent(),
+    "Workspace unavailable. The app sent a newer command list than this page can read.");
   assert.ok(view.errors.some(line => line.includes(reload)));
 });
 
@@ -259,5 +260,5 @@ test("a newer command list on refresh asks for a reload", async t => {
   options.intercept = (route, entry) => route.fulfill({status: 409, json: {
     stale: true, refused: true, error: "Changed.", requestId: entry.reply.requestId}});
   assert.equal(await view.attempt("mark"), "refused");
-  assert.equal(await view.status.textContent(), reload);
+  assert.equal(await view.status.textContent(), "Refused. " + reload);
 });

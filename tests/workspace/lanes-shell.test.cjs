@@ -12,7 +12,7 @@ const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
-async function shell({route, capabilities, frameStatus = () => {}, dockStatus = () => {}}) {
+async function shell({route, capabilities, newer = false, frameStatus = () => {}, dockStatus = () => {}}) {
   const nodes = {};
   const listeners = {};
   const waiting = new Map();
@@ -46,7 +46,10 @@ async function shell({route, capabilities, frameStatus = () => {}, dockStatus = 
     addEventListener(type, listener) { (windowListeners[type] ||= []).push(listener); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {
-      if (++loads > 1) await request("/api/work/commands", {});
+      if (++loads > 1) {
+        if (newer) return require("../../src/ui/web/workspace/kit/menus.js").load(request);
+        await request("/api/work/commands", {});
+      }
       return registry;
     }, mount: () => ({update() {}, destroy() {}})},
     CCWorkspacePalette: {mount: () => ({update() {}, destroy() {}})},
@@ -68,12 +71,16 @@ async function shell({route, capabilities, frameStatus = () => {}, dockStatus = 
     fetch(url, options) {
       if (url === "/api/work/status") return Promise.resolve(Response.json(status()));
       if (url === "/api/work/commands") {
-        return Promise.resolve(Response.json({registry: {}, document: {documentId: "doc",
+        return Promise.resolve(Response.json({registry: newer ? {version: 999} : {}, document: {documentId: "doc",
           revision: 3, context: "owed", capabilities: {owed: true}}}));
       }
       if (url !== "/api/work/invoke") return Promise.resolve(Response.json({}));
       const body = JSON.parse(options.body);
       sent.push(body.id);
+      if (body.id === "inventory.owners") {
+        return Promise.resolve(Response.json({id: body.id, documentId: "doc",
+          revision: body.revision + 1, result: {devices: []}}));
+      }
       if (body.id === "withdraw" && !options.headers["X-Workspace-Decision"]) {
         return Promise.resolve(Response.json({decision: "challenge", consequences: "Write"},
           {status: 428}));
@@ -161,6 +168,22 @@ test("STOP ALL keeps the reads it finds waiting", async () => {
   page.stop();
   await page.release("nodes.refresh");
   assert.equal((await read).state, "done");
+});
+
+test("a newer command list during an inventory refresh explains the unknown result", async () => {
+  const page = await shell({route: {slug: "inventory", stage: "devices"}, capabilities: {}, newer: true});
+  assert.equal((await page.app.attempt("inventory.owners")).state, "unknown");
+  assert.equal(page.announced(), "This page is older than the app. Reload it.");
+});
+
+test("a newer command list keeps the withdrawal warning and asks for a reload", async () => {
+  const page = await shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}, newer: true});
+  const stop = {port: "COM7", owed_id: 4, state: "owed"};
+  page.log.updateOwed([stop]);
+  await page.log.withdraw(stop);
+  assert.equal(page.log.withdrawal, "Withdrawal unavailable. Check the board and Stop results. " +
+    "This page is older than the app. Reload it.");
+  assert.deepEqual(page.sent, []);
 });
 
 const nodesPage = () => shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});

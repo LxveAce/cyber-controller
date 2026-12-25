@@ -12,7 +12,9 @@
       } catch (error) {
         root.console?.error("Workspace unavailable.", error);
         root.document.getElementById("command-announcement").textContent =
-          error?.older === true ? error.message : "Workspace unavailable. Reopen the page to try again.";
+          error?.older === true
+            ? "Workspace unavailable. The app sent a newer command list than this page can read."
+            : "Workspace unavailable. Reopen the page to try again.";
       }
     }, {once: true});
   }
@@ -988,7 +990,7 @@
         if (outcome === UNKNOWN) return {status: 0, shown};
         return {status: 0, body: {error: "Withdrawal not completed. Check Stop results."}, shown};
       } catch (error) {
-        if (error?.older === true) return {status: 0, body: {error: error.message}};
+        if (error?.older === true) refused.body.error += " " + error.message;
         return refused;
       }
     }
@@ -1430,7 +1432,7 @@
         if (response.status === 409 && reply?.stale && reviewed) {
           try { await refresh(current); }
           catch (error) {
-            if (current()) status.textContent = error?.older === true ? error.message :
+            if (current()) status.textContent = error?.older === true ? "Refused. " + error.message :
               "Refused. Could not refresh the command list.";
           }
         }
