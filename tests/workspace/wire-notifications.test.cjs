@@ -39,7 +39,7 @@ async function open(t) {
   page.setDefaultTimeout(10000);
   const errors = [], posts = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     const allowed = [path, "/api/work/commands", "/api/work/boards", "/api/work/invoke",
