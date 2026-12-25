@@ -45,8 +45,8 @@ SEED = {
     "src/config/profiles/lxveos.json": b'{"name":"lxveos"}\n',
     "src/core/default_macros/cc_marauder_ap_scan.json": b"{}\n",
     "src/config/tools/aircrack.pack": b"\x00OPAQUE\x01",
-    "src/ui/qt/theme/cyber_dark.qss": b".x{}\n",
-    "src/ui/qt/theme/__init__.py": b"# code, not data\n",
+    "src/ui/qtshell/theme/cyber_dark.qss": b".x{}\n",
+    "src/ui/qtshell/theme/__init__.py": b"# code, not data\n",
     "src/config/os_catalog.json": b"{}\n",
     "src/config/oui_table.tsv.gz": b"\x1f\x8b\x00OUI\n",
     "src/config/ble_company_ids.tsv.gz": b"\x1f\x8b\x00BLE\n",
@@ -95,7 +95,8 @@ def test_valid_commit_bound_manifest(tmp_path):
                                       "verified_against": "git"}
     by = {r["path"]: r for r in man["resources"]}
     assert "src/ui/web/static/map_outline.js" in by
-    assert "src/ui/qt/theme/__init__.py" not in by   # code, not an --add-data data member
+    assert "src/ui/qtshell/theme/cyber_dark.qss" in by
+    assert "src/ui/qtshell/theme/__init__.py" not in by   # code, not an --add-data data member
     assert by["src/config/tools/aircrack.pack"]["opaque"] is True
     for rel, payload in REQUIRED_RESOURCES.items():
         assert by[rel] == {
@@ -200,7 +201,7 @@ def test_untracked_extra_under_declared_dir_fails(tmp_path):
 def test_untracked_theme_qss_is_extra(tmp_path):
     # Theme files come from DECLARED_GLOBS, so checking whole directories alone would miss extras.
     repo, commit = _repo(tmp_path)
-    (repo / "src/ui/qt/theme/extra_theme.qss").write_bytes(b".y{}\n")
+    (repo / "src/ui/qtshell/theme/extra_theme.qss").write_bytes(b".y{}\n")
     rc, _ = _run(repo, commit, tmp_path)
     assert rc == 2
 

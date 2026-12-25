@@ -162,6 +162,8 @@ def test_resource_path_prefers_source_or_bundle_layout(monkeypatch, tmp_path):
 def test_wheel_verifier_accepts_complete_synthetic_artifact(tmp_path):
     wheel = tmp_path / "cyber_controller-0-py3-none-any.whl"
     members = set(verify.REQUIRED_SUFFIXES)
+    assert {name for name in members if name.endswith("/cyber_dark.qss")} == {
+        "src/ui/qtshell/theme/cyber_dark.qss"}
     for prefix, minimum in verify.MINIMUM_PREFIX_COUNTS.items():
         members.update(f"{prefix}fixture-{index}.data" for index in range(minimum))
     with zipfile.ZipFile(wheel, "w") as archive:

@@ -25,7 +25,7 @@ REQUIRED_SUFFIXES = (
     "src/config/profiles/lxveos.json",
     "src/config/wordlists/10k-most-common.txt",
     "src/core/default_macros/cc_marauder_ap_scan.json",
-    "src/ui/qt/theme/cyber_dark.qss",
+    "src/ui/qtshell/theme/cyber_dark.qss",
     "src/ui/web/static/drive_panel.js",
     "src/ui/web/static/geo_map.js",
     "src/ui/web/static/incident_workspace.js",

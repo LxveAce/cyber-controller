@@ -37,7 +37,7 @@ DECLARED_DIRS = [
     "src/config/probes", "src/config/dms_partitions", "src/config/wordlists", TOOL_DIR,
     "src/core/default_macros", "assets",
 ]
-DECLARED_GLOBS = [("src/ui/qt/theme", r"\.qss$")]
+DECLARED_GLOBS = [("src/ui/qtshell/theme", r"\.qss$")]
 RECON_RESOURCE_FILES = (
     "data/recon/device_catalog.json",
     "data/recon/device_catalog.schema.json",
@@ -207,7 +207,7 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
             "other platforms' tool manifests and payloads remain inventoried but are not required",
             "encrypted tool .pack payloads are opaque (inventoried/hashed, not decrypted)",
             "generated runtime dependencies and platform inputs are out of scope",
-            "src/ui/qt/theme non-.qss files are --collect-submodules CODE, not --add-data data",
+            "src/ui/qtshell/theme non-.qss files are --collect-submodules CODE, not --add-data data",
         ],
         "resources": rows,
         "conditional_deadmans_switch": conditional,
