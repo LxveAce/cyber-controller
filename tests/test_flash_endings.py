@@ -162,3 +162,42 @@ def test_timeout_needs_a_limit():
     fake = FakeRunner(Run((), "timed out"))
     with pytest.raises(pytest.fail.Exception, match="whole-run limit"):
         fake(_command("pass"), print, echo="$ test", name="test", silence=10)
+
+
+def _play(fake):
+    return fake(_command("pass"), lambda line: None, echo="$ test", name="test", silence=10)
+
+
+def test_no_run_left():
+    with pytest.raises(pytest.fail.Exception, match="no run left"):
+        _play(FakeRunner())
+
+
+def test_unplayed_run():
+    fake = FakeRunner(Run((), 0), Run((), 2))
+    _play(fake)
+    with pytest.raises(pytest.fail.Exception, match="run was never played"):
+        fake.check_played()
+
+
+@pytest.mark.parametrize("end", ["cancelled", "stopped before the start"])
+def test_cancel_must_reach_the_work(end):
+    with tool_process.for_work(threading.Event()):
+        with pytest.raises(pytest.fail.Exception, match="stop did not reach the work"):
+            _play(FakeRunner(Run((), end)))
+
+
+def test_a_tool_not_seen_gone_may_still_hold_the_port():
+    fake = FakeRunner(Run((), 0, gone=False), Run((), 0), Run((), 0))
+    _play(fake)
+    with tool_process.off_the_port():
+        assert _play(fake) == 0
+    with pytest.raises(pytest.fail.Exception, match="may still hold the port"):
+        _play(fake)
+
+
+def test_a_tool_off_the_port_cannot_hold_it():
+    fake = FakeRunner(Run((), 0, gone=False), Run((), 0))
+    with tool_process.off_the_port():
+        _play(fake)
+    assert _play(fake) == 0

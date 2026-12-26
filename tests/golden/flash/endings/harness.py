@@ -1,3 +1,4 @@
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,19 +21,33 @@ class Run:
 
 class FakeRunner:
     def __init__(self, *runs: Run, cancel: Callable[[], object] = lambda: None) -> None:
-        self._runs = iter(runs)
-        self._cancel = cancel
+        self._runs = deque(runs)
+        self._ask_to_stop = cancel
         self._same = True
+        self._port_held = False
         self.started: list[list[str]] = []
         self.limits: list[float | None] = []
 
     def same_board(self) -> bool:
         return self._same
 
+    def check_played(self) -> None:
+        if self._runs:
+            pytest.fail(f"A named run was never played: {self._runs[0]!r}")
+
+    def _cancel(self) -> None:
+        self._ask_to_stop()
+        if not tool_process.stop_asked():
+            pytest.fail("The stop did not reach the work")
+
     def __call__(self, command, on_line, *, echo, name, silence, env=None, whole=None) -> int:
         self.limits.append(whole)
         tool_process._refuse_a_stale_mark(command)
-        run = next(self._runs)
+        if not self._runs:
+            pytest.fail("The job asked to start a tool with no run left")
+        if self._port_held and tool_process._on_the_port():
+            pytest.fail("An earlier tool was not seen gone and may still hold the port")
+        run = self._runs.popleft()
         names = tool_process._as_names(command)
 
         def say(line):
@@ -45,7 +60,7 @@ class FakeRunner:
             self._same = False
         if run.end == "stopped before the start":
             self._cancel()
-        if tool_process.stop_asked() or run.end == "stopped before the start":
+        if tool_process.stop_asked():
             return tool_process.not_started_cancelled(say, name)
         tool_process.check_port()
         say(tool_process.CommandEcho(echo))
@@ -59,6 +74,8 @@ class FakeRunner:
             return tool_process.NOT_STARTED
 
         self.started.append(list(command))
+        if not run.gone and tool_process._on_the_port():
+            self._port_held = True
         if run.leaves is not None:
             Path(command[-1]).write_bytes(bytes(run.leaves))
         for line in run.lines:

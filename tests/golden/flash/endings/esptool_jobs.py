@@ -125,7 +125,7 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
 
     assert all(limit is None for limit in runner.limits), (
         f"{job}/{ending} now needs timed out rows for {runner.limits}")
-    assert len(runner.limits) == (2 if run else 1), (job, ending, outcome)
+    runner.check_played()
     assert "flash_id" in runner.started[0], (job, ending, runner.started[0])
     fields = ("ok", "message", "stopped", "wrote", "verified", "started")
     return Ended({k: getattr(outcome, k) for k in fields if hasattr(outcome, k)},
