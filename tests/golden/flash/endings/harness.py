@@ -108,6 +108,7 @@ class FakeRunner:
 class Ended:
     gave: dict
     last_said: tuple[int, str] | None
+    said: tuple[tuple[int, str], ...]
 
 
 @dataclass(frozen=True)

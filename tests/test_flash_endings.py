@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 from dataclasses import asdict
+from functools import cache
 from importlib import import_module
 from pathlib import Path
 
@@ -24,48 +25,69 @@ def _row(case: Case, folder: Path) -> dict:
     return {"run": run, **asdict(ended)}
 
 
-def _compare(name, expected, actual):
-    saved = expected.pop("jobs")
-    jobs = actual.pop("jobs")
-    assert expected == actual
-    assert saved.keys() == jobs.keys()
-    differences = []
-    for job, rows in jobs.items():
-        old = saved[job]
-        assert old.keys() == rows.keys(), (
-            f"{name}/{job} missing rows {rows.keys() - old.keys()}, "
-            f"missing cases {old.keys() - rows.keys()}")
-        for key, row in rows.items():
-            # Python equality would let 0 and 1 stand in for false and true.
-            before = json.dumps(old[key], sort_keys=True)
-            after = json.dumps(row, sort_keys=True)
-            if before != after:
-                differences.append(f"{name}/{job}/{key} expected {before}, got {after}")
-    if differences:
-        pytest.fail("\n".join(differences))
+def _compare(field, expected, actual):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        assert expected.keys() == actual.keys(), f"{field} fields differ: {expected.keys() ^ actual.keys()}"
+        for key in expected:
+            _compare(f"{field}.{key}", expected[key], actual[key])
+        return
+    # JSON distinguishes false from 0 and gives tuples the same form as saved lists.
+    before = json.dumps(expected)
+    after = json.dumps(actual)
+    if before != after:
+        pytest.fail(f"{field}: {before} became {after}")
 
 
-def test_flash_endings(tmp_path):
-    modules = {p.stem.removesuffix("_jobs") for p in FOLDER.glob("*_jobs.py")}
-    files = {p.stem for p in FOLDER.glob("*.json")}
-    update = os.environ.get("UPDATE_FLASH_ENDINGS")
-    if update:
-        assert update in modules, f"No {update}_jobs.py"
-    else:
-        assert modules == files, (
-            f"Missing JSON for {modules - files}, missing modules for {files - modules}")
+def _cases(name):
+    return import_module(f"tests.golden.flash.endings.{name}_jobs").CASES
 
-    for name in sorted({update} if update else modules):
-        cases = import_module(f"tests.golden.flash.endings.{name}_jobs").CASES
-        jobs = {job: {key: _row(case, tmp_path / f"{name}-{job}-{key}")
-                      for key, case in endings.items()} for job, endings in cases.items()}
+
+@cache
+def _saved(name):
+    return json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8"))
+
+
+MODULES = {p.stem.removesuffix("_jobs") for p in FOLDER.glob("*_jobs.py")}
+FILES = {p.stem for p in FOLDER.glob("*.json")}
+UPDATE = os.environ.get("UPDATE_FLASH_ENDINGS")
+
+
+if UPDATE:
+    def test_update_flash_endings(tmp_path):
+        assert UPDATE in MODULES, f"No {UPDATE}_jobs.py"
+        jobs = {job: {key: _row(case, tmp_path / f"{job}-{key}")
+                      for key, case in endings.items()} for job, endings in _cases(UPDATE).items()}
         record = {"shape": 1, "made_from": "fakes", "jobs": jobs}
-        path = FOLDER / f"{name}.json"
-        if update:
-            text = json.dumps(record, indent=2, sort_keys=True) + "\n"
-            path.write_text(text, encoding="utf-8", newline="\n")
-            pytest.skip(f"Updated {path.name}")
-        _compare(name, json.loads(path.read_text(encoding="utf-8")), record)
+        path = FOLDER / f"{UPDATE}.json"
+        text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+        path.write_text(text, encoding="utf-8", newline="\n")
+        pytest.skip(f"Updated {path.name}")
+else:
+    def test_endings_are_paired():
+        assert MODULES == FILES, (
+            f"Missing JSON for {MODULES - FILES}, missing modules for {FILES - MODULES}")
+        for name in sorted(MODULES):
+            record = _saved(name)
+            header = {k: v for k, v in record.items() if k != "jobs"}
+            _compare(name, {"shape": 1, "made_from": "fakes"}, header)
+            saved = record["jobs"]
+            cases = _cases(name)
+            assert saved.keys() == cases.keys(), f"{name} jobs differ: {saved.keys() ^ cases.keys()}"
+            for job, rows in cases.items():
+                old = saved[job]
+                assert old.keys() == rows.keys(), (
+                    f"{name}/{job} missing rows {rows.keys() - old.keys()}, "
+                    f"missing cases {old.keys() - rows.keys()}")
+
+    @pytest.mark.parametrize("name,job,ending,case", [
+        pytest.param(name, job, ending, case, id=f"{name}/{job}/{ending}")
+        for name in sorted(MODULES & FILES)
+        for job, rows in _cases(name).items()
+        for ending, case in rows.items()
+    ])
+    def test_an_ending(name, job, ending, case, tmp_path):
+        expected = _saved(name)["jobs"][job][ending]
+        _compare(f"{name}/{job}/{ending}", expected, _row(case, tmp_path / "job"))
 
 
 def _command(script, *args):

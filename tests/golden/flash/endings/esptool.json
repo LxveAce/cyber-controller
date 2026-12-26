@@ -3,6 +3,7 @@
     "backup": {
       "another-board": {
         "gave": {
+          "busy": false,
           "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
           "ok": false,
           "stopped": ""
@@ -15,10 +16,17 @@
           "end": "another board",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
       },
       "cancelled": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled"
@@ -31,10 +39,21 @@
           "end": "cancelled",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. No backup was made. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled"
@@ -47,10 +66,21 @@
           "end": "cancelled",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled. No backup was made. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "ended-0": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": ""
@@ -66,10 +96,21 @@
           "lines": [
             "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Backup complete"
+          ]
+        ]
       },
       "ended-0-not-gone": {
         "gave": {
+          "busy": false,
           "message": "No backup was made. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone"
@@ -85,10 +126,21 @@
           "lines": [
             "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "No backup was made. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ended-2": {
         "gave": {
+          "busy": false,
           "message": "Backup failed. esptool said: No serial data received.",
           "ok": false,
           "stopped": ""
@@ -103,10 +155,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Backup failed. esptool said: No serial data received."
+          ]
+        ]
       },
       "ended-2-not-gone": {
         "gave": {
+          "busy": false,
           "message": "No backup was made. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone"
@@ -121,10 +188,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "No backup was made. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "not-started": {
         "gave": {
+          "busy": false,
           "message": "No backup was made. The program esptool could not be started.",
           "ok": false,
           "stopped": ""
@@ -137,10 +219,21 @@
           "end": "not started",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "No backup was made. The program esptool could not be started."
+          ]
+        ]
       },
       "output-held": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
@@ -153,10 +246,21 @@
           "end": "output held",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
@@ -169,10 +273,21 @@
           "end": "output held",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "raises": {
         "gave": {
+          "busy": false,
           "message": "Backup failed.",
           "ok": false,
           "stopped": ""
@@ -185,10 +300,21 @@
           "end": "raises",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "Backup failed."
+          ]
+        ]
       },
       "raises-outside": {
         "gave": {
+          "busy": false,
           "message": "Backup failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
           "ok": false,
           "stopped": ""
@@ -197,10 +323,47 @@
           0,
           "Backup failed. The app cannot tell how far the work got. Check the diagnostic report for details."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Backup failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+          ]
+        ]
+      },
+      "record-not-written": {
+        "gave": {
+          "busy": false,
+          "message": "Backup failed. The record of the backup could not be written, so the backup was removed. The system said: No space left on device.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Backup failed. The record of the backup could not be written, so the backup was removed. The system said: No space left on device."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "leaves": 4194304,
+          "lines": [
+            "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "Backup failed. The record of the backup could not be written, so the backup was removed. The system said: No space left on device."
+          ]
+        ]
       },
       "short-file": {
         "gave": {
+          "busy": false,
           "message": "Backup failed. The file came out 1048576 bytes long, and the flash has 4194304. It was removed.",
           "ok": false,
           "stopped": ""
@@ -214,10 +377,21 @@
           "gone": true,
           "leaves": 1048576,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "Backup failed. The file came out 1048576 bytes long, and the flash has 4194304. It was removed."
+          ]
+        ]
       },
       "silent": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
@@ -230,10 +404,21 @@
           "end": "silent",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
@@ -246,10 +431,55 @@
           "end": "silent",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
+      },
+      "size-not-read": {
+        "gave": {
+          "busy": false,
+          "message": "The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short.",
+          "ok": true,
+          "stopped": ""
+        },
+        "last_said": [
+          100,
+          "Backup complete. The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "leaves": 4194304,
+          "lines": [
+            "Read 4194304 bytes from 0x00000000 in 10.0 seconds."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[backup] WARNING: could NOT detect flash size \u2014 assuming a 4 MB read. If this board is LARGER than 4 MB, this backup will be TRUNCATED and cannot fully restore it. Re-run once the board answers flash_id, or pass an explicit size."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Backup complete. The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short."
+          ]
+        ]
       },
       "stopped-before-start": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. No backup was made.",
           "ok": false,
           "stopped": "cancelled"
@@ -262,12 +492,23 @@
           "end": "stopped before the start",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start esptool."
+          ],
+          [
+            0,
+            "Cancelled. No backup was made."
+          ]
+        ]
       }
     },
     "erase": {
       "another-board": {
         "gave": {
+          "busy": false,
           "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
           "ok": false,
           "started": false,
@@ -281,10 +522,17 @@
           "end": "another board",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
       },
       "cancelled": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was erased. Press the board's reset button before you use it again.",
           "ok": false,
           "started": false,
@@ -298,10 +546,21 @@
           "end": "cancelled",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was erased. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Whether the erase began is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "started": null,
@@ -315,10 +574,21 @@
           "end": "cancelled",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled. Whether the erase began is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing": {
         "gave": {
+          "busy": false,
           "message": "The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -334,10 +604,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The erase was already with the board, so it may run to its end. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -353,10 +634,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The erase was already with the board, so it may run to its end. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "ended-0": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "started": true,
@@ -373,10 +665,21 @@
             "Erasing flash (this may take a while)...",
             "Chip erase completed successfully in 1.0s"
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Erase complete"
+          ]
+        ]
       },
       "ended-0-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
           "ok": false,
           "started": null,
@@ -393,10 +696,21 @@
             "Erasing flash (this may take a while)...",
             "Chip erase completed successfully in 1.0s"
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
       },
       "ended-2": {
         "gave": {
+          "busy": false,
           "message": "Erase failed. esptool said: No serial data received.",
           "ok": false,
           "started": true,
@@ -412,10 +726,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Erase failed. esptool said: No serial data received."
+          ]
+        ]
       },
       "ended-2-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "started": null,
@@ -431,10 +760,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ended-2-writing": {
         "gave": {
+          "busy": false,
           "message": "Erase failed. esptool said: No serial data received.",
           "ok": false,
           "started": true,
@@ -451,10 +795,25 @@
             "Erasing flash (this may take a while)...",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Erase failed. esptool said: No serial data received."
+          ]
+        ]
       },
       "ended-2-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "started": null,
@@ -471,10 +830,25 @@
             "Erasing flash (this may take a while)...",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "not-started": {
         "gave": {
+          "busy": false,
           "message": "Nothing was erased. The program esptool could not be started.",
           "ok": false,
           "started": false,
@@ -488,10 +862,21 @@
           "end": "not started",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was erased. The program esptool could not be started."
+          ]
+        ]
       },
       "output-held": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was erased. Press the board's reset button before you use it again.",
           "ok": false,
           "started": false,
@@ -505,10 +890,21 @@
           "end": "output held",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. Nothing was erased. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "started": null,
@@ -522,10 +918,21 @@
           "end": "output held",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -541,10 +948,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -560,10 +978,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "raises": {
         "gave": {
+          "busy": false,
           "message": "Erase failed.",
           "ok": false,
           "started": true,
@@ -577,10 +1006,21 @@
           "end": "raises",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "Erase failed."
+          ]
+        ]
       },
       "raises-outside": {
         "gave": {
+          "busy": false,
           "message": "Erase failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
           "ok": false,
           "started": null,
@@ -590,10 +1030,17 @@
           0,
           "Erase failed. The app cannot tell how far the work got. Check the diagnostic report for details."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Erase failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+          ]
+        ]
       },
       "silent": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was erased. Press the board's reset button before you use it again.",
           "ok": false,
           "started": false,
@@ -607,10 +1054,21 @@
           "end": "silent",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. Nothing was erased. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "started": null,
@@ -624,10 +1082,21 @@
           "end": "silent",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -643,10 +1112,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
@@ -662,10 +1142,21 @@
           "lines": [
             "Erasing flash (this may take a while)..."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "stopped-before-mark": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was erased.",
           "ok": false,
           "started": false,
@@ -675,10 +1166,17 @@
           0,
           "Cancelled. Nothing was erased."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was erased."
+          ]
+        ]
       },
       "stopped-before-start": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was erased.",
           "ok": false,
           "started": false,
@@ -692,12 +1190,23 @@
           "end": "stopped before the start",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was erased."
+          ]
+        ]
       }
     },
     "flash": {
       "another-board": {
         "gave": {
+          "busy": false,
           "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
           "ok": false,
           "stopped": "",
@@ -712,10 +1221,17 @@
           "end": "another board",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
       },
       "cancelled": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -730,10 +1246,21 @@
           "end": "cancelled",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -748,10 +1275,21 @@
           "end": "cancelled",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -768,10 +1306,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -788,10 +1337,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "ended-0": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -810,10 +1370,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
       },
       "ended-0-no-hash": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -831,10 +1402,21 @@
             "Writing at 0x00000000... (100 %)",
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
       },
       "ended-0-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
           "ok": false,
           "stopped": "not gone",
@@ -853,10 +1435,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
       },
       "ended-2": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": false,
           "stopped": "",
@@ -873,10 +1466,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "ended-2-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -893,10 +1501,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ended-2-writing": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": false,
           "stopped": "",
@@ -914,10 +1537,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 2]"
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "ended-2-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -935,10 +1573,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ends-in-download-mode": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -958,10 +1611,25 @@
             "Hash of data verified.",
             "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 1]"
+          ],
+          [
+            100,
+            "[note] The work is done. esptool could not restart the board over its USB port. Press the board's reset button to start it."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
       },
       "needs-more-flash": {
         "gave": {
+          "busy": false,
           "message": "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board.",
           "ok": false,
           "stopped": "",
@@ -981,10 +1649,25 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "[warning] FLASH-SIZE MISMATCH: this firmware image was built for a 8MB flash but this board has only 4MB. The write succeeds and verifies, but the board will very likely NOT BOOT - it bootloops on 'Detected size(4096k) smaller than the size in the binary image header(8192k)'. Reflash a build that matches your board's 4MB flash."
+          ],
+          [
+            0,
+            "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board."
+          ]
+        ]
       },
       "not-started": {
         "gave": {
+          "busy": false,
           "message": "Nothing was written. The program esptool could not be started.",
           "ok": false,
           "stopped": "",
@@ -999,10 +1682,21 @@
           "end": "not started",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program esptool could not be started."
+          ]
+        ]
       },
       "output-held": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1017,10 +1711,21 @@
           "end": "output held",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1035,10 +1740,21 @@
           "end": "output held",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1055,10 +1771,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1075,10 +1802,100 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+          ]
+        ]
+      },
+      "pre-backup-cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Pre-flash backup did not pass: Cancelled. No backup was made. Press the board's reset button before you use it again. Nothing was written.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
+      },
+      "pre-backup-silent": {
+        "gave": {
+          "busy": false,
+          "message": "Pre-flash backup did not pass: esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again. Nothing was written.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. No backup was made. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "raises": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": false,
           "stopped": "",
@@ -1093,10 +1910,21 @@
           "end": "raises",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "raises-outside": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": false,
           "stopped": "",
@@ -1107,10 +1935,17 @@
           0,
           "Error: Stream failure"
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
       },
       "silent": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1125,10 +1960,21 @@
           "end": "silent",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1143,10 +1989,21 @@
           "end": "silent",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1163,10 +2020,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1183,10 +2051,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "stopped-before-mark": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -1197,10 +2076,17 @@
           0,
           "Cancelled. Nothing was written."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       },
       "stopped-before-start": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -1215,12 +2101,23 @@
           "end": "stopped before the start",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       }
     },
     "own-file": {
       "another-board": {
         "gave": {
+          "busy": false,
           "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
           "ok": false,
           "stopped": "",
@@ -1235,10 +2132,17 @@
           "end": "another board",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
       },
       "cancelled": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1253,10 +2157,21 @@
           "end": "cancelled",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1271,10 +2186,21 @@
           "end": "cancelled",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1291,10 +2217,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1311,10 +2248,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "ended-0": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -1333,10 +2281,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
       },
       "ended-0-no-hash": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -1354,10 +2313,21 @@
             "Writing at 0x00000000... (100 %)",
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
       },
       "ended-0-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
           "ok": false,
           "stopped": "not gone",
@@ -1376,10 +2346,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
       },
       "ended-2": {
         "gave": {
+          "busy": false,
           "message": "Flash failed. esptool said: No serial data received.",
           "ok": false,
           "stopped": "",
@@ -1396,10 +2377,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "ended-2-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -1416,10 +2412,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ended-2-writing": {
         "gave": {
+          "busy": false,
           "message": "Flash failed. esptool said: No serial data received.",
           "ok": false,
           "stopped": "",
@@ -1437,10 +2448,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 2]"
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "ended-2-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -1458,10 +2484,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ends-in-download-mode": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -1481,10 +2522,46 @@
             "Hash of data verified.",
             "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 1]"
+          ],
+          [
+            100,
+            "[note] The work is done. esptool could not restart the board over its USB port. Press the board's reset button to start it."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "image-changed": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. mine.bin is not the one reviewed: its SHA-256 changed after the review. Review it again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. mine.bin is not the one reviewed: its SHA-256 changed after the review. Review it again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. mine.bin is not the one reviewed: its SHA-256 changed after the review. Review it again."
+          ]
+        ]
       },
       "needs-more-flash": {
         "gave": {
+          "busy": false,
           "message": "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board.",
           "ok": false,
           "stopped": "",
@@ -1504,10 +2581,25 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "[warning] FLASH-SIZE MISMATCH: this firmware image was built for a 8MB flash but this board has only 4MB. The write succeeds and verifies, but the board will very likely NOT BOOT - it bootloops on 'Detected size(4096k) smaller than the size in the binary image header(8192k)'. Reflash a build that matches your board's 4MB flash."
+          ],
+          [
+            0,
+            "Flash failed: the firmware was written, but it needs 8MB of flash and this board has 4MB, so it will not boot. Flash a build made for a 4MB board."
+          ]
+        ]
       },
       "not-started": {
         "gave": {
+          "busy": false,
           "message": "Nothing was written. The program esptool could not be started.",
           "ok": false,
           "stopped": "",
@@ -1522,10 +2614,21 @@
           "end": "not started",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program esptool could not be started."
+          ]
+        ]
       },
       "output-held": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1540,10 +2643,21 @@
           "end": "output held",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1558,10 +2672,21 @@
           "end": "output held",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1578,10 +2703,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1598,10 +2734,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "raises": {
         "gave": {
+          "busy": false,
           "message": "Flash failed.",
           "ok": false,
           "stopped": "",
@@ -1616,10 +2763,21 @@
           "end": "raises",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
       },
       "raises-outside": {
         "gave": {
+          "busy": false,
           "message": "Flash failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
           "ok": false,
           "stopped": "",
@@ -1630,10 +2788,17 @@
           0,
           "Flash failed. The app cannot tell how far the work got. Check the diagnostic report for details."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Flash failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+          ]
+        ]
       },
       "silent": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1648,10 +2813,21 @@
           "end": "silent",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1666,10 +2842,21 @@
           "end": "silent",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1686,10 +2873,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -1706,10 +2904,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "stopped-before-mark": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -1720,10 +2929,17 @@
           0,
           "Cancelled. Nothing was written."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       },
       "stopped-before-start": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -1738,12 +2954,23 @@
           "end": "stopped before the start",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       }
     },
     "restore": {
       "another-board": {
         "gave": {
+          "busy": false,
           "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
           "ok": false,
           "stopped": "",
@@ -1758,10 +2985,17 @@
           "end": "another board",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
       },
       "cancelled": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1776,10 +3010,21 @@
           "end": "cancelled",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1794,10 +3039,21 @@
           "end": "cancelled",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled. Whether anything was written is not known. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1814,10 +3070,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "cancelled-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "cancelled",
@@ -1834,10 +3101,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while it was writing. The board may not start until it is flashed again, and it can be flashed again. The app could not see the tool end, and it may still hold the port. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "ended-0": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -1856,10 +3134,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Restore complete"
+          ]
+        ]
       },
       "ended-0-no-hash": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -1877,10 +3166,21 @@
             "Writing at 0x00000000... (100 %)",
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Restore complete"
+          ]
+        ]
       },
       "ended-0-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
           "ok": false,
           "stopped": "not gone",
@@ -1899,10 +3199,21 @@
             "Wrote 1048576 bytes at 0x00000000 in 1.0 seconds.",
             "Hash of data verified."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The esptool tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
       },
       "ended-2": {
         "gave": {
+          "busy": false,
           "message": "Restore failed. esptool said: No serial data received.",
           "ok": false,
           "stopped": "",
@@ -1919,10 +3230,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Restore failed. esptool said: No serial data received."
+          ]
+        ]
       },
       "ended-2-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -1939,10 +3265,25 @@
           "lines": [
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ended-2-writing": {
         "gave": {
+          "busy": false,
           "message": "Restore failed. esptool said: No serial data received.",
           "ok": false,
           "stopped": "",
@@ -1960,10 +3301,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 2]"
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "Restore failed. esptool said: No serial data received."
+          ]
+        ]
       },
       "ended-2-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
           "ok": false,
           "stopped": "not gone",
@@ -1981,10 +3337,25 @@
             "Writing at 0x00000000... (100 %)",
             "A fatal error occurred: No serial data received."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            100,
+            "[hint] The board never entered download/bootloader mode. Boards with a CP210x or CH340 USB chip often don't auto-reset into the bootloader: HOLD the BOOT (a.k.a. IO0 / FLASH) button, tap EN/RST once, keep holding BOOT until 'Connecting\u2026' succeeds, then release. If it still fails, lower the flash baud (Settings \u25b8 Flash) and use a data-capable USB cable \u2014 charge-only cables can't flash."
+          ],
+          [
+            0,
+            "The esptool tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
       },
       "ends-in-download-mode": {
         "gave": {
+          "busy": false,
           "message": "",
           "ok": true,
           "stopped": "",
@@ -2004,10 +3375,46 @@
             "Hash of data verified.",
             "esptool.py can not exit the download mode over USB. To run the app, reset the chip manually."
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[exit 1]"
+          ],
+          [
+            100,
+            "[note] The work is done. esptool could not restart the board over its USB port. Press the board's reset button to start it."
+          ],
+          [
+            100,
+            "Restore complete"
+          ]
+        ]
+      },
+      "image-changed": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. kept.bin is not the one reviewed: its SHA-256 changed after the review. Review it again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. kept.bin is not the one reviewed: its SHA-256 changed after the review. Review it again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. kept.bin is not the one reviewed: its SHA-256 changed after the review. Review it again."
+          ]
+        ]
       },
       "not-started": {
         "gave": {
+          "busy": false,
           "message": "Nothing was written. The program esptool could not be started.",
           "ok": false,
           "stopped": "",
@@ -2022,10 +3429,21 @@
           "end": "not started",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program esptool could not be started."
+          ]
+        ]
       },
       "output-held": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2040,10 +3458,21 @@
           "end": "output held",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2058,10 +3487,21 @@
           "end": "output held",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2078,10 +3518,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "output-held-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2098,10 +3549,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "raises": {
         "gave": {
+          "busy": false,
           "message": "Restore failed.",
           "ok": false,
           "stopped": "",
@@ -2116,10 +3578,21 @@
           "end": "raises",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "Restore failed."
+          ]
+        ]
       },
       "raises-outside": {
         "gave": {
+          "busy": false,
           "message": "Restore failed. The app cannot tell how far the work got. Check the diagnostic report for details.",
           "ok": false,
           "stopped": "",
@@ -2130,10 +3603,17 @@
           0,
           "Restore failed. The app cannot tell how far the work got. Check the diagnostic report for details."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Restore failed. The app cannot tell how far the work got. Check the diagnostic report for details."
+          ]
+        ]
       },
       "silent": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2148,10 +3628,21 @@
           "end": "silent",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. Nothing was written. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2166,10 +3657,21 @@
           "end": "silent",
           "gone": false,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2186,10 +3688,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "silent-writing-not-gone": {
         "gave": {
+          "busy": false,
           "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
@@ -2206,10 +3719,21 @@
           "lines": [
             "Writing at 0x00000000... (100 %)"
           ]
-        }
+        },
+        "said": [
+          [
+            100,
+            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
       },
       "stopped-before-mark": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -2220,10 +3744,17 @@
           0,
           "Cancelled. Nothing was written."
         ],
-        "run": null
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       },
       "stopped-before-start": {
         "gave": {
+          "busy": false,
           "message": "Cancelled. Nothing was written.",
           "ok": false,
           "stopped": "cancelled",
@@ -2238,7 +3769,17 @@
           "end": "stopped before the start",
           "gone": true,
           "lines": []
-        }
+        },
+        "said": [
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start esptool."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
       }
     }
   },

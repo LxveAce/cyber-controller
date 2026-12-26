@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -37,6 +38,8 @@ def _runs(job: str) -> dict[str, Run | None]:
     if job == "backup":
         good = ("Read 4194304 bytes from 0x00000000 in 10.0 seconds.",)
         runs["short-file"] = Run((), 0, leaves=MIB)
+        runs["size-not-read"] = Run(good, 0, leaves=4 * MIB)
+        runs["record-not-written"] = Run(good, 0, leaves=4 * MIB)
     elif job == "erase":
         good = (ERASING, "Chip erase completed successfully in 1.0s")
     else:
@@ -45,6 +48,12 @@ def _runs(job: str) -> dict[str, Run | None]:
         runs["ends-in-download-mode"] = Run((*VERIFIED, RESET), 1)
         if job != "restore":
             runs["needs-more-flash"] = Run((SIZE, *VERIFIED), 0)
+        if job == "flash":
+            runs["pre-backup-cancelled"] = Run((), "cancelled")
+            runs["pre-backup-silent"] = Run((), "silent")
+            runs["port-busy"] = None
+        else:
+            runs["image-changed"] = None
 
     for gone, suffix in ((True, ""), (False, "-not-gone")):
         runs["ended-0" + suffix] = Run(good, 0, gone, 4 * MIB if job == "backup" else None)
@@ -80,34 +89,55 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
            tmp_path: Path) -> Ended:
     engine = FlashEngine()
     large = ending == "needs-more-flash"
-    board = Run((CHIP,) if large else (CHIP, SIZE), 0)
+    board = Run((CHIP,) if large or ending == "size-not-read" else (CHIP, SIZE), 0)
 
     def cancel():
         if engine.cancel(PORT, meant=True) != ASKED:
             pytest.fail(f"{job}/{ending} did not accept the stop")
 
+    busy = ending == "port-busy"
     runs = (board, run) if run else (board,)
+    if busy:
+        runs = ()
     runner = FakeRunner(*runs, cancel=cancel)
     monkeypatch.setattr(tool_process, "run", runner)
     monkeypatch.setattr(flash_core, "esptool_version", lambda: "4.7.0")
     monkeypatch.setattr(kept_files.Kept, "folder", lambda self: str(tmp_path))
     said = []
+    last_said = None
 
     def raises(*args, **kwargs):
         raise RuntimeError("Stream failure")
 
+    def no_space(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
     def progress(percent, message):
-        said.append((percent, message))
+        nonlocal last_said
+        last_said = percent, message
         if message == "[exit 0]" and len(runner.limits) == 1:
+            said.clear()
             if ending == "stopped-before-mark":
                 cancel()
             if ending == "raises-outside":
                 monkeypatch.setattr(flash_core, "_run_stream", raises)
+            if ending == "image-changed":
+                path, _ = engine._here.work.image
+                Path(path).write_bytes(b"changed")
+            return
+        if isinstance(message, tool_process.CommandEcho) or (run and message in run.lines):
+            return
+        if not message.startswith(("[chip] ", "[release] ", "[variant] ")):
+            said.append(last_said)
 
     options = dict(progress_callback=progress, same_board=runner.same_board)
     if job == "flash":
-        outcome = engine.flash_outcome(PORT, _release(monkeypatch, tmp_path, large), **options)
+        with engine._port_guard(PORT) if busy else nullcontext():
+            outcome = engine.flash_outcome(PORT, _release(monkeypatch, tmp_path, large),
+                                           pre_backup=ending.startswith("pre-backup-"), **options)
     elif job == "backup":
+        if ending == "record-not-written":
+            monkeypatch.setattr(backup, "write_meta", no_space)
         outcome = engine.backup_outcome(PORT, **options)
     elif job == "restore":
         path = Path(backup.folder()) / "kept.bin"
@@ -126,10 +156,11 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
     assert all(limit is None for limit in runner.limits), (
         f"{job}/{ending} now needs timed out rows for {runner.limits}")
     runner.check_played()
-    assert "flash_id" in runner.started[0], (job, ending, runner.started[0])
-    fields = ("ok", "message", "stopped", "wrote", "verified", "started")
-    return Ended({k: getattr(outcome, k) for k in fields if hasattr(outcome, k)},
-                 said[-1] if said else None)
+    if not busy:
+        assert "flash_id" in runner.started[0], (job, ending, runner.started[0])
+    fields = ("ok", "message", "stopped", "busy", "wrote", "verified", "started")
+    gave = {k: getattr(outcome, k) for k in fields if hasattr(outcome, k)}
+    return Ended(gave, last_said, tuple(said))
 
 
 CASES: dict[str, dict[str, Case]] = {
