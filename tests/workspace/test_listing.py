@@ -79,3 +79,23 @@ def test_bound():
         assert (len(page.rows), page.total, page.rows[0].name) == (500, 5000, "COM1")
     print(f"listed median {median(times):.2f} worst {max(times):.2f} ms")
     assert median(times) < 240
+
+
+def test_limits_never_send_more_than_500():
+    rows = [Row(str(i)) for i in range(800)]
+    assert len(listed(rows, None, limit=800).rows) == 500
+    with pytest.raises(ValueError):
+        listed(rows, None, limit=-1)
+
+
+def test_view_can_show_a_record():
+    @dataclass(frozen=True)
+    class Value:
+        code: str
+
+    @dataclass(frozen=True)
+    class Reading:
+        value: Annotated[Value, Shown(view="reading")]
+
+    rows = [Reading(Value("COM10")), Reading(Value("COM9"))]
+    assert listed(rows, Sift("value", False, "com"), limit=1).rows == rows[1:]

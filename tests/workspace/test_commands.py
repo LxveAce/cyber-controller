@@ -863,3 +863,8 @@ def test_sift_wire(declare):
         page = commands.serialize(command, value)[0]["rows"]
         assert ("all" in page) == (all_rows is not None)
         assert page.get("all") == all_rows
+
+
+def test_sift_is_only_for_requests(declare):
+    with pytest.raises(ValueError, match="sample.sift: .*Sift"):
+        declare(SIFT.replace("rows: Paged[Done]", "rows: Paged[Done]; extra: Sift"))

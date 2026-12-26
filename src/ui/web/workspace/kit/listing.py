@@ -1,6 +1,7 @@
 """Sort and filter a long result before sending its first rows."""
 
 import re
+from dataclasses import is_dataclass
 from enum import Enum
 
 from .commands import Paged, Refused, Sift, columns_of
@@ -31,6 +32,9 @@ def _text(value):
         return str(int(value))
     if isinstance(value, list):
         return ", ".join(map(_text, value))
+    if is_dataclass(value):
+        return ", ".join(_shown(getattr(value, key), shown)
+                         for key, _, shown, _ in columns_of(type(value)))
     return str(value.value if isinstance(value, Enum) else value)
 
 
@@ -42,6 +46,8 @@ def _shown(value, shown):
 
 
 def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
+    if limit < 0:
+        raise ValueError("The row limit cannot be negative.")
     limit = min(limit, 500)
     size = len(rows)
     if not rows:
@@ -70,7 +76,7 @@ def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
             if choices:
                 value = choices.index(value.value if isinstance(value, Enum) else value)
             elif not isinstance(value, (int, float)):
-                value = _natural(_shown(value, shown) if isinstance(value, list) else value)
+                value = _natural(value if isinstance(value, str) else _shown(value, shown))
             return sift.down, value
 
         rows = sorted(rows, key=order, reverse=sift.down)

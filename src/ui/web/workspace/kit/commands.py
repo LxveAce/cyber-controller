@@ -911,8 +911,9 @@ def columns_of(row):
 
 def _check_row(row, where, refuse):
     fields = _fields_of(row)
-    keyed = any(wire == "id" and base is str and not nullable
-                for _, wire, hint in fields for base, _, nullable in [_unwrap(hint)])
+    identity = next((hint for _, wire, hint in fields if wire == "id"), None)
+    kind, _, nullable = _unwrap(identity)
+    keyed = kind is str and not nullable
     for _, wire, hint in fields:
         base, metas, _ = _unwrap(hint)
         path = f"{where}.{wire}" if where else wire
@@ -940,6 +941,8 @@ def _check_result(result, refuse, kit) -> set[str]:
                 _check_row(row, where, refuse)
             walk(get_args(base)[0], where)
             return
+        if base is Sift:
+            refuse(where or "result", "Use Sift only on a request.")
         if base in (Line, Secret):
             refuse(where or "result", "a Line or Secret is never echoed in a result")
         if base in (Offer, Run, str, int, float, bool) or get_origin(base) is Literal or _enum(base):

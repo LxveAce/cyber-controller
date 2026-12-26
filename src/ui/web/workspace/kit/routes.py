@@ -29,6 +29,7 @@ KIT_METADATA = {
     "registry": "",
     "tickets": "",
     "panel": "",
+    "table": "",
     "outcomes": "",
     "query": (
         "authentication comparisons contract corpus csrfHeader field id ip limits method "

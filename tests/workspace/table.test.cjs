@@ -33,3 +33,10 @@ for (const [find, ids] of cases.filters) {
 for (const [args, expected] of cases.counts) {
   test(expected, () => assert.equal(count(args), expected));
 }
+
+test("a record with a view sorts and filters by the values it shows", () => {
+  const rows = [{value: {code: "COM10"}}, {value: {code: "COM9"}}];
+  const fields = [{name: "value", of: {type: "record", shown: {view: "reading"},
+    fields: [{name: "code", of: {type: "string"}}]}}];
+  assert.deepEqual(order(rows, fields, {sort: {name: "value"}, find: "com"}), [rows[1], rows[0]]);
+});
