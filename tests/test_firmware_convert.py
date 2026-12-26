@@ -727,6 +727,20 @@ def test_a_file_with_too_many_objects_in_one_another_is_refused():
     assert (caught.value.file, caught.value.key) == (FILE, "")
 
 
+def test_a_file_of_any_depth_is_read_or_refused():
+    """The profile's options are copied once more for a board with a way of its own, and that copy
+    can go too deep where the first one did not."""
+    deep: list = []
+    problems = []
+    for _ in range(sys.getrecursionlimit() // 2):
+        deep = [deep]
+        exc = refusal({"backend": deep, "boards": [{"name": "Alpha", "bsl_trigger": "x"}]})
+        problems.append(exc.problem)
+
+    assert problems[0].startswith("has to be one of")
+    assert problems[-1] == "has too many objects inside one another"
+
+
 # The file on the disk, and the command.
 
 def test_a_text_is_written_with_its_own_letters_and_in_its_own_order():

@@ -63,12 +63,12 @@ def to_shape_two(data: Mapping[str, Any], *, file: Path) -> Converted:
     cannot be is refused here."""
     try:
         holds = copy.deepcopy(dict(data))
-    except RecursionError:
+        if "shape" in holds:
+            return Converted(holds, MappingProxyType({}))
+        old = _OldFile(file)
+        return Converted(old.profile(holds), MappingProxyType(old.stood_at))
+    except RecursionError:  # `own_way` copies too, and is called deeper than the copy above
         raise NotAProfile(file, "", "has too many objects inside one another") from None
-    if "shape" in holds:
-        return Converted(holds, MappingProxyType({}))
-    old = _OldFile(file)
-    return Converted(old.profile(holds), MappingProxyType(old.stood_at))
 
 
 def read(file: Path) -> Converted:
