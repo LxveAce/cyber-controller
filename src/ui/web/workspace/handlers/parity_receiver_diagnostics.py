@@ -60,7 +60,6 @@ class Reports:
     def __init__(self, field):
         self.field = field
         self.rows: dict[str, Report] = {}
-        self.last_saved = None
         # The inventory view probes USB. Observe only completed local diagnostic requests.
         request_finished.connect(self.observe)
 
@@ -87,10 +86,7 @@ class Reports:
         saved = settings.load_settings()["sdr"]["receivers"]
         if not isinstance(saved, dict):
             abort(409, "Receiver settings are unreadable. Check settings and review again.")
-        if settings.last_change_written():
-            self.last_saved = saved
-        # During a read failure the settings service returns only this session's changes.
-        return (self.last_saved or {}) | saved
+        return saved
 
     def choices(self):
         for identity, prefs in self.preferences().items():
@@ -128,14 +124,13 @@ class Reports:
         return identity
 
     def save(self, identity, ppm):
-        # Settings merges one level deep. A partial receivers map would lose the other clocks.
         receivers = self.preferences()
-        if self.last_saved is None or not isinstance(receivers.get(identity, {}), dict):
+        if not isinstance(receivers.get(identity, {}), dict):
             abort(409, "Cannot verify previous corrections. Check settings and review again.")
         if not -200 <= ppm <= 200:
             abort(409, "Clock correction exceeds 200 ppm.")
-        prefs = receivers.get(identity, {}) | {"ppm_applied": ppm}
-        self.field.patch_settings({"sdr": {"receivers": receivers | {identity: prefs}}})
+        settings.patch_map_entry("sdr", "receivers", identity, {"ppm_applied": ppm},
+                                 patch=self.field.patch_settings)
         self.field.audit("sdr_correction")
         self.rows[identity] = Report(check=self.rows[identity].check)
 

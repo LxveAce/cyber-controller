@@ -76,9 +76,8 @@ def test_failed_correction_preserves_previous_bytes(store):
     assert not store.with_suffix(".json.tmp").exists()
 
 
-def test_one_refused_read_cannot_turn_defaults_into_a_full_save(store, monkeypatch):
+def test_one_refused_read_retries_against_the_file(store, monkeypatch):
     settings.patch_settings({"interface": {"mode": "simple"}})
-    before = store.read_bytes()
 
     def refuse_once(*args, **kwargs):
         monkeypatch.setattr(settings, "open", open)
@@ -86,9 +85,67 @@ def test_one_refused_read_cannot_turn_defaults_into_a_full_save(store, monkeypat
 
     monkeypatch.setattr(settings, "open", refuse_once, raising=False)
     calibration.apply("rtlsdr:first", 12)
+    saved = json.loads(store.read_text(encoding="utf-8"))
+    assert saved["interface"]["mode"] == "simple"
+    assert saved["sdr"]["receivers"]["rtlsdr:first"]["ppm_applied"] == 12
+    assert settings.last_change_written()
+
+
+def test_two_refused_reads_cannot_turn_defaults_into_a_full_save(store):
+    settings.patch_settings({"interface": {"mode": "simple"}})
+    before = store.read_bytes()
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")) as opened:
+        calibration.apply("rtlsdr:first", 12)
+        assert opened.call_count == 2
     assert store.read_bytes() == before
     assert settings.load_settings()["interface"]["mode"] == "simple"
     assert calibration.applied_ppm("rtlsdr:first") == 12
+
+
+def test_refusal_returns_private_copies_of_the_latest_observed_file(store):
+    store.write_text('{"future": {"names": ["first"]}}', encoding="utf-8")
+    settings.load_settings()["future"]["names"].clear()
+    store.write_text('{"future": {"names": ["second"]}}', encoding="utf-8")
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        settings.load_settings()["future"]["names"].append("edited")
+        assert settings.load_settings()["future"]["names"] == ["first"]
+    assert settings.load_settings()["future"]["names"] == ["second"]
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        assert settings.load_settings()["future"]["names"] == ["second"]
+    with patch.object(settings, "open", create=True, side_effect=FileNotFoundError()):
+        assert "future" not in settings.load_settings()
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        assert "future" not in settings.load_settings()
+
+
+def test_refusal_after_save_uses_the_new_snapshot_and_reset_writes_when_reopened(store):
+    given = {"future": {"names": ["kept"]}}
+    settings.save_settings(given)
+    given["future"]["names"].clear()
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        assert settings.load_settings()["future"]["names"] == ["kept"]
+    settings.patch_settings({}, reset=True)
+    assert settings.last_change_written()
+    assert "future" not in json.loads(store.read_text(encoding="utf-8"))
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        assert "future" not in settings.load_settings()
+
+
+@pytest.mark.parametrize("section, initial", [("sdr", "bad"), ("future", None)])
+def test_map_edits_never_escape_into_a_snapshot(store, section, initial):
+    settings.save_settings({section: {"receivers": initial}} if initial else {})
+    saved = settings.patch_map_entry(section, "receivers", "one", {"gain": 4})
+    assert type(saved[section]["receivers"]) is dict
+    settings.save_settings({section: {"receivers": initial}} if initial else {})
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        held = settings.patch_map_entry(section, "receivers", "one", {"gain": 4})
+        assert type(held[section]["receivers"]) is dict
+        assert type(settings.load_settings()[section]["receivers"]) is dict
+    receivers = settings.load_settings()[section]["receivers"]
+    assert type(receivers) is dict
+    receivers.clear()
+    settings.patch_settings({section: {"receivers": receivers}})
+    assert json.loads(store.read_text(encoding="utf-8"))[section]["receivers"] == {}
 
 
 def test_run_only_edits_rejoin_saved_receivers_after_read_access_returns(store):

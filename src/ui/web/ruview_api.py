@@ -300,7 +300,8 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             if not url:
                 return jsonify({"error": "A named profile needs a server address."}), 400
             entries[chosen] = {"url": url, "token": token}
-            changes.update({"profiles": entries, "active": chosen})
+            changes.update({"profiles": app_settings.MapEdits({chosen: entries[chosen]}),
+                            "active": chosen})
         patch_settings({"ruview": changes})
         if url != old_url:
             recorder["active"] = None
