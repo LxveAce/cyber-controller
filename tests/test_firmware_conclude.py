@@ -228,8 +228,9 @@ def test_a_backup_is_made_or_not_whatever_the_lines_tell_of_a_write(commit, monk
     not_gone = tool_process.NOT_SEEN_GONE
 
     for changed in ((), ("app",)):
-        assert concluded("backup", Ended(1, said, changed), Verdict(True, message=WORDS)) == (
-            Written(False, WORDS), [])
+        for verified in (True, False):
+            assert concluded("backup", Ended(1, said, changed),
+                             Verdict(True, verified, WORDS)) == (Written(verified, WORDS), [])
         assert concluded("backup", Ended(0, said, changed), BAD) == (
             Failed(f"Backup failed. {WORDS}"), [])
         assert concluded("backup", NotSeenGone(0, said, changed)) == (
@@ -242,6 +243,14 @@ def test_a_backup_is_made_or_not_whatever_the_lines_tell_of_a_write(commit, monk
                 Failed(words, stopped), [])
             assert concluded("backup", CutShort(by, said, False, changed)) == (
                 Failed(f"{words} {not_gone}", stopped), [])
+
+
+def test_a_door_that_made_no_backup_failed_whether_or_not_it_began():
+    assert concluded("backup", Performed(True, Commit.BEGUN, verified=True, message=WORDS)) == (
+        Written(True, WORDS), [])
+    for began, opened in product((Commit.BEGUN, Commit.NOT_BEGUN), (True, False)):
+        assert concluded("backup", Performed(False, began, opened, message=WORDS)) == (
+            Failed(f"Backup failed. {WORDS}"), [])
 
 
 def every_end() -> Iterator[tuple[ToolEnd | Performed, Verdict | None]]:
@@ -288,14 +297,22 @@ def test_what_holds_for_every_end(job, stages):
     assert set(seen) == {Refused, Written, Failed} | ({Unknown} if job != "backup" else set())
 
 
-def test_an_outcome_is_never_true_or_false_and_none_can_be_changed():
+def test_a_result_is_never_true_or_false():
     for outcome in (Refused("No.", ""), Written(True), Failed("No."),
                     Unknown(SENTENCES["ended", "nothing_told"])):
         with pytest.raises(TypeError, match="four outcomes"):
             bool(Result("flash", outcome))
-        assert not hasattr(outcome, "__dict__")
-        with pytest.raises((FrozenInstanceError, TypeError)):
-            outcome.message = ""
+
+
+@pytest.mark.parametrize("record, field", [
+    (Refused("No.", ""), "reason"), (Written(True), "message"), (Failed("No."), "message"),
+    (Unknown(SENTENCES["ended", "nothing_told"]), "message"),
+    (Performed(True, Commit.BEGUN), "ok"), (Result("flash", Written(True)), "outcome"),
+], ids=lambda value: value if isinstance(value, str) else type(value).__name__)
+def test_no_record_can_be_changed(record, field):
+    assert not hasattr(record, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        setattr(record, field, getattr(record, field))
 
 
 @pytest.mark.parametrize("how, observed", SENTENCES)
@@ -413,6 +430,14 @@ def test_a_write_is_true_false_or_not_known(job, outcome, wrote, verified):
 def test_only_a_flash_has_words_for_a_good_end_without_any():
     assert {job: Result(job, Written(True)).as_event()["message"] for job in JOBS} == {
         **dict.fromkeys(JOBS, ""), "flash": "Flash complete"}
+    for outcome in (Refused("", ""), Failed("")):
+        assert Result("flash", outcome).as_event()["message"] == ""
+
+
+def test_a_backup_calls_its_size_an_estimate_only_where_that_is_known():
+    for detected in (True, False):
+        assert result("backup", Written(False), size_detected=detected)["size_detected"] is detected
+    assert Result("backup", Written(False)).as_event()["size_detected"] is None
 
 
 STOPPED = (flash_core.TOOL_STOPPED_SILENT, flash_core.TOOL_STOPPED_CANCELLED,
