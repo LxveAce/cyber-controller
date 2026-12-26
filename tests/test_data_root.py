@@ -260,13 +260,54 @@ def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
     assert contents(tmp_path) == before
 
 
-def test_what_is_no_folder_is_refused_with_the_reason(data_root, start):
-    data_root.write_bytes(b"a file")
-    code, (sentence,) = start()
+@pytest.mark.parametrize("below", ["", "data", "deep/data"])
+def test_a_path_that_goes_through_a_file_is_refused_and_the_file_is_named(
+        tmp_path, monkeypatch, start, below):
+    file = tmp_path / "notes.txt"
+    file.write_bytes(b"a file")
+    monkeypatch.setenv("CC_DATA_DIR", str(file / below))
+
+    code, said = start()
+
     assert code == 2
-    assert sentence.startswith(f'CC_DATA_DIR is set to "{data_root}"')
-    assert "cannot be read as a folder" in sentence
-    assert data_root.read_bytes() == b"a file"
+    assert said[0].startswith(f'CC_DATA_DIR is set to "{file / below}", ')
+    assert f'"{file}" is a file' in said[0]
+    assert contents(tmp_path) == {"notes.txt": b"a file"}
+
+
+def test_a_new_folder_below_folders_that_are_not_there_yet_is_taken(
+        tmp_path, monkeypatch, start):
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path / "new" / "deep" / "data"))
+    assert start() == (0, [])
+    assert (tmp_path / "new" / "deep" / "data" / ".installed_version").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has a path with no top")
+def test_a_folder_on_a_drive_that_is_not_there_is_refused():
+    top = next(f"{letter}:\\" for letter in "ZYXWVUTSRQPONMLKJIHGFED" if not os.path.lexists(
+        f"{letter}:\\"))
+    with pytest.raises(paths.RootRefused) as refused:
+        install.refuse_other_files(Path(top, "cc"))
+    assert f'there is no "{top}"' in str(refused.value)
+
+
+def test_a_folder_behind_a_link_that_leads_nowhere_is_refused(tmp_path, data_root, start):
+    try:
+        data_root.symlink_to(tmp_path / "gone", target_is_directory=True)
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        # A junction takes no right that an ordinary account does not have.
+        import _winapi
+        (tmp_path / "gone").mkdir()
+        _winapi.CreateJunction(str(tmp_path / "gone"), str(data_root))
+        (tmp_path / "gone").rmdir()
+
+    code, said = start()
+
+    assert code == 2
+    assert f'"{data_root}" is not a folder' in said[0]
+    assert not (tmp_path / "gone").exists()
 
 
 @pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],

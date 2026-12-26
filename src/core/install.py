@@ -146,6 +146,17 @@ def _is_the_apps(folder: Path) -> bool:
     return any(mark.is_file() and not mark.is_symlink() for mark in marks)
 
 
+def _why_not_new(folder: Path) -> str:
+    """Why *folder*, which cannot be listed, cannot be made either; "" when it can be. The nearest
+    part of its path that is there has to be a folder."""
+    for part in (folder, *folder.parents):
+        if os.path.lexists(part):
+            if os.path.isdir(part):
+                return ""
+            return f"\"{part}\" is {'a file' if os.path.isfile(part) else 'not a folder'}"
+    return f"there is no \"{folder.anchor}\""
+
+
 def refuse_other_files(folder: Path) -> None:
     """Refuse the *folder* a person chose for the app's data when it is in use for something else.
     A new or empty one is taken, and one with a file in it that only the app makes.
@@ -153,7 +164,7 @@ def refuse_other_files(folder: Path) -> None:
     A start closes the folder and all that lies in it to every other account.
 
     Raises:
-        paths.RootRefused: the folder holds other files, or cannot be read.
+        paths.RootRefused: the folder holds other files, or can be neither read nor made.
     """
     way_on = ""
     try:
@@ -164,8 +175,11 @@ def refuse_other_files(folder: Path) -> None:
                "to every other account")
         way_on = (" If the folder is the app's own, from before version 1.4.0 or copied without its "
                   f"hidden files, put an empty file named \"{_VERSION_NAME}\" in it and start again.")
-    except FileNotFoundError:
-        return
+    except (FileNotFoundError, NotADirectoryError):
+        reason = _why_not_new(folder)
+        if not reason:
+            return
+        why = f"where no folder can be made: {reason}"
     except OSError as error:
         why = f"which cannot be read as a folder: {error.strerror or error}"
     raise paths.RootRefused(
