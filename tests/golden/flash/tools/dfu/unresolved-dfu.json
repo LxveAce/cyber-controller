@@ -1,0 +1,11 @@
+{
+  "id": "unresolved_dfu",
+  "name": "Unresolved USB DFU",
+  "description": "Made-up profile for a release with an unfinished pin.",
+  "backend": "dfu",
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"release": "https://github.com/example/usb-dfu/releases/download/<tag>"},
+    "assets": [{"name": "sample.dfu", "source": "release", "chip": "usb"}]
+  }
+}

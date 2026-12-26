@@ -1,0 +1,6 @@
+{
+  "id": "other_adb",
+  "name": "Another ADB profile",
+  "description": "Made-up profile to check the list refusal for an ADB entry other than RayHunter.",
+  "backend": "adb"
+}

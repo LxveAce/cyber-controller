@@ -1,0 +1,6 @@
+{
+  "id": "usb_dfu",
+  "name": "USB DFU",
+  "description": "Made-up profile for the default USB DFU settings without a release.",
+  "backend": "dfu"
+}

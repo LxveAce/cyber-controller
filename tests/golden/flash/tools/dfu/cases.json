@@ -1,0 +1,132 @@
+{
+  "listings": {
+    "momentum": {
+      "repo": "Next-Flip/Momentum-Firmware",
+      "tag": "sample",
+      "files": [
+        {"name": "momentum-sdk.tgz"}, {"name": "momentum-scripts.tar.gz"},
+        {"name": "momentum.zip"}, {"name": "momentum-update.tgz"}
+      ]
+    },
+    "excluded": {
+      "repo": "Next-Flip/Momentum-Firmware",
+      "tag": "sample",
+      "files": [{"name": "only-sdk.tgz"}, {"name": "only-scripts.tar.gz"}, {"name": "other.zip"}]
+    },
+    "unleashed": {
+      "repo": "DarkFlippers/unleashed-firmware",
+      "tag": "sample",
+      "files": [{"name": "unleashed-update.tar.gz"}]
+    },
+    "roguemaster": {
+      "repo": "RogueMaster/flipperzero-firmware-wPlugins",
+      "tag": "sample",
+      "files": [{"name": "rm-update-z.tgz"}, {"name": "rm-update-a.tar.gz"}]
+    },
+    "both": {
+      "repo": "example/usb-dfu",
+      "tag": "sample",
+      "files": [{"name": "first.dfu"}, {"name": "second.zip"}, {"name": "other.dfu"}]
+    },
+    "first": {
+      "repo": "example/usb-dfu",
+      "tag": "sample",
+      "files": [{"name": "first.dfu"}]
+    },
+    "neither": {
+      "repo": "example/usb-dfu",
+      "tag": "sample",
+      "files": [{"name": "other.dfu"}, {"name": "last.dfu"}]
+    },
+    "other": {
+      "repo": "example/usb-dfu",
+      "tag": "sample",
+      "files": [{"name": "other.dfu"}]
+    }
+  },
+  "cases": [
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz", "backup_first": true}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qflipper-cli"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli.exe"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qflipper"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper.exe"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli", "qFlipper-cli.exe", "qFlipper"]}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER": "qFlipper-cli"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER_DIR": "qFlipper-cli"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER": "qFlipper.exe"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER_DIR": "qFlipper.exe"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli.exe"], "switches": {"CC_QFLIPPER": "custom-cli.exe", "CC_QFLIPPER_DIR": "qFlipper-cli"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli.exe"], "switches": {"CC_QFLIPPER": "qFlipper", "CC_QFLIPPER_DIR": "qFlipper-cli"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper"], "switches": {"CC_QFLIPPER": "qFlipper.exe", "CC_QFLIPPER_DIR": "qFlipper"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper.exe"], "switches": {"CC_QFLIPPER_DIR": "qFlipper"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper-cli"], "switches": {"CC_QFLIPPER": "qFlipper.exe", "CC_QFLIPPER_AUTOFETCH": "1"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "0"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "1"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["qFlipper"], "switches": {"CC_QFLIPPER_AUTOFETCH": "True"}}},
+    {"profile": "flipper_momentum", "request": {"file": "flipper-package.tgz"}, "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "YES"}}},
+    {"profile": "flipper_momentum", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "request": {"file": "dfu-package.zip"}, "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "yes"}}},
+
+    {"profile": "flipper_momentum", "listing": "momentum"},
+    {"profile": "flipper_momentum", "listing": "momentum", "request": {"mode": "app", "erase_first": true, "baud": 460800}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "network": "nothing kept"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "network": "only the list kept"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "network": "kept"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "network": "kept from another release"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "served": "the app altered"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "served": "an empty file"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "served": "the kept copies altered"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"programs": ["qFlipper-cli"], "network": "kept", "served": "the kept copies altered"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "1"}}},
+    {"profile": "flipper_momentum", "listing": "momentum", "computer": {"switches": {"CC_QFLIPPER_AUTOFETCH": "1"}, "network": "kept"}},
+    {"profile": "flipper_momentum", "listing": "momentum", "request": {"build": "FLIPPER"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_momentum", "listing": "momentum", "request": {"file": "flipper-package.tgz", "build": "absent"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"key": "flipper_momentum/no matching package", "profile": "flipper_momentum", "listing": "excluded", "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_unleashed", "listing": "unleashed", "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "request": {"build": "rm-update-z.tgz"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "request": {"build": " A "}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "request": {"build": "update"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "request": {"build": "flipper"}, "computer": {"programs": ["qFlipper-cli"]}},
+    {"profile": "flipper_roguemaster", "listing": "roguemaster", "request": {"build": "upd"}, "computer": {"programs": ["qFlipper-cli"]}},
+
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "request": {"file": "firmware.dfu"}},
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "request": {"file": "firmware.dfu", "backup_first": true}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/usb-dfu.json", "request": {"file": "raw.bin"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/unresolved-dfu.json", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"], "network": "nothing kept"}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"], "network": "kept"}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"], "network": "kept", "served": "the kept copies altered"}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"], "served": "the app altered"}},
+    {"profile": "golden/flash/tools/dfu/pinned-dfu.json", "computer": {"programs": ["dfu-util"], "served": "an empty file"}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both"},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "first.dfu"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "second.zip"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "second.zip"}, "computer": {"programs": ["dfu-util"], "served": "an empty file"}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "second.zip"}, "computer": {"programs": ["dfu-util"], "served": "the app altered"}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "usb"}, "computer": {"programs": ["dfu-util"]}},
+    {"profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "both", "request": {"build": "other.dfu"}, "computer": {"programs": ["dfu-util"]}},
+    {"key": "selected-dfu/only first board", "profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "first", "computer": {"programs": ["dfu-util"]}},
+    {"key": "selected-dfu/one rejected", "profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "other", "computer": {"programs": ["dfu-util"]}},
+    {"key": "selected-dfu/all rejected", "profile": "golden/flash/tools/dfu/selected-dfu.json", "listing": "neither", "computer": {"programs": ["dfu-util"]}},
+
+    {"profile": "rayhunter"},
+    {"profile": "rayhunter", "request": {"backup_first": true}},
+    {"profile": "pwnagotchi", "request": {"backup_first": true}},
+    {"profile": "golden/flash/tools/dfu/other-adb.json"},
+    {"profile": "pwnagotchi"},
+    {"profile": "kali_arm"},
+    {"profile": "raspyjack"},
+    {"profile": "golden/flash/tools/dfu/sd-image.json"}
+  ]
+}

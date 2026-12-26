@@ -1,0 +1,19 @@
+{
+  "id": "selected_dfu",
+  "name": "USB DFU with two boards",
+  "description": "Made-up profile, USB identifiers and release files for testing board selection.",
+  "backend": "dfu",
+  "dfu_alt": 2,
+  "dfu_id": "1234:5678",
+  "boards": [
+    {"name": "First", "chip": "usb", "dfu_package": "first.dfu"},
+    {"name": "Second", "chip": "usb", "dfu_package": "second.zip"}
+  ],
+  "resolver": "github_release",
+  "resolver_params": {
+    "api_url": "https://api.github.com/repos/example/usb-dfu/releases/latest",
+    "asset_match": {"include_suffixes": [".dfu", ".zip"]},
+    "chip_map": {"strategy": "fixed", "chip": "usb"},
+    "emit": {"zip_member": "images/second.dfu"}
+  }
+}

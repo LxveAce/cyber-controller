@@ -1,0 +1,6 @@
+{
+  "id": "sd_image",
+  "name": "SD image",
+  "description": "Made-up profile for the alternate SD backend name.",
+  "backend": "sd-image"
+}

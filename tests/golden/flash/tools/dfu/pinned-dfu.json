@@ -1,0 +1,13 @@
+{
+  "id": "pinned_dfu",
+  "name": "Pinned USB DFU",
+  "description": "Made-up profile, file, digest and address for a pinned USB DFU release.",
+  "backend": "dfu",
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"release": "https://github.com/example/usb-dfu/releases/download/sample"},
+    "assets": [
+      {"name": "sample.dfu", "source": "release", "chip": "usb", "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}
+    ]
+  }
+}
