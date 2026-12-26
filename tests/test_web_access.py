@@ -2,13 +2,20 @@
 
 import re
 import subprocess
+import warnings
+from collections import Counter
 from dataclasses import replace
+from functools import partial, wraps
 from inspect import unwrap
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 pytest.importorskip("flask")
+
+from flask import request
+from flask_socketio import Namespace
 
 from src.config import settings
 from src.core.cross_comm import EventBus, TargetPool
@@ -63,7 +70,7 @@ def server(_isolated, monkeypatch, request):
     monkeypatch.setenv("CC_WEB_HOST_SHELL", str(int(shell)))
     bus = EventBus()
     app, sockets = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                              audit=audit_trail.app_trail(), host_shell_loopback=True)
+                              audit=audit_trail.app_trail(), host_shell_loopback=shell)
     app.config["WORKSPACE_ENABLED"] = True
     try:
         app.extensions["cc_begin_close"]()
@@ -74,19 +81,26 @@ def server(_isolated, monkeypatch, request):
 
 def _goes_on(app, route):
     # Exercise the shutdown hook even on a new route. Never dispatch its view.
-    path = re.sub(r"<[^>]+>", "1", route.rule)
+    path = re.sub(r"<uuid:[^>]+>", str(UUID(int=1)), route.rule)
+    path = re.sub(r"<[^>]+>", "1", path)
     with app.test_request_context(path, method=route.methods):
+        assert (request.url_rule is not None and request.url_rule.rule == route.rule
+                and request.endpoint == route.endpoint), (
+            f"{route.methods} {route.rule}: {path} did not match {route.endpoint}. "
+            "Check the sample path in tests/test_web_access.py.")
         answer = app.preprocess_request()
         if answer is None:
             return True
         response = app.make_response(answer)
-        assert response.status_code == 503, (route, response.status)
+        assert response.status_code == 503, (
+            f"{route.methods} {route.rule} while closing returned {response.status}, expected 503. "
+            "Check the request hooks and the closing policy in web_access.tsv.")
         return False
 
 
 def _check(server, rows):
     app, sockets, shell = server
-    expected = {(r.methods, r.rule): r for r in rows if shell or not r.there}
+    expected = {(r.methods, r.rule): r for r in rows}
     additions = []
     for found in seen(app, sockets):
         key = found.methods, found.rule
@@ -94,6 +108,8 @@ def _check(server, rows):
         name = " ".join(key)
         if found.methods == "event":
             assert row, f"{name} is registered but has no row. {UPDATE}"
+            assert shell or not row.there, (
+                f"{name} is registered while the host shell is off, recorded {row.there!r}. {UPDATE}")
             assert row.who, f"{name} has no session policy. {UPDATE}"
             continue
         closing = _goes_on(app, found)
@@ -103,21 +119,30 @@ def _check(server, rows):
                 f"{name} has no token or row. {UPDATE}")
             assert not closing, f"{name} goes on while closing without a row. {UPDATE}"
             additions.append(name)
-            print(f"New protected route: {found}")
+            warnings.warn(f"New protected route: {found}", stacklevel=2)
             continue
         wanted = Seen(row.methods, row.rule, row.endpoint, row.who.partition(":")[0], row.token)
         assert found == wanted, f"{name} now {found}, recorded {wanted}. {UPDATE}"
+        if row.endpoint == "api_flash":
+            # Automatic drive selection needs a local request even with no drive in the body.
+            assert "UF2" in row.place, f"{name} omits the UF2 build condition in {row.place!r}. {UPDATE}"
         now = "goes on" if closing else ""
         assert now == row.while_closing, (
             f"{name} while closing now {now!r}, recorded {row.while_closing!r}. {UPDATE}")
-    assert not expected, f"Missing from app: {list(expected.values())}. {UPDATE}"
+    missing = [r for r in expected.values() if r.methods != "event" or shell or not r.there]
+    assert not missing, f"Missing from app: {missing}. {UPDATE}"
 
     # An erased condition or a dropped local route can silently subtract a refusal case.
     for column, total in (("place", 129), ("gate", 17), ("limiter", 37),
                           ("admission", 8), ("while_closing", 15), ("there", 4)):
         count = sum(bool(getattr(row, column)) for row in rows)
         assert count == total, (
-            f"{column} has {count} rows, expected {total}. Unrecorded: {additions}. {UPDATE}")
+            f"{column} has {count} rows, expected {total}. Unrecorded: {additions}. "
+            "Check web_access.tsv and update the count in tests/test_web_access.py if intended.")
+    places = Counter(r.place.partition(":")[0] for r in rows if r.place)
+    assert places == {"this computer alone": 88, "made here": 7, "asked in the view": 24,
+                      "words the answer": 10}, (
+        f"Check place in web_access.tsv against the counts in tests/test_web_access.py: {places}")
 
 
 @pytest.mark.parametrize("server", [False, True], indirect=True)
@@ -164,30 +189,83 @@ def test_lost_guards(server, monkeypatch):
         _check(server, rows)
 
 
+def test_sign_in_must_come_first(server, monkeypatch):
+    app, _, _ = server
+    ctx = app.extensions["cc_field"]
+    views = app.view_functions
+    rows = recorded(RECORD)
+
+    @wraps(views["api_logs"])
+    def outer():
+        return _unexpected()
+
+    with monkeypatch.context() as patch:
+        patch.setitem(views, "api_logs", outer)
+        with pytest.raises(AssertionError, match="GET /api/logs now .*public"):
+            _check(server, rows)
+    monkeypatch.setitem(views, "api_command", ctx.requires_csrf(ctx.requires_auth(_unexpected)))
+    with pytest.raises(AssertionError, match="POST /api/command now .*public"):
+        _check(server, rows)
+
+
+@pytest.mark.parametrize("server", [False], indirect=True)
+def test_network_registration(server, monkeypatch):
+    app, sockets, _ = server
+    assert not app.extensions["cc_field"].local_only
+    rows = recorded(RECORD)
+    with monkeypatch.context() as patch:
+        patch.setitem(sockets.server.handlers["/"], "host_shell_close", _unexpected)
+        with pytest.raises(AssertionError, match="host_shell_close is registered while the host shell is off"):
+            _check(server, rows)
+    app.add_url_rule("/api/lan-state", "lan_state", _unexpected)
+    with pytest.raises(AssertionError, match="GET /api/lan-state is public"):
+        _check(server, rows)
+
+
 @pytest.mark.parametrize(("plant", "failure"), [
     ("public", "GET /extra is public"),
     ("no token", "POST /extra has no token"),
     ("event", "event extra is registered"),
+    ("namespace", r"event /side:\* is registered"),
+    ("no view", "GET /extra has no view for extra"),
     ("closing", "POST /api/desktop-close/extra goes on"),
+    ("uuid", "POST /api/close-note/<uuid:note> goes on"),
     ("protected", None),
 ])
-def test_new_handlers(server, plant, failure, capsys):
+def test_new_handlers(server, plant, failure, monkeypatch):
     app, sockets, _ = server
     ctx = app.extensions["cc_field"]
     if plant == "event":
         sockets.on_event("extra", _unexpected)
+    elif plant == "namespace":
+        class Side(Namespace):
+            on_extra = _unexpected
+
+        sockets.on_namespace(Side("/side"))
+    elif plant == "no view":
+        app.add_url_rule("/extra", "extra")
     elif plant == "public":
-        app.add_url_rule("/extra", "extra", _unexpected)
+        app.add_url_rule("/extra", "extra", partial(_unexpected))
+    elif plant == "uuid":
+        hooks = app.before_request_funcs[None]
+        original = hooks[0]
+
+        def allow_note():
+            return None if request.endpoint == "extra" else original()
+
+        monkeypatch.setitem(app.before_request_funcs, None, [allow_note, *hooks[1:]])
+        app.add_url_rule("/api/close-note/<uuid:note>", "extra",
+                         ctx.requires_auth(ctx.requires_csrf(_unexpected)), methods=["POST"])
     else:
         path = "/api/desktop-close/extra" if plant == "closing" else "/extra"
-        view = _unexpected if plant == "no token" else ctx.requires_csrf(_unexpected)
+        view = _unexpected if plant == "no token" else ctx.requires_csrf(partial(_unexpected))
         app.add_url_rule(path, "extra", ctx.requires_auth(view), methods=["POST"])
     if failure:
         with pytest.raises(AssertionError, match=failure):
             _check(server, recorded(RECORD))
     else:
-        _check(server, recorded(RECORD))
-        assert "/extra" in capsys.readouterr().out
+        with pytest.warns(UserWarning, match="New protected route: .*/extra"):
+            _check(server, recorded(RECORD))
 
 
 def test_bad_record(tmp_path):
@@ -206,6 +284,11 @@ def test_bad_record(tmp_path):
 
 def test_emptied_cells_and_missing_rows(server):
     rows = recorded(RECORD)
+    narrowed = [replace(r, place="asked in the view: a backup or a chosen drive")
+                if r.endpoint == "api_flash" else r for r in rows]
+    with pytest.raises(AssertionError, match="POST /api/flash omits the UF2 build"):
+        _check(server, narrowed)
+
     for column, rule, message in (
         ("who", "/", "GET / now"),
         ("token", "/api/command", "POST /api/command now"),
@@ -224,8 +307,11 @@ def test_emptied_cells_and_missing_rows(server):
         ("/manifest.webmanifest", "is public"),
         ("connect", "event connect is registered"),
         ("/api/desktop-close/status", "goes on while closing"),
-        ("/api/gate/drives", "place has 128"),
     ):
         with pytest.raises(AssertionError, match=message):
             _check(server, [r for r in rows if r.rule != rule])
-    _check(server, [r for r in rows if r.rule != "/api/targets/clear"])
+    with pytest.warns(UserWarning, match="/api/gate/drives"):
+        with pytest.raises(AssertionError, match="place has 128.*test_web_access.py"):
+            _check(server, [r for r in rows if r.rule != "/api/gate/drives"])
+    with pytest.warns(UserWarning, match="/api/targets/clear"):
+        _check(server, [r for r in rows if r.rule != "/api/targets/clear"])
