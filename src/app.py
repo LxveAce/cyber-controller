@@ -853,6 +853,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
         default_log_file = str(_default_log_file())
+        chosen = paths.chosen_root()
+        if chosen is not None:
+            from src.core import install
+            install.refuse_other_files(chosen)
     except paths.RootRefused as error:
         _tell_user(str(error))
         return 2

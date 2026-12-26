@@ -21,7 +21,7 @@ from conftest import TEST_HOME
 from test_data_paths import DOORS, ROOT_NAME, SETTINGS, answers, ask_from, choose
 
 from src import app
-from src.core import map_tiles
+from src.core import diagnostics, install, map_tiles
 from src.core.storage import paths
 from src.security import win_acl
 
@@ -166,6 +166,11 @@ def test_an_empty_value_is_not_set(monkeypatch):
     (PureWindowsPath("C:/Users/kit"), "data"), (PureWindowsPath("C:/Users/kit"), "C:\\"),
     (PureWindowsPath("C:/Users/kit"), "C:data"), (PureWindowsPath("C:/Users/kit"), "\\data"),
     (PureWindowsPath("C:/Users/kit"), "/"), (PureWindowsPath("C:/Users/kit"), "~\\data"),
+    # Windows drops the dots and the spaces a name ends in, so each of these is the top of D:.
+    (PureWindowsPath("C:/Users/kit"), "D:\\cc\\.."), (PureWindowsPath("C:/Users/kit"), "D:\\ "),
+    (PureWindowsPath("C:/Users/kit"), "D:\\..."),
+    (PureWindowsPath("C:/Users/kit"), "D:\\cc\\..\\other"),
+    (PurePosixPath("/home/kit"), "/data/.."), (PurePosixPath("/home/kit"), "/data/../other"),
     (PurePosixPath("/home/kit"), "data"), (PurePosixPath("/home/kit"), "/"),
     (PurePosixPath("/home/kit"), "~/data"), (PurePosixPath("/home/kit"), "C:\\data"),
 ])
@@ -197,6 +202,95 @@ def test_a_start_with_a_refused_folder_says_so_and_ends(tmp_path, monkeypatch, c
     assert capsys.readouterr().err.strip() == sentence
     assert logging.getLogger().handlers == handlers
     assert set(TEST_HOME.rglob("*")) == before and list(tmp_path.iterdir()) == []
+
+
+@pytest.fixture
+def start(monkeypatch):
+    """Start the app as a person does, far enough to log and to leave the note of its version.
+    Gives the result and what the person was told."""
+    def run(*words: str) -> tuple[int, list[str]]:
+        said = []
+        monkeypatch.setattr(app, "_message_box", said.append)
+        monkeypatch.setattr(install, "_CONFIG_DIR", paths.root())
+        return app.main(list(words)), said
+
+    monkeypatch.setattr(app, "can_show_windows", lambda: True)
+    monkeypatch.setattr(app, "_start", lambda *_a: install.reconcile() and 0)
+    # A start sets these for the whole run.
+    monkeypatch.setattr(install, "_last_reconciliation", None)
+    monkeypatch.setattr(diagnostics, "_LOG_FILE", diagnostics._LOG_FILE)
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    yield run
+    root.handlers[:] = handlers
+    root.setLevel(level)
+
+
+def contents(folder: Path) -> dict[str, bytes | None]:
+    return {path.relative_to(folder).as_posix(): None if path.is_dir() else path.read_bytes()
+            for path in folder.rglob("*")}
+
+
+@pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+@pytest.mark.parametrize("held", ["letter.txt", "Documents/letter.txt", "Downloads/a.bin",
+                                  "logs/another-program.log", "firmware_vault/mine.bin"])
+def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
+        tmp_path, monkeypatch, data_root, start, held, words):
+    (data_root / held).parent.mkdir(parents=True, exist_ok=True)
+    (data_root / held).write_bytes(b"a person's own")
+    monkeypatch.chdir(tmp_path)
+    before = contents(tmp_path)
+
+    code, said = start(*words)
+
+    assert code == 2
+    sentence, = said
+    assert sentence.startswith(f'CC_DATA_DIR is set to "{data_root}"')
+    assert held.split("/")[0] in sentence and "a new or empty folder" in sentence
+    assert contents(tmp_path) == before
+
+
+def test_what_is_no_folder_is_refused_with_the_reason(data_root, start):
+    data_root.write_bytes(b"a file")
+    code, (sentence,) = start()
+    assert code == 2
+    assert sentence.startswith(f'CC_DATA_DIR is set to "{data_root}"')
+    assert "cannot be read as a folder" in sentence
+    assert data_root.read_bytes() == b"a file"
+
+
+@pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+@pytest.mark.parametrize("made", [False, True], ids=["a new folder", "an empty folder"])
+def test_a_new_or_empty_folder_becomes_the_apps_and_is_taken_again(
+        tmp_path, monkeypatch, data_root, start, made, words):
+    monkeypatch.chdir(tmp_path)
+    if made:
+        data_root.mkdir()
+    assert start(*words) == (0, [])
+    assert contents(data_root), "the first start leaves something of its own"
+    (data_root / "letter.txt").write_text("put here later", encoding="utf-8")
+    assert start(*words) == (0, [])
+
+
+@pytest.mark.parametrize("own", [*install._STATE_MARKERS, ".installed_version",
+                                 "logs/cyber-controller.log"])
+def test_a_folder_with_one_file_of_the_app_is_taken(data_root, start, own):
+    # A first start that ended early leaves only the log, and an old folder may have no version.
+    (data_root / own).parent.mkdir(parents=True, exist_ok=True)
+    (data_root / own).write_bytes(b"")
+    (data_root / "letter.txt").write_bytes(b"")
+    assert start()[0] == 0
+
+
+def test_the_usual_folder_is_not_asked_what_it_holds(tmp_path, monkeypatch, start):
+    home = tmp_path / "home"
+    (home / ROOT_NAME).mkdir(parents=True)
+    (home / ROOT_NAME / "letter.txt").write_bytes(b"")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    assert start() == (0, [])
 
 
 def test_a_refused_folder_is_told_before_the_app_is_loaded_far_enough_to_fail(monkeypatch):
@@ -240,9 +334,10 @@ def test_the_way_out_of_a_folder_does_not_pass_the_limit():
     for inside in ("/run/own", "/run/own/data"):
         assert str(paths.resolve({**limit, "CC_DATA_DIR": inside},
                                  PurePosixPath("/home/kit")).root) == inside
+    home = PurePosixPath("/home/kit")
     for past in ("/run/own/../other", "/run/owner", "/run"):
         with pytest.raises(paths.RootOutside):
-            paths.resolve({**limit, "CC_DATA_DIR": past}, PurePosixPath("/home/kit"))
+            paths.resolve(limit, home, root=PurePosixPath(past))
 
 
 def test_a_run_as_root_keeps_its_images_in_the_run(monkeypatch, tmp_path, outside):

@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from src.core import log_files
 from src.core.storage import paths
 from src.version import __version__, parse_recorded_version, parse_version
 
@@ -129,6 +131,33 @@ def has_existing_state() -> bool:
     if not d.is_dir():
         return False
     return any((d / m).exists() for m in _STATE_MARKERS)
+
+
+def refuse_other_files(folder: Path) -> None:
+    """Refuse the *folder* a person chose for the app's data when it is in use for something else.
+    A new or empty one is taken, and one with a file in it that only the app leaves there.
+
+    A start closes the folder and all that lies in it to every other account.
+
+    Raises:
+        paths.RootRefused: the folder holds other files, or cannot be read.
+    """
+    # A first start that ends early may leave no more than its log or the version.
+    own = {*_STATE_MARKERS, _version_file().name}
+    log_file = paths.dir("logs", root=folder) / log_files.NAME
+    try:
+        names = sorted(os.listdir(folder))
+        if not names or own.intersection(names) or log_file.exists():
+            return
+        why = (f"where other files already lie, \"{names[0]}\" among them. The app would close them "
+               "to every other account")
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        why = f"which cannot be read as a folder: {error.strerror or error}"
+    raise paths.RootRefused(
+        f"{paths.ROOT_VARIABLE} is set to \"{folder}\", {why}. Set it to the full path of a new or "
+        "empty folder, or clear it to use the folder in your home folder.")
 
 
 def installed_version() -> str | None:

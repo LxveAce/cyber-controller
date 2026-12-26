@@ -118,8 +118,8 @@ def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None 
     """
     kind = type(home)
     if root is None:
-        value = environ.get(ROOT_VARIABLE, "")
-        root = _named_root(kind(value), value) if value else home / ROOT_NAME
+        chosen = _chosen_root(environ, kind)
+        root = home / ROOT_NAME if chosen is None else chosen
     moved = {place.name: kind(value) for place in PLACES
              if place.variable and (value := environ.get(place.variable, ""))}
     within = _within(environ, kind)
@@ -127,13 +127,19 @@ def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None 
     return AppPaths(root, moved, within)
 
 
-def _named_root[P: PurePath](path: P, value: str) -> P:
-    if path.is_absolute() and path.name:
+def _chosen_root[P: PurePath](environ: Mapping[str, str], kind: type[P]) -> P | None:
+    value = environ.get(ROOT_VARIABLE, "")
+    if not value:
+        return None
+    path = kind(value)
+    # ".." can lead to the top of a drive. So can a name of spaces or dots alone, which Windows
+    # drops from the end of a path.
+    if path.is_absolute() and ".." not in path.parts and path.name.strip(". "):
         return path
     raise RootRefused(
         f"{ROOT_VARIABLE} is set to \"{value}\", and the app cannot keep its data there. Set it "
-        "to the full path of a folder that is not the top of a drive, or clear it to use the "
-        "folder in your home folder.")
+        "to the full path of a folder, with no \"..\" in it, that is not the top of a drive, or "
+        "clear it to use the folder in your home folder.")
 
 
 def _within[P: PurePath](environ: Mapping[str, str], kind: type[P]) -> tuple[P, ...]:
@@ -156,6 +162,11 @@ def current(*, root: Path | None = None) -> AppPaths[Path]:
 def root() -> Path:
     """The app's own folder."""
     return current().root
+
+
+def chosen_root() -> Path | None:
+    """The folder ``CC_DATA_DIR`` names, or None when the app's folder is the one in the home."""
+    return _chosen_root(os.environ, Path)
 
 
 def dir(place: str, *, root: Path | None = None) -> Path:
