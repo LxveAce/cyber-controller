@@ -373,8 +373,12 @@ async function paged(page, panel, view) {
   hold.release();
   await search.locator("table[aria-busy]").waitFor({state: "detached"});
   const from = view.invokes.length;
-  await input.fill("Row 2");
-  await input.fill("Row 29");
+  await input.evaluate(el => {
+    for (const word of ["Row 2", "Row 29"]) {
+      el.value = word;
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    }
+  });
   assert.deepEqual((await arrived(view, "second.search", from)).request.sift,
     {sort: "size", down: false, find: "Row 29"});
   await search.locator("table[aria-busy]").waitFor({state: "detached"});

@@ -175,6 +175,7 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.deepEqual((await arrived(view, "specimen.secret", from, true)).request, {password: "longpassword"});
   assert.equal(await field("specimen.secret", "password").inputValue(), "");
   await panel.locator("details.ws-raw summary").click();
+  await panel.locator("details.ws-raw pre:not(:empty)").waitFor();
   const raw = await panel.locator("details.ws-raw pre").textContent();
   assert.match(raw, /\[12 characters\]/);
   assert.doesNotMatch(raw, /longpassword/);
@@ -234,6 +235,7 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
   assert.equal(await current.getAttribute("data-path"), "specimen.shows.picks.r-0002");
   assert.equal(await shows.locator("[data-path='specimen.shows.inner']").count(), 0);
   await panel.locator("details.ws-raw summary").click();
+  await panel.locator("details.ws-raw pre:not(:empty)").waitFor();
   assert.match(await panel.locator("details.ws-raw pre").textContent(), /inner words/);
   assert.match(await shows.locator("[data-path='specimen.shows.none']").textContent(), /Nothing yet\./);
   assert.equal(await shows.locator(".specimen-bars").textContent(), "bars 7");
