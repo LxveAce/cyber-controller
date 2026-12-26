@@ -99,6 +99,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Resuming a board drive no longer fails on a saved sighting the app cannot read, and the drive shows a count of the unreadable rows it found. Whole-drive survey exports keep the readable rows and report the skipped count in the `X-Drive-Damaged-Rows` response header.
 - Firmware and board job messages now hide commands, local paths, MAC addresses and labelled passwords from pages on other devices. Pages on this computer still receive the original output.
 - Correcting one receiver now keeps the corrections for your other receivers. Changing or clearing the path to one receiver program keeps the paths to the others.
+- Saving a RuView server keeps your other servers and their tokens. If the settings file is temporarily unavailable, the app keeps your last known choices and Preferences tells you how to save pending changes.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
