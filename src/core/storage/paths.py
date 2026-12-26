@@ -79,6 +79,10 @@ class RootRefused(ValueError):
     """``CC_DATA_DIR`` names no folder the app can keep its data in."""
 
 
+class HomeUnknown(RuntimeError):
+    """The data folder is the one in the home, and the system names no home."""
+
+
 class RootOutside(RuntimeError):
     """The data folder lies outside the folders ``CC_DATA_WITHIN`` names."""
 
@@ -101,10 +105,14 @@ class AppPaths[P: PurePath]:
         return self.root / name
 
     def _path(self, place: str, kind: str) -> P:
-        row = _ROWS.get(place)
-        if row is None or row.kind != kind:
-            raise KeyError(f"no {kind} of the app's data is called {place!r}")
-        return self.moved.get(place, self.root / row.under)
+        return self.moved.get(place, self.root / _row(place, kind).under)
+
+
+def _row(place: str, kind: str) -> Place:
+    row = _ROWS.get(place)
+    if row is None or row.kind != kind:
+        raise KeyError(f"no {kind} of the app's data is called {place!r}")
+    return row
 
 
 def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None = None
@@ -121,11 +129,14 @@ def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None 
     if root is None:
         chosen = _chosen_root(environ, kind)
         root = home / ROOT_NAME if chosen is None else chosen
-    moved = {place.name: kind(value) for place in PLACES
-             if place.variable and (value := environ.get(place.variable, ""))}
     within = _within(environ, kind)
     _require_within(root, within)
-    return AppPaths(root, moved, within)
+    return AppPaths(root, _moved(environ, kind), within)
+
+
+def _moved[P: PurePath](environ: Mapping[str, str], kind: type[P]) -> dict[str, P]:
+    return {place.name: kind(value) for place in PLACES
+            if place.variable and (value := environ.get(place.variable, ""))}
 
 
 def _chosen_root[P: PurePath](environ: Mapping[str, str], kind: type[P]) -> P | None:
@@ -155,9 +166,31 @@ def _require_within(root: PurePath, within: tuple[PurePath, ...]) -> None:
 
 
 def current(*, root: Path | None = None) -> AppPaths[Path]:
-    """The app's paths as the environment and the home are now."""
-    # A path below a given root does not need the home, and the system may know none.
-    return resolve(os.environ, Path.home() if root is None else root, root=root)
+    """The app's paths as the environment and the home are now.
+
+    The home is asked for only when nothing else says where the root is: the system may name none.
+
+    Raises:
+        HomeUnknown: the root is the folder in the home, and there is no home.
+    """
+    given = chosen_root() if root is None else root
+    return resolve(os.environ, _home() if given is None else given, root=given)
+
+
+def _home() -> Path:
+    try:
+        return Path.home()
+    except RuntimeError as error:
+        raise HomeUnknown(
+            "The system names no home folder for this account, and the app keeps its data in a "
+            f"folder there. Set {ROOT_VARIABLE} to the full path of a new or empty folder "
+            "instead.") from error
+
+
+def _find(place: str, kind: str, root: Path | None) -> Path:
+    # A place with a path of its own does not need the root, and so not the home either.
+    own = _moved(os.environ, Path).get(_row(place, kind).name)
+    return current(root=root)._path(place, kind) if own is None else own
 
 
 def root() -> Path:
@@ -172,12 +205,12 @@ def chosen_root() -> Path | None:
 
 def dir(place: str, *, root: Path | None = None) -> Path:
     """The folder called *place* in ``PLACES``."""
-    return current(root=root).dir(place)
+    return _find(place, "dir", root)
 
 
 def file(place: str, *, root: Path | None = None) -> Path:
     """The file called *place* in ``PLACES``."""
-    return current(root=root).file(place)
+    return _find(place, "file", root)
 
 
 def kept(name: str) -> Path:

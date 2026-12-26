@@ -147,12 +147,96 @@ def test_every_name_follows_a_folder_that_was_chosen_before_the_start(data_root)
     assert not data_root.exists(), "loading the app makes nothing"
 
 
-def test_a_door_under_a_name_asks_for_no_home(monkeypatch):
-    def no_home():
+@pytest.fixture
+def no_home(monkeypatch):
+    """A system that names no home for this account."""
+    def home():
         raise RuntimeError("Could not determine home directory.")
 
-    monkeypatch.setattr(Path, "home", no_home)
+    monkeypatch.setattr(Path, "home", home)
+
+
+def test_a_door_under_a_name_asks_for_no_home(no_home):
     assert answers(AT_HOME, {}, doors(UNDER_A_NAME)) == {}
+
+
+def test_no_home_is_asked_for_below_a_folder_that_was_chosen(no_home, data_root):
+    assert paths.root() == data_root
+    for place in paths.PLACES:
+        assert getattr(paths, place.kind)(place.name) == data_root / place.under, place.name
+    for name in paths.KEPT:
+        assert paths.kept(name) == data_root / name
+    for system in ("Windows", "Linux", "Darwin"):
+        kept_in = paths.cache_root(system=system, euid=1000)
+        assert os.path.realpath(kept_in) == os.path.realpath(data_root), system
+    assert answers(data_root, {}, doors(ASKS)) == {}
+
+
+@pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
+def test_a_place_with_a_path_of_its_own_asks_for_no_home(no_home, tmp_path, monkeypatch, names):
+    chosen = choose(monkeypatch, tmp_path, names)
+    for place in paths.PLACES:
+        ask = getattr(paths, place.kind)
+        if place.variable in chosen:
+            assert ask(place.name) == chosen[place.variable]
+        else:
+            with pytest.raises(paths.HomeUnknown, match="names no home folder.*CC_DATA_DIR"):
+                ask(place.name)
+    for ask in (paths.root, lambda: paths.kept("trails")):
+        with pytest.raises(paths.HomeUnknown):
+            ask()
+
+
+#: Starts the app where neither the environment nor the password database names a home. The web page
+#: is built and not served, no port of this computer is looked at, and a running app is not in the way.
+START_WITH_NO_HOME = """
+import os, sys
+for name in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"):
+    os.environ.pop(name, None)
+if sys.platform != "win32":
+    import pwd
+    def unknown(uid):
+        raise KeyError(uid)
+    pwd.getpwuid = unknown
+from pathlib import Path
+try:
+    sys.exit(f"the home is {Path.home()}")
+except RuntimeError:
+    pass
+from src import app
+from src.core.device_manager import DeviceManager
+DeviceManager.start_hotplug = lambda self: None
+app._acquire_instance_lock = lambda: True
+app._message_box = lambda text: None
+app.can_show_windows = lambda: False
+def built(dm, fe, bus, pool, *_shared, audit, **_how):
+    from src.ui.web.app import create_app
+    page, _io = create_app(dm, fe, bus, pool, audit=audit)
+    print("health", page.test_client().get("/api/health", auth=("admin", "test-pass-123")).status)
+    return 0
+app._LAUNCHERS["web"] = built
+sys.exit(app.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.parametrize("words, says", [
+    (["--gate-status"], "access gate status"), (["--ui", "web", "--no-browser"], "health 200 OK")])
+def test_the_app_starts_with_no_home_when_its_folder_was_chosen(data_root, words, says):
+    before = contents(TEST_HOME)
+    done = python("-c", START_WITH_NO_HOME, *words, CC_WEB_USER="admin", CC_WEB_PASS="test-pass-123")
+    assert done.returncode == 0, done.stderr
+    assert says in done.stdout
+    assert "Traceback" not in done.stderr
+    assert (data_root / ".installed_version").is_file()
+    assert (data_root / "logs" / "cyber-controller.log").is_file()
+    assert contents(TEST_HOME) == before
+
+
+def test_a_start_with_no_home_and_no_folder_chosen_says_what_is_missing():
+    done = python("-c", START_WITH_NO_HOME, "--gate-status")
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "names no home folder" in done.stderr and "Set CC_DATA_DIR" in done.stderr
+    assert "Traceback" not in done.stderr
 
 
 def test_an_empty_value_is_not_set(monkeypatch):
