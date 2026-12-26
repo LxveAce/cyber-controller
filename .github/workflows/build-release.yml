@@ -204,14 +204,14 @@ jobs:
           sudo apt-get install -y libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 \
             libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 xvfb xauth
-      # Match the PyInstaller and hook versions in requirements-build-windows.txt
+      # Match the PyInstaller, hook and esptool versions in requirements-build-windows.txt
       # on Linux and macOS. Other dependencies need a separate list for each
       # target platform and are still unpinned.
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools
-          pip install ".[desktop]"
+          pip install ".[desktop]" esptool==5.6.0
       - name: Build executable
         run: python build.py
       - name: Verify frozen ABI and native renderer
@@ -262,7 +262,7 @@ jobs:
           /usr/bin/python3 -m venv --system-site-packages .linux-build-venv
           .linux-build-venv/bin/python -m pip install --upgrade pip
           .linux-build-venv/bin/python -m pip install \
-            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools ".[desktop]"
+            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools ".[desktop]" esptool==5.6.0
       - name: Build and verify native ARM executable
         run: |
           .linux-build-venv/bin/python build.py
@@ -305,7 +305,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pillow
-          pip install ".[desktop]"
+          pip install ".[desktop]" esptool==5.6.0
       - name: Build executable
         run: python build.py
       - name: Rename binary

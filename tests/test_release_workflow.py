@@ -342,12 +342,31 @@ def _pip_installs(run):
     inside a version constraint is not a redirect.
     """
     commands = []
-    for line in run.replace("\\\n", " ").splitlines():
-        found, rest = line.partition("pip install ")[1:]
+    for line in re.split(r"\n|&&|\|\||;", run.replace("\\\n", " ").replace("`\n", " ")):
+        found = re.search(r"\bpip3?\s+install\s+(.+)", line.partition("#")[0], re.I)
         if found:
-            asked = re.split(r"\s(?:\||2>&1|&&|;|>)", " " + rest, maxsplit=1)[0]
+            asked = re.split(r"\s(?:\||2>&1|>)", " " + found[1], maxsplit=1)[0]
             commands.append([word.strip("\"'") for word in asked.split()])
     return commands
+
+
+@pytest.mark.parametrize("job", BUILD_JOBS)
+def test_release_installs_only_the_pinned_esptool(job):
+    version = _pinned("esptool")
+    assert re.fullmatch(r"\d+(\.\d+)+", version)
+    installs = [args for run in _run_blocks(job) for args in _pip_installs(run)]
+    requested = [word.lower() for args in installs for word in args
+                 if re.match(r"esptool(?![\w.-])", word, re.I)]
+    if job == "build-windows":
+        assert ["--no-deps", "-r", PINNED_LIST.name] in installs
+        assert not requested, "Windows takes esptool from the pinned list"
+    else:
+        assert requested == [f"esptool=={version}"], f"{job} requested {requested}"
+
+
+def test_another_install_after_a_pin_is_visible():
+    run = 'pip install esptool==1 && python -m pip install -U "esptool"'
+    assert _pip_installs(run) == [["esptool==1"], ["-U", "esptool"]]
 
 
 def _freezer(word):
