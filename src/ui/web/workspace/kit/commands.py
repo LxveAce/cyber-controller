@@ -898,7 +898,9 @@ def _sift_row(result):
                 if _paged_row(_unwrap(hint)[0])]
     else:
         return None
-    return rows[0] if len(rows) == 1 and _frozen(rows[0]) else None
+    if len(rows) == 1 and _frozen(rows[0]) and rows[0] not in (Offer, Run):
+        return rows[0]
+    return None
 
 
 def columns_of(row):

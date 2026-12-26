@@ -838,6 +838,7 @@ def rows(call, request: Ask) -> Results: ...
     ("Sift | None", "Sift | None; other: Sift | None"),
     ("query(\"sample.sift\",", "action(\"sample.sift\", WRITES,"),
     ("-> Results", "-> Done"), ("-> Results", "-> Paged[bool]"),
+    ("-> Results", "-> Paged[Offer]"), ("-> Results", "-> Paged[Run]"),
     ("rows: Paged[Done]", "rows: Paged[Done]; more: Paged[Done]"),
 ])
 def test_sift_placement(declare, old, new):
