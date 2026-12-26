@@ -1,5 +1,5 @@
 methods	rule	endpoint	who	token	place	gate	limiter	admission	while closing	there
-GET	/	index	signed in							
+GET	/	index	signed in		words the answer					
 GET	/api/activity-log	activity_log	signed in							
 POST	/api/activity-log/check	activity_log_check	signed in	header or body						
 POST	/api/activity-log/clear	activity_log_clear	signed in	header or body	this computer alone	yes				
@@ -123,7 +123,7 @@ GET	/api/firmware-list	api_firmware_list	signed in
 GET	/api/firmware-requirements	api_firmware_requirements	signed in							
 POST	/api/firmware-updates	api_firmware_updates	signed in	header or body						
 POST	/api/first-run	api_first_run_acknowledge	signed in	header or body						
-POST	/api/flash	api_flash	signed in	header or body	asked in the view: a backup before the flash, or a chosen drive		yes			
+POST	/api/flash	api_flash	signed in	header or body	asked in the view: a backup before the flash, a chosen drive or a build written as a UF2 drive		yes			
 POST	/api/flash-file	api_flash_file	signed in	header or body	asked in the view: a file named by its place; after the limiter, the port and the file		yes			
 GET	/api/flock	api_flock	signed in							
 GET	/api/freshness	api_freshness	signed in							
@@ -354,36 +354,36 @@ DELETE	/api/wordlists/<name>	api_wordlist_delete	signed in	header or body
 POST	/api/wordlists/byo	api_wordlists_byo	signed in	header or body						
 POST	/api/wordlists/byo/validate	api_wordlists_byo_validate	signed in	header or body						
 POST	/api/wordlists/download	api_wordlists_download	signed in	header or body						
-GET	/api/work/boards	workspace.boards	signed in		words the answer					
-GET	/api/work/commands	workspace.commands	signed in		words the answer					
-GET	/api/work/describe	workspace.work_describe	signed in							
+GET	/api/work/boards	workspace.boards	signed in		asked in the view: a document with a private file or map reference					
+GET	/api/work/commands	workspace.commands	signed in		asked in the view: a document with a private file or map reference, otherwise words the answer					
+GET	/api/work/describe	workspace.work_describe	signed in		asked in the view: a document with a private file or map reference, otherwise words the answer					
 GET	/api/work/development	workspace.development	signed in							
-POST	/api/work/invoke	workspace.invoke	signed in	header	words the answer		asked in the view: every command but a stop	scans		
+POST	/api/work/invoke	workspace.invoke	signed in	header	asked in the view: a command only the local operator has		asked in the view: every command but a stop	scans		
 GET	/api/work/maps/assets/<path:name>	workspace.map_asset	signed in							
 POST	/api/work/maps/close	workspace.close_map	signed in	header						
-POST	/api/work/maps/interactive	workspace.interactive	signed in	header			asked in the view: after its headers			
-GET	/api/work/maps/projection	workspace.map_resource	signed in							
-GET	/api/work/maps/raster	workspace.map_resource	signed in							
-GET	/api/work/maps/vector	workspace.map_resource	signed in							
+POST	/api/work/maps/interactive	workspace.interactive	signed in	header	asked in the view: with a live grant, after the limiter and its fields		asked in the view: after its headers			
+GET	/api/work/maps/projection	workspace.map_resource	signed in		asked in the view: with a live lease					
+GET	/api/work/maps/raster	workspace.map_resource	signed in		asked in the view: with a live lease					
+GET	/api/work/maps/vector	workspace.map_resource	signed in		asked in the view: with a live lease					
 GET	/api/work/outcomes	workspace.work_outcomes	signed in							
 POST	/api/work/outcomes/seen	workspace.work_outcomes_seen	signed in	header						
-POST	/api/work/query	workspace.work_query	signed in	header						
+POST	/api/work/query	workspace.work_query	signed in	header	asked in the view: a private capture table					
 GET	/api/work/routes	workspace.routes	signed in							
 GET	/api/work/state	workspace.read_workspace	signed in							
 PUT	/api/work/state	workspace.save_workspace	signed in	header						
-GET	/api/work/status	workspace.payload	signed in							
+GET	/api/work/status	workspace.payload	signed in		words the answer					
 GET	/desktop-auth	desktop_auth	public: a one-time token, asked from a loopback address							
 GET	/device/<port>	device_view_page	signed in							
 GET	/devices	devices_page	signed in							
 GET	/flash	flash_page	signed in							
 GET	/manifest.webmanifest	web_manifest	public: asked for before sign-in							
 GET	/nodes	nodes_page	signed in							
-GET	/reform	reform_page	signed in							
+GET	/reform	reform_page	signed in		words the answer					
 GET	/remote	remote_page	signed in							
 GET	/sw.js	service_worker	public: asked for before sign-in							
 GET	/targets	targets_page	signed in							
 GET	/terminal/<port>	terminal_page	signed in							
-GET	/work/<stage>/<slug>	workspace.workspace	signed in							
+GET	/work/<stage>/<slug>	workspace.workspace	signed in		asked in the view: a private file or map reference, otherwise words the answer					
 GET	/work/assets/<path:name>	workspace.asset	signed in							
 GET	/static/<path:filename>	static	public: shipped files							
 event	connect		handshake: session, token in the first message, generation again under the lock; lapsed: refused						refused	
@@ -395,4 +395,4 @@ event	host_shell_input		session; lapsed: no answer				yes		no answer	only when t
 event	host_shell_resize		session; lapsed: no answer						no answer	only when the host shell is on
 event	host_shell_close		nobody asked: it ends something; lapsed: goes on						no answer	only when the host shell is on
 event	disconnect		nobody asked: it ends something; lapsed: goes on						runs	
-event	watch_workspace_status		session, and again for each push; lapsed: no answer						no answer	
+event	watch_workspace_status		session, and again for each push; lapsed: no answer		words the answer				no answer	

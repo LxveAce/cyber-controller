@@ -113,7 +113,7 @@ def _check(server, rows):
     assert not expected, f"Missing from app: {list(expected.values())}. {UPDATE}"
 
     # An erased condition or a dropped local route can silently subtract a refusal case.
-    for column, total in (("place", 118), ("gate", 17), ("limiter", 37),
+    for column, total in (("place", 129), ("gate", 17), ("limiter", 37),
                           ("admission", 8), ("while_closing", 15), ("there", 4)):
         count = sum(bool(getattr(row, column)) for row in rows)
         assert count == total, (
@@ -209,7 +209,7 @@ def test_emptied_cells_and_missing_rows(server):
     for column, rule, message in (
         ("who", "/", "GET / now"),
         ("token", "/api/command", "POST /api/command now"),
-        ("place", "/api/gate/drives", "place has 117"),
+        ("place", "/api/gate/drives", "place has 128"),
         ("gate", "/api/activity-log/clear", "gate has 16"),
         ("limiter", "/api/command", "limiter has 36"),
         ("admission", "/api/macros/run", "admission has 7"),
@@ -224,7 +224,7 @@ def test_emptied_cells_and_missing_rows(server):
         ("/manifest.webmanifest", "is public"),
         ("connect", "event connect is registered"),
         ("/api/desktop-close/status", "goes on while closing"),
-        ("/api/gate/drives", "place has 117"),
+        ("/api/gate/drives", "place has 128"),
     ):
         with pytest.raises(AssertionError, match=message):
             _check(server, [r for r in rows if r.rule != rule])
