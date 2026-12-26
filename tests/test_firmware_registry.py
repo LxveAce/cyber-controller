@@ -205,6 +205,20 @@ def test_a_persons_file_does_not_step_into_the_place_of_a_broken_one(shipped, yo
     assert reg.find("Alpha") is reg.errors[0]
 
 
+def test_a_letter_that_can_be_written_in_two_ways_makes_one_name(shipped, yours):
+    """A letter with a mark is one sign, or the letter and the mark after it. Both look the same."""
+    new(shipped, "alpha.json", name="Funkger\u00e4t")
+    old(shipped, "\u00f6l.json", flash_cmd=1)
+    new(yours, "beta.json", name="FUNKGERA\u0308T")
+    new(yours, "gamma.json", aliases=["O\u0308L"])
+    new(yours, "zeta.json", aliases=["Ol"])
+    reg = load(shipped, yours)
+
+    assert list(reg.profiles) == ["alpha", "zeta"]
+    assert [(error.id, error.key) for error in reg.errors[1:]] == [
+        ("beta", "name"), ("gamma", "aliases[0]")]
+
+
 def test_a_broken_file_of_the_app_takes_no_name_from_another_of_its_own(shipped):
     old(shipped, "alpha.json", flash_cmd=1)
     new(shipped, "beta.json", aliases=["alpha"])

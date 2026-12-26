@@ -4,6 +4,7 @@ own, and for each file that is no firmware the reason.
 from __future__ import annotations
 
 import os
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
@@ -105,7 +106,7 @@ class _Reading:
         self.profiles: dict[ProfileId, Profile] = {}
         self.errors: list[LoadError] = []
         self.converted: set[ProfileId] = set()
-        #: Each name without case, and the file that goes by it, as a refusal tells it.
+        #: Each name as it is compared, and the file that goes by it, as a refusal tells it.
         self.goes_by: dict[str, str] = {}
 
     def read_folder(self, folder: Path, origin: Origin) -> None:
@@ -125,7 +126,7 @@ class _Reading:
             # Else a person's file would step into the place of a broken one, and nobody would
             # be told.
             for error in self.errors:
-                self.goes_by.setdefault(error.id.casefold(), _told(error.file, origin))
+                self.goes_by.setdefault(_compared(error.id), _told(error.file, origin))
 
     def read_file(self, file: Path, origin: Origin) -> None:
         found = convert.read(file)
@@ -133,7 +134,7 @@ class _Reading:
         names = {"": str(profile.id)}
         names |= {f"aliases[{index}]": alias for index, alias in enumerate(profile.aliases)}
         names["name"] = profile.name
-        names = {key: name.casefold() for key, name in names.items() if name}
+        names = {key: _compared(name) for key, name in names.items() if name}
         for key, name in names.items():
             if name in self.goes_by:
                 raise NotAProfile(file, found.place(key), (
@@ -143,6 +144,11 @@ class _Reading:
         self.profiles[profile.id] = profile
         if found.stood_at:
             self.converted.add(profile.id)
+
+
+def _compared(name: str) -> str:
+    """*name* without case, and in one form where Unicode can write a letter in two."""
+    return unicodedata.normalize("NFC", name.casefold())
 
 
 def _told(file: Path, origin: Origin) -> str:
