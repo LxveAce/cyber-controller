@@ -1,0 +1,346 @@
+"""Reads a firmware file of the old shape as an object of shape 2.
+
+The code here names what moves, and only that. A key that keeps its name goes along unnamed, so a
+new key of shape 2 needs no line here, and ``schema.parse`` refuses a key that is none by its name.
+
+    py -3.12 -m src.core.firmware.convert old.json > new.json
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, NoReturn
+
+from src.core.firmware.schema import (
+    _AN_OBJECT,
+    _PLAIN,
+    NotAProfile,
+    Origin,
+    Profile,
+    _one_of,
+    _under,
+    parse,
+    read_text,
+)
+
+#: The most that is read of a file. The largest that the app brings has 13 KB.
+_MOST_BYTES = 1024 * 1024
+#: ``int`` raises for a number of thousands of digits, so the pattern takes a few.
+_SIZE = re.compile(r"([1-9][0-9]{0,4})MB")
+_KIND_OF_RESOLVER = {"github_release": "github_release", "pinned_release": "pinned_release",
+                     "local": "your_file"}
+_OF_SHAPE_TWO = 'is a key of shape 2, and a file that has it has to say "shape": 2'
+
+
+@dataclass(frozen=True, slots=True)
+class Converted:
+    """An object of shape 2, and where its values stood in the file they were read from."""
+
+    data: dict[str, Any]
+    #: A place in ``data``, and the place in the old file that it came from with all that is below
+    #: it. The file as a whole is one, "", so this is empty for a file of shape 2 and no other.
+    stood_at: Mapping[str, str]
+
+    def place(self, key: str) -> str:
+        """Where *key*, a place in ``data``, stood in the file as it is written. A key that the
+        file does not have is told under the nearest object above it that the file has."""
+        for end in range(len(key), 0, -1):
+            if key[end:end + 1] in ("", ".", "[") and key[:end] in self.stood_at:
+                return self.stood_at[key[:end]] + key[end:]
+        return key
+
+
+def to_shape_two(data: Mapping[str, Any], *, file: Path) -> Converted:
+    """*data*, the object of a *file* of either shape, as one of shape 2. A value of a wrong type
+    goes to its new place, where ``schema.parse`` refuses it. Only what has to be written anew and
+    cannot be is refused here."""
+    try:
+        holds = copy.deepcopy(dict(data))
+    except RecursionError:
+        raise NotAProfile(file, "", "has too many objects inside one another") from None
+    if "shape" in holds:
+        return Converted(holds, MappingProxyType({}))
+    old = _OldFile(file)
+    return Converted(old.profile(holds), MappingProxyType(old.stood_at))
+
+
+def read(file: Path) -> Converted:
+    """What *file* holds, as an object of shape 2."""
+    try:
+        with open(file, "rb") as stream:
+            raw = stream.read(_MOST_BYTES + 1)
+    except OSError as exc:
+        why = exc.strerror or type(exc).__name__
+        raise NotAProfile(file, "", f"cannot be read: {why}") from exc
+    if len(raw) > _MOST_BYTES:
+        raise NotAProfile(file, "", "is larger than 1 MiB")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise NotAProfile(file, "", "is not UTF-8 text") from None
+    return to_shape_two(read_text(text, file=file), file=file)
+
+
+def profile_of(found: Converted, *, file: Path, origin: Origin,
+               options_of: Mapping[str, type]) -> Profile:
+    """``schema.parse`` of what was *found* in *file*. A refusal names the place in the file as it
+    is written."""
+    try:
+        return parse(found.data, file=file, origin=origin, options_of=options_of)
+    except NotAProfile as exc:
+        raise NotAProfile(file, found.place(exc.key), exc.problem) from None
+
+
+def as_text(data: Mapping[str, Any]) -> str:
+    """*data* as a file holds it, in the order it has."""
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+@dataclass(slots=True)
+class _Object:
+    """An object that is taken apart or put together, and its place."""
+
+    at: str
+    holds: dict[str, Any]
+
+
+class _OldFile:
+    """Takes the objects of one old file apart, and writes down where each value stood as it is
+    moved. It changes the objects that it is given."""
+
+    def __init__(self, file: Path) -> None:
+        self.file = file
+        self.stood_at = {"": ""}
+
+    def refuse(self, place: str, problem: str) -> NoReturn:
+        raise NotAProfile(self.file, place, problem)
+
+    def expect(self, right: bool, place: str, problem: str) -> None:
+        if not right:
+            self.refuse(place, problem)
+
+    def move(self, old: _Object, name: str, new: _Object, to: str = "",
+             write: Callable[[Any, str], Any] | None = None) -> None:
+        """The value of *name* goes from *old* to *new*, under the name *to* where it has another
+        one there, and as *write* makes it from the value and its old place."""
+        if name not in old.holds:
+            return
+        value, place = old.holds.pop(name), _under(old.at, name)
+        new.holds[to or name] = write(value, place) if write else value
+        self.stood_at[_under(new.at, to or name)] = place
+
+    def leave_out_null(self, old: _Object, *names: str) -> None:
+        for name in names:
+            if name in old.holds and old.holds[name] is None:
+                del old.holds[name]
+
+    def profile(self, holds: dict[str, Any]) -> dict[str, Any]:
+        for name in ("flash", "source", "images", "notes", "aliases"):
+            self.expect(name not in holds, name, _OF_SHAPE_TWO)
+        old, stem = _Object("", holds), self.file.stem
+        self.leave_out_null(old, "protocol", "support_files", "app_offset", "repo", "nrf_dfu_tool")
+
+        new: dict[str, Any] = {"shape": 2, "id": stem}
+        if aliases := self.aliases(old, stem):
+            new["aliases"] = aliases
+        new["name"] = holds.pop("name", stem)
+        flash = self.flash(old)
+        new["flash"] = flash.holds
+        images = self.images(old)  # asks for the resolver, which `source` takes away
+        new["source"] = self.source(old)
+        if "boards" in holds:
+            new["boards"] = self.boards(holds.pop("boards"), flash)
+        if images:
+            new["images"] = images
+        notes = self.notes(old)
+        new |= holds
+        if notes:
+            new["notes"] = notes
+        return new
+
+    def aliases(self, old: _Object, stem: str) -> list[str]:
+        aliases: list[str] = []
+        for name in ("id", "core_id"):
+            if name not in old.holds:
+                continue
+            known_as = old.holds.pop(name)
+            self.expect(isinstance(known_as, str), name, _PLAIN[str])
+            if known_as != stem and known_as not in aliases:
+                self.stood_at[f"aliases[{len(aliases)}]"] = name
+                aliases.append(known_as)
+        return aliases
+
+    def flash(self, old: _Object) -> _Object:
+        flash = _Object("flash", {"with": "esptool"})
+        self.move(old, "backend", flash, "with")
+        self.move(old, "flash_mode", flash, "mode")
+        self.move(old, "flash_freq_by_chip", flash, "freq_by_chip")
+        self.move(old, "bsl_trigger", flash)
+        self.move(old, "nrf_dfu_tool", flash, "tool")
+        self.move(old, "nrf_dfu_transport", flash, "transport")
+        self.move(old, "nrf_dfu_baud", flash, "baud")
+        self.move(old, "nrf_dfu_flow_control", flash, "flow_control")
+        self.move(old, "nrf_dfu_pkg_generate", flash, "package")
+        self.move(old, "dfu_alt", flash, "alt")
+        self.move(old, "dfu_id", flash, "device")
+        return flash
+
+    def images(self, old: _Object) -> dict[str, Any]:
+        images = _Object("images", {})
+        if "resolver" in old.holds:  # and with no model the app takes it for one of several files
+            images.holds["model"] = "multi-file-offsets"
+        self.move(old, "image_model", images, "model")
+        self.move(old, "app_offset", images)
+        self.move(old, "variants_for_chip", images)
+        self.move(old, "firmware_sha256", images)
+        self.move(old, "support_files", images, write=self.boot_files)
+        return images.holds
+
+    def boot_files(self, holds: Any, place: str) -> Any:
+        if not isinstance(holds, dict):
+            return holds
+        self.expect("kind" not in holds, f"{place}.kind", _OF_SHAPE_TWO)
+        boot = _Object("images.support_files", {})
+        self.move(_Object(place, holds), "source", boot, "kind")
+        by_board = holds.get("by_board")
+        if isinstance(by_board, dict) and isinstance(by_board.get("sets"), list):
+            for index, one in enumerate(by_board["sets"]):
+                self.boot_set(one, f"{place}.by_board.sets[{index}]")
+        return boot.holds | holds
+
+    def boot_set(self, holds: Any, place: str) -> None:
+        if isinstance(holds, dict):
+            self.expect("flash_chip" not in holds, f"{place}.flash_chip", _OF_SHAPE_TWO)
+            self.flash_chip(_Object(place, holds), _Object(f"images.{place}", holds))
+
+    def flash_chip(self, old: _Object, new: _Object) -> None:
+        chip = _Object(f"{new.at}.flash_chip", {})
+        self.move(old, "flash_size", chip, "size_mb", self.size)
+        self.move(old, "flash_mode", chip, "mode")
+        self.move(old, "flash_freq", chip, "freq")
+        if chip.holds:
+            new.holds["flash_chip"] = chip.holds
+
+    def size(self, text: Any, place: str) -> int | None:
+        if text is None:
+            return None
+        found = _SIZE.fullmatch(text) if isinstance(text, str) else None
+        if found is None:
+            self.refuse(place, 'has to be a size as "8MB"')
+        return int(found[1])
+
+    def source(self, old: _Object) -> dict[str, Any]:
+        source = _Object("source", {"kind": "none"})
+        self.move(old, "resolver", source, "kind", self.kind)
+        if "resolver_params" not in old.holds:
+            return source.holds
+        holds = old.holds.pop("resolver_params")
+        self.expect(isinstance(holds, dict), "resolver_params", _AN_OBJECT)
+        self.expect("kind" not in holds, "resolver_params.kind", _OF_SHAPE_TWO)
+        self.stood_at["source"] = "resolver_params"
+        source.holds |= holds
+        family = source.holds.get("chip_uf2_boards")
+        if isinstance(family, dict) and "emit" in family:
+            self.emit(_Object("source.chip_uf2_boards", family))
+        return source.holds
+
+    def kind(self, resolver: Any, place: str) -> str:
+        # A list cannot be looked up in a dict.
+        self.expect(resolver in list(_KIND_OF_RESOLVER), place, _one_of(_KIND_OF_RESOLVER))
+        return _KIND_OF_RESOLVER[resolver]
+
+    def emit(self, family: _Object) -> None:
+        old = _Object("resolver_params.chip_uf2_boards.emit", family.holds.pop("emit"))
+        self.expect(isinstance(old.holds, dict), old.at, _AN_OBJECT)
+        for name in list(old.holds):
+            self.expect(name not in family.holds, _under(old.at, name),
+                        'stands in "chip_uf2_boards" too')
+            self.move(old, name, family)
+
+    def notes(self, old: _Object) -> dict[str, Any]:
+        notes = _Object("notes", {})
+        self.move(old, "label", notes)
+        self.move(old, "description", notes)
+        self.move(old, "note", notes)
+        self.move(old, "repo", notes)
+        self.move(old, "firmware_urls", notes, "links")
+        return notes.holds
+
+    def boards(self, boards: Any, flash: _Object) -> Any:
+        if not isinstance(boards, list):
+            return boards
+        return [self.board(board, f"boards[{index}]", flash) if isinstance(board, dict) else board
+                for index, board in enumerate(boards)]
+
+    def board(self, holds: dict[str, Any], place: str, flash: _Object) -> dict[str, Any]:
+        self.expect(not {"uf2_asset", "dfu_package"} <= holds.keys(), f"{place}.dfu_package",
+                    'stands beside "uf2_asset", and a board takes one file')
+        old, new = _Object(place, holds), _Object(place, {})
+        self.leave_out_null(old, "chip", "arming_pin")
+        for name in ("name", "chip", "asset", "variant", "note"):
+            if name in holds:
+                new.holds[name] = holds.pop(name)
+        self.move(old, "uf2_asset", new, "takes", self.this_name_alone)
+        self.move(old, "dfu_package", new, "takes", self.this_name_alone)
+        self.flash_chip(old, new)
+        own_way = self.own_way(old, flash)
+        if holds:
+            new.holds["hardware"] = holds
+            self.stood_at[f"{place}.hardware"] = place
+        if own_way:
+            new.holds["flash"] = own_way
+        return new.holds
+
+    def this_name_alone(self, name: Any, place: str) -> str:
+        self.expect(isinstance(name, str), place, _PLAIN[str])
+        return re.escape(name)
+
+    def own_way(self, old: _Object, flash: _Object) -> dict[str, Any]:
+        """How a board is flashed that says something of it itself. Empty for the others."""
+        way = _Object(f"{old.at}.flash", {})
+        if old.holds.keys().isdisjoint(("backend", "bsl_trigger")):
+            return way.holds
+        if old.holds.get("backend", flash.holds["with"]) == flash.holds["with"]:
+            # `Profile.how_for` gives a board's own way with nothing of the profile's.
+            for name, value in flash.holds.items():
+                way.holds[name] = copy.deepcopy(value)
+                if (stood := self.stood_at.get(_under(flash.at, name))) is not None:
+                    self.stood_at[_under(way.at, name)] = stood
+        self.move(old, "backend", way, "with")
+        self.move(old, "bsl_trigger", way)
+        return way.holds
+
+
+def main(argv: Sequence[str]) -> int:
+    """Prints the one file it is given as shape 2, and writes no file."""
+    from src.core.firmware.backend import options_of
+
+    parser = argparse.ArgumentParser(
+        prog="py -3.12 -m src.core.firmware.convert",
+        description="Print a firmware file of the old shape as one of shape 2.")
+    parser.add_argument("file", type=Path, help="the .json file of the firmware")
+    file = parser.parse_args(argv).file
+    try:
+        found = read(file)
+        profile_of(found, file=file, origin="yours", options_of=options_of())
+        try:
+            text = as_text(found.data).encode("utf-8")
+        except UnicodeEncodeError:  # JSON can escape one of the two halves
+            raise NotAProfile(file, "", "holds half of a letter, which UTF-8 cannot say") from None
+    except NotAProfile as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    out = sys.stdout.buffer  # its text layer ends a line with two signs on Windows
+    out.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
