@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import is_dataclass
+from decimal import Decimal
 from enum import Enum
 
 from .commands import Paged, Refused, Sift, columns_of
@@ -28,8 +29,12 @@ def _text(value):
         return "Yes" if value else "No"
     if type(value) is int:
         return str(value)
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
+    if isinstance(value, float):
+        if value == 0:
+            return "0"
+        if 1e-6 <= abs(value) < 1e21:
+            return format(Decimal(repr(value)), "f").removesuffix(".0")
+        return repr(value).replace("e-0", "e-")
     if isinstance(value, list):
         return ", ".join(map(_text, value))
     if is_dataclass(value):
