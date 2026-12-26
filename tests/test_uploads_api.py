@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import pytest
 from flask import Flask
 
 from src.ui.web.uploads_api import register
@@ -122,3 +123,26 @@ def test_credentials_match_provider_fields_and_never_return():
         cleared = client.delete("/api/uploads/keys/" + service)
         assert cleared.status_code == 200
         assert settings["uploads"][field] == ""
+
+
+@pytest.mark.parametrize("method, path, action", [
+    ("POST", "keys", "An upload key is saved"),
+    ("DELETE", "keys/wigle", "An upload key is removed"),
+    ("POST", "test", "An upload account is checked"),
+    ("GET", "preview", "Files to upload are previewed"),
+    ("POST", "queue", "Files are uploaded"),
+    ("POST", "stats/refresh", "Upload statistics are refreshed"),
+    ("POST", "stats/sign-in", "A Wardrift account is signed in"),
+    ("POST", "stats/sign-out", "A Wardrift account is signed out"),
+])
+def test_share_refusal_names_the_action_and_where_to_do_it(method, path, action):
+    client, queue, _ = app_client()
+    response = client.open(f"/api/uploads/{path}", method=method,
+                           environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
+    assert response.status_code == 403
+    assert response.json == {
+        "error": "not_here",
+        "message": f"{action} only at this computer: in the app's own window, or in a browser "
+                   "on it while the app is open to this computer alone.",
+    }
+    assert queue.calls == []

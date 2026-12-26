@@ -87,7 +87,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_key_save():
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "An upload key is saved")
         data = body()
         service = service_name(data.get("service"))
         key = data.get("key")
@@ -101,7 +101,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_key_delete(service):
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload key")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "An upload key is removed")
         if service_name(service) is None:
             return {"error": "invalid_service"}, 400
         ctx.patch_settings({"uploads": {KEY_FIELDS[service]: ""}})
@@ -113,7 +113,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_test(*, upload_admission):
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "account check")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "An upload account is checked")
         work = queue()
         if work is None:
             return unavailable()
@@ -129,7 +129,7 @@ def register(app, ctx):
     @ctx.requires_auth
     @gate_api.refusals
     def uploads_preview():
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Files to upload are previewed")
         work = queue()
         if work is None:
             return unavailable()
@@ -145,7 +145,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_enqueue(*, upload_admission):
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "upload file")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Files are uploaded")
         work = queue()
         if work is None:
             return unavailable()
@@ -193,7 +193,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_stats_refresh():
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "statistics refresh")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Upload statistics are refreshed")
         reader = ctx.service("upload_stats")
         if reader is None:
             return unavailable()
@@ -207,7 +207,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_stats_sign_in():
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Wardrift sign-in")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A Wardrift account is signed in")
         reader = ctx.service("upload_stats")
         if reader is None:
             return unavailable()
@@ -222,6 +222,6 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     def uploads_stats_sign_out():
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Wardrift sign-out")
+        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A Wardrift account is signed out")
         reader = ctx.service("upload_stats")
         return reader.sign_out() if reader is not None else unavailable()
