@@ -111,7 +111,7 @@ for (const from of ["menu", "palette"]) {
 }
 
 test("Tune and Start recording from the menu and the palette wait for the notice", async t => {
-  const { page, live, notice, field, errors, withheld, runs, send } = await mount(t);
+  const { page, live, notice, field, errors, sent, withheld, runs, send } = await mount(t);
   await notice.check();
   await live.getByRole("button", { name: "Start receiver · WRITES" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Confirm" }).press("Enter");
@@ -130,6 +130,8 @@ test("Tune and Start recording from the menu and the palette wait for the notice
     await pane.getByRole("button", { name: "Finish recording", exact: true }).click();
     await settles(page, pane.getByRole("status").filter({ hasText: "Closed" }));
   }
+  // The page reads "Closed" from the receiver too, so it does not show that the press did it.
+  assert.deepEqual(sent("listen.finishAudio").map(call => call.status), [200, 200]);
   for (const [from, hz] of [["menu", HZ + 100000], ["palette", HZ + 200000]]) {
     await field.fill(String(hz));
     await notice.check();
