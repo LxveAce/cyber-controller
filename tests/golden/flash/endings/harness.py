@@ -40,7 +40,14 @@ class FakeRunner:
         if not tool_process.stop_asked():
             pytest.fail("The stop did not reach the work")
 
-    def __call__(self, command, on_line, *, echo, name, silence, env=None, whole=None) -> int:
+    def __call__(self, command, on_line, *, echo, name, silence, env=None, whole=None,
+                 seen=None) -> int:
+        seen = tool_process.Seen() if seen is None else seen
+        seen.code = self._played(command, on_line, seen, echo=echo, name=name, silence=silence,
+                                 whole=whole)
+        return seen.code
+
+    def _played(self, command, on_line, seen, *, echo, name, silence, whole) -> int:
         self.limits.append(whole)
         tool_process._refuse_a_stale_mark(command)
         if not self._runs:
@@ -74,14 +81,17 @@ class FakeRunner:
             return tool_process.NOT_STARTED
 
         self.started.append(list(command))
+        seen.started, seen.gone = True, run.gone
         if not run.gone and tool_process._on_the_port():
             self._port_held = True
         if run.leaves is not None:
             Path(command[-1]).write_bytes(bytes(run.leaves))
         for line in run.lines:
+            seen.lines.append(tool_process.RawLine(line, True))
             say(line)
         if run.end == "raises":
             raise RuntimeError("Runner failure")
+        seen.all_read = True
         if run.end == "silent":
             return tool_process.ended_silent(say, name, silence, gone=run.gone)
         if run.end == "timed out":

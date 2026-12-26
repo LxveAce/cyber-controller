@@ -17,8 +17,8 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
-from typing import Callable, Iterable, Optional
+from dataclasses import dataclass, field
+from typing import Callable, Iterable, NamedTuple, Optional
 
 #: How long esptool may print nothing before the app ends it, in seconds. esptool gives up
 #: by itself on a step after 240 s at most (``MAX_TIMEOUT`` in its ``loader.py``, in 4.7.0
@@ -395,6 +395,10 @@ class OwnedTree:
     error: Optional[int] = None
     _job: Optional[int] = None
     _let_on = _closed = _seen_gone = False
+    #: What is to be done once the tree is seen gone, and the lock over that step, since the owner
+    #: of the port asks from another thread than the one that ran the tool.
+    _once_gone: tuple = ()
+    _going = threading.Lock()
 
     def __init__(self, command: Command, env, *, split: bool = False) -> None:
         # First of all, so that whoever started this tree finds it after an interrupt too.
@@ -439,9 +443,21 @@ class OwnedTree:
     def gone(self) -> bool:
         """Whether the tool and everything it started have ended. Once they were seen gone they
         stay so. A tree that was let go of before can no longer be asked, and is not said to be."""
-        if not self._seen_gone and not self._closed:
-            self._seen_gone = self._is_gone()
+        if not self._seen_gone and not self._closed and self._is_gone():
+            with self._going:
+                self._seen_gone, waiting, self._once_gone = True, self._once_gone, ()
+            for do in waiting:
+                do()
         return self._seen_gone
+
+    def once_gone(self, do: Callable[[], object]) -> None:
+        """Call *do* when the tree is seen gone: now, or by the ``gone()`` that sees it. For a tree
+        that is closed before, never."""
+        with self._going:
+            if not self._seen_gone:
+                self._once_gone += (do,)
+                return
+        do()
 
     def _is_gone(self) -> bool:
         if self.process is None:
@@ -508,11 +524,40 @@ def bytes_from(output: int) -> Optional[bytes]:
         return None
 
 
+class RawLine(NamedTuple):
+    """A line as the tool printed it. It can hold a whole path, so it is never shown, logged or
+    kept: what is shown is the line ``run`` says."""
+
+    text: str
+    #: Whether it came with its line end and every byte of it could be read.
+    whole: bool
+
+
+@dataclass(eq=False)
+class Seen:
+    """What one ``run`` saw, for a caller that judges the run. The runner writes it down before it
+    says it, so it is all here too when *on_line* raises or an interrupt ends the run."""
+
+    #: Whether the tool may have done anything at all.
+    started: bool = False
+    #: Whether nothing of the tool is left, as far as was seen.
+    gone: bool = True
+    #: What the run answers. None when it was over before that was known.
+    code: Optional[int] = None
+    lines: list[RawLine] = field(default_factory=list, repr=False)
+    #: Whether the lines are all that the tool printed until it was last looked at.
+    all_read: bool = False
+    #: The tree of a tool that was not seen gone.
+    left: Optional[OwnedTree] = field(default=None, repr=False)
+
+
 class _Output:
     """One output of a tool: what was read of it and is not passed on yet."""
 
-    def __init__(self, output: int, say: Callable[[str], None], line_end: str) -> None:
+    def __init__(self, output: int, say: Callable[[str], None], line_end: str,
+                 lines: list[RawLine]) -> None:
         self.open = True
+        self._lines = lines
         self._output, self._say, self._line_end = output, say, line_end
         self._text = ""
         self._decoder = io.IncrementalNewlineDecoder(
@@ -531,6 +576,11 @@ class _Output:
         if last:
             self._text += self._decoder.decode(b"", final=True)
         *lines, self._text = self._text.split("\n")
+        # A zero byte is text in an encoding that is not the one read here.
+        self._lines += (RawLine(line, "\N{REPLACEMENT CHARACTER}" not in line and "\0" not in line)
+                        for line in lines)
+        if last and self._text:
+            self._lines.append(RawLine(self._text, False))
         for line in lines:
             self._say(line + self._line_end)
         if last and self._text:
@@ -540,7 +590,8 @@ class _Output:
 def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
              *, whole: Optional[float] = None,
              say_error: Optional[Callable[[str], None]] = None,
-             cancelled: Optional[threading.Event] = None) -> "tuple[Optional[Cut], bool]":
+             cancelled: Optional[threading.Event] = None,
+             seen: Optional[Seen] = None) -> "tuple[Optional[Cut], bool]":
     """Pass each line the tool prints on to *say*, until the tool has ended and its output is
     closed, or until ``LEFT_OPEN`` seconds after it ended, when something it started still
     holds its output open. A last line with no line end is passed on too. Then end what is
@@ -552,22 +603,23 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
     ``TIMED_OUT`` after *whole* seconds, and ``SILENT`` when nothing came for *silence* seconds:
     each ends the tree there, and what was printed before is then read and passed on to its last
     line. And whether the tree was seen gone: only then is all that the tool printed known to have
-    been read."""
+    been read. The lines and the answer of the run are written down in *seen* too."""
+    seen = Seen() if seen is None else seen
     line_end = "" if say_error is None else "\n"
-    outputs = [_Output(tree.output, say, line_end)]
+    outputs = [_Output(tree.output, say, line_end, seen.lines)]
     if getattr(tree, "error", None) is not None:
-        outputs.append(_Output(tree.error, say_error, line_end))
+        outputs.append(_Output(tree.error, say_error, line_end, seen.lines))
 
-    def read_what_is_there(*, ended: bool) -> None:
+    def read_what_is_there(*, ended: bool) -> bool:
         """Read until nothing comes, and pass nothing on meanwhile, so a slow page takes none of
         the time. What still prints is left after ``LEFT_OPEN`` seconds: a tool that was not seen
-        to end, or something that a tool which *ended* had started."""
+        to end, or something that a tool which *ended* had started. Whether all was read."""
         until = time.monotonic() + LEFT_OPEN
         for reads in itertools.count(1):
             if (reads > _LEFT_READS or not ended) and time.monotonic() >= until:
-                return
+                return False
             if not any([output.read() for output in outputs]):
-                return
+                return True
 
     began = heard = time.monotonic()
     over_since = cut = None
@@ -600,7 +652,8 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
         else:
             time.sleep(_TICK)
     gone = tree.gone() or tree.end()
-    read_what_is_there(ended=gone)
+    seen.all_read = read_what_is_there(ended=gone)
+    seen.code = tree.process.poll() if cut is None else cut
     for output in outputs:
         output.pass_on(last=True)
     return cut, gone
@@ -647,14 +700,15 @@ class _NotStarted(Exception):
     """The system refused to start a tool, and no part of it ran. Its words are the system's."""
 
 
-def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], bool]]", *,
-         held: Optional[list] = None, **how) -> "tuple[int, bool]":
+def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], bool]]",
+         seen: Seen, *, held: Optional[list] = None, **how) -> "tuple[int, bool]":
     """Start the tool *command* and hand its tree to *follow*, which gives how the run was cut, if
     it was, and whether the tree was seen gone. Give the cut or else the tool's own code, and that.
 
     One block holds the tool from its start to its end, so whatever comes in between ends it. What
     it cannot hold is an interrupt inside the call that creates the process. On Windows that
-    process is still suspended. A tree that was not seen gone is put in *held*, where there is one.
+    process is still suspended. A tree that was not seen gone is put in *held*, where there is one,
+    and *seen* says whether the tool was started and what is left of it, however this ends.
     """
     made: list = []
     gone = False
@@ -666,7 +720,8 @@ def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], 
             if made and made[0].ran:
                 raise
             raise _NotStarted(str(error)) from error
-        made[:] = [tree]
+        # Also a stand-in for the tree, which does not note itself.
+        seen.started, made[:] = True, [tree]
         cut, gone = follow(tree)
         return tree.process.returncode if cut is None else cut, gone
     except BaseException:
@@ -675,6 +730,8 @@ def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], 
         raise
     finally:
         for tree in made:
+            seen.started = seen.started or tree.ran
+            seen.gone, seen.left = gone, None if gone else tree
             if gone or held is None:
                 tree.close()
             else:
@@ -709,14 +766,15 @@ def capture(command: Command, *, whole: Optional[float],
             command, None, lambda tree: _pass_on(
                 tree, collect(stdout, False), TOOL_SILENCE, whole=whole,
                 say_error=collect(stderr, True),
-                cancelled=handle._cancelled if handle is not None else None), split=True)
+                cancelled=handle._cancelled if handle is not None else None), Seen(), split=True)
     except _NotStarted:
         return CaptureResult(NOT_STARTED, "", "", True)
     return CaptureResult(code, "".join(stdout), "".join(stderr), gone)
 
 
 def run(command: Command, on_line: Callable[[str], None], *, echo: str, name: str,
-        silence: float, env=None, whole: Optional[float] = None) -> int:
+        silence: float, env=None, whole: Optional[float] = None,
+        seen: Optional[Seen] = None) -> int:
     """Run the tool *command*, say *echo* and then each line the tool prints to *on_line*, and
     give its exit code.
 
@@ -748,9 +806,15 @@ def run(command: Command, on_line: Callable[[str], None], *, echo: str, name: st
     A command whose mark is for work that has ended, or was spent by another start, raises
     ``StaleMark`` first: nothing is said and no process exists. A plain list is started as
     before.
+
+    *seen*, a new ``Seen``, is filled with what the run saw, for a caller that judges the run. Its
+    lines are as the tool printed them, with whole paths.
     """
     _refuse_a_stale_mark(command)
     names = _as_names(command)
+    # Handed on only where it was asked for: a stand-in for the reader may not know it.
+    noted = {} if seen is None else {"seen": seen}
+    seen = Seen() if seen is None else seen
 
     def say(line: str) -> None:
         kind = type(line) if isinstance(line, (CommandEcho, RunnerNotice)) else str
@@ -759,18 +823,21 @@ def run(command: Command, on_line: Callable[[str], None], *, echo: str, name: st
         on_line(kind(line))
 
     if stop_asked():
+        seen.code = CANCELLED
         return not_started_cancelled(say, name)
     check_port()
     say(CommandEcho(echo))
     # A progress callback can take time. Recheck just before creating the process.
     check_port()
     if stop_asked():
+        seen.code = CANCELLED
         return not_started_cancelled(say, name)
     try:
         code, gone = _own(
-            command, env, lambda tree: _pass_on(tree, say, silence, whole=whole),
+            command, env, lambda tree: _pass_on(tree, say, silence, whole=whole, **noted), seen,
             held=getattr(_work, "held", None) if _on_the_port() else None)
     except _NotStarted as refused:
+        seen.code = NOT_STARTED
         say(RunnerNotice(f"[error] {refused}"))
         return NOT_STARTED
     if code is SILENT:
