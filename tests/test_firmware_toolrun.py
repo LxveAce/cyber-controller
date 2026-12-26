@@ -162,6 +162,25 @@ def test_a_line_is_read_in_its_first_512_signs():
     assert commit_of(Ended(0, ("a" * 511,)), stages, SEND) is Commit.NOT_TOLD
 
 
+@pytest.mark.parametrize("said", [
+    ("Connecting" + "." * 600 + "Block 1 sent", "No port P1"),
+    ("No port " + "P" * 600 + " Block 1 sent",),
+    ("No port " + "P" * 505,),
+], ids=["a line ahead of the stop", "the stop itself", "a stop of 513"])
+def test_a_line_too_long_to_be_read_whole_does_not_show_that_no_write_came(said):
+    end = Ended(1, said)
+
+    assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
+    assert observed_in(end, STAGES, SEND) == "nothing_told"
+
+
+def test_a_line_of_512_signs_is_read_whole():
+    end = Ended(1, ("No port " + "P" * 504,))
+
+    assert commit_of(end, STAGES, SEND) is Commit.NOT_BEGUN
+    assert observed_in(end, STAGES, SEND) == "no_write_seen"
+
+
 def test_a_line_that_is_blank_only_as_far_as_it_is_read_is_not_skipped():
     said = (" " * 512 + "What is this?", "No port P1")
 

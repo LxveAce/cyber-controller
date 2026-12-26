@@ -324,7 +324,7 @@ def _tell(on_line: Line, line: str) -> None:
 
 
 #: How much of a line is held against a pattern. One with nested repeats can take minutes on a
-#: long line.
+#: long line. The rest may tell of a write, so a longer line never shows that none came.
 _READ_OF_A_LINE = 512
 
 
@@ -340,6 +340,10 @@ def _table_of(stages: Mapping[str, Stages] | None, command: Sequence[str]) -> St
 
 def _lines(end: Ended | CutShort | NotSeenGone) -> list[str]:
     return [line for line in end.said if line.strip()]
+
+
+def _read_whole(line: str) -> bool:
+    return len(line) <= _READ_OF_A_LINE
 
 
 def _fits(line: str, patterns: tuple[str, ...]) -> bool:
@@ -364,6 +368,8 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
         return Commit.BEGUN
     if isinstance(end, Ended):
         for line in lines:
+            if not _read_whole(line):
+                break
             if _fits(line, table.stopped_before):
                 return Commit.NOT_BEGUN
             if not _fits(line, table.before):
@@ -374,10 +380,12 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
 def observed_in(end: ToolEnd, stages: Mapping[str, Stages] | None,
                 command: Sequence[str]) -> Literal["no_write_seen", "nothing_told"]:
     """What was seen of the write where ``commit_of`` cannot tell. "no_write_seen" needs a table
-    for *command* and the whole output of the tool."""
+    for *command* and the whole output of the tool, each line read to its end."""
     table = _table_of(stages, command)
-    all_read = isinstance(end, Ended) or (
+    all_came = isinstance(end, Ended) or (
         isinstance(end, CutShort) and end.gone and end.by != "app error")
-    if table is None or not all_read or any(_fits(line, table.writing) for line in _lines(end)):
+    if table is None or not all_came:
+        return "nothing_told"
+    if any(not _read_whole(line) or _fits(line, table.writing) for line in _lines(end)):
         return "nothing_told"
     return "no_write_seen"
