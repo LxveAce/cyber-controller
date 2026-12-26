@@ -709,14 +709,57 @@ def test_a_wrong_value_is_told_at_its_place_in_the_old_file(place, value):
     ("boards[1].name", "boards[1].name"),
     ("support_files.raw_base", "support_files.raw_base"),
     ("support_files.by_board.sets[0].files", "support_files.by_board.sets[0].files"),
-    ("support_files.source", "support_files.kind"),
+    ("support_files.source", "support_files.source"),
     ("support_files.by_board.sets[0].flash_freq",
-     "support_files.by_board.sets[0].flash_chip.freq"),
+     "support_files.by_board.sets[0].flash_freq"),
     ("nrf_dfu_pkg_generate", None), ("boards[0].flash_size", None)])
-def test_a_key_that_is_not_there_is_told_under_the_object_it_belongs_in(place, told):
+def test_a_key_that_is_not_there_is_told_as_the_old_file_would_have_it(place, told):
     exc = refusal(changed(OLD, steps_to(place), without=True))
 
     assert (exc and (exc.key, exc.problem)) == (told and (told, "is missing"))
+
+
+@pytest.mark.parametrize("old, missing", [
+    ({"resolver": "github_release"},
+     ["resolver_params.api_url", "resolver_params.asset_match"]),
+    ({"app_offset": "0x10000"}, ["image_model"]),
+    ({"resolver": "local", "support_files": {"by_board": {"sets": [{}]}}},
+     ["support_files.source", "support_files.raw_base", "support_files.bootloader_path",
+      "support_files.partitions_path", "support_files.partitions_offset",
+      "support_files.by_board.release", "support_files.by_board.member",
+      "support_files.by_board.archive", "support_files.by_board.sets[0].boards",
+      "support_files.by_board.sets[0].chip", "support_files.by_board.sets[0].flash_size",
+      "support_files.by_board.sets[0].files", "support_files.by_board.sets[0].flash_mode",
+      "support_files.by_board.sets[0].flash_freq"])])
+def test_who_adds_what_is_said_to_be_missing_ends_with_a_firmware(old, missing):
+    old, told = copy.deepcopy(old), []
+    while (exc := refusal(old)) is not None:
+        assert (exc.problem, exc.key in told) == ("is missing", False), (str(exc), told)
+        told.append(exc.key)
+        *above, name = steps_to(exc.key)
+        holder = old
+        for step in above:
+            holder = holder[step] if isinstance(step, int) else holder.setdefault(step, {})
+        holder[name] = at(OLD, steps_to(exc.key))
+
+    assert told == missing
+
+
+@every_shipped_file
+def test_a_key_taken_out_of_a_shipped_file_is_missed_by_its_own_name(stem):
+    path, old = old_file(stem)
+    of_each_key = {value.place: value.steps for value in values_in(old)
+                   if isinstance(value.steps[-1], str)}
+
+    def is_told(steps: tuple) -> bool:
+        exc = refusal(changed(old, steps, without=True))
+        # A file that does not name its source or its backend is read as one that has none and one
+        # for esptool, and what it says of another is then a key that nobody knows.
+        if exc is None or steps in (("resolver",), ("backend",)):
+            return True
+        return exc.problem == "is missing" and f"{exc.key}.".startswith(f"{place_of(steps)}.")
+
+    assert [place_of(steps) for steps in of_each_key.values() if not is_told(steps)] == []
 
 
 @pytest.mark.parametrize("steps", [

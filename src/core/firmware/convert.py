@@ -45,12 +45,13 @@ class Converted:
 
     data: dict[str, Any]
     #: A place in ``data``, and the place in the old file that it came from with all that is below
-    #: it. The file as a whole is one, "", so this is empty for a file of shape 2 and no other.
+    #: it, or would have come from: a key that is missing is told by its old name. The file as a
+    #: whole is one, "", so this is empty for a file of shape 2 and no other.
     stood_at: Mapping[str, str]
 
     def place(self, key: str) -> str:
-        """Where *key*, a place in ``data``, stood in the file as it is written. A key that the
-        file does not have is told under the nearest object above it that the file has."""
+        """Where *key*, a place in ``data``, stood in the file as it is written, or where it would
+        stand if the file had it."""
         above = max((place for place in self.stood_at if key.startswith(place)
                      and key[len(place):len(place) + 1] in ("", ".", "[")), key=len, default="")
         return self.stood_at.get(above, "") + key[len(above):]
@@ -128,12 +129,15 @@ class _OldFile:
     def move(self, old: _Object, name: str, new: _Object, to: str = "",
              write: Callable[[Any, str], Any] | None = None) -> None:
         """The value of *name* goes from *old* to *new*, under the name *to* where it has another
-        one there, and as *write* makes it from the value and its old place."""
+        one there, and as *write* makes it from the value and its old place. The place of a name
+        that is not there is written down too, where no other value has come to the new one."""
+        place, goes_to = _under(old.at, name), _under(new.at, to or name)
         if name not in old.holds:
+            self.stood_at.setdefault(goes_to, place)
             return
-        value, place = old.holds.pop(name), _under(old.at, name)
+        value = old.holds.pop(name)
         new.holds[to or name] = write(value, place) if write else value
-        self.stood_at[_under(new.at, to or name)] = place
+        self.stood_at[goes_to] = place
 
     def leave_out_null(self, old: _Object, *names: str) -> None:
         for name in names:
@@ -226,6 +230,8 @@ class _OldFile:
         self.move(old, "flash_freq", chip, "freq")
         if chip.holds:
             new.holds["flash_chip"] = chip.holds
+        else:  # a boot set needs all three, and the first of them is told
+            self.stood_at[chip.at] = _under(old.at, "flash_size")
 
     def size(self, text: Any, place: str) -> int | None:
         if text is None:
@@ -238,12 +244,12 @@ class _OldFile:
     def source(self, old: _Object) -> dict[str, Any]:
         source = _Object("source", {"kind": "none"})
         self.move(old, "resolver", source, "kind", self.kind)
+        self.stood_at["source"] = "resolver_params"
         if "resolver_params" not in old.holds:
             return source.holds
         holds = old.holds.pop("resolver_params")
         self.expect(isinstance(holds, dict), "resolver_params", _AN_OBJECT)
         self.expect("kind" not in holds, "resolver_params.kind", _OF_SHAPE_TWO)
-        self.stood_at["source"] = "resolver_params"
         source.holds |= holds
         family = source.holds.get("chip_uf2_boards")
         if isinstance(family, dict) and "emit" in family:
@@ -310,8 +316,7 @@ class _OldFile:
             # `Profile.how_for` gives a board's own way with nothing of the profile's.
             for name, value in flash.holds.items():
                 way.holds[name] = copy.deepcopy(value)
-                if (stood := self.stood_at.get(_under(flash.at, name))) is not None:
-                    self.stood_at[_under(way.at, name)] = stood
+                self.stood_at[_under(way.at, name)] = self.stood_at[_under(flash.at, name)]
         self.move(old, "backend", way, "with")
         self.move(old, "bsl_trigger", way)
         return way.holds
