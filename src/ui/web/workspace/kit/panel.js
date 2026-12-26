@@ -10,10 +10,8 @@
   const POLLS_PER_10S = 30;
   const MIN_AGAIN_S = 1;
   const EDIT_DELAY_MS = 300;
-  const GRID_ROWS = 50;
   const GRADES = {"": "plain", "lab-only": "lab only", "illegal-tx": "illegal TX"};
   const SUFFIX_GRADES = {Lab: "lab-only", Illegal: "illegal-tx"};
-  const PLAIN = new Set(["string", "integer", "number", "boolean"]);
   const NO_FILE = "Choosing a file is not available here yet.";
   const CHANGED = "Done. This panel has changed since, so the result is not shown.";
 
@@ -62,9 +60,12 @@
           sources[name] = {from: source, why};
         }
       };
-      if (offer && Object.hasOwn(offer.fixed, name)) from("fixed", offer.fixed[name], offer.path);
-      if (Object.hasOwn(edits, name)) from("edit", edits[name], "field " + name);
-      if (carried && Object.hasOwn(carried.fixed, name)) {
+      if (offer && Object.prototype.hasOwnProperty.call(offer.fixed, name)) from("fixed", offer.fixed[name], offer.path);
+      if (Object.prototype.hasOwnProperty.call(edits, name)) {
+        if (field.type === "sift") from("table", edits[name], "table");
+        else from("edit", edits[name], "field " + name);
+      }
+      if (carried && Object.prototype.hasOwnProperty.call(carried.fixed, name)) {
         from("carried", carried.fixed[name], carried.path + " at display revision " + carried.revision);
       }
       if (!(name in sources) && field.nullable) from("default", null, "may be empty");
@@ -184,16 +185,34 @@
     const listeners = new AbortController();
     const families = new Map();
     const commands = new Map();
-    const offerButtons = [];
-    let viewsOpen = [];
+    let pressing = false, timeout;
+    const waiting = new Map();
+    function flush() {
+      win.clearTimeout(timeout);
+      pressing = false;
+      for (const args of waiting.values()) took(...args);
+      waiting.clear();
+    }
+    function release() {
+      if (pressing) {
+        win.clearTimeout(timeout);
+        timeout = win.setTimeout(flush, 0);
+      }
+    }
+    host.addEventListener("pointerdown", () => {
+      win.clearTimeout(timeout);
+      pressing = true;
+      timeout = win.setTimeout(flush, 2000);
+    }, {capture: true, signal: listeners.signal});
+    for (const event of ["pointerup", "pointercancel"]) {
+      win.addEventListener(event, release, {capture: true, signal: listeners.signal});
+    }
     // Orders edits and sends. Two of them can share a millisecond, so no clock is read.
     let ticks = 0;
     const tick = () => ++ticks;
     // The tick of each family's last edit. It outlives the family, which a new description
     // replaces while a send may still be on its way.
     const edited = new Map();
-    // Where a person is in each long table, kept when another result redraws the panel.
-    const pages = new Map();
     let unhear = () => {};
     let unwatch = () => {};
     let lastSent = null;
@@ -229,7 +248,7 @@
       if (!request) return request;
       const shown = {};
       for (const field of command.request) {
-        if (Object.hasOwn(request, field.name)) shown[field.name] = masked(field, request[field.name]);
+        if (Object.prototype.hasOwnProperty.call(request, field.name)) shown[field.name] = masked(field, request[field.name]);
       }
       return shown;
     }
@@ -436,6 +455,7 @@
         family.controls.dataset.family = command.family;
         family.outcome.dataset.family = command.family;
         for (const field of command.request) {
+          if (field.type === "sift") { family.filter = field.name; family.sift = null; continue; }
           if (field.hidden) continue;
           const made = input(field, field.name, family);
           family.inputs.set(field.name, made);
@@ -447,7 +467,7 @@
     }
 
     function edits(family) {
-      const found = {};
+      const found = family.filter ? {[family.filter]: family.sift} : {};
       for (const [name, made] of family.inputs) {
         const value = made.read();
         if (value !== undefined) found[name] = value;
@@ -518,7 +538,7 @@
         button.title = reason || missing;
         const slots = context.requests;
         if (!slots) continue;
-        if (!open.length && !hidden(command)) slots[command.id] = structuredClone(request);
+        if (!open.length && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
         else delete slots[command.id];
       }
     }
@@ -567,9 +587,10 @@
       await send(command, request, sources, op);
     }
 
-    async function send(command, request, sources, op) {
+    async function send(command, request, sources, op, at) {
       const family = familyOf(command);
       const sent = sending(command, request);
+      if (at != null) sent.at = at;
       lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
@@ -589,8 +610,10 @@
     // What a reply is judged by when it lands: when it was asked for, the result the command
     // declared then, and the request. The request may hold a secret, so it is never drawn.
     function sending(command, request) {
+      const fields = command.request.filter(field => field.type !== "sift");
       return {at: tick(), declared: JSON.stringify(command.result),
-        request: JSON.stringify(command.request.map(field => request?.[field.name] ?? null))};
+        values: familyOf(command).filter ? request : null,
+        request: JSON.stringify(fields.map(field => request?.[field.name] ?? null))};
     }
 
     // A reply can land after the panel was closed, or drawn again from a description that has
@@ -600,6 +623,7 @@
     }
 
     function took(id, outcome, sent) {
+      if (pressing) { waiting.set(id, [id, outcome, sent]); return; }
       const command = declaredNow(id);
       if (!command || !outcome) return;
       const family = familyOf(command);
@@ -633,7 +657,7 @@
       }
       place.textContent = "Done.";
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
-      redrawAll();
+      redraw(family);
       follow(outcome.result, command.result, command.id, command);
       if (typeof outcome.again === "number" && lane(command.id) === "read") poll(family, command, outcome.again);
       if (typeof outcome.expires === "number") {
@@ -695,7 +719,6 @@
         mark(family);
         stale(family);
         if (lane(target.id) === "read") ask(target, path);
-        redrawAll();
         return;
       }
       const found = resolved(target, {fixed: offer.fixed, path});
@@ -715,315 +738,223 @@
       return found ? familyOf(found.command) : null;
     }
 
-    function offerButton(offer, path) {
-      const target = desc.commands.find(command => command.id === offer.$offer);
-      const button = add(null, "button");
-      button.type = "button";
+    function updateOffer(button, offer, path) {
+      const target = commands.get(offer.$offer)?.command;
       const label = offer.label || item(offer.$offer)?.label || words(offer.$offer);
-      button.textContent = label + " · " + (GRADES[offer.grade] ?? offer.grade);
+      const caption = label + " · " + (GRADES[offer.grade] ?? offer.grade);
+      if (button.textContent !== caption) button.textContent = caption;
+      button.type = "button";
       button.dataset.command = offer.$offer;
       button.dataset.offer = path;
-      if (target) {
-        const {open} = resolved(target, {fixed: offer.fixed, path});
-        button.dataset.open = open.join(" ");
-      }
+      if (target) button.dataset.open = resolved(target, {fixed: offer.fixed, path}).open.join(" ");
       const blocked = offer.blocked || (target ? "" : "This press belongs to another panel.");
-      if (blocked) {
-        button.dataset.blocked = blocked;
-        button.disabled = true;
-        button.title = blocked;
-      }
+      if (blocked) button.dataset.blocked = blocked;
+      else delete button.dataset.blocked;
+      button.title = blocked;
+      button.disabled = !!blocked || !!familyOfPath(path)?.region.dataset.stale;
       if (offer.select && offer.current) button.setAttribute("aria-pressed", "true");
-      button.addEventListener("click", () => takeOffer(offer, path), {signal: listeners.signal});
-      offerButtons.push(button);
-      return button;
+      else button.removeAttribute("aria-pressed");
+      if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
+      else delete button.dataset.openRow;
+      button.onclick = () => takeOffer(offer, path);
     }
 
-    function emptyList(type, path, parent, title) {
-      const box = add(parent, "div");
-      box.dataset.path = path;
-      add(box, "span", title);
-      add(box, "p", type.shown?.empty || "None.", "ws-empty");
+    const partsOf = new WeakMap();
+    const cells = new WeakMap();
+    const offerType = {type: "offer"};
+    function dispose(entry) {
+      if (entry.node.contains(doc.activeElement)) commands.get(split(entry.path, desc.commands)?.command.id)?.button.focus();
+      for (const child of partsOf.get(entry.node)?.values() || []) dispose(child);
+      entry.destroy?.();
+      entry.node.remove();
     }
 
-    // One value, the default way, or by its registered view.
-    function drawValue(value, type, path, parent, label) {
-      const shown = type?.shown || {};
-      if (shown.hidden) return;
-      const title = label || shown.label || "";
-      if (shown.view) {
-        const box = add(parent, "div", null, "ws-view");
-        box.dataset.path = path;
-        const mount = views.get(shown.view);
-        if (!mount) {
-          box.className = "ws-warning";
-          box.textContent = "No view named " + shown.view + " is loaded. " + title + " is shown in Raw.";
-          return;
-        }
-        const released = [];
-        const api = viewApi(box, released);
-        try {
-          const instance = mount(box, api);
-          instance.update(value, {live: true, displayRevision: revision});
-          viewsOpen.push({instance, released});
-        } catch (error) {
-          win.console.error("View failed.", shown.view, error);
-          box.className = "ws-warning";
-          box.textContent = "The view " + shown.view + " failed. " + title + " is shown in Raw.";
-        }
-        return;
-      }
-      // Only a list drawn in pages puts its entry back. One that shrank opens anew if it grows.
-      const seen = pages.get(path);
-      pages.delete(path);
-      if (value === null || value === undefined) {
-        const fact = add(parent, "div", null, "ws-fact");
-        fact.dataset.path = path;
-        add(fact, "span", title);
-        add(fact, "span", shown.empty || "None.");
-        return;
-      }
-      switch (type?.type) {
-        case "offer":
-          parent.append(offerButton(value, path));
-          return;
-        case "run": {
-          const run = add(parent, "div", null, "ws-run");
-          run.dataset.path = path;
-          add(run, "span", title + ": " + value.state);
-          if (value.stop) run.append(offerButton(value.stop, path + ".stop"));
-          return;
-        }
-        case "paged":
-          if (value.rows?.length) table(value.rows, type.of, path, parent, title, seen, value);
-          else emptyList(type, path, parent, title);
-          if (value.next) parent.append(offerButton(value.next, path + ".next"));
-          return;
-        case "list":
-          if (!value.length) {
-            emptyList(type, path, parent, title);
-            return;
-          }
-          if (type.of?.type === "record") {
-            table(value, type.of, path, parent, title, seen);
-            return;
-          }
-          if (type.of?.type === "string") {
-            const list = add(parent, "ul", null, type.shown?.tone ? "ws-" + type.shown.tone : "");
-            list.dataset.path = path;
-            list.setAttribute("aria-label", title);
-            for (const line of value) add(list, "li", String(line));
-            return;
-          }
-          {
-            const box = add(parent, "div");
-            box.dataset.path = path;
-            add(box, "span", title);
-            value.forEach((entry, index) => drawValue(entry, type.of, path + "." + index, box));
-          }
-          return;
-        case "record": {
-          const section = add(parent, "section", null, "ws-record");
-          section.dataset.path = path;
-          if (title) add(section, "h3", title);
+    function reconcile(parent, draw) {
+      const previous = partsOf.get(parent) || new Map(), next = new Map();
+      let after = null;
+      draw((value, type, path, label) => {
+        if (type.shown?.hidden || (value == null && type.type === "offer")) return;
+        const entry = render(previous.get(path), value, type, path, label);
+        if (entry.node.parentNode !== parent) parent.insertBefore(entry.node, after ? after.nextSibling : parent.firstChild);
+        after = entry.node;
+        next.set(path, entry);
+      });
+      for (const [path, entry] of previous) if (!next.has(path)) dispose(entry);
+      partsOf.set(parent, next);
+    }
+
+    function render(before, value, type, path, label) {
+      const shown = type.shown || {};
+      const title = label ?? shown.label ?? "";
+      const kind = value === "[withheld]" ? "string" : shown.view ? "view:" + shown.view : value == null ? "empty" : rows(type) ? "rows" : type.type;
+      if (before && before.kind !== kind) { dispose(before); before = null; }
+      const entry = before || {...make(kind, type, path, title, shown), kind, path};
+      entry.update(value);
+      return entry;
+    }
+
+    function make(kind, type, path, title, shown) {
+      const node = add(null, kind === "offer" ? "button" : kind === "record" ? "section" : "div");
+      node.dataset.path = path;
+      if (kind.startsWith("view:")) return customView(node, shown.view, title);
+      if (kind === "offer") return {node, update: value => updateOffer(node, value, path)};
+      if (kind === "rows") return listView(node, type, path, title);
+      if (kind === "record") {
+        node.className = "ws-record";
+        if (title) add(node, "h3", title);
+        const body = add(node, "div");
+        return {node, update: value => reconcile(body, put => {
           for (const field of type.fields) {
             const at = path + "." + field.name;
-            if (placedPaths.has(at)) continue;
-            drawValue(value[field.name], field.of, at, section);
+            if (!placedPaths.has(at)) put(value[field.name], field.of, at);
           }
-          return;
-        }
+        }), destroy: () => reconcile(body, () => {})};
       }
-      const fact = add(parent, "div", null, "ws-fact");
-      fact.dataset.path = path;
-      add(fact, "span", title);
-      if (typeof value === "number" && shown.low != null && shown.high != null) {
-        const meter = add(fact, "meter");
+      if (kind === "run") {
+        node.className = "ws-run";
+        const status = add(node, "span");
+        const stop = add(node, "span");
+        return {node, update(value) {
+          status.textContent = title + ": " + value.state;
+          reconcile(stop, put => put(value.stop, offerType, path + ".stop"));
+        }, destroy: () => reconcile(stop, () => {})};
+      }
+      if (kind === "list") {
+        const none = add(node, "p", shown.empty || "None.", "ws-empty");
+        const list = add(node, type.of.type === "string" ? "ul" : "div", null, shown.tone && "ws-" + shown.tone);
+        list.dataset.path = path;
+        list.setAttribute("aria-label", title);
+        delete node.dataset.path;
+        return {node, update(value) {
+          none.hidden = !!value.length;
+          list.hidden = !value.length;
+          if (!value.length) { node.dataset.path = path; delete list.dataset.path; }
+          else { list.dataset.path = path; delete node.dataset.path; }
+          if (type.of.type !== "string") {
+            reconcile(list, put => value.forEach((item, i) => put(item, type.of, path + "." + i)));
+            return;
+          }
+          while (list.childElementCount > value.length) list.lastChild.remove();
+          value.forEach((line, i) => {
+            const li = list.children[i] || add(list, "li");
+            if (li.textContent !== line) li.textContent = line;
+          });
+        }, destroy: () => reconcile(list, () => {})};
+      }
+      node.className = "ws-fact";
+      add(node, "span", title);
+      let meter;
+      if (kind !== "empty" && shown.low != null && shown.high != null) {
+        meter = add(node, "meter");
         meter.min = shown.low;
         meter.max = shown.high;
-        meter.value = value;
         meter.setAttribute("aria-label", title);
       }
-      add(fact, "output", typeof value === "boolean" ? (value ? "Yes" : "No") : String(value));
-      if (shown.unit) add(fact, "span", shown.unit);
+      const output = add(node, "output");
+      if (shown.unit && kind !== "empty") add(node, "span", shown.unit);
+      return {node, update(value) {
+        if (meter) meter.value = value;
+        const text = value == null ? shown.empty || "None." : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
+        if (output.textContent !== text) output.textContent = text;
+      }};
     }
 
-    // Rows of plain values, when there are many, are the kit grid's. It draws nothing else, so
-    // rows that hold a press, a list or a drawing stay in a plain table, a page at a time.
-    // *seen* is the list's entry in pages, and *paged* the value when the app itself gives the
-    // list in parts.
-    function table(list, type, path, parent, title, seen, paged = null) {
-      const fields = (type?.fields || []).filter(field => field.name !== "id" && !field.of?.shown?.hidden);
-      const keyed = list.every(row => row && Object.hasOwn(row, "id"));
-      const box = add(parent, "div", null, "table-scroll");
-      box.dataset.path = path;
-      const plain = fields.every(field => PLAIN.has(field.of?.type) && !field.of.shown?.view);
-      if (plain && root.CCGrid && (paged || list.length > GRID_ROWS)) {
-        const rowsOf = list.map((row, index) => ({"#": keyed ? row.id : index + 1,
-          ...Object.fromEntries(fields.map(field => [field.name, row[field.name]]))}));
-        const view = root.CCGrid.mount(box, {documentId: context.documentId, table: key + "/" + path,
-          schemaVersion: 1, rowKey: "#", revision,
-          fields: [{id: "#", label: "#", unit: null, cardinality: "one", nullable: true, pinned: true,
-            type: keyed ? "string" : "number"},
-          ...fields.map(field => ({id: field.name, label: field.of?.shown?.label || words(field.name),
-            unit: field.of?.shown?.unit || null, cardinality: "one", nullable: true, pinned: false,
-            type: ["integer", "number"].includes(field.of?.type) ? "number"
-              : field.of?.type === "boolean" ? "boolean" : "string"}))],
-          label: title, density: doc.body.dataset.density, post: local(rowsOf), emit: () => {}});
-        viewsOpen.push({instance: view, released: []});
-        return;
-      }
-      const drawn = add(box, "table");
-      drawn.createCaption().textContent = title + " · " + list.length +
-        (paged?.total > list.length ? " of " + paged.total : "");
-      const head = drawn.createTHead().insertRow();
-      for (const field of fields) add(head, "th", field.of?.shown?.label || words(field.name)).scope = "col";
-      const body = drawn.createTBody();
-      const selectOf = row => fields.find(field => field.of?.type === "offer" && row[field.name]?.select);
-      const drawRow = (row, index) => {
-        const tr = body.insertRow();
-        const rowPath = path + "." + (keyed ? row.id : index);
-        tr.dataset.path = rowPath;
-        const select = selectOf(row);
-        if (select) {
-          tr.setAttribute("aria-selected", String(!!row[select.name].current));
-          if (row[select.name].current) tr.dataset.current = "true";
-        }
-        for (const field of fields) {
-          const cell = tr.insertCell();
+    function listView(node, type, path, title) {
+      const family = familyOfPath(path);
+      const command = commands.get(family.result.command).command;
+      const sift = type.type === "paged" && command.request.find(field => field.type === "sift");
+      const next = add(node, "div");
+      delete node.dataset.path;
+      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields,
+        cell(row, field, before) {
           const value = row[field.name];
-          if (field.of?.type === "offer") {
-            if (value) cell.append(offerButton(value, path + "." + field.name));
-          } else if (field.of?.shown?.view) {
-            drawValue(value, field.of, rowPath + "." + field.name, cell);
-          } else if (value === null || value === undefined) {
-            cell.textContent = field.of?.shown?.empty || "";
-          } else if (typeof value === "object") {
-            drawValue(value, field.of, rowPath + "." + field.name, cell, " ");
-          } else {
-            cell.textContent = (typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)) +
-              (field.of?.shown?.unit ? " " + field.of.shown.unit : "");
-          }
-        }
-      };
-      if (list.length <= GRID_ROWS) {
-        list.forEach(drawRow);
-        return;
-      }
-      // Opens on the page of the current row, and again when another row becomes the current
-      // one. Otherwise the person stays on the page they turned to, unless another request
-      // gave another part of the list.
-      const at = list.findIndex(row => row[selectOf(row)?.name]?.current);
-      const current = at < 0 ? null : keyed ? list[at].id : at;
-      const part = paged ? familyOfPath(path)?.result?.sent.request : null;
-      const kept = seen && seen.part === part && (current === null || seen.current === current);
-      const last = Math.floor((list.length - 1) / GRID_ROWS) * GRID_ROWS;
-      const pager = add(box, "div", null, "ws-pager");
-      pager.setAttribute("role", "group");
-      pager.setAttribute("aria-label", (title.trim() || "Table") + " pages");
-      const previous = add(pager, "button", "Previous");
-      const where = add(pager, "span");
-      where.setAttribute("aria-live", "polite");
-      const next = add(pager, "button", "Next");
-      let opened = [];
-      const turn = start => {
-        pages.set(path, {start, current, part});
-        closeViews(opened);
-        const before = viewsOpen.length;
-        body.replaceChildren();
-        list.slice(start, start + GRID_ROWS).forEach((row, index) => drawRow(row, start + index));
-        opened = viewsOpen.slice(before);
-        where.textContent = (start + 1) + " to " + Math.min(start + GRID_ROWS, list.length) + " of " + list.length;
-        previous.disabled = start === 0;
-        next.disabled = start === last;
-      };
-      for (const [button, step, other] of [[previous, -GRID_ROWS, next], [next, GRID_ROWS, previous]]) {
-        button.type = "button";
-        button.addEventListener("click", () => {
-          turn(pages.get(path).start + step);
-          if (button.disabled) other.focus();
-          const family = familyOfPath(path);
-          if (family) stale(family);
-        }, {signal: listeners.signal});
-      }
-      turn(kept ? Math.min(seen.start, last) : Math.floor(Math.max(at, 0) / GRID_ROWS) * GRID_ROWS);
+          if (value == null && !field.of.shown?.view) return null;
+          const at = field.of.type === "offer" ? path : path + "." + row.id;
+          const entry = render(cells.get(before), value, field.of, at + "." + field.name);
+          cells.set(entry.node, entry);
+          return entry.node;
+        },
+        release(child) {
+          const entry = cells.get(child);
+          if (entry) { dispose(entry); cells.delete(child); }
+        },
+        change: sift ? value => { family.sift = value; mark(family); } : null,
+        ask: sift ? value => {
+          const sent = family.result.sent;
+          const request = {...sent.values, [sift.name]: value};
+          send(command, request, resolved(command).sources, path, sent.at);
+        } : null});
+      node.append(next);
+      return {node, update(value) {
+        const list = type.type === "paged" ? value.rows : value;
+        table.update({rows: list, found: value.total ?? list.length, all: value.all,
+          part: family.result.sent.request, empty: type.shown?.empty});
+        reconcile(next, put => put(value.next, offerType, path + ".next"));
+      }, destroy() { table.destroy(); reconcile(next, () => {}); }};
     }
 
-    // Rows held in the panel, sorted and paged for the kit grid.
-    function local(list) {
-      return async (url, request) => {
-        const order = request.sort?.[0];
-        const sorted = !order ? list : list.slice().sort((a, b) => {
-          const x = a[order.id];
-          const y = b[order.id];
-          const compared = x == null ? 1 : y == null ? -1 : typeof x === "number" && typeof y === "number"
-            ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true});
-          return order.direction === "desc" ? -compared : compared;
-        });
-        const start = Number(request.cursor) || 0;
-        const part = sorted.slice(start, start + request.limit);
-        return {revision: request.revision, valid: true, page: part, matched: list.length,
-          total: list.length, nextCursor: start + part.length < list.length ? String(start + part.length) : null};
-      };
-    }
-
-    function viewApi(box, released) {
-      return Object.freeze({
+    function customView(node, name, title) {
+      const mount = views.get(name);
+      if (!mount) {
+        node.className = "ws-warning";
+        node.textContent = "No view named " + name + " is loaded. " + title + " is shown in Raw.";
+        return {node, update() {}};
+      }
+      node.className = "ws-view";
+      const released = [], children = new Map();
+      function child(value, type, key) {
+        const part = render(children.get(key), value, type, node.dataset.path + "." + key);
+        children.set(key, part);
+        return part.node;
+      }
+      const api = Object.freeze({
         el(tag, props = {}) {
-          const node = doc.createElement(tag);
-          for (const [name, value] of Object.entries(props)) {
-            if (/^(inner|outer)HTML$/i.test(name) || /^on/i.test(name)) {
-              throw new TypeError("A view sets no markup and no handler through el: " + name);
-            }
-            if (name in node) node[name] = value;
-            else node.setAttribute(name, value);
+          const el = doc.createElement(tag);
+          for (const [key, value] of Object.entries(props)) {
+            if (/^(inner|outer)HTML$/i.test(key) || /^on/i.test(key)) throw new TypeError("Invalid view property: " + key);
+            if (key in el) el[key] = value;
+            else el.setAttribute(key, value);
           }
-          return node;
+          return el;
         },
-        control: offer => offerButton(offer, box.dataset.path + ".offer"),
-        render(value, type) {
-          const holder = doc.createElement("div");
-          drawValue(value, type, box.dataset.path, holder);
-          return holder;
-        },
-        release(fn) {
-          if (typeof fn === "function") released.push(fn);
-        }
+        control: (offer, key = "offer") => child(offer, offerType, key),
+        render: (value, type, key = "value") => child(value, type, key),
+        release(fn) { if (typeof fn === "function") released.push(fn); }
       });
-    }
-
-    function closeViews(closing = viewsOpen) {
-      const open = viewsOpen.filter(entry => closing.includes(entry));
-      viewsOpen = viewsOpen.filter(entry => !open.includes(entry));
-      for (const {instance, released} of open) {
-        try { instance.destroy(); }
-        catch (error) { win.console.error("View cleanup failed.", error); }
-        for (const fn of released) {
+      let view;
+      return {node, update(value) {
+        try {
+          if (!view) view = mount(node, api);
+          view.update(value, {live: true, displayRevision: revision});
+        } catch (error) {
+          win.console.error("View failed.", name, error);
+          node.className = "ws-warning";
+          node.textContent = "The view " + name + " failed. " + title + " is shown in Raw.";
+        }
+      }, destroy() {
+        for (const part of children.values()) dispose(part);
+        for (const fn of [() => view?.destroy(), ...released]) {
           try { fn(); }
           catch (error) { win.console.error("View cleanup failed.", error); }
         }
-      }
+      }};
     }
 
-    // What an arrangement places outside its command's region, and the result paths that are
-    // then not drawn there again. A choice or one offer of a list does not stand for the list.
-    let placements = [];
-    let placedPaths = new Set();
-
-    // The renderer redraws results whole: each command's region and each placed part.
-    function redrawAll() {
-      offerButtons.length = 0;
-      closeViews();
-      for (const family of families.values()) {
-        family.region.replaceChildren();
-        const result = family.result;
-        if (!result) continue;
-        const command = desc.commands.find(entry => entry.id === result.command);
-        drawValue(result.value, command.result, result.command, family.region, " ");
-      }
-      for (const slot of placements) drawPlaced(slot);
-      for (const family of families.values()) stale(family);
+    let placements = [], placedPaths = new Set();
+    function redraw(family) {
+      const {value, command} = family.result;
+      const type = commands.get(command).command.result;
+      reconcile(family.region, put => {
+        if (!placedPaths.has(command)) put(value, type, command, rows(type) ? item(command)?.label : "");
+      });
+      for (const slot of placements) if (slot.family === family || slot.part.text) drawPlaced(slot);
+      stale(family);
       showRaw();
+    }
+
+    function clearResults() {
+      for (const family of families.values()) reconcile(family.region, () => {});
+      for (const slot of placements) reconcile(slot.node, () => {});
     }
 
     function lastResults() {
@@ -1047,56 +978,65 @@
     }
 
     function drawPlaced(slot) {
-      slot.node.replaceChildren();
-      const part = slot.part;
+      const {part, node} = slot;
       if ("text" in part) {
-        let text = "";
-        try { text = String(part.text(Object.freeze(lastResults())) ?? ""); }
+        try { node.textContent = String(part.text(Object.freeze(lastResults())) ?? ""); }
         catch (error) { win.console.error("Arrangement text failed.", error); }
-        slot.node.textContent = text;
         return;
       }
       if ("choose" in part) {
         const {value} = valueAt(part.choose);
-        const label = add(slot.node, "label");
-        add(label, "span", part.label || words(part.choose.split(".").pop()));
-        const select = add(label, "select");
-        select.dataset.offer = part.choose + "." + part.by;
-        add(select, "option", "Choose one.").value = "";
-        (value || []).forEach((row, index) => {
-          const offer = row?.[part.by];
-          if (!offer) return;
-          const option = add(select, "option", offer.label || String(row.id ?? index + 1));
-          option.value = String(index);
-          if (offer.current) select.value = String(index);
-        });
-        select.addEventListener("change", () => {
-          const offer = value?.[Number(select.value)]?.[part.by];
-          if (offer) takeOffer(offer, part.choose + "." + part.by);
-        }, {signal: listeners.signal});
+        const list = value?.rows || value || [];
+        if (!slot.select) {
+          const label = add(node, "label");
+          add(label, "span", part.label || words(part.choose.split(".").pop()));
+          slot.select = add(label, "select");
+          slot.select.dataset.offer = part.choose + "." + part.by;
+        }
+        const select = slot.select;
+        const offers = new Map(list.filter(row => row[part.by]).map(row => [row.id, row[part.by]]));
+        select.onchange = () => {
+          const offer = offers.get(select.value);
+          if (offer) takeOffer(offer, select.dataset.offer);
+        };
+        const fill = () => {
+          const options = JSON.stringify([...offers].map(([id, offer]) => [id, offer.label, offer.current]));
+          if (slot.options === options) return;
+          slot.options = options;
+          select.replaceChildren();
+          add(select, "option", "Choose one.").value = "";
+          for (const [id, offer] of offers) {
+            const option = add(select, "option", offer.label || id);
+            option.value = id;
+            if (offer.current) select.value = id;
+          }
+        };
+        if (doc.activeElement !== select) fill();
+        select.onblur = fill;
         return;
       }
-      if ("offer" in part) {
-        const names = part.offer.split(".");
-        const leaf = names.pop();
-        const {value} = valueAt(names.join("."));
-        const holder = Array.isArray(value)
-          ? (part.of === "current" ? value.find(row => Object.values(row || {}).some(entry =>
-            entry?.select && entry.current)) : value[0])
-          : value;
-        const offer = holder?.[leaf];
-        if (offer) slot.node.append(offerButton(offer, part.offer));
-        return;
-      }
-      const target = part.table || part.facts || part.notes || part.of;
-      const {value, type} = valueAt(target);
-      if (value === undefined) return;
-      if (part.view) drawValue(value, {...type, shown: {...type.shown, view: part.view}}, target, slot.node);
-      else drawValue(value, type, target, slot.node, " ");
+      reconcile(node, put => {
+        if ("offer" in part) {
+          const names = part.offer.split(".");
+          const leaf = names.pop();
+          const {value, type} = valueAt(names.join("."));
+          const list = type?.type === "paged" ? value?.rows : value;
+          const holder = Array.isArray(list)
+            ? (part.of === "current" ? list.find(row => Object.values(row).some(entry =>
+              entry?.select && entry.current)) : list[0]) : list;
+          put(holder?.[leaf], offerType, part.offer);
+          return;
+        }
+        const target = part.table || part.facts || part.notes || part.of;
+        const {value, type} = valueAt(target);
+        if (value === undefined) return;
+        const view = part.view ? {...type, shown: {...type.shown, view: part.view}} : type;
+        put(value, view, target, rows(type) && commands.has(target) ? item(target)?.label : undefined);
+      });
     }
 
     function showRaw() {
-      if (!raw) return;
+      if (!raw?.parentNode.open) return;
       raw.textContent = JSON.stringify({sent: lastSent, results: lastResults()}, null, 2);
     }
 
@@ -1104,7 +1044,6 @@
       host.replaceChildren();
       families.clear();
       commands.clear();
-      pages.clear();
       placements = [];
       placedPaths = new Set();
       for (const command of desc.commands) {
@@ -1136,7 +1075,8 @@
       const placed = [];
       const place = (slot, path) => {
         placements.push(slot);
-        if (path) familyOfPath(path)?.placed.add(slot.node);
+        slot.family = path && familyOfPath(path);
+        slot.family?.placed.add(slot.node);
       };
       if (spec && problems.length) {
         add(host, "p", "This panel's arrangement names " + problems[0] +
@@ -1173,8 +1113,9 @@
       const details = add(host, "details", null, "ws-raw");
       add(details, "summary", "Raw");
       raw = add(details, "pre");
+      details.ontoggle = showRaw;
       for (const family of families.values()) mark(family);
-      redrawAll();
+      for (const slot of placements) drawPlaced(slot);
     }
 
     function openReads() {
@@ -1215,6 +1156,7 @@
         const field = found.open.length ? needed(entry.command, found).name
           : entry.command.request.find(item => ["secret", "line"].includes(item.type))?.name;
         if (field && family.inputs.has(field)) family.inputs.get(field).focus();
+        else if (field) { family.region.tabIndex = -1; family.region.focus(); }
         else entry.button.focus();
         return true;
       },
@@ -1228,8 +1170,7 @@
               why: source.why, shadowed: (source.shadowed || []).join(" ")});
           }
         }
-        for (const button of offerButtons) {
-          if (!button.isConnected) continue;
+        for (const button of host.querySelectorAll("button[data-offer]")) {
           table.push({control: button.dataset.command, offer: button.dataset.offer, field: "",
             from: "", why: button.dataset.blocked || "", shadowed: ""});
         }
@@ -1273,8 +1214,9 @@
           const fresh = await context.describe();
           if (closed) return;
           const found = fresh?.panels.find(panel => panel.name === name);
-          if (found) {
-            description = fresh;
+          if (found) description = fresh;
+          if (found && JSON.stringify(desc) !== JSON.stringify(found)) {
+            clearResults();
             unmountTimers();
             releaseSlots();
             desc = found;
@@ -1282,14 +1224,19 @@
             for (const command of desc.commands) owners.set(command.id, instance);
           }
         }
-        for (const family of families.values()) mark(family);
+        for (const family of families.values()) {
+          for (const made of family.inputs.values()) made.fill?.();
+          mark(family);
+        }
         if (newer) openReads();
       },
       unmount() {
         closed = true;
         listeners.abort();
         unmountTimers();
-        closeViews();
+        win.clearTimeout(timeout);
+        waiting.clear();
+        clearResults();
         unhear();
         unwatch();
         releaseSlots();

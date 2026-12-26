@@ -102,6 +102,10 @@ test("a reply that lands after the panel was drawn again goes to the panel as it
   await press("second.save").click();
   await confirm(page);
   await held.arrived;
+  view.describe = description => {
+    description.panels.find(panel => panel.name === "second").note = "Changed.";
+    return description;
+  };
   await redraw(page, "another");
   assert.equal(await field("second.save", "note").inputValue(), "");
   held.release();

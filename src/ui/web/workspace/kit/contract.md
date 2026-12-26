@@ -66,6 +66,38 @@ moves the focus there. `CCPanel.explain(page, panel)` lists where each field
 of each request comes from; the same facts are on the page as `data-from`
 and `data-why`.
 
+Use `Panel("evidence", "finder", "Finder", above="history")` to place a panel
+before another on the same page. Panels with the same anchor keep their
+declaration order. Leave out `above` to append the panel.
+
+A list of records gets a table with a filter and sortable columns. Give
+each row a stable `id: str`. Rows with an offer or a run require it.
+The table hides the ID. Use `Shown(hidden=True)` for other values that
+belong in Raw only. A hidden request field must accept null or be a
+`Key` that an offer fills. For sizes, use a number with `Shown(unit="B")`
+so the column sorts by size. Use a view for a record within a row.
+
+Return up to 500 rows at once. For longer lists, declare one nullable
+`Sift` field on a query and return `Paged[Row]` directly or as a field of
+the result. The table supplies the current sort and filter on each read.
+
+```python
+from dataclasses import dataclass
+
+from src.ui.web.workspace.kit.commands import Paged, Sift
+from src.ui.web.workspace.kit.listing import listed
+
+
+@dataclass(frozen=True)
+class Ask:
+    sift: Sift | None
+
+
+@panel.query("items.read", label="Items", menu=("Tools",))
+def read(call, request: Ask) -> Paged[Row]:
+    return listed(rows_for(call), request.sift)
+```
+
 Before a page's script, extension or manifest is deleted, run
 `py scripts/workspace_page_move.py check <page> --delete <paths>` and record
 the step with `record` once it is clear.

@@ -100,3 +100,12 @@ test("an arrangement is registered once per panel", () => {
   assert.throws(() => arrange("sample", "other", {}), /lists its parts/);
   assert.ok(registered().arrangements.includes("sample/only"));
 });
+
+test("the table supplies a sift even after its sort and filter are cleared", () => {
+  const request = [{type: "sift", name: "sift", nullable: true}];
+  for (const sift of [null, {sort: "age", down: true, find: "row"}]) {
+    const result = resolve({request}, null, {sift}, null);
+    assert.deepEqual(result.request, {sift});
+    assert.equal(result.sources.sift.from, "table");
+  }
+});

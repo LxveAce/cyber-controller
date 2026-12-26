@@ -174,16 +174,17 @@ test("the specimen panel draws every kind of field and value from its descriptio
   await confirm(page);
   assert.deepEqual((await arrived(view, "specimen.secret", from, true)).request, {password: "longpassword"});
   assert.equal(await field("specimen.secret", "password").inputValue(), "");
+  await panel.locator("details.ws-raw summary").click();
   const raw = await panel.locator("details.ws-raw pre").textContent();
   assert.match(raw, /\[12 characters\]/);
   assert.doesNotMatch(raw, /longpassword/);
 
-  // Paged rows mount the kit grid, with the next page as an offer.
+  // Paged rows mount the table, with the next page as an offer.
   from = view.invokes.length;
   await field("specimen.page", "start").fill("0");
   await press("specimen.page").click();
   assert.deepEqual((await arrived(view, "specimen.page", from)).request, {start: 0});
-  await result("specimen.page").locator(".cc-grid").waitFor();
+  await result("specimen.page").locator("[role=grid]").waitFor();
   assert.equal(await result("specimen.page").locator("button[data-offer='specimen.page.next']").count(), 1);
 
   // An empty list says so.
@@ -222,7 +223,7 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
   await panel.locator("button[data-command='specimen.shows']:not([data-offer])").click();
   const reply = await arrived(view, "specimen.shows");
   assert.equal(reply.status, 200);
-  await shows.locator("[data-path='specimen.shows.many'] .cc-grid").waitFor();
+  await shows.locator("[data-path='specimen.shows.many'] [role=grid]").waitFor();
 
   assert.equal(await shows.locator("ul[data-path='specimen.shows.alerts']").getAttribute("class"), "ws-warning");
   const meter = shows.locator("[data-path='specimen.shows.level'] meter");
@@ -232,6 +233,7 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
   const current = picks.locator("tr[data-current]");
   assert.equal(await current.getAttribute("data-path"), "specimen.shows.picks.r-0002");
   assert.equal(await shows.locator("[data-path='specimen.shows.inner']").count(), 0);
+  await panel.locator("details.ws-raw summary").click();
   assert.match(await panel.locator("details.ws-raw pre").textContent(), /inner words/);
   assert.match(await shows.locator("[data-path='specimen.shows.none']").textContent(), /Nothing yet\./);
   assert.equal(await shows.locator(".specimen-bars").textContent(), "bars 7");

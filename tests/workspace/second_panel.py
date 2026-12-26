@@ -19,9 +19,11 @@ from src.ui.web.workspace.kit.commands import (
     Panel,
     Reply,
     Shown,
+    Sift,
     Subject,
     Text,
 )
+from src.ui.web.workspace.kit.listing import listed
 
 second = Panel("broadcast", "second", "Second")
 MENU = ("Tools", "Operate", "Broadcast", "Second")
@@ -60,6 +62,7 @@ class Which:
 class Track:
     id: str
     name: str
+    size: Annotated[int, Shown(unit="B")]
     open: Offer
     choose: Offer
 
@@ -73,7 +76,7 @@ class Tracks:
 def tracks(call, request: Which) -> Tracks:
     keys = [f"t-{number:03}" for number in range(1, (request.count or ROWS) + 1)]
     return Tracks([
-        Track(key, f"Track {number}", open_track.offer(track_id=key, label="Open"),
+        Track(key, f"Track {number}", number, open_track.offer(track_id=key, label="Open"),
               pick.select(track_id=key, label="Pick", current=number == request.current))
         for number, key in enumerate(keys, start=1)])
 
@@ -157,6 +160,43 @@ class Files:
                subjects=lambda call, request: (Subject("second-send", call.user),))
 def send(call, request: Files) -> Empty:
     return Empty()
+
+
+@dataclass(frozen=True)
+class Search:
+    size: Annotated[int | None, Shown(unit="rows")]
+    extra: Annotated[int | None, Shown(hidden=True)]
+    sift: Sift | None
+
+
+@dataclass(frozen=True)
+class Found:
+    id: str
+    name: str
+    size: Annotated[int, Shown(unit="B")]
+    open: Offer
+
+
+@second.query("second.search", label="Search", menu=MENU)
+def search(call, request: Search) -> Paged[Found]:
+    return listed([Found(str(i), f"Row {i}", i, open_track.select(track_id=f"t-{i % 1000:03}"))
+                   for i in range(request.size or 3000)], request.sift)
+
+
+@dataclass(frozen=True)
+class Plain:
+    id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class Many:
+    rows: list[Plain]
+
+
+@second.query("second.many", label="Many", menu=MENU)
+def many(call, request: Empty) -> Many:
+    return Many([Plain(str(i), f"Item {i}") for i in range(200)])
 
 
 if __name__ == "__main__":
