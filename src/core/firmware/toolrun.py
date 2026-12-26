@@ -101,7 +101,9 @@ def run_tool(command: tool_process.Command, on_line: Line, *, name: str, silence
     if not isinstance(command.touches, tool_process.Touch):
         raise TypeError("A command that writes a board needs a pass and is no command for "
                         "run_tool.")
-    return _run(command, on_line, name=name, silence=silence, echo=echo, env=env, whole=whole)
+    end = _run(command, on_line, name=name, silence=silence, echo=echo, env=env, whole=whole)
+    _tell_exit(on_line, end)
+    return end
 
 
 def run_write(admitted: admission.Admitted, port: str, on_line: Line, *, name: str,
@@ -127,6 +129,8 @@ def run_write(admitted: admission.Admitted, port: str, on_line: Line, *, name: s
         end = _run(tool_process.Command(entry.argv, entry.mark), on_line, name=name,
                    silence=silence, echo=echo, env=env, whole=whole)
         may_run = isinstance(end, NotSeenGone) or isinstance(end, CutShort) and not end.gone
+        # Only now: where an interrupt comes with this line, the files are closed all the same.
+        _tell_exit(on_line, end)
         if isinstance(end, Ended | CutShort | NotSeenGone):
             end = replace(end, changed=_changed(entry.files, held))
         return end
@@ -328,10 +332,12 @@ def _run(command: tool_process.Command, on_line: Line, *, name: str, silence: fl
     for cut, by in _CUTS:
         if code is cut:
             return CutShort(by, said, gone)
-    if not gone:
-        return NotSeenGone(code, said)
-    _tell(on_line, f"[exit {code}]")
-    return Ended(code, said)
+    return Ended(code, said) if gone else NotSeenGone(code, said)
+
+
+def _tell_exit(on_line: Line, end: ToolEnd) -> None:
+    if isinstance(end, Ended):
+        _tell(on_line, f"[exit {end.code}]")
 
 
 def _tell(on_line: Line, line: str) -> None:

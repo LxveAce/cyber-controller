@@ -918,21 +918,27 @@ def test_no_other_program_can_change_a_file_while_the_tool_runs(work, tmp_path, 
 @pytest.mark.parametrize("how, held", [
     ("ended", False), ("cancelled", False), ("not started", False), ("stopped", False),
     ("another board", False), ("spent", False),
-    ("cancelled, not seen gone", True), ("app error", True), ("interrupt", True)])
+    ("cancelled, not seen gone", True), ("app error", True), ("interrupt", True),
+    ("interrupt at the exit", False)])
 def test_the_files_are_let_go_only_when_nothing_can_still_read_them(
         work, tmp_path, monkeypatch, how, held):
     if how.endswith("not seen gone"):
         not_seen_gone(monkeypatch)
     if how == "spent":
         work.mark._spend()
-    stop, argv = threading.Event(), child(SAYS + ("" if how == "ended" else WAITS))
+    by_itself = how in ("ended", "interrupt at the exit")
+    stop, argv = threading.Event(), child(SAYS + ("" if by_itself else WAITS))
     if how == "stopped":
         stop.set()
     if how == "not started":
         argv = [str(tmp_path / "missing.exe")]
-    errors = {"app error": RuntimeError("The page is gone."), "interrupt": KeyboardInterrupt()}
-    raised = {"another board": PortChanged, "spent": StaleMark, "interrupt": KeyboardInterrupt}
-    page = Page("Connecting" if how in errors else "never", errors.get(how, RuntimeError()))
+    page = Page(*{
+        "app error": ("Connecting", RuntimeError("The page is gone.")),
+        "interrupt": ("Connecting", KeyboardInterrupt()),
+        "interrupt at the exit": ("[exit ", KeyboardInterrupt()),
+    }.get(how, ("never", RuntimeError())))
+    raised = {"another board": PortChanged, "spent": StaleMark, "interrupt": KeyboardInterrupt,
+              "interrupt at the exit": KeyboardInterrupt}
 
     def on_line(line):
         if how.startswith("cancelled") and line == "Connecting...":
