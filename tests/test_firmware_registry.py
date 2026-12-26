@@ -132,7 +132,7 @@ def test_a_name_is_looked_for_as_an_id_first_and_as_a_broken_file_last(shipped):
 
 
 def test_the_files_are_read_in_one_order_on_every_system(shipped, yours):
-    for name in ("b.json", "C.json", "a.json", "D.JSON"):
+    for name in ("b.json", "C.json", "sz.json", "a.json", "D.JSON", "\u00df.json"):
         new(shipped, name)
     for name in ("z.json", "Y.json"):
         new(yours, name)
@@ -142,7 +142,7 @@ def test_the_files_are_read_in_one_order_on_every_system(shipped, yours):
     new(shipped, "json")
 
     reg = load(shipped, yours)
-    assert list(reg.profiles) == ["a", "b", "C", "D", "Y", "z"]
+    assert list(reg.profiles) == ["a", "b", "C", "D", "\u00df", "sz", "Y", "z"]
     assert reg.errors == ()
 
 
@@ -217,6 +217,15 @@ def test_a_letter_that_can_be_written_in_two_ways_makes_one_name(shipped, yours)
     assert list(reg.profiles) == ["alpha", "zeta"]
     assert [(error.id, error.key) for error in reg.errors[1:]] == [
         ("beta", "name"), ("gamma", "aliases[0]")]
+
+
+def test_a_letter_that_has_two_capitals_makes_one_name_with_them(shipped, yours):
+    new(shipped, "alpha.json", name="Stra\u00dfe")
+    new(yours, "beta.json", name="STRASSE")
+    reg = load(shipped, yours)
+
+    assert list(reg.profiles) == ["alpha"]
+    assert told(reg) == [("beta.json", "name", "is what the app's own alpha.json goes by")]
 
 
 def test_a_broken_file_of_the_app_takes_no_name_from_another_of_its_own(shipped):

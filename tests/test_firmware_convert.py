@@ -528,11 +528,23 @@ def test_the_other_names_of_a_file_are_kept_once_and_in_one_order(ids, aliases):
 
 
 def test_a_usb_loader_is_told_which_memory_and_which_device():
-    found = convert.to_shape_two({"backend": "dfu", "dfu_id": "2e8a:0003", "dfu_alt": 1}, file=FILE)
+    for alt in (0, 2):
+        old = {"backend": "dfu", "dfu_id": "2e8a:0003", "dfu_alt": alt}
+        found = convert.to_shape_two(old, file=FILE)
 
-    assert found.data["flash"] == {"with": "dfu", "alt": 1, "device": "2e8a:0003"}
-    assert found.place("flash.device") == "dfu_id"
-    assert profile_of(found).flash.options.alt == 1
+        assert found.data["flash"] == {"with": "dfu", "alt": alt, "device": "2e8a:0003"}
+        assert found.place("flash.device") == "dfu_id"
+        assert profile_of(found).flash.options.alt == alt
+
+
+def test_a_file_that_takes_no_ending_is_not_one_that_names_none():
+    def endings(match: dict) -> tuple[str, ...]:
+        old = {"resolver": "github_release", "resolver_params": {
+            "api_url": "https://example.invalid/releases/latest", "asset_match": match}}
+        return profile_of(convert.to_shape_two(old, file=FILE)).source.asset_match.include_suffixes
+
+    assert endings({"include_suffixes": []}) == ()
+    assert endings({"expand": ""}) == (".bin",)
 
 
 @pytest.mark.parametrize("key", ["uf2_asset", "dfu_package"])
