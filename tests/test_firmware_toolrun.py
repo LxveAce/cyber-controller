@@ -519,12 +519,12 @@ def test_an_error_before_the_echo_starts_no_tool(start, witness):
     assert len(errors_told(page)) == 1 and not witness.exists()
 
 
-def test_a_command_the_system_cannot_take_is_an_error_of_the_app(start):
+def test_a_command_the_system_cannot_take_starts_no_tool(start):
     page = Page("never", RuntimeError())
 
     end = start(child("pass", "a\0b"), page)
 
-    assert end == CutShort("app error", (), gone=False)
+    assert end == NOT_FOUND
     assert page.heard[-1].startswith("[error] ") and type(page.heard[-1]) is RunnerNotice
 
 

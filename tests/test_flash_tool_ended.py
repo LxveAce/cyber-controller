@@ -297,7 +297,8 @@ def test_a_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_maybe(monkeypa
 
     outcome = esptool.engine.backup_outcome(PORT, esptool.progress)
 
-    assert outcome.message == (f"{SILENT} {tool_process.NOT_SEEN_GONE} No backup was made. "
+    asked = SILENT.replace("the app ended it.", "the app asked it to end.")
+    assert outcome.message == (f"{asked} {tool_process.NOT_SEEN_GONE} No backup was made. "
                                f"{RESET}")
 
 

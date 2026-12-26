@@ -1031,8 +1031,9 @@ def test_nothing_is_said_to_be_written_unless_the_app_read_all_the_tool_printed(
     outcome = start(esptool)
 
     held = "" if gone else f" {tool_process.NOT_SEEN_GONE}"
+    silent = SILENT if gone else SILENT.replace("the app ended it.", "the app asked it to end.")
     message = {"cancelled": f"Cancelled. {not_known if held else not_done}{held} {RESET}",
-               "silent": f"{SILENT}{held} {not_known if held else not_done} {RESET}"}[cut]
+               "silent": f"{silent}{held} {not_known if held else not_done} {RESET}"}[cut]
     assert (outcome.message, getattr(outcome, field)) == (message, False if gone else None)
     assert esptool.said[-1] == (0, message)
 

@@ -1,4 +1,4 @@
-"""Limits still apply while a child holds output after its parent exits."""
+"""A tool that ended is told as one that ended, and what it left is still not waited for long."""
 
 import pytest
 
@@ -34,12 +34,8 @@ class _Tree:
         return True
 
 
-@pytest.mark.parametrize("kind,answer", [
-    ("whole", tool_process.TIMED_OUT),
-    ("stop", tool_process.CANCELLED),
-    ("silence", tool_process.SILENT),
-])
-def test_child_after_parent_is_subject_to_limits(monkeypatch, kind, answer):
+@pytest.mark.parametrize("kind", ["whole", "stop", "silence"])
+def test_no_limit_of_the_tool_is_said_once_it_has_ended(monkeypatch, kind):
     clock = _Clock()
     tree = _Tree()
     monkeypatch.setattr(tool_process.time, "monotonic", clock.monotonic)
@@ -49,15 +45,16 @@ def test_child_after_parent_is_subject_to_limits(monkeypatch, kind, answer):
     cut, gone = tool_process._pass_on(tree, lambda line: None,
                                       silence=0.6 if kind == "silence" else 10,
                                       whole=0.6 if kind == "whole" else None)
-    assert cut is answer and gone and tree.ended
+    assert cut is tool_process.OUTPUT_HELD and gone and tree.ended
+    assert clock.now < 2 + 2 * tool_process.LEFT_OPEN
 
 
 def test_child_continuously_printing_after_parent_is_bounded(monkeypatch):
     clock = _Clock()
     tree = _Tree()
     monkeypatch.setattr(tool_process.time, "monotonic", clock.monotonic)
-    chunks = iter([b"row\n"] * 20 + [b""])
-    monkeypatch.setattr(tool_process, "bytes_from", lambda output: next(chunks))
+    monkeypatch.setattr(tool_process, "bytes_from",
+                        lambda output: b"" if tree.ended else b"row\n")
     monkeypatch.setattr(tool_process, "stop_asked", lambda: False)
     cut, gone = tool_process._pass_on(tree, lambda line: None, silence=10, whole=10)
     assert cut is tool_process.OUTPUT_HELD and gone and tree.ended

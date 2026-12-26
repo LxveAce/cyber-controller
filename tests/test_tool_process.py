@@ -761,8 +761,8 @@ def test_a_tree_that_was_not_seen_to_end_is_said_with_its_silence(bounded, monke
 
     assert code is tool_process.SILENT
     assert bounded.lines[-1] == (
-        f"[ended] {PYTHON} printed nothing for 0.5 seconds, so the app ended it. The app could "
-        "not see the tool end, and it may still hold the port.")
+        f"[ended] {PYTHON} printed nothing for 0.5 seconds, so the app asked it to end. The app "
+        "could not see the tool end, and it may still hold the port.")
 
 
 @pytest.mark.parametrize("argv, name, silence", [
@@ -999,8 +999,8 @@ def test_a_cancelled_tool_that_was_not_seen_to_end_is_said_to_hold_the_port_mayb
 
     assert code is tool_process.CANCELLED
     assert bounded.lines[-1] == (
-        f"[ended] The work was cancelled, so the app ended {PYTHON}. The app could not see the "
-        "tool end, and it may still hold the port.")
+        f"[ended] The work was cancelled, so the app asked {PYTHON} to end. The app could not see "
+        "the tool end, and it may still hold the port.")
 
 
 def test_a_run_for_work_that_is_not_cancelled_ends_as_before(bounded):
@@ -1031,8 +1031,8 @@ def test_a_stand_in_cuts_a_cancelled_run_the_way_the_runner_does():
     assert tool_process.not_started_cancelled(lines.append, "esptool") is tool_process.CANCELLED
     assert lines == [
         "[ended] The work was cancelled, so the app ended esptool.",
-        "[ended] The work was cancelled, so the app ended esptool. The app could not see the "
-        "tool end, and it may still hold the port.",
+        "[ended] The work was cancelled, so the app asked esptool to end. The app could not see "
+        "the tool end, and it may still hold the port.",
         "[cancelled] The work was cancelled, so the app did not start esptool."]
 
 
@@ -1084,12 +1084,12 @@ def test_a_tool_off_the_port_that_the_app_ended_is_not_said_to_hold_the_port():
     tool_process.ended_cancelled(lines.append, "nrfutil", gone=False)
 
     assert lines == [
-        "[ended] The work was cancelled, so the app ended nrfutil. The app could not see the "
-        "tool end.",
-        "[ended] nrfutil printed nothing for 10 minutes, so the app ended it. The app could not "
-        "see the tool end.",
-        "[ended] The work was cancelled, so the app ended nrfutil. The app could not see the "
-        "tool end, and it may still hold the port."]
+        "[ended] The work was cancelled, so the app asked nrfutil to end. The app could not see "
+        "the tool end.",
+        "[ended] nrfutil printed nothing for 10 minutes, so the app asked it to end. The app could "
+        "not see the tool end.",
+        "[ended] The work was cancelled, so the app asked nrfutil to end. The app could not see "
+        "the tool end, and it may still hold the port."]
 
 
 PASSWORD = "s3cr3t-pw"

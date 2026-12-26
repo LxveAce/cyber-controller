@@ -92,11 +92,7 @@ class FakeRunner:
             self._cancel()
             return tool_process.ended_cancelled(say, name, gone=run.gone)
         if run.end == "output held":
-            note = "" if run.gone else " " + tool_process._not_seen_gone()
-            say(tool_process.RunnerNotice(
-                f"{tool_process.ENDED_MARK}{name} finished, but something it started kept its "
-                f"output open, so the app ended it.{note}"))
-            return tool_process.OUTPUT_HELD
+            return tool_process.ended_output_held(say, name, gone=run.gone)
         if not isinstance(run.end, int):
             pytest.fail(f"Unexpected ending {run.end!r}")
         if not run.gone:

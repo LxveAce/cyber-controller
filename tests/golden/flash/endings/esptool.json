@@ -70,7 +70,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -261,13 +261,13 @@
       "output-held-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -277,11 +277,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -438,13 +438,13 @@
       "silent-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -454,11 +454,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. No backup was made. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -597,7 +597,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -657,7 +657,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -924,14 +924,14 @@
       "output-held-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "started": null,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -941,11 +941,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -982,14 +982,14 @@
       "output-held-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -1001,11 +1001,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -1108,14 +1108,14 @@
       "silent-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "started": null,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -1125,11 +1125,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether the erase began is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -1166,14 +1166,14 @@
       "silent-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again.",
           "ok": false,
           "started": true,
           "stopped": "silent"
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -1185,11 +1185,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -1318,7 +1318,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -1380,7 +1380,7 @@
         "said": [
           [
             100,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -1765,7 +1765,7 @@
       "output-held-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -1773,7 +1773,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -1783,11 +1783,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -1825,7 +1825,7 @@
       "output-held-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -1833,7 +1833,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -1845,11 +1845,11 @@
         "said": [
           [
             100,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2014,7 +2014,7 @@
       "silent-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2022,7 +2022,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -2032,11 +2032,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2074,7 +2074,7 @@
       "silent-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2082,7 +2082,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -2094,11 +2094,11 @@
         "said": [
           [
             100,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2229,7 +2229,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -2291,7 +2291,7 @@
         "said": [
           [
             100,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -2697,7 +2697,7 @@
       "output-held-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2705,7 +2705,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -2715,11 +2715,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2757,7 +2757,7 @@
       "output-held-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2765,7 +2765,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -2777,11 +2777,11 @@
         "said": [
           [
             100,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2888,7 +2888,7 @@
       "silent-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2896,7 +2896,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -2906,11 +2906,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -2948,7 +2948,7 @@
       "silent-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -2956,7 +2956,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -2968,11 +2968,11 @@
         "said": [
           [
             100,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -3103,7 +3103,7 @@
         "said": [
           [
             0,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -3165,7 +3165,7 @@
         "said": [
           [
             100,
-            "[ended] The work was cancelled, so the app ended esptool. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked esptool to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -3554,7 +3554,7 @@
       "output-held-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -3562,7 +3562,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -3572,11 +3572,11 @@
         "said": [
           [
             0,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -3614,7 +3614,7 @@
       "output-held-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -3622,7 +3622,7 @@
         },
         "last_said": [
           0,
-          "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "output held",
@@ -3634,11 +3634,11 @@
         "said": [
           [
             100,
-            "[ended] esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -3745,7 +3745,7 @@
       "silent-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -3753,7 +3753,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -3763,11 +3763,11 @@
         "said": [
           [
             0,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again."
           ]
         ]
       },
@@ -3805,7 +3805,7 @@
       "silent-writing-not-gone": {
         "gave": {
           "busy": false,
-          "message": "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
+          "message": "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again.",
           "ok": false,
           "stopped": "silent",
           "verified": false,
@@ -3813,7 +3813,7 @@
         },
         "last_said": [
           0,
-          "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
         ],
         "run": {
           "end": "silent",
@@ -3825,11 +3825,11 @@
         "said": [
           [
             100,
-            "[ended] esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
-            "esptool printed nothing for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+            "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
           ]
         ]
       },
