@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import KW_ONLY, dataclass, fields
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, get_args
 
@@ -68,7 +68,6 @@ class FoundByTool:
 Target = OnPort | OnDrive | OnUf2Volume | FoundByTool
 
 _Mode = Literal["app", "full"]
-_ImageKind = Literal["pi", "os", "tails"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,35 +117,39 @@ class Probe:
 
 
 @dataclass(frozen=True, slots=True)
-class DriveImage:
-    """An image for a whole drive: one of a Pi profile's release ("pi"), an operating system as the
-    catalogue has it ("os"), or Tails as its own feed has it ("tails").
+class PiImage:
+    """A named image from a Pi profile's release."""
 
-    The catalogue has Tails too, and that is another way to it. Where the feed does not answer, the
-    catalogue goes on with the release that is pinned in it. "tails" stops there, and with an image
-    on this computer it does not ask the feed at all."""
-
-    kind: _ImageKind
-    #: The id of the profile, or that of the system in the catalogue. For "tails" it is "tails",
-    #: since the feed has no other system.
     of: str
-    #: The image of the release by its name. A "pi" needs one, since its release has several. The
-    #: other two have none: the catalogue and the feed give one image each, so there is no choice to
-    #: name.
-    name: str = ""
-    #: The path of an image on this computer, in place of a download. Neither this nor one of the
-    #: next three is for a "pi".
+    name: str
+    _: KW_ONLY
+    read_back: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class SystemImage:
+    """A catalogue entry, including Tails with its fallback to the pinned release."""
+
+    of: str
+    _: KW_ONLY
     local: str = ""
-    #: The release that the catalogue names, and not the latest. For an "os" alone: the feed has
-    #: only the latest.
     pinned: bool = False
-    #: The hash that the person gave.
     sha256: Sha256 | None = None
-    #: The path of a detached signature.
     signature: str = ""
     read_back: bool = True
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TailsImage:
+    """Use a local image or follow the Tails feed without a catalogue fallback."""
+
+    local: str = ""
+    sha256: Sha256 | None = None
+    signature: str = ""
+    read_back: bool = True
+
+
+DriveImage = PiImage | SystemImage | TailsImage
 Job = Firmware | OwnFile | Backup | Restore | Erase | Probe | DriveImage
 
 
@@ -189,6 +192,7 @@ class NotAsked(ValueError):
 
 
 _ON_A_PORT = ((OnPort,), "Choose a serial port for this job.")
+_ON_A_DRIVE = ((OnDrive,), "Choose a drive for this job.")
 #: What each job goes to, and what to do where the target is something else.
 _GOES_TO: Mapping[type, tuple[tuple[type, ...], str]] = {
     Firmware: ((OnPort, OnUf2Volume, FoundByTool),
@@ -198,14 +202,9 @@ _GOES_TO: Mapping[type, tuple[tuple[type, ...], str]] = {
     Restore: _ON_A_PORT,
     Erase: _ON_A_PORT,
     Probe: _ON_A_PORT,
-    DriveImage: ((OnDrive,), "Choose a drive for this job."),
-}
-
-#: What each kind of image leaves no meaning.
-_LEFT_OUT: Mapping[_ImageKind, tuple[str, ...]] = {
-    "pi": ("local", "pinned", "sha256", "signature"),
-    "os": ("name",),
-    "tails": ("name", "pinned"),
+    PiImage: _ON_A_DRIVE,
+    SystemImage: _ON_A_DRIVE,
+    TailsImage: _ON_A_DRIVE,
 }
 
 #: esptool erases whole sectors. A write that began inside one would erase what lies before it.
@@ -250,6 +249,10 @@ def _name(value: Any) -> str:
 
 def _name_or_empty(value: Any) -> str:
     return _trimmed(value) or _at_most(255, value)
+
+
+def _image_name(value: Any) -> str:
+    return _name_or_empty(value) or ("" if value else "Choose an image of the release.")
 
 
 def _label(value: Any) -> str:
@@ -303,6 +306,7 @@ def _or_none(check: _Check) -> _Check:
     return lambda value: "" if value is None else check(value)
 
 
+_VERIFICATION = {"sha256": _or_none(_digest), "signature": _path_or_empty, "read_back": _flag}
 #: What each value is held to. A record with a field that is missing here cannot be asked with.
 _HELD_TO: Mapping[type, Mapping[str, _Check]] = {
     OnPort: {"port": _name, "same_board": _or_none(_callable)},
@@ -317,9 +321,9 @@ _HELD_TO: Mapping[type, Mapping[str, _Check]] = {
     Restore: {"name": _name_in_a_store, "sha256": _digest},
     Erase: {},
     Probe: {},
-    DriveImage: {"kind": _one_of(get_args(_ImageKind)), "of": _name, "name": _name_or_empty,
-                 "local": _path_or_empty, "pinned": _flag, "sha256": _or_none(_digest),
-                 "signature": _path_or_empty, "read_back": _flag},
+    PiImage: {"of": _name, "name": _image_name, "read_back": _flag},
+    SystemImage: {"of": _name, "local": _path_or_empty, "pinned": _flag, **_VERIFICATION},
+    TailsImage: {"local": _path_or_empty, **_VERIFICATION},
 }
 
 
@@ -345,21 +349,6 @@ def _hold_each(part: str, record: Job | Target) -> None:
               _HELD_TO[type(record)][field.name])
 
 
-def _hold_together(job: Job, target: Target) -> None:
-    """Refuse a field that the others leave no meaning, and one that they cannot do without."""
-    if type(job) is Firmware and job.pre_backup and type(target) is not OnPort:
-        _refuse("job.pre_backup", "Choose a serial port for the backup, or turn the backup off.")
-    if type(job) is not DriveImage:
-        return
-    if job.kind == "pi" and not job.name:
-        _refuse("job.name", "Choose an image of the release.")
-    if job.kind == "tails" and job.of != "tails":
-        _refuse("job.of", "Use tails here. The Tails feed has no other system.")
-    for name in _LEFT_OUT[job.kind]:
-        if getattr(job, name):
-            _refuse(f"job.{name}", "Leave this out for this kind of image.")
-
-
 def _consent(given: _Words) -> frozenset[Confirm]:
     if type(given) in (list, tuple, set, frozenset):
         words = tuple(given)
@@ -383,10 +372,13 @@ def ask(job: Job, target: Target, *, work_id: str,
         _refuse("job", "Choose a job that the app has.")
     targets, choose = _GOES_TO[type(job)]
     if type(target) not in targets:
+        if type(job) is Firmware and job.pre_backup is True and type(target) is OnDrive:
+            choose = "Choose a serial port for this job and its backup. Leave out the drive."
         _refuse("target", choose)
     _hold_each("job", job)
     _hold_each("target", target)
-    _hold_together(job, target)
+    if type(job) is Firmware and job.pre_backup and type(target) is not OnPort:
+        _refuse("job.pre_backup", "Choose a serial port for the backup, or turn the backup off.")
     _hold("work_id", work_id, _work_id)
     words = _consent(consent)
     _hold("baud", baud, _or_none(_speed))

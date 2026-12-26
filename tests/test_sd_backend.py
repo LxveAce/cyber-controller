@@ -126,13 +126,13 @@ def test_a_copy_of_a_picked_drive_for_display_is_its_own():
 
 
 def test_what_happens_to_the_card_afterwards_does_not_reach_the_picked_drive():
-    card = _card(labels=["BOOT"])
+    card = _card(labels=["ROOT", "ROOT", "BOOT"])
     picked = sd.DriveTarget.from_card(card)
 
     card["labels"].append("ROOT")
     card["device"] = "/dev/sda"
 
-    assert picked.device == "/dev/sdb" and picked.labels == ("BOOT",)
+    assert picked.device == "/dev/sdb" and picked.labels == ("ROOT", "ROOT", "BOOT")
 
 
 @pytest.mark.parametrize("again", [

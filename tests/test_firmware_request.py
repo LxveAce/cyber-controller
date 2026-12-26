@@ -37,9 +37,12 @@ from src.core.firmware.request import (
     OnPort,
     OnUf2Volume,
     OwnFile,
+    PiImage,
     Probe,
     Request,
     Restore,
+    SystemImage,
+    TailsImage,
     Target,
     ask,
 )
@@ -60,7 +63,7 @@ def same_board() -> bool:
 
 
 COM7 = OnPort("COM7", same_board)
-PI = DriveImage("pi", of="pwnagotchi", name="pwnagotchi-64bit.img.xz")
+PI = PiImage("pwnagotchi", name="pwnagotchi-64bit.img.xz")
 
 
 class Asks(NamedTuple):
@@ -90,8 +93,8 @@ ASKS = {
     "a probe": Asks(Probe(), COM7, {"consent": {Confirm.REPLACES_FIRMWARE}}),
     "a Pi image": Asks(PI, OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     "an operating system from this computer": Asks(
-        DriveImage("os", of="tails", local="C:/images/tails.img", sha256=DIGEST,
-                   signature="C:/images/tails.img.sig"),
+        SystemImage("tails", local="C:/images/tails.img", sha256=DIGEST,
+                    signature="C:/images/tails.img.sig"),
         OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     # One for each route and option that asks for a job today, with what it can say of it.
     "/api/flash, every choice": Asks(
@@ -109,27 +112,26 @@ ASKS = {
     "/api/erase": Asks(Erase(), COM7, {"consent": (Confirm.ERASES_BOARD,)}),
     "/api/board/cyd": Asks(Probe(), COM7, {"consent": frozenset({Confirm.REPLACES_FIRMWARE})}),
     "/api/sd/write": Asks(
-        DriveImage("pi", of="raspyjack", name="raspyjack.img.gz"), OnDrive(DRIVE),
+        PiImage("raspyjack", name="raspyjack.img.gz"), OnDrive(DRIVE),
         {"consent": {Confirm.ERASES_DRIVE}}),
     "/api/os/work, resolved": Asks(
-        DriveImage("os", of="kali"), OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
+        SystemImage("kali"), OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     "/api/os/work, pinned": Asks(
-        DriveImage("os", of="arch", pinned=True), OnDrive(DRIVE),
+        SystemImage("arch", pinned=True), OnDrive(DRIVE),
         {"consent": {Confirm.ERASES_DRIVE}}),
     "/api/os/work, local": Asks(
-        DriveImage("os", of="parrot", pinned=True, local="/home/me/parrot.iso"), OnDrive(DRIVE),
+        SystemImage("parrot", pinned=True, local="/home/me/parrot.iso"), OnDrive(DRIVE),
         {"consent": {Confirm.ERASES_DRIVE, Confirm.UNVERIFIED_IMAGE}}),
     "--flash-os": Asks(
-        DriveImage("os", of="kali", pinned=True, local="kali.iso", signature="kali.iso.sig"),
+        SystemImage("kali", pinned=True, local="kali.iso", signature="kali.iso.sig"),
         OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE, Confirm.UNVERIFIED_IMAGE}}),
     "--flash-os, Tails of the catalogue": Asks(
-        DriveImage("os", of="tails", pinned=True), OnDrive(DRIVE),
+        SystemImage("tails", pinned=True), OnDrive(DRIVE),
         {"consent": {Confirm.ERASES_DRIVE}}),
     "--flash-tails": Asks(
-        DriveImage("tails", of="tails"), OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
+        TailsImage(), OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     "--flash-tails, an image from this computer": Asks(
-        DriveImage("tails", of="tails", local="tails.img", sha256=DIGEST,
-                   signature="tails.img.sig"),
+        TailsImage(local="tails.img", sha256=DIGEST, signature="tails.img.sig"),
         OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     "a batch": Asks(Firmware("marauder", mode="app", erase_first=True), OnPort("COM8")),
 }
@@ -172,12 +174,13 @@ def test_ask_opens_nothing_and_logs_nothing(monkeypatch, caplog):
 
 
 JOBS = {Firmware: Firmware("marauder"), OwnFile: OwnFile("mine.bin", DIGEST), Backup: Backup(),
-        Restore: Restore("board.bin", DIGEST), Erase: Erase(), Probe: Probe(), DriveImage: PI}
+        Restore: Restore("board.bin", DIGEST), Erase: Erase(), Probe: Probe(),
+        PiImage: PI, SystemImage: SystemImage("tails"), TailsImage: TailsImage()}
 TARGETS = {OnPort: COM7, OnDrive: OnDrive(DRIVE), OnUf2Volume: OnUf2Volume(),
            FoundByTool: FoundByTool()}
 TOGETHER = {(Firmware, OnPort), (Firmware, OnUf2Volume), (Firmware, FoundByTool),
             (OwnFile, OnPort), (Backup, OnPort), (Restore, OnPort), (Erase, OnPort),
-            (Probe, OnPort), (DriveImage, OnDrive)}
+            (Probe, OnPort), (PiImage, OnDrive), (SystemImage, OnDrive), (TailsImage, OnDrive)}
 
 
 def refused(job, target, **rest) -> NotAsked:
@@ -186,7 +189,8 @@ def refused(job, target, **rest) -> NotAsked:
     return why.value
 
 
-def test_there_are_seven_jobs_and_four_targets():
+def test_there_are_nine_jobs_and_four_targets():
+    assert get_args(DriveImage) == (PiImage, SystemImage, TailsImage)
     assert get_args(Job) == tuple(JOBS)
     assert get_args(Target) == tuple(TARGETS)
 
@@ -197,7 +201,15 @@ def test_a_job_goes_to_its_own_targets_only(job, target):
     if (job, target) in TOGETHER:
         assert ask(JOBS[job], TARGETS[target], work_id="4f1c22aa").consent == frozenset()
     else:
-        assert refused(JOBS[job], TARGETS[target]).field == "target"
+        why = refused(JOBS[job], TARGETS[target])
+        assert why.field == "target"
+        if job is Firmware:
+            assert why.problem == (
+                "Choose a serial port or a UF2 drive, or let the tool find the board.")
+        elif (job, OnDrive) in TOGETHER:
+            assert why.problem == "Choose a drive for this job."
+        else:
+            assert why.problem == "Choose a serial port for this job."
 
 
 class MyErase(Erase):
@@ -221,7 +233,7 @@ class MyWords(list):
 
 
 @pytest.mark.parametrize("job", [MyErase(), Erase, {"job": "erase"}, "erase", None, COM7])
-def test_a_job_is_exactly_one_of_the_seven(job):
+def test_a_job_is_exactly_one_of_the_nine(job):
     assert refused(job, COM7).field == "job"
 
 
@@ -286,23 +298,19 @@ HELD_TO = [
     ("job.name", RESTORE, ["board.bin", " "], [*NO_TEXT, "", "a/b.bin", "board\x00.bin"]),
     ("job.sha256", RESTORE, [DIGEST], [None, *NO_HASH]),
     ("target.drive", IMAGE, [DRIVE], [CARD, None, DRIVE.device, MyDrive.from_card(CARD)]),
-    ("job.kind", IMAGE, ["pi"], ["", "Pi", "file", Word("pi"), None, 1]),
-    ("job.kind", SYSTEM, ["os", "tails"], ["Tails", Word("tails")]),
     ("job.of", IMAGE, ["pwnagotchi"], NO_NAME),
     ("job.name", IMAGE, ["a.img.xz", "x" * 255], [*NO_NAME, "x" * 256]),
     ("job.read_back", IMAGE, [True, False], NO_FLAG),
+    ("job.of", SYSTEM, ["tails", "kali"], NO_NAME),
     ("job.local", SYSTEM, ["", "C:/images/a b.img", " ", "tails.img"], [*NO_TEXT, "a\x00.img"]),
     ("job.pinned", SYSTEM, [True, False], NO_FLAG),
     ("job.read_back", SYSTEM, [True, False], NO_FLAG),
     ("job.sha256", SYSTEM, [None, DIGEST], NO_HASH),
     ("job.signature", SYSTEM, ["", "a.sig"], [*NO_TEXT, "a\x00.sig"]),
-    ("job.of", TAILS, ["tails"], [*NO_NAME, "kali", "Tails", "tails.img"]),
-    ("job.name", TAILS, [""], ["tails.img"]),
-    ("job.local", TAILS, ["", "tails.img"], ["a\x00.img"]),
-    ("job.pinned", TAILS, [False], [True]),
+    ("job.local", TAILS, ["", "tails.img"], [*NO_TEXT, "a\x00.img"]),
     ("job.read_back", TAILS, [True, False], NO_FLAG),
     ("job.sha256", TAILS, [None, DIGEST], NO_HASH),
-    ("job.signature", TAILS, ["", "a.sig"], ["a\x00.sig"]),
+    ("job.signature", TAILS, ["", "a.sig"], [*NO_TEXT, "a\x00.sig"]),
     ("work_id", FLASH, ["4f1c22aa", "a b"], [*NO_TEXT, "", "a\nb"]),
     ("baud", FLASH, [None, 1, 921600], [*NO_NUMBER, 0, -1, "921600"]),
     ("network", FLASH, [True, False], NO_FLAG),
@@ -324,7 +332,7 @@ SENTENCES = {
     "Choose a drive from the list.",
     "Choose an image of the release.",
     "Choose a serial port for the backup, or turn the backup off.",
-    "Leave this out for this kind of image.",
+    "Choose a serial port for this job and its backup. Leave out the drive.",
     "Use text.",
     "Do not leave this empty.",
     "Use at most 255 characters.",
@@ -339,8 +347,6 @@ SENTENCES = {
     "Use 0 or a higher multiple of 0x1000.",
     "Use a function, or leave this out.",
     "Use one of these words: app, full.",
-    "Use one of these words: pi, os, tails.",
-    "Use tails here. The Tails feed has no other system.",
     "Give a list of the confirmations that the app asks for.",
 }
 #: What is refused beside the values of HELD_TO, by its field.
@@ -351,8 +357,7 @@ NOT_TOGETHER = [
     ("target", Asks(Firmware("marauder"), OnDrive(DRIVE))),
     ("job.pre_backup", Asks(Firmware("marauder", pre_backup=True), OnUf2Volume())),
     ("job.name", Asks(replace(PI, name=""), OnDrive(DRIVE))),
-    ("job.local", Asks(replace(PI, local="a.img"), OnDrive(DRIVE))),
-    ("job.name", Asks(DriveImage("os", of="arch", name="a.img"), OnDrive(DRIVE))),
+    ("target", Asks(Firmware("marauder", pre_backup=True), OnDrive(DRIVE))),
 ]
 
 
@@ -419,29 +424,54 @@ def test_every_value_is_held_to_something():
 
 @pytest.mark.parametrize("target", [OnUf2Volume(), FoundByTool()])
 def test_a_backup_comes_first_only_on_a_port(target):
-    assert refused(Firmware("meshtastic", pre_backup=True), target).field == "job.pre_backup"
+    why = refused(Firmware("meshtastic", pre_backup=True), target)
+    assert why.field == "job.pre_backup"
+    assert why.problem == "Choose a serial port for the backup, or turn the backup off."
 
 
-@pytest.mark.parametrize(("name", "value"), [
-    ("local", "a.img"), ("pinned", True), ("sha256", DIGEST), ("signature", "a.sig")])
-def test_what_is_said_of_an_operating_system_is_not_said_of_a_pi_image(name, value):
-    assert refused(replace(PI, **{name: value}), OnDrive(DRIVE)).field == f"job.{name}"
+def test_a_drive_cannot_take_a_firmware_backup():
+    why = refused(Firmware("meshtastic", pre_backup=True), OnDrive(DRIVE))
+    assert why.field == "target"
+    assert why.problem == "Choose a serial port for this job and its backup. Leave out the drive."
 
 
-def test_only_a_pi_image_has_a_name_and_it_needs_one():
-    assert refused(DriveImage("pi", of="pwnagotchi"), OnDrive(DRIVE)).field == "job.name"
-    assert refused(DriveImage("os", of="tails", name="tails.img"),
-                   OnDrive(DRIVE)).field == "job.name"
+@pytest.mark.parametrize(("job", "field", "value"), [
+    (PI, "local", "a.img"), (PI, "pinned", False), (PI, "sha256", "bad"),
+    (PI, "sha256", DIGEST), (PI, "signature", "a.sig"), (SYSTEM.job, "name", "a.img"),
+    (TAILS.job, "of", "tails"), (TAILS.job, "name", " tails.img"), (TAILS.job, "pinned", False)])
+def test_an_unexpected_field_is_refused_before_its_value_is_checked(job, field, value):
+    with pytest.raises(TypeError, match=field):
+        replace(job, **{field: value})
 
 
-@pytest.mark.parametrize("said", [
-    {}, {"local": "tails.img"}, {"local": "tails.img", "sha256": DIGEST, "signature": "a.sig"}])
-def test_the_two_ways_to_a_tails_stick_are_two_requests(said):
-    """They prepare it differently, so what was asked has to say which."""
-    catalogue, feed = (
-        ask(DriveImage(kind, of="tails", **said), OnDrive(DRIVE), work_id="4f1c22aa")
-        for kind in ("os", "tails"))
+@pytest.mark.parametrize(("image", "required", "defaults"), [
+    (PiImage, ("pi", "pi.img"), {"read_back": True}),
+    (SystemImage, ("tails",), {"local": "", "pinned": False, "sha256": None,
+                              "signature": "", "read_back": True}),
+    (TailsImage, (), {"local": "", "sha256": None, "signature": "", "read_back": True})])
+def test_image_options_are_keyword_only(image, required, defaults):
+    job = image(*required)
+    assert {f.name: getattr(job, f.name) for f in fields(job) if f.kw_only} == defaults
+    assert job.read_back is True
+    with pytest.raises(TypeError):
+        image(*required, False)
 
+
+def test_a_pi_image_needs_a_release_name():
+    with pytest.raises(TypeError, match="name"):
+        PiImage("pi")
+    assert refused(PiImage("pi", ""), OnDrive(DRIVE)).problem == "Choose an image of the release."
+
+
+@pytest.mark.parametrize(("local", "sha256", "signature", "read_back"), product(
+    ["", "tails.img"], [None, DIGEST], ["", "a.sig"], [True, False]))
+def test_the_two_ways_to_a_tails_stick_are_two_requests(local, sha256, signature, read_back):
+    options = dict(local=local, sha256=sha256, signature=signature, read_back=read_back)
+    target = OnDrive(DRIVE)
+    catalogue = ask(SystemImage("tails", **options), target, work_id="4f1c22aa")
+    feed = ask(TailsImage(**options), target, work_id="4f1c22aa")
+
+    assert type(catalogue.job) is SystemImage and type(feed.job) is TailsImage
     assert catalogue != feed
 
 
@@ -481,7 +511,6 @@ SECRET = "hunter2"
     ("job.name", FILE, f"C:/Users/{SECRET}/mine.bin"),
     ("job.sha256", FILE, SECRET.ljust(64, "0")),
     ("job.label", BACKUP, SECRET * 80),
-    ("job.kind", IMAGE, SECRET),
     ("job.of", IMAGE, SECRET + " "),
     ("job.local", SYSTEM, f"C:/Users/{SECRET}/a.img\x00"),
     ("job.signature", SYSTEM, f"C:/Users/{SECRET}/a.sig\x00"),

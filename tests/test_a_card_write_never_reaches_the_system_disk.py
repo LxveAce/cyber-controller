@@ -20,7 +20,7 @@ import pytest
 
 from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
-from src.core.firmware.request import DriveImage, OnDrive, ask
+from src.core.firmware.request import OnDrive, SystemImage, ask
 
 # The suite's guard replaces the platform detectors with ones that list nothing; these tests
 # put the real ones back so the record shapes come from the detectors themselves.
@@ -178,7 +178,7 @@ def test_each_drive_that_is_listed_can_be_chosen_and_asked_for(monkeypatch, syst
     assert target.fixed is fixed
     # The web keeps the list in its session, which goes through JSON.
     assert sd.DriveTarget.from_card(json.loads(json.dumps(card))) == target
-    made = ask(DriveImage("os", of="arch"), OnDrive(target), work_id="4f1c22aa")
+    made = ask(SystemImage("arch"), OnDrive(target), work_id="4f1c22aa")
     assert made.target.drive is target
 
 
