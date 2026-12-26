@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import threading
@@ -108,7 +109,7 @@ def test_a_line_of_the_write_shows_in_every_kind_of_end_that_it_began(ran, said)
     ("No port P1",),
     ("Connecting...", "Chip is demo2", "Wrong chip"),
     ("", "Connecting...", "  ", "No port P1"),
-    ("Wrong chip", "No port P1", "", "Connecting..."),
+    ("Connecting...", "Wrong chip", "No port P1", ""),
 ])
 def test_only_a_tool_that_ended_by_itself_and_said_so_stopped_before_its_write(ran, said):
     commit = commit_of(RAN[ran](said), STAGES, SEND)
@@ -128,6 +129,7 @@ def test_only_a_tool_that_ended_by_itself_and_said_so_stopped_before_its_write(r
     ("Wrong chip", "Block 1 ", "sent"),
     ("A line with No port P1 in it",),
     ("Block 1 sent and more",),
+    ("Wrong chip", "No port P1", "", "Connecting..."),
     ("Connecting...", " No port P1 "),
     ("Connecting... ", "No port P1"),
 ])
@@ -175,6 +177,83 @@ def test_a_record_that_is_logged_shows_no_line_as_it_was_printed():
     end = Ended(1, ("app.bin",), printed=(RawLine("C:/Users/Robin/app.bin", True),))
 
     assert "Robin" not in f"{end!r} {end}"
+
+
+@pytest.mark.parametrize("ran", RAN)
+def test_a_line_of_the_write_is_seen_in_every_place(ran):
+    """Also after a stop, where nothing of the write is to come any more."""
+    for said in (("Block 1 sent", "Wrong chip"), ("Wrong chip", "Block 1 sent")):
+        assert observed_in(RAN[ran](said), STAGES, SEND) == "nothing_told"
+        assert commit_of(RAN[ran](said), STAGES, SEND) is Commit.BEGUN
+
+
+#: A tool that takes a backup, restarts the board into its loader, sends the image and restores the
+#: backup. It prints the names of the files on the board as they are.
+LOADS = Stages(
+    before=(r"\[app\] Installing \S+\.\.\.", r"\[dev\] (?:Backup|Read|Restart into loader) START",
+            r"\[dev\] Backup SUCCESS", r"\[dev\] Read .+ SUCCESS"),
+    writing=(r"\[dev\] Restore .+ SUCCESS",),
+    stopped_before=(r"The image cannot be opened\.", r"\[dev\] Restart into loader ERROR: .+",
+                    r"\[dev\] Backup ERROR: .+"),
+    after_stop=(r"\[dev\] Install ERROR: .+", r"\[app\] An error has occurred: .+"))
+BEGINS = ("[app] Installing image.bin...",)
+BACKED_UP = (*BEGINS, "[dev] Backup START", "[dev] Read notes.txt SUCCESS", "[dev] Backup SUCCESS")
+LAST_WORDS = ("[dev] Install ERROR: it failed", "[app] An error has occurred: it failed. Exiting.")
+
+
+@pytest.mark.parametrize("said, commit", [
+    ((*BEGINS, "The image cannot be opened.", *LAST_WORDS), Commit.NOT_BEGUN),
+    ((*BACKED_UP, "[dev] Restart into loader START",
+      "[dev] Restart into loader ERROR: the board did not come back", *LAST_WORDS),
+     Commit.NOT_BEGUN),
+    ((*BEGINS, "[dev] Backup START", "[dev] Backup ERROR: a file could not be read", *LAST_WORDS),
+     Commit.NOT_BEGUN),
+    ((*BEGINS, "Another program holds the port", *LAST_WORDS), Commit.NOT_TOLD),
+    ((*BACKED_UP, "[dev] Send ERROR: it failed", *LAST_WORDS), Commit.NOT_TOLD),
+    ((*BACKED_UP, "[dev] Restart into loader START", *LAST_WORDS), Commit.NOT_TOLD),
+    ((*BEGINS, "[dev] Backup START", "[dev] Read a", "The image cannot be opened.", "b SUCCESS",
+      "[dev] Backup SUCCESS", "[dev] Restart into loader START", *LAST_WORDS), Commit.NOT_TOLD),
+], ids=["the image will not open", "the board never came back", "the backup failed",
+        "another program holds the port", "a general error", "the board was lost as it was sent",
+        "a name with line ends, then the board was lost"])
+def test_a_whole_run_is_read_in_the_order_of_its_lines(said, commit):
+    stages = {"install": LOADS}
+
+    assert commit_of(ended(1, said), stages, ("loader", "install")) is commit
+
+
+def test_a_tool_that_goes_on_after_a_stop_has_not_stopped():
+    """The name of a file on the board holds two line ends, and each piece reads like a line the
+    table knows. The board was lost as the image was sent."""
+    said = (*BEGINS, "[dev] Backup START", "[dev] Read a SUCCESS", "The image cannot be opened.",
+            "[dev] Read b SUCCESS", "[dev] Backup SUCCESS", "[dev] Restart into loader START",
+            *LAST_WORDS)
+    known = LOADS.before + LOADS.stopped_before + LOADS.after_stop
+
+    assert all(any(re.fullmatch(pattern, line) for pattern in known) for line in said)
+    assert commit_of(ended(1, said), {"install": LOADS}, ("loader", "install")) is Commit.NOT_TOLD
+
+
+@pytest.mark.parametrize("said", [
+    (*LAST_WORDS, "The image cannot be opened."),
+    (*BEGINS, LAST_WORDS[0], "The image cannot be opened.", LAST_WORDS[1]),
+    (*BEGINS, *LAST_WORDS),
+], ids=["first", "in between", "with no stop"])
+def test_a_line_that_comes_after_a_stop_does_not_come_before_one(said):
+    end = ended(1, said)
+
+    assert commit_of(end, {"install": LOADS}, ("loader", "install")) is Commit.NOT_TOLD
+    assert observed_in(end, {"install": LOADS}, ("loader", "install")) == "no_write_seen"
+
+
+def test_a_table_that_names_nothing_after_a_stop_takes_nothing_there():
+    stages = {"install": replace(LOADS, after_stop=())}
+    stopped = (*BEGINS, "The image cannot be opened.")
+
+    assert Stages().after_stop == ()
+    assert commit_of(ended(1, stopped), stages, ("loader", "install")) is Commit.NOT_BEGUN
+    assert commit_of(ended(1, (*stopped, *LAST_WORDS)), stages, ("loader", "install")) is (
+        Commit.NOT_TOLD)
 
 
 @pytest.mark.parametrize("ran", RAN)

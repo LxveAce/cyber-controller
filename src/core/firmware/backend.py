@@ -50,6 +50,9 @@ class Stages:
     before: tuple[str, ...] = ()
     writing: tuple[str, ...] = ()
     stopped_before: tuple[str, ...] = ()
+    #: What it prints after it has stopped, such as a last word on the error. A line of ``before``
+    #: does not stand for one: a tool that goes on after its stop line has not stopped.
+    after_stop: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

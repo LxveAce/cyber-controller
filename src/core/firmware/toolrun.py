@@ -439,8 +439,11 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
     A line that tells of a write counts in every kind of end, also one that was cut off or could not
     be read to its last byte. Such a line shows nothing else. That no line of a write came proves
     nothing. Only a tool that ended by itself, was seen gone and said that it stopped before its
-    write shows that none had begun, and only where the table knows every line it printed, those
-    after the stop too: a line it does not know may tell of a write."""
+    write shows that none had begun, and only where the table knows every line it printed in its
+    place: up to the first stop one from before the write, and from there on one of a stop or one
+    that comes after it. A line it does not know may tell of a write, and a line from before the
+    write that comes after a stop shows a tool that went on. What reads like a stop can be the name
+    of a file with a line end in it."""
     if isinstance(end, NotStarted | StoppedBeforeStart):
         return Commit.NOT_BEGUN
     table = _table_of(stages, command)
@@ -449,9 +452,11 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
     lines = _lines(end)
     if any(_fits(line, table.writing) for line in lines):
         return Commit.BEGUN
-    if (isinstance(end, Ended) and any(_fits(line, table.stopped_before) for line in lines)
-            and all(_read_whole(line) and _fits(line, table.before + table.stopped_before)
-                    for line in lines)):
+    stop = next((at for at, line in enumerate(lines) if _fits(line, table.stopped_before)), None)
+    if (isinstance(end, Ended) and stop is not None and all(map(_read_whole, lines))
+            and all(_fits(line, table.before) for line in lines[:stop])
+            and all(_fits(line, table.stopped_before + table.after_stop)
+                    for line in lines[stop:])):
         return Commit.NOT_BEGUN
     return Commit.NOT_TOLD
 
@@ -460,7 +465,10 @@ def observed_in(end: ToolEnd, stages: Mapping[str, Stages] | None,
                 command: Sequence[str]) -> Literal["no_write_seen", "nothing_told"]:
     """What was seen of the write where ``commit_of`` cannot tell. "no_write_seen" needs a table
     for *command* and all that the tool printed up to its last look, each line read to its end. A
-    tool that was not seen gone may have printed more since."""
+    tool that was not seen gone may have printed more since.
+
+    Unlike there, the order of the lines counts for nothing: a line of a write is looked for in
+    every place, after a stop as well, and to pass over any of them would be the less careful."""
     table = _table_of(stages, command)
     if table is None or isinstance(end, NotStarted | StoppedBeforeStart):
         return "nothing_told"
