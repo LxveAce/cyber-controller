@@ -192,17 +192,17 @@ def test_a_taken_name_in_a_file_of_shape_two_is_told_at_its_own_key(shipped, you
 
 
 def test_a_persons_file_does_not_step_into_the_place_of_a_broken_one(shipped, yours):
-    old(shipped, "alpha.json", flash_cmd=1)
-    new(yours, "Alpha.json")
+    old(shipped, "Alpha.json", flash_cmd=1)
+    new(yours, "alpha.json")
     old(yours, "mine.json", id="ALPHA")
     reg = load(shipped, yours)
 
     assert dict(reg.profiles) == {}
     assert told(reg) == [
-        ("alpha.json", "flash_cmd", "is not a known key"),
-        ("Alpha.json", "", "has the name of the app's own alpha.json. Give it another one"),
-        ("mine.json", "id", "is what the app's own alpha.json goes by")]
-    assert reg.find("alpha") is reg.errors[0]
+        ("Alpha.json", "flash_cmd", "is not a known key"),
+        ("alpha.json", "", "has the name of the app's own Alpha.json. Give it another one"),
+        ("mine.json", "id", "is what the app's own Alpha.json goes by")]
+    assert reg.find("Alpha") is reg.errors[0]
 
 
 def test_a_broken_file_of_the_app_takes_no_name_from_another_of_its_own(shipped):

@@ -689,6 +689,9 @@ def test_a_key_that_shape_two_does_not_know_is_refused_by_its_name(old, steps, v
     ("support_files.by_board", SECRET), ("support_files.by_board.sets", SECRET),
     ("support_files.by_board.sets[0]", SECRET),
     ("support_files.by_board.sets[0].flash_freq", SECRET),
+    # A text can be searched and counted through, and a number cannot.
+    ("support_files.by_board.sets", 5), ("support_files.by_board.sets[0]", 5),
+    ("resolver_params.chip_uf2_boards", 5),
     ("resolver_params.api_url", 5), ("resolver_params.asset_match.expand", SECRET),
     ("resolver_params.chip_uf2_boards", SECRET),
     ("resolver_params.chip_uf2_boards.emit.method", 5),
