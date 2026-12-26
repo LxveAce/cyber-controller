@@ -188,7 +188,7 @@ test("the card says where downloads are kept, by the names the core gives that f
   // Where the core keeps downloads: a folder of this name, in the app's own folder under home.
   const core = name => fs.readFileSync(path.join(__dirname, "../src/core", name), "utf8");
   const store = /^_STORE = kept_files\.Kept\("([^"]+)"/m.exec(core("downloads.py"));
-  const appFolder = /os\.path\.expanduser\("~"\), "([^"]+)", self\.name\)/.exec(core("kept_files.py"));
+  const appFolder = /^ROOT_NAME = "([^"]+)"/m.exec(core("storage/paths.py"));
   assert(store && appFolder, "the core no longer names the folder of its downloads this way");
 
   assert(words.includes("the " + store[1] + " folder inside " + appFolder[1] + " in your home folder"), words);

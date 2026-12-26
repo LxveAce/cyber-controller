@@ -49,6 +49,8 @@ ON_CONFIG_DIR = {
 }
 #: The one function that hands on a name it was given.
 HANDS_ON = ("src/core/backends/sd_backend.py", "private_cache_dir")
+#: The folder's name as a whole part of a path, alone or inside a longer one.
+SPELLED = re.compile(r"(?:^|[/\\])" + re.escape(paths.ROOT_NAME) + r"(?:[/\\]|$)")
 VARIABLE = re.compile(r"CC_[A-Z0-9_]+_DIR|CC_DATA_WITHIN|CC_GATE_CONFIG")
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -74,13 +76,16 @@ def sources() -> dict[str, ast.Module]:
 
 
 def constants(name: str, tree: ast.Module, wanted) -> Iterator[str]:
+    # A text that is a statement of its own, as a docstring is, reaches no path.
+    words = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and wanted(node.value):
+        if (isinstance(node, ast.Constant) and isinstance(node.value, str) and wanted(node.value)
+                and id(node) not in words):
             yield f"{name}:{node.lineno}: {node.value}"
 
 
 def spelled_roots(name: str, tree: ast.Module) -> Iterator[str]:
-    return constants(name, tree, lambda text: text == paths.ROOT_NAME)
+    return constants(name, tree, SPELLED.search)
 
 
 def spelled_variables(name: str, tree: ast.Module) -> Iterator[str]:
@@ -244,6 +249,10 @@ def test_a_fault_in_the_owner_is_seen(line):
 
 @pytest.mark.parametrize("scan, source", [
     (spelled_roots, "HERE = Path.home() / '.cyber-controller'"),
+    (spelled_roots, "def f():\n    return Path.home() / '.cyber-controller/new'"),
+    (spelled_roots, "def f():\n    return os.path.expanduser('~/.cyber-controller/new')"),
+    (spelled_roots, "def f():\n    return f'{home}/.cyber-controller/new'"),
+    (spelled_roots, "def f():\n    return home + '\\\\.cyber-controller'"),
     (spelled_variables, "def f():\n    return os.environ.get('CC_TOOLS_DIR')"),
     (spelled_variables, "NAMES = ('CC_GATE_CONFIG',)"),
     (spelled_variables, "x = 'CC_DATA_WITHIN'"),
@@ -274,6 +283,8 @@ def test_a_place_that_goes_past_the_owner_is_seen(scan, source):
 
 
 @pytest.mark.parametrize("scan, source", [
+    (spelled_roots, "KEY_FILENAME = '.cyber-controller-key.json'"),
+    (spelled_roots, "def f():\n    '''Kept in ``~/.cyber-controller/new``, or in .cyber-controller'''"),
     (fixed_paths, "def f():\n    return paths.root()"),
     (fixed_paths, "class Store:\n    def folder(self):\n        return paths.kept('trails')"),
     (fixed_paths, "folder = lambda: paths.root()"),

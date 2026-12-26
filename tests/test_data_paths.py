@@ -25,6 +25,7 @@ from src import app  # noqa: E402
 from src.config import settings  # noqa: E402
 from src.core import (  # noqa: E402
     downloads,
+    firmware_artifact,
     firmware_vault,
     flash_core,
     install,
@@ -33,6 +34,7 @@ from src.core import (  # noqa: E402
     macro_recorder,
     map_tiles,
     node_provision,
+    os_work,
     qflipper_tool,
     tool_installer,
     wordlist_manager,
@@ -47,7 +49,7 @@ from src.security import (  # noqa: E402
     web_auth,
     web_lockout,
 )
-from src.ui.web import map_files_api  # noqa: E402
+from src.ui.web import firmware_files_api, map_files_api  # noqa: E402
 
 RECORD = json.loads((Path(__file__).parent / "data_paths.json").read_text(encoding="utf-8"))
 ROOT_NAME = RECORD["root"]
@@ -83,6 +85,29 @@ def _kept(name: str) -> Door:
 
 def _cache(name: str) -> Door:
     return Door(lambda: sd_backend.private_cache_dir(name, lambda _line: None), name, gives=str)
+
+
+def _note_folder() -> Path:
+    """Where the note lies that says a drive was left half written."""
+    work = os_work.OSWorkService(lambda _event: None)
+    return work._note_path({"medium_id": "a disk of a test", "size": 1}).parent
+
+
+def _offline_check_folder() -> Path:
+    """The folder the offline check of a firmware definition looks for its files in."""
+    asked = []
+
+    def stop(home: Path, _relative: str) -> None:
+        asked.append(home)
+        raise firmware_artifact.FirmwareArtifactError
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(firmware_files_api.profile_loader, "why_no_file", lambda _profile: None)
+        patch.setattr(firmware_files_api, "_payload_pins", lambda _profile: {"a.bin": "0" * 64})
+        patch.setattr(firmware_artifact, "_assert_no_symlink_ancestors", stop)
+        firmware_files_api._payload_status({"resolver": "pinned_release"})
+    folder, = asked
+    return folder
 
 
 #: The record's family of folders for the images of systems, by one of its names.
@@ -144,6 +169,8 @@ DOORS = {
     "flash_core.cache_dir": Door(flash_core.cache_dir, "downloads", gives=str),
     "adb_backend.cache_dir": Door(adb_backend.cache_dir, "rayhunter-downloads", gives=str),
     "map_files_api._camera_folder": Door(map_files_api._camera_folder, "flock"),
+    "OSWorkService._note_path folder": Door(_note_folder, "os-writes"),
+    "firmware_files_api offline check": Door(_offline_check_folder, ""),
     **{f"private_cache_dir({name})": _cache(CACHE_NAMES.get(name, name))
        for name in RECORD["caches"]},
 }
@@ -202,8 +229,8 @@ def test_every_place_of_the_record_is_reached_by_a_door():
     reached = {door.place for door in DOORS.values()}
     recorded = {*PLACES, *RECORD["kept"], *(CACHE_NAMES.get(n, n) for n in RECORD["caches"]), ""}
     assert len(PLACES) == 25 and len(VARIABLES) == 14
-    # These two are asked for inside a longer job, and are held by the tests of that job.
-    assert recorded - reached == {"os-writes", "os-images"}
+    # This one is asked for inside a request, and tests/workspace/test_wire_disks.py holds it.
+    assert recorded - reached == {"os-images"}
     assert reached <= recorded
 
 

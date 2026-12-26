@@ -37,7 +37,8 @@ ASKS = {
     "qflipper_tool.default_qflipper_dir", "wordlist_manager.default_wordlist_dir",
     "map_tiles.default_cache_root", "node_provision._lock_dir", "audit_trail.default_path",
     "log_files.folder", "app._default_log_file", "downloads.folder", "flash_core.cache_dir",
-    "adb_backend.cache_dir", "map_files_api._camera_folder",
+    "adb_backend.cache_dir", "map_files_api._camera_folder", "OSWorkService._note_path folder",
+    "firmware_files_api offline check",
     "Kept(backups).folder", "Kept(downloads).folder", "Kept(firmware-files).folder",
     "Kept(flock).folder", "Kept(map-exports).folder", "Kept(map-tiles).folder",
     "Kept(rayhunter-downloads).folder", "Kept(releases).folder", "Kept(trails).folder",
@@ -395,22 +396,39 @@ def test_the_limit_is_the_folders_of_the_run():
     assert paths.current().within == tuple(map(Path, folders["within"]))
 
 
+def run_alone(folder: Path, source: str, *words: str, **changed: str
+              ) -> subprocess.CompletedProcess:
+    """Run a test file of *source* that does not import ``conftest`` itself. That import would
+    load the file a second time and set the limit again."""
+    written = folder / "test_first.py"
+    written.write_text(source, encoding="utf-8")
+    search = os.pathsep.join((str(ROOT), str(ROOT / "tests")))
+    return python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest", "-o",
+                  "addopts=", f"--rootdir={folder}", *words, str(written), PYTHONPATH=search,
+                  **changed)
+
+
 def test_a_run_that_is_told_where_to_work_may_keep_data_there(tmp_path):
     # Its folder for ``tmp_path`` lies outside its own. What the shell left set goes all the same.
-    given = tmp_path / "base"
-    done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=",
-                  f"--basetemp={given}",
+    base = f"--basetemp={tmp_path / 'base'}"
+    left = {"CC_DATA_DIR": "left-set", "CC_DATA_WITHIN": str(tmp_path / "left-set")}
+    done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "addopts=", base,
                   "tests/test_data_root.py::test_the_fixture_gives_the_folder_the_owner_answers",
-                  "tests/test_data_root.py::test_the_limit_is_the_folders_of_the_run",
-                  CC_DATA_DIR="left-set", CC_DATA_WITHIN=str(tmp_path / "left-set"))
+                  "tests/test_data_root.py::test_the_limit_is_the_folders_of_the_run", **left)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "2 passed" in done.stdout
+
+    done = run_alone(tmp_path, "from src.core.storage import paths\n\n\n"
+                               "def test_first(data_root):\n"
+                               "    assert paths.root() == data_root\n", base, **left)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "1 passed" in done.stdout
 
 
 def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
     # The first test of a run that loads none of the eight modules itself.
-    written = tmp_path / "test_first.py"
-    written.write_text(
+    done = run_alone(
+        tmp_path,
         "import json, sys\nfrom pathlib import Path\n\n"
         f"NAMES = json.loads({json.dumps(json.dumps({m: list(n) for m, n in NAMES.items()}))})\n\n\n"
         "def test_first(data_root):\n"
@@ -418,11 +436,7 @@ def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
         "    for module, names in NAMES.items():\n"
         "        for name in names:\n"
         "            path = getattr(importlib.import_module(module), name)\n"
-        "            assert path.is_relative_to(Path.home()), (module, name, path)\n",
-        encoding="utf-8")
-    search = os.pathsep.join((str(ROOT), str(ROOT / "tests")))
-    done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest", "-o",
-                  "addopts=", f"--rootdir={tmp_path}", str(written), PYTHONPATH=search)
+        "            assert path.is_relative_to(Path.home()), (module, name, path)\n")
     assert done.returncode == 0, done.stdout + done.stderr
 
 
