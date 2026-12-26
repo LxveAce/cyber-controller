@@ -199,14 +199,14 @@
         timeout = win.setTimeout(flush, 0);
       }
     }
-    host.addEventListener("pointerdown", () => {
+    function press() {
       win.clearTimeout(timeout);
       pressing = true;
       timeout = win.setTimeout(flush, 2000);
-    }, {capture: true, signal: listeners.signal});
-    for (const event of ["pointerup", "pointercancel"]) {
-      win.addEventListener(event, release, {capture: true, signal: listeners.signal});
     }
+    const ends = ["pointerup", "pointercancel"];
+    host.addEventListener("pointerdown", press, {capture: true});
+    for (const event of ends) win.addEventListener(event, release, {capture: true});
     // Orders edits and sends. Two of them can share a millisecond, so no clock is read.
     let ticks = 0;
     const tick = () => ++ticks;
@@ -1236,6 +1236,8 @@
       unmount() {
         closed = true;
         listeners.abort();
+        host.removeEventListener("pointerdown", press, {capture: true});
+        for (const event of ends) win.removeEventListener(event, release, {capture: true});
         unmountTimers();
         win.clearTimeout(timeout);
         waiting.clear();

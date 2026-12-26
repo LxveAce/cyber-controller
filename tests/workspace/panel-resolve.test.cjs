@@ -3,7 +3,7 @@
 // Where each field of a request comes from, and which arrangements a description can take.
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const {resolve, check, arrange, registered} = require("../../src/ui/web/workspace/kit/panel.js");
+const {resolve, check, arrange, registered, mounter} = require("../../src/ui/web/workspace/kit/panel.js");
 
 const field = (name, nullable = false) => ({name, label: name, type: "text", nullable,
   missing: "Enter " + name + "."});
@@ -108,4 +108,24 @@ test("the table supplies a sift even after its sort and filter are cleared", () 
     assert.deepEqual(result.request, {sift});
     assert.equal(result.sources.sift.from, "table");
   }
+});
+
+test("closing during a press removes pointer listeners even when the engine ignores signal", () => {
+  const {getEventListeners} = require("node:events");
+  class Target extends EventTarget {
+    addEventListener(name, fn, options) {
+      super.addEventListener(name, fn, {capture: options === true || !!options?.capture});
+    }
+    replaceChildren() {}
+    append() {}
+  }
+  const win = Object.assign(new Target(), {clearTimeout, setTimeout});
+  const doc = Object.assign(new Target(), {defaultView: win, createElement: () => new Target()});
+  const host = Object.assign(new Target(), {ownerDocument: doc});
+  const mount = mounter({panels: [{name: "sample", commands: []}]}, "test", "sample");
+  const panel = mount(host, {revision: 1});
+  host.dispatchEvent(new Event("pointerdown"));
+  panel.unmount();
+  assert.deepEqual([getEventListeners(host, "pointerdown").length,
+    getEventListeners(win, "pointerup").length, getEventListeners(win, "pointercancel").length], [0, 0, 0]);
 });
