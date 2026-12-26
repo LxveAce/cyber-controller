@@ -36,6 +36,8 @@ _STATE_MARKERS = (
     "audit-trail.jsonl", "web_secret.key",
 )
 
+_VERSION_NAME = ".installed_version"
+
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 # Run a migration only when the upgrade crosses its boundary (from < boundary <= to).
@@ -123,7 +125,7 @@ def qm_import_dir() -> Path:
 
 
 def _version_file() -> Path:
-    return _CONFIG_DIR / ".installed_version"
+    return _CONFIG_DIR / _VERSION_NAME
 
 
 def has_existing_state() -> bool:
@@ -133,31 +135,42 @@ def has_existing_state() -> bool:
     return any((d / m).exists() for m in _STATE_MARKERS)
 
 
+def _is_the_apps(folder: Path) -> bool:
+    """Whether *folder* holds a file that only this app makes.
+
+    The version is noted at every start. The log is there before it, and in a copy that was made
+    without hidden files. No other name of the app's is proof: ``settings.json`` or ``captures``
+    can be another program's, and the app would read and write over them.
+    """
+    marks = (folder / _VERSION_NAME, paths.dir("logs", root=folder) / log_files.NAME)
+    return any(mark.is_file() and not mark.is_symlink() for mark in marks)
+
+
 def refuse_other_files(folder: Path) -> None:
     """Refuse the *folder* a person chose for the app's data when it is in use for something else.
-    A new or empty one is taken, and one with a file in it that only the app leaves there.
+    A new or empty one is taken, and one with a file in it that only the app makes.
 
     A start closes the folder and all that lies in it to every other account.
 
     Raises:
         paths.RootRefused: the folder holds other files, or cannot be read.
     """
-    # A first start that ends early may leave no more than its log or the version.
-    own = {*_STATE_MARKERS, _version_file().name}
-    log_file = paths.dir("logs", root=folder) / log_files.NAME
+    way_on = ""
     try:
         names = sorted(os.listdir(folder))
-        if not names or own.intersection(names) or log_file.exists():
+        if not names or _is_the_apps(folder):
             return
         why = (f"where other files already lie, \"{names[0]}\" among them. The app would close them "
                "to every other account")
+        way_on = (" If the folder is the app's own, from before version 1.4.0 or copied without its "
+                  f"hidden files, put an empty file named \"{_VERSION_NAME}\" in it and start again.")
     except FileNotFoundError:
         return
     except OSError as error:
         why = f"which cannot be read as a folder: {error.strerror or error}"
     raise paths.RootRefused(
         f"{paths.ROOT_VARIABLE} is set to \"{folder}\", {why}. Set it to the full path of a new or "
-        "empty folder, or clear it to use the folder in your home folder.")
+        f"empty folder, or clear it to use the folder in your home folder.{way_on}")
 
 
 def installed_version() -> str | None:

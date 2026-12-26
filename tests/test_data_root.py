@@ -235,10 +235,15 @@ def contents(folder: Path) -> dict[str, bytes | None]:
             for path in folder.rglob("*")}
 
 
+#: The files only the app makes in its folder. Any other name of its own can be another program's.
+SURE = [".installed_version", "logs/cyber-controller.log"]
+
+
 @pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
                          ids=["the usual log file", "a log file of its own"])
 @pytest.mark.parametrize("held", ["letter.txt", "Documents/letter.txt", "Downloads/a.bin",
-                                  "logs/another-program.log", "firmware_vault/mine.bin"])
+                                  "logs/another-program.log", "firmware_vault/mine.bin",
+                                  "captures/a.pcap", *install._STATE_MARKERS])
 def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
         tmp_path, monkeypatch, data_root, start, held, words):
     (data_root / held).parent.mkdir(parents=True, exist_ok=True)
@@ -278,14 +283,49 @@ def test_a_new_or_empty_folder_becomes_the_apps_and_is_taken_again(
     assert start(*words) == (0, [])
 
 
-@pytest.mark.parametrize("own", [*install._STATE_MARKERS, ".installed_version",
-                                 "logs/cyber-controller.log"])
-def test_a_folder_with_one_file_of_the_app_is_taken(data_root, start, own):
-    # A first start that ended early leaves only the log, and an old folder may have no version.
+@pytest.mark.parametrize("own", SURE)
+def test_a_folder_with_one_file_only_the_app_makes_is_taken(data_root, start, own):
     (data_root / own).parent.mkdir(parents=True, exist_ok=True)
     (data_root / own).write_bytes(b"")
     (data_root / "letter.txt").write_bytes(b"")
     assert start()[0] == 0
+
+
+@pytest.mark.parametrize("own", SURE)
+@pytest.mark.parametrize("kind", ["folder", "link"])
+def test_the_name_of_such_a_file_on_something_else_proves_nothing(
+        tmp_path, data_root, start, own, kind):
+    (data_root / own).parent.mkdir(parents=True, exist_ok=True)
+    if kind == "folder":
+        (data_root / own).mkdir()
+    else:
+        (tmp_path / "elsewhere").write_bytes(b"")
+        try:
+            (data_root / own).symlink_to(tmp_path / "elsewhere")
+        except OSError:
+            pytest.skip("this account may not make a link")
+    before = contents(tmp_path)
+
+    code, said = start()
+
+    assert code == 2 and said[0].startswith(f'CC_DATA_DIR is set to "{data_root}"')
+    assert contents(tmp_path) == before
+
+
+def test_a_folder_an_old_version_filled_is_taken_once_it_is_marked(data_root, start):
+    # The app has noted its version since 1.4.0, and a copy made without hidden files has no note.
+    data_root.mkdir()
+    (data_root / "settings.json").write_text('{"ui": {"theme": "dark"}}', encoding="utf-8")
+    code, said = start()
+    assert code == 2
+    assert 'put an empty file named ".installed_version" in it' in said[0]
+
+    (data_root / ".installed_version").touch()
+
+    assert start() == (0, [])
+    assert install.snapshot().outcome == "legacy", "what an old folder needs is still done"
+    assert install.installed_version() == install.__version__
+    assert (data_root / "settings.json").read_text(encoding="utf-8") == '{"ui": {"theme": "dark"}}'
 
 
 def test_the_usual_folder_is_not_asked_what_it_holds(tmp_path, monkeypatch, start):
