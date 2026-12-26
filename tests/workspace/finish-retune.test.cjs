@@ -16,7 +16,12 @@ async function prepare(t, options = {}) {
   const { page, live, pane, field, confirm, send, calls } = desk;
   const gaps = page.getByRole("region", { name: "WAV gap log" });
   const status = text => live.getByRole("status").filter({ hasText: text }).waitFor();
-  const tick = () => page.clock.fastForward(1000);
+  async function tick() {
+    const follow = page.waitForResponse(reply => reply.url().endsWith("/api/work/invoke") &&
+      reply.request().postDataJSON().id === "listen.follow");
+    await page.clock.fastForward(1000);
+    return (await (await follow).json()).result;
+  }
   const changes = () => calls.filter(call => call.id === "listen.retune" && call.status === 200);
   const source = options.logged ? gaps : pane;
   const finish = button(source, options.logged ? "Finish logged WAV" : "Finish recording");
@@ -30,7 +35,8 @@ async function prepare(t, options = {}) {
   await confirm();
   await finish.and(page.locator(":enabled")).waitFor();
   await send({ input: "samples" });
-  await tick();
+  const active = await tick();
+  assert.ok(active.record && active.recording);
   await status(/Receiving/);
   assert.match(await live.getByRole("status").filter({ hasText: /Receiving/ }).innerText(), /Receiving.*99500000 Hz/);
   await field.fill("99600000");
@@ -127,7 +133,7 @@ test("Menu tuning keeps the logged take and its result when playback fails", asy
 
 for (const withLog of [false, true]) {
   test("Stale review preserves Finish for " + (withLog ? "logged" : "session"), async t => {
-    const { page, live, finish, status, calls, confirm, changes, errors } =
+    const { page, live, finish, status, calls, confirm, changes, errors, tick, send } =
       await prepare(t, { logged: withLog, stale: true });
     await button(live, combined).press("Enter");
     await confirm();
@@ -136,11 +142,19 @@ for (const withLog of [false, true]) {
     const id = withLog ? "listen.finishLoggedAudio" : "listen.finishAudio";
     const response = page.waitForResponse(reply => reply.url().endsWith("/api/work/invoke") &&
       reply.request().postDataJSON().id === id);
-    await finish.press("Enter");
-    const result = await (await response).json();
-    assert.ok(result.result, result.error);
+    await send({ input: "hold" });
+    try {
+      await finish.press("Enter");
+      const result = await (await response).json();
+      assert.ok(result.result, result.error);
+      assert.equal(result.result.file, null);
+    } finally {
+      await send({ input: "release" });
+    }
     const request = calls.find(c => c.id === id).request;
-    if (!result.result.file) await page.clock.fastForward(1000);
+    const final = await tick();
+    assert.equal(final.file?.record, request.record, JSON.stringify(final));
+    assert.equal(final.file.state, "closed", final.file.says);
     await status(/Saved .*\.wav/);
     const follow = calls.find(c => c.id === "listen.follow" && c.result?.record).result;
     assert.equal(request.record, follow.record);
