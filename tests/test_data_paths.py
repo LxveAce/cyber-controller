@@ -356,3 +356,11 @@ def test_the_owner_names_a_place_it_does_not_have():
     for ask, name in ((found.dir, "no-such-place"), (found.dir, "gate"), (found.file, "tools")):
         with pytest.raises(KeyError, match=name):
             ask(name)
+
+
+def test_a_place_of_the_other_kind_is_not_named_by_its_own_variable_either(tmp_path, monkeypatch):
+    for variable, name in VARIABLES.items():
+        monkeypatch.setenv(variable, str(tmp_path / name))
+        other = {"dir": paths.file, "file": paths.dir}[PLACES[name]["kind"]]
+        with pytest.raises(KeyError, match=name):
+            other(name)
