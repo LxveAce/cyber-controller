@@ -59,6 +59,12 @@ def test_filter(find, ids):
     assert page == Paged([rows[i] for i in ids[:1]], len(ids), all=2)
 
 
+@pytest.mark.parametrize(("number", "text"), CASES["fractions"])
+def test_filter_fraction(number, text):
+    row = Row("a", size=number)
+    assert listed([row, Row("b")], Sift(None, False, text), limit=1).rows == [row]
+
+
 def test_limit_and_column_names():
     rows = [Row("a", port="COM9"), Row("b", port="COM2")]
     sift = Sift("device", False, "")

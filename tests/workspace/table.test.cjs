@@ -24,6 +24,13 @@ for (const {name, values, up, down} of cases.cases) {
   });
 }
 
+for (const [size, find] of cases.fractions) {
+  test("filter " + find, () => {
+    const rows = [{size}, {size: null}];
+    assert.deepEqual(order(rows, columns, {find}), [rows[0]]);
+  });
+}
+
 for (const [find, ids] of cases.filters) {
   test("filter " + find, () => {
     const rows = cases.rows.map(row => ({...row, open: "offer", secret: "hidden"}));
