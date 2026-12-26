@@ -1,0 +1,109 @@
+{
+  "listings": {
+    "mesh": {
+      "repo": "meshtastic/firmware",
+      "tag": "v2.5.0",
+      "files": [
+        {"name": "firmware-esp32-2.5.0.zip"},
+        {"name": "firmware-esp32s2-2.5.0.zip"},
+        {"name": "firmware-esp32s3-2.5.0.zip"},
+        {"name": "firmware-esp32c3-2.5.0.zip"},
+        {"name": "firmware-esp32c6-2.5.0.zip"},
+        {"name": "firmware-nrf52840-2.5.0.zip"},
+        {"name": "firmware-rp2040-2.5.0.zip"},
+        {"name": "firmware-rp2350-2.5.0.zip"}
+      ]
+    },
+    "mesh without UF2": {
+      "repo": "meshtastic/firmware",
+      "tag": "v2.5.0",
+      "files": [{"name": "firmware-esp32-2.5.0.zip"}]
+    },
+    "rnode": {
+      "repo": "markqvist/RNode_Firmware",
+      "tag": "1.86",
+      "files": [
+        {"name": "console_image.bin"},
+        {"name": "release.json"},
+        {"name": "rnode_firmware_heltec32v3.zip"},
+        {"name": "rnode_firmware_lora32v21.zip"},
+        {"name": "rnode_firmware_rak4631.zip"},
+        {"name": "rnode_firmware_t3s3.zip"},
+        {"name": "rnode_firmware_t3s3_sx127x.zip"},
+        {"name": "rnode_firmware_tbeam_sx1262.zip"},
+        {"name": "rnode_firmware_tdeck.zip"},
+        {"name": "rnode_firmware_xiao_esp32s3.zip"}
+      ]
+    },
+    "one RNode board": {
+      "repo": "markqvist/RNode_Firmware",
+      "tag": "1.86",
+      "files": [{"name": "rnode_firmware_t3s3.zip"}]
+    }
+  },
+  "profiles": {
+    "meshtastic": "mesh",
+    "rnode": "rnode"
+  },
+  "cases": [
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-rak4631-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-t-echo-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-nano-g2-ultra-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-thinknode_m1-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-tracker-t1000-e-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-seeed_xiao_nrf52840_kit-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-heltec-mesh-node-t114-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-wio-tracker-wm1110-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-rak2560-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-canaryone-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-pico-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-picow-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-rak11310-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-pico2-2.5.0"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-pico2w-2.5.0"}},
+
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "RP2040"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "PICO", "uf2_drive": "the second of two"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "pico", "uf2_drive": "none"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "pico", "uf2_drive": "two, none chosen"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "pico", "uf2_drive": "one that is gone"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "pico", "backup_first": true}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "meshtastic-pico-2.4.0"}},
+    {"profile": "meshtastic", "listing": "mesh without UF2", "request": {"build": "rak4631"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "rak4631"}, "computer": {"network": "kept"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "rak4631"}, "computer": {"network": "only the list kept"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "rak4631"}, "computer": {"network": "nothing kept"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "rak4631"}, "computer": {"served": "the app altered"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"build": "rak4631"}, "computer": {"served": "an empty file"}},
+
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s2", "flash_mb": 4}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "HELTEC-V3"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "heltec-v4"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "esp32s3"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t-dec"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"served": "an empty file"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"served": "the app altered"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "meshtastic", "listing": "mesh", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "heltec-v3"}, "computer": {"network": "kept from another release"}},
+    {"profile": "meshtastic", "listing": "mesh", "request": {"backup_first": true}},
+
+    {"key": "rnode/esp32s3/4MB/full/only build", "profile": "rnode", "listing": "one RNode board", "board": {"chip": "esp32s3", "flash_mb": 4}},
+    {"profile": "rnode", "listing": "one RNode board", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "esp32s3"}},
+    {"profile": "rnode", "listing": "one RNode board", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "tbeam_sx1262"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "rnode_firmware"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "tbeam_sx1262"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "rnode_firmware_t3s3_sx127x.zip"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": " RNODE_FIRMWARE_T3S3.ZIP "}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "the app altered"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "an empty file"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3", "mode": "app"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3", "mode": "app"}, "computer": {"served": "an empty file"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"served": "the kept copies altered", "network": "kept"}},
+    {"profile": "rnode", "listing": "rnode", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "t3s3"}, "computer": {"network": "kept from another release"}}
+  ]
+}
