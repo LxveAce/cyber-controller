@@ -34,6 +34,13 @@ test("older loadouts keep all tools and custom selections keep their tool subset
   assert.deepEqual(all.tools, prior.tools);
 });
 
+test("the vault folder goes back to the one the app names, wherever its data lies", () => {
+  const usual = "/drive/data/firmware_vault";
+  assert.deepEqual(equipment.defaults({ serial: { default_baud: 9600 }, flash: { flash_baud: 9600 },
+    vault: { dir: "/sample/archive", default_dir: usual } }),
+  { serial: { default_baud: 115200 }, flash: { flash_baud: null }, vault: { dir: usual } });
+});
+
 test("Preferences owns Equipment and the registry limits access to private settings", () => {
   const address = "/work/settings/preferences?pane=equipment";
   assert.throws(() => routes.createRouter(catalog).resolve(address), routes.LocationError);
@@ -82,7 +89,8 @@ function shell() {
       commands: [...manifest.commands, ...startup.commands] }, CCEquipment.catalog);
     window.calls = [];
     window.saved = { serial: { default_baud: 74880 }, flash: { flash_baud: null },
-      interface: { loadout: legacy, mode: "simple" }, vault: { dir: "/sample/archive" },
+      interface: { loadout: legacy, mode: "simple" },
+      vault: { dir: "/sample/archive", default_dir: "/sample/data/firmware_vault" },
       uploads: { wigle_token_set: true } };
     window.workspaceState = { version: 1, revision: 2, tasks: [], outdated: false,
       state: { mode: "Pro", page: "preferences", sessionRef: null, selection: {}, layouts: {},
@@ -105,7 +113,7 @@ function shell() {
           return new Promise(resolve => { window.release = resolve; });
         }
         if (window.rejectSave && body) return Response.json({ ok: false }, { status: 400 });
-        if (body) Object.assign(saved, body);
+        if (body) Object.assign(saved, body, { vault: { ...saved.vault, ...body.vault } });
         return Response.json({ ok: true, settings: saved, run_only: !!window.runOnly });
       }
     };
@@ -194,6 +202,7 @@ if (process.env.EQUIPMENT_PROOF) test("offline shell handles keyboard edits, rep
     await button("Reset to Defaults · ERASES").click();
     await confirm();
     assert.equal(await baud.inputValue(), "115200");
+    assert.equal(await field("Vault Directory").inputValue(), "/sample/data/firmware_vault");
     assert.equal(await page.evaluate(() => calls.filter(c => c.body).length), 1);
     await page.evaluate(() => { window.rejectSave = true; });
     await save();
@@ -215,16 +224,24 @@ if (process.env.EQUIPMENT_PROOF) test("offline shell handles keyboard edits, rep
       Object.hasOwn(workspaceState.state, "mode")]), ["touch", ["saved"], false]);
     await bounds(page);
     await page.evaluate(async () => {
-      window.hold = true;
+      const { vault } = saved;
+      saved.vault = { dir: vault.dir };
       view.update({ documentId: "preferences", revision: 3 });
-      view.update({ documentId: "preferences", revision: 4, role: "viewer" });
+      await view.ready;
+      saved.vault = vault;
+    });
+    assert.match(await pane.innerText(), /Equipment unavailable/);
+    await page.evaluate(async () => {
+      window.hold = true;
+      view.update({ documentId: "preferences", revision: 4 });
+      view.update({ documentId: "preferences", revision: 5, role: "viewer" });
       release(Response.json({ ok: true, settings: saved }));
       await view.ready;
     });
     assert.equal(await pane.locator("input").count(), 0);
     assert.doesNotMatch(await pane.innerText(), /archive|sample\/new/);
     assert.match(await pane.innerText(), /operator/i);
-    await page.evaluate(() => view.update({ documentId: "preferences", revision: 5,
+    await page.evaluate(() => view.update({ documentId: "preferences", revision: 6,
       first_run_due: true, first_run_text: "Authorized use only. Sample notice." }));
     await page.keyboard.press("Escape");
     assert.match(await dialog.innerText(), /Sample notice/);

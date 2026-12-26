@@ -2500,7 +2500,8 @@ def create_app(
                 "connect_on_arrival": s["safety"].get("connect_on_arrival") is True,
             },
             "security": {"secure_container": s["security"]["secure_container"]},
-            "vault": {"dir": s["vault"]["dir"]},
+            "vault": {"dir": s["vault"]["dir"],
+                      "default_dir": app_settings.DEFAULTS["vault"]["dir"]},
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 

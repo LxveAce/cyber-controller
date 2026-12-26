@@ -50,6 +50,12 @@
       "Hardware · " + names(selection.hardware, hardware)];
   }
 
+  // Only the app knows where its own folder lies. It is not always in the home folder.
+  function defaults(settings) {
+    return { serial: { default_baud: 115200 }, flash: { flash_baud: null },
+      vault: { dir: settings.vault.default_dir } };
+  }
+
   function mount(host, context) {
     let current = context;
     let page = render(host, current, accepted);
@@ -363,8 +369,7 @@
         "Replace unsaved loadout, baud rates and vault folder with defaults?",
         "Save Settings to persist these changes. Touch mode, tokens and files stay unchanged."
       ], () => {
-        hydrate({ serial: { default_baud: 115200 }, flash: { flash_baud: null },
-          vault: { dir: "~/.cyber-controller/firmware_vault" } });
+        hydrate(defaults(original));
         edited();
       });
     });
@@ -465,7 +470,8 @@
         const settings = result.settings;
         if (!Number.isSafeInteger(settings?.serial?.default_baud) ||
             !(settings.flash?.flash_baud === null || Number.isSafeInteger(settings.flash?.flash_baud)) ||
-            typeof settings.vault?.dir !== "string") throw Error();
+            typeof settings.vault?.dir !== "string" ||
+            typeof settings.vault.default_dir !== "string") throw Error();
         original = settings;
         hydrate(settings);
         locked = false;
@@ -497,5 +503,5 @@
     return lifecycle;
   }
 
-  return Object.freeze({ version: 1, mount, loadout, catalog });
+  return Object.freeze({ version: 1, mount, loadout, defaults, catalog });
 });

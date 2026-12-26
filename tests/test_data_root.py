@@ -296,6 +296,40 @@ def test_the_usual_folder_is_not_asked_what_it_holds(tmp_path, monkeypatch, star
     assert start() == (0, [])
 
 
+def test_settings_put_back_to_their_defaults_stay_in_a_folder_that_was_moved(tmp_path, data_root):
+    home = tmp_path / "home"
+    home.mkdir()
+    code = """
+import json
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.ui.web.app import create_app
+app, _io = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                      host_shell_loopback=True)
+client = app.test_client()
+with client.session_transaction() as session:
+    session.update(authenticated=True, csrf="tok",
+                   cred_gen=app.extensions["cc_web_credentials"].generation)
+def vault(answer):
+    return answer.get_json()["settings"]["vault"]
+def save(folder):
+    return vault(client.post("/api/settings", json={"vault": {"dir": folder}},
+                             headers={"X-CSRF-Token": "tok"}))
+first = vault(client.get("/api/settings"))
+print(json.dumps([first, save(first["dir"] + "-of-mine"), save(first["default_dir"])]))
+"""
+    done = python("-c", code, HOME=str(home), USERPROFILE=str(home), CC_WEB_USER="admin",
+                  CC_WEB_PASS="test-pass-123", CC_GATE_CONFIG=str(tmp_path / "gate.json"))
+    assert done.returncode == 0, done.stderr
+    usual = str(data_root / "firmware_vault")
+    assert json.loads(done.stdout) == [
+        {"dir": usual, "default_dir": usual},
+        {"dir": usual + "-of-mine", "default_dir": usual},
+        {"dir": usual, "default_dir": usual}]
+    assert not (home / ROOT_NAME).exists()
+
+
 def test_a_refused_folder_is_told_before_the_app_is_loaded_far_enough_to_fail(monkeypatch):
     # A module that asks for a path while ``app`` itself is loaded would end in a traceback.
     code = ("import sys\nfrom src import app\n"
