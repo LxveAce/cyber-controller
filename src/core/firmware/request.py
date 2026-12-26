@@ -163,7 +163,8 @@ class Request:
 
 class NotAsked(ValueError):
     """Why something was no request. *field* is the place of the value, as ``job.sha256``.
-    *problem* never repeats it: it can be a path or a name of the person's, and this is logged."""
+    *problem* is one of the sentences that stand in this module, for the person to read. It says
+    nothing of the value or its type: that can be a path or a name of theirs, and this is logged."""
 
     def __init__(self, field: str, problem: str) -> None:
         super().__init__(field, problem)
@@ -174,41 +175,44 @@ class NotAsked(ValueError):
         return f"{self.field}: {self.problem}"
 
 
-#: What each job goes to.
-_GOES_TO: Mapping[type, tuple[type, ...]] = {
-    Firmware: (OnPort, OnUf2Volume, FoundByTool),
-    OwnFile: (OnPort,),
-    Backup: (OnPort,),
-    Restore: (OnPort,),
-    Erase: (OnPort,),
-    Probe: (OnPort,),
-    DriveImage: (OnDrive,),
+_ON_A_PORT = ((OnPort,), "Choose a serial port for this job.")
+#: What each job goes to, and what to do where the target is something else.
+_GOES_TO: Mapping[type, tuple[tuple[type, ...], str]] = {
+    Firmware: ((OnPort, OnUf2Volume, FoundByTool),
+               "Choose a serial port or a UF2 drive, or let the tool find the board."),
+    OwnFile: _ON_A_PORT,
+    Backup: _ON_A_PORT,
+    Restore: _ON_A_PORT,
+    Erase: _ON_A_PORT,
+    Probe: _ON_A_PORT,
+    DriveImage: ((OnDrive,), "Choose a drive for this job."),
 }
 
 #: esptool erases whole sectors. A write that began inside one would erase what lies before it.
 _SECTOR_BYTES = 0x1000
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
-#: Gives what is wrong with a value in words, and nothing where it may stand. Types are compared
-#: and not asked for with isinstance, since True is an int and a Confirm is a str.
+#: Says what to do about a value, and nothing where it may stand. Types are compared and not asked
+#: for with isinstance, since True is an int and a Confirm is a str.
 _Check = Callable[[Any], str]
 
 
 def _text(value: Any) -> str:
-    return "" if type(value) is str else "has to be text"
+    return "" if type(value) is str else "Use text."
 
 
 def _filled(value: str) -> str:
-    return "" if value else "is empty"
+    return "" if value else "Do not leave this empty."
 
 
 def _at_most(length: int, value: str) -> str:
-    return "" if len(value) <= length else f"is longer than {length} characters"
+    return "" if len(value) <= length else f"Use at most {length} characters."
 
 
 def _printable(value: Any) -> str:
     return _text(value) or (
-        "" if value.isprintable() else "holds a character that cannot be printed")
+        "" if value.isprintable()
+        else "Remove the characters that cannot be printed, such as a line break.")
 
 
 def _work_id(value: Any) -> str:
@@ -216,7 +220,8 @@ def _work_id(value: Any) -> str:
 
 
 def _trimmed(value: Any) -> str:
-    return _printable(value) or ("" if value == value.strip() else "has a blank at one end")
+    return _printable(value) or (
+        "" if value == value.strip() else "Remove the space at the start or the end.")
 
 
 def _name(value: Any) -> str:
@@ -232,7 +237,7 @@ def _label(value: Any) -> str:
 
 
 def _path_or_empty(value: Any) -> str:
-    return _text(value) or ("holds a NUL" if "\0" in value else "")
+    return _text(value) or ("Remove the null character." if "\0" in value else "")
 
 
 def _path(value: Any) -> str:
@@ -240,42 +245,38 @@ def _path(value: Any) -> str:
 
 
 def _name_in_a_store(value: Any) -> str:
-    return _path(value) or ("holds a slash" if "/" in value else "")
+    return _path(value) or ("Use the name alone, without a slash." if "/" in value else "")
 
 
 def _digest(value: Any) -> str:
-    return _text(value) or ("" if _DIGEST.fullmatch(value) else "has to be 64 small hex digits")
+    return ("" if type(value) is str and _DIGEST.fullmatch(value)
+            else "Use 64 lowercase hexadecimal digits.")
 
 
 def _flag(value: Any) -> str:
-    return "" if type(value) is bool else "has to be true or false"
-
-
-def _whole_number(value: Any) -> str:
-    return "" if type(value) is int else "has to be a whole number"
+    return "" if type(value) is bool else "Use true or false."
 
 
 def _speed(value: Any) -> str:
-    return _whole_number(value) or ("" if value > 0 else "has to be above 0")
+    return "" if type(value) is int and value > 0 else "Use a whole number above 0."
 
 
 def _place(value: Any) -> str:
-    return _whole_number(value) or (
-        "" if value >= 0 and value % _SECTOR_BYTES == 0
-        else f"has to be 0 or more and a multiple of {_SECTOR_BYTES:#x}")
+    return ("" if type(value) is int and value >= 0 and value % _SECTOR_BYTES == 0
+            else f"Use 0 or a higher multiple of {_SECTOR_BYTES:#x}.")
 
 
 def _drive(value: Any) -> str:
-    return "" if type(value) is DriveTarget else "has to be the record of a listed drive"
+    return "" if type(value) is DriveTarget else "Choose a drive from the list."
 
 
 def _callable(value: Any) -> str:
-    return "" if callable(value) else "has to be something that can be called"
+    return "" if callable(value) else "Use a function, or leave this out."
 
 
 def _one_of(words: tuple[str, ...]) -> _Check:
-    return lambda value: _text(value) or (
-        "" if value in words else f"has to be one of: {', '.join(words)}")
+    return lambda value: ("" if type(value) is str and value in words
+                          else f"Use one of these words: {', '.join(words)}.")
 
 
 def _or_none(check: _Check) -> _Check:
@@ -303,7 +304,14 @@ _HELD_TO: Mapping[type, Mapping[str, _Check]] = {
 
 
 def _refuse(field: str, problem: str) -> NoReturn:
-    raise NotAsked(field, problem)
+    refusal = NotAsked(field, problem)
+    try:
+        raise refusal
+    finally:
+        # An error that the caller was handling can name what this one leaves out. "from None" only
+        # hides it from a printed traceback.
+        refusal.__context__ = None
+        del refusal
 
 
 def _hold(field: str, value: Any, check: _Check) -> None:
@@ -320,17 +328,17 @@ def _hold_each(part: str, record: Job | Target) -> None:
 def _hold_together(job: Job, target: Target) -> None:
     """Refuse a field that the others leave no meaning, and one that they cannot do without."""
     if type(job) is Firmware and job.pre_backup and type(target) is not OnPort:
-        _refuse("job.pre_backup", "needs a port to read the board through")
+        _refuse("job.pre_backup", "Choose a serial port for the backup, or turn the backup off.")
     if type(job) is not DriveImage:
         return
     if job.kind == "pi":
         if not job.name:
-            _refuse("job.name", "is needed for a Pi image")
+            _refuse("job.name", "Choose an image of the release.")
         for name in ("local", "pinned", "sha256", "signature"):
             if getattr(job, name):
-                _refuse(f"job.{name}", "is only for an operating system")
+                _refuse(f"job.{name}", "Leave this out for this kind of image.")
     elif job.name:
-        _refuse("job.name", "is only for a Pi image")
+        _refuse("job.name", "Leave this out for this kind of image.")
 
 
 def _consent(given: Set[Confirm] | Sequence[Confirm]) -> frozenset[Confirm]:
@@ -338,7 +346,7 @@ def _consent(given: Set[Confirm] | Sequence[Confirm]) -> frozenset[Confirm]:
     words = tuple(given) if isinstance(given, (Set, Sequence)) else (given,)
     # Before they are a set: a text equals its member, and a set would keep one of the two.
     if any(type(word) is not Confirm for word in words):
-        _refuse("consent", "has to hold members of Confirm and nothing else")
+        _refuse("consent", "Give a list of the confirmations that the app asks for.")
     return frozenset(words)
 
 
@@ -353,9 +361,10 @@ def ask(job: Job, target: Target, *, work_id: str,
         NotAsked: a value is not of its form, or two do not go together. It names the first.
     """
     if type(job) not in _GOES_TO:
-        _refuse("job", "has to be one of the jobs")
-    if type(target) not in _GOES_TO[type(job)]:
-        _refuse("target", f"cannot be {type(target).__name__} for {type(job).__name__}")
+        _refuse("job", "Choose a job that the app has.")
+    targets, choose = _GOES_TO[type(job)]
+    if type(target) not in targets:
+        _refuse("target", choose)
     _hold_each("job", job)
     _hold_each("target", target)
     _hold_together(job, target)

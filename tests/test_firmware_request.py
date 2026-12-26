@@ -286,6 +286,46 @@ HELD_TO = [
 ]
 
 
+#: Everything that a refusal can say. A route shows it to the person as it stands here.
+SENTENCES = {
+    "Choose a job that the app has.",
+    "Choose a serial port or a UF2 drive, or let the tool find the board.",
+    "Choose a serial port for this job.",
+    "Choose a drive for this job.",
+    "Choose a drive from the list.",
+    "Choose an image of the release.",
+    "Choose a serial port for the backup, or turn the backup off.",
+    "Leave this out for this kind of image.",
+    "Use text.",
+    "Do not leave this empty.",
+    "Use at most 255 characters.",
+    "Use at most 80 characters.",
+    "Remove the characters that cannot be printed, such as a line break.",
+    "Remove the space at the start or the end.",
+    "Remove the null character.",
+    "Use the name alone, without a slash.",
+    "Use 64 lowercase hexadecimal digits.",
+    "Use true or false.",
+    "Use a whole number above 0.",
+    "Use 0 or a higher multiple of 0x1000.",
+    "Use a function, or leave this out.",
+    "Use one of these words: app, full.",
+    "Use one of these words: pi, os.",
+    "Give a list of the confirmations that the app asks for.",
+}
+#: What is refused beside the values of HELD_TO, by its field.
+NOT_TOGETHER = [
+    ("job", Asks(None, COM7)),
+    ("target", Asks(Erase(), OnDrive(DRIVE))),
+    ("target", Asks(PI, COM7)),
+    ("target", Asks(Firmware("marauder"), OnDrive(DRIVE))),
+    ("job.pre_backup", Asks(Firmware("marauder", pre_backup=True), OnUf2Volume())),
+    ("job.name", Asks(replace(PI, name=""), OnDrive(DRIVE))),
+    ("job.local", Asks(replace(PI, local="a.img"), OnDrive(DRIVE))),
+    ("job.name", Asks(DriveImage("os", of="arch", name="a.img"), OnDrive(DRIVE))),
+]
+
+
 def asked_with(field: str, asks: Asks, value: Any) -> Request:
     part, _, name = field.rpartition(".")
     if not part:
@@ -314,7 +354,22 @@ def test_a_value_of_another_form_is_refused_by_its_field(field, asks, value):
         asked_with(field, asks, value)
 
     assert why.value.field == field
-    assert why.value.problem and str(why.value) == f"{field}: {why.value.problem}"
+    assert why.value.problem in SENTENCES and str(why.value) == f"{field}: {why.value.problem}"
+
+
+def test_a_refusal_says_one_of_its_own_sentences_and_nothing_else():
+    said = set()
+    for field, asks in NOT_TOGETHER:
+        why = refused(asks.job, asks.target)
+        assert why.field == field
+        said.add(why.problem)
+    for field, asks, _, wrong in HELD_TO:
+        for value in wrong:
+            with pytest.raises(NotAsked) as why:
+                asked_with(field, asks, value)
+            said.add(why.value.problem)
+
+    assert said == SENTENCES
 
 
 def test_every_value_is_held_to_something():
@@ -372,6 +427,7 @@ SECRET = "hunter2"
 @pytest.mark.parametrize(("field", "asks", "value"), [
     ("job.profile", FLASH, SECRET + " "),
     ("job.build", FLASH, SECRET + " "),
+    ("job.board", FLASH, SECRET + " "),
     ("job.mode", FLASH, SECRET),
     ("target.port", FLASH, f"/dev/{SECRET}\n"),
     ("target.volume", UF2, f"/Volumes/{SECRET}\x00"),
@@ -381,6 +437,7 @@ SECRET = "hunter2"
     ("job.sha256", FILE, SECRET.ljust(64, "0")),
     ("job.label", BACKUP, SECRET * 80),
     ("job.kind", IMAGE, SECRET),
+    ("job.of", IMAGE, SECRET + " "),
     ("job.local", SYSTEM, f"C:/Users/{SECRET}/a.img\x00"),
     ("job.signature", SYSTEM, f"C:/Users/{SECRET}/a.sig\x00"),
     ("work_id", FLASH, f"{SECRET}\n"),
@@ -392,9 +449,43 @@ def test_a_refusal_never_repeats_the_value(field, asks, value):
     with pytest.raises(NotAsked) as why:
         asked_with(field, asks, value)
 
-    said = [str(why.value), repr(why.value), "".join(traceback.format_exception(why.value))]
     assert why.value.field == field
-    assert not [words for words in said if SECRET in words]
+    assert not told(why.value)
+
+
+def told(why: NotAsked) -> list[str]:
+    """Each form of *why* that has the secret in it."""
+    said = [str(why), repr(why), "".join(traceback.format_exception(why))]
+    return [words for words in said if SECRET in words]
+
+
+#: The name of a type can be a person's too, as that of a record made from their own file.
+THEIRS = dataclasses.make_dataclass(SECRET, [])()
+
+
+@pytest.mark.parametrize(("field", "ask_it"), [
+    ("job", lambda: ask(THEIRS, COM7, work_id="4f1c22aa")),
+    *(("target", lambda job=job: ask(job, THEIRS, work_id="4f1c22aa")) for job in JOBS.values()),
+    *((field, lambda field=field, asks=asks: asked_with(field, asks, THEIRS))
+      for field, asks, *_ in HELD_TO),
+    ("consent", lambda: ask(Erase(), COM7, work_id="4f1c22aa", consent=[THEIRS])),
+])
+def test_a_refusal_never_names_a_type(field, ask_it):
+    with pytest.raises(NotAsked) as why:
+        ask_it()
+
+    assert why.value.field == field and why.value.problem in SENTENCES
+    assert not told(why.value)
+
+
+def test_a_refusal_has_no_earlier_error_behind_it():
+    try:
+        raise ValueError(SECRET)
+    except ValueError:
+        why = refused(Restore("board.bin", sha256=""), COM7)
+
+    assert why.__context__ is None and why.__cause__ is None
+    assert not told(why)
 
 
 def test_the_words_of_consent():
