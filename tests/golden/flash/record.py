@@ -296,6 +296,8 @@ _MADE_BY_A_TOOL = StandIn(frozenset({"pkg.zip"}), "package", "", "",
 #: The Realtek tool's own loader, which lies beside it.
 _LOADER = StandIn(frozenset({"imgtool_flashloader_amebad.bin"}), "loader", "", "",
                   _raw(_seed("loader")))
+#: The program in the archive of qFlipper's own releases.
+_FETCHED = StandIn(frozenset({"qFlipper-cli.exe"}), "program", "", "", _seed("qFlipper"))
 
 
 def _another(chip: str) -> str:
@@ -605,7 +607,8 @@ class _Bench(contextlib.ExitStack):
         self.handed: list[File] = []
         self.own = _of_the_person(request.file, board.chip) if request.file else ()
         self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
-        self._know((*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER))
+        self._know((*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER,
+                    _FETCHED))
 
     def _know(self, files: Iterable[StandIn]) -> None:
         for file in files:
@@ -616,6 +619,12 @@ class _Bench(contextlib.ExitStack):
         that reads like a refusal, so ``held_to_the_case`` raises them again."""
         self.strays.append(words)
         raise NotProvidedFor(words)
+
+    def hold(self, what: str, known, now) -> None:
+        """Fail the case wherever *now* is not what the case *known* for *what*. This is for all
+        that a record does not hold."""
+        if found := _unlike(what, known, now):
+            self.stray(f"{'; '.join(found)}.")
 
     def held_to_the_case(self) -> None:
         if self.strays:
@@ -644,16 +653,9 @@ class _Bench(contextlib.ExitStack):
             self.callback(delattr, owner, name)
         setattr(owner, name, value)
 
-    def set(self, name: str, value: str | None) -> None:
+    @staticmethod
+    def set(name: str, value: str | None) -> None:
         """Set the variable *name* of the environment, or take it out."""
-        before = os.environ.get(name)
-
-        def back() -> None:
-            os.environ.pop(name, None)
-            if before is not None:
-                os.environ[name] = before
-
-        self.callback(back)
         os.environ.pop(name, None)
         if value is not None:
             os.environ[name] = value
@@ -668,6 +670,14 @@ class _Bench(contextlib.ExitStack):
         return self
 
     def _put_all(self) -> None:
+        before = dict(os.environ)
+
+        def back() -> None:
+            for name in {*os.environ} - {*before}:
+                del os.environ[name]
+            os.environ.update(before)
+
+        self.callback(back)
         root = os.path.realpath(tempfile.mkdtemp(prefix="flash-record-"))
         self.callback(shutil.rmtree, root, ignore_errors=True)
         self.root = root
@@ -699,6 +709,8 @@ class _Bench(contextlib.ExitStack):
         self.put(flash_core, "_downloaded_paths", {})
         self.put(releases, "_held_until", 0.0)
         self.put(releases, "_held_named", None)
+        # Before the app runs, so that what it sets for itself counts as handed to a tool.
+        self.environment = dict(os.environ)
 
     def _put_the_tools(self) -> None:
         self.stand_in(tool_process, "run", self.run)
@@ -728,9 +740,10 @@ class _Bench(contextlib.ExitStack):
         loader beside it."""
         here = os.path.join(self.programs, folder)
         os.makedirs(here, exist_ok=True)
-        for file, body in ((name, b"a stand-in"), (*_LOADER.names, _LOADER.body)):
-            with open(os.path.join(here, file), "wb") as out:
-                out.write(body)
+        program = StandIn(frozenset({name}), "program", "", "", _seed("program", folder, name))
+        self._know([program])
+        for file in (program, _LOADER):
+            Path(here, *file.names).write_bytes(file.body)
         return os.path.join(here, name)
 
     def _no_program(self, command, *_more, **_how):
@@ -830,15 +843,14 @@ class _Bench(contextlib.ExitStack):
         return code
 
     def _added(self, env) -> dict[str, str]:
-        """What *env* has that this process has not. Nothing else of it is kept: it holds a
-        person's tokens and paths."""
-        if env is None:
-            return {}
-        gone = [name for name in os.environ if name not in env]
+        """What *env* has that the case's own environment has not. Nothing else of it is kept:
+        it holds a person's tokens and paths."""
+        env = os.environ if env is None else env
+        gone = [name for name in self.environment if name not in env]
         if gone:
             self.stray(f"{len(gone)} variables of the environment were kept from a tool.")
         return {name: value for name, value in sorted(env.items())
-                if os.environ.get(name) != value}
+                if self.environment.get(name) != value}
 
     def _tool(self, words: list[str]) -> tuple[tuple[str, ...], list[str], Callable]:
         """The program of a command as the record names it, its arguments, and what answers."""
@@ -848,23 +860,28 @@ class _Bench(contextlib.ExitStack):
                 if tuple(words[1:len(ours) + 1]) == ours:
                     return (me, *ours), words[len(ours) + 1:], self._esptool
             self.stray(f"The case does not provide for a start of {self._plain(words[1])} by {me}.")
-        name = os.path.basename(words[0])
-        if not self._is_here(words[0]):
-            self.stray(f"The case does not provide for a start of {name}.")
-        return (f"<{name}>",), words[1:], self._other_tool
+        # The case has put its programs in the one folder, and the app installs into the other.
+        if self._where(words[0]) not in ("programs", "home"):
+            self.stray(f"The case does not provide for a start of {self._plain(words[0])}.")
+        self._file("", words[0])
+        return (f"<{os.path.basename(words[0])}>",), words[1:], self._other_tool
 
-    def _is_here(self, path: str) -> bool:
+    def _where(self, path: str) -> str:
+        """The folder of the case that *path* lies in, by its name, or "" where it is in none."""
         inside = os.path.normcase(self.root) + os.sep
-        return os.path.isabs(path) and os.path.normcase(os.path.abspath(path)).startswith(inside)
+        path = os.path.normcase(os.path.abspath(path)) if os.path.isabs(path) else ""
+        return path[len(inside):].split(os.sep)[0] if path.startswith(inside) else ""
 
     def _stood_for(self, args: list[str]) -> tuple[tuple[str, ...], list[File]]:
         """*args* with a stand-in for each path, and the files they name."""
         shown, files = [], []
         for before, word in zip(("", *args), args):
-            if not self._is_here(word):
+            if not self._where(word):
                 if os.path.isabs(word) or self.root.casefold() in word.casefold():
                     self.stray(f"An argument holds a path that is none of the case's files: "
                                f"{self._plain(word)}.")
+                if re.fullmatch("<.*>", word):
+                    self.stray(f"An argument reads like a file of the case and is none: {word}.")
                 shown.append(word)
                 continue
             place = before if before.startswith("0x") else ""
@@ -889,6 +906,8 @@ class _Bench(contextlib.ExitStack):
         """The file at *path* as the record holds it. It is known by its bytes and by its name,
         and the two have to name one file."""
         name = os.path.basename(path)
+        if not os.path.isfile(path):
+            self.stray(f"{self._plain(path)} is not there.")
         with open(path, "rb") as file:
             same = self._known.get(hashlib.file_digest(file, "sha256").hexdigest(), ())
         for known in same:
@@ -1080,7 +1099,7 @@ class _Swapped(contextlib.ExitStack):
 def _qflipper_index() -> dict[str, bytes]:
     """The index of qFlipper's own releases, and the archive it names."""
     address = "https://update.flipperzero.one/builds/qFlipper/9.9.9/qFlipper-64bit-9.9.9.zip"
-    archive = _zip({"qFlipper-cli.exe": b"a stand-in"})
+    archive = _zip({min(_FETCHED.names): _FETCHED.body})
     index = {"channels": [{"id": "release", "versions": [{"version": "9.9.9", "files": [
         {"target": "windows/amd64", "type": "portable", "url": address,
          "sha256": _sha256(archive)}]}]}]}
@@ -1315,27 +1334,27 @@ def _shown(value) -> str:
     return repr(tuple(value) if isinstance(value, tuple) else value)
 
 
+def _unlike(at: str, old, new) -> list[str]:
+    """Where *new* is not *old*, each as the path to it, from *at* on, with both values."""
+    if old == new:
+        return []
+    if hasattr(old, "_asdict") and hasattr(new, "_asdict"):
+        old, new = old._asdict(), new._asdict()
+    pairs: list[tuple] = []
+    if isinstance(old, dict) and isinstance(new, dict):
+        pairs = [(f"{at}.{name}".lstrip("."), old.get(name), new.get(name))
+                 for name in dict.fromkeys((*old, *new))]
+    elif isinstance(old, tuple) and isinstance(new, tuple):
+        pairs = [(f"{at}[{number}]", *(side[number] if number < len(side) else None
+                                       for side in (old, new)))
+                 for number in range(max(len(old), len(new)))]
+    return [found for pair in pairs for found in _unlike(*pair)] or [
+        f"{at} {_shown(old)} is now {_shown(new)}"]
+
+
 def differences(key: str, stored: Handed, now: Handed) -> list[str]:
     """Where *now* is not *stored*, each as the path to it with both values."""
-    found: list[str] = []
-
-    def compare(at: str, old, new) -> None:
-        if old == new:
-            return
-        if hasattr(old, "_asdict") and hasattr(new, "_asdict"):
-            old, new = old._asdict(), new._asdict()
-        if isinstance(old, dict) and isinstance(new, dict):
-            for name in dict.fromkeys((*old, *new)):
-                compare(f"{at}.{name}".lstrip("."), old.get(name), new.get(name))
-        elif isinstance(old, tuple) and isinstance(new, tuple):
-            for number in range(max(len(old), len(new))):
-                compare(f"{at}[{number}]", *(side[number] if number < len(side) else None
-                                             for side in (old, new)))
-        else:
-            found.append(f"{key}: {at} {_shown(old)} is now {_shown(new)}")
-
-    compare("", stored, now)
-    return found
+    return [f"{key}: {found}" for found in _unlike("", stored, now)]
 
 
 def _rows(profile: dict) -> tuple[list[Build], str]:

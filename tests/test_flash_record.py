@@ -20,7 +20,7 @@ import pytest
 from src.core import flash_core, tool_process
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
-from tests.golden.flash.cases import Board, Computer, Request, Variant
+from tests.golden.flash.cases import Board, Computer, File, Handed, Request, Start, Variant
 
 ROOT = Path(__file__).parent / "golden" / "flash"
 FOLDERS = record.folders(ROOT)
@@ -81,7 +81,7 @@ def test_every_chip_of_the_app_is_a_chip_of_the_cases() -> None:
 # Of one computer, nothing gets into a record.
 
 #: What the app adds to the environment of a tool.
-ADDED = {"NO_COLOR", "PYTHONIOENCODING", "PYTHONUNBUFFERED"}
+ADDED = {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8:replace", "PYTHONUNBUFFERED": "1"}
 
 
 def _strings(said) -> list[str]:
@@ -108,7 +108,7 @@ def _of_this_computer(said: dict) -> list[str]:
             found.append(text)
     for handed in said["cases"].values():
         for start in handed.get("starts", ()):
-            found += sorted(set(start.get("environment", {})) - ADDED)
+            found += sorted(set(start.get("environment", {})) - set(ADDED))
     return found
 
 
@@ -196,16 +196,38 @@ def _on_the_computer(argv: list[str]) -> tool_process.Command:
     (_on_the_computer([sys.executable, "-m", "pip"]),
      "does not provide for a start of -m by <python>"),
     (_on_the_computer([str(ROOT / "some-tool"), "--version"]),
-     "does not provide for a start of some-tool"),
+     "does not provide for a start of .*some-tool"),
     (_on_the_computer(flash_core.esptool_argv("--port", "PORTX", "flash_id", str(ROOT))),
      "holds a path that is none of the case's files"),
+    (_on_the_computer(flash_core.esptool_argv("--port", "PORTX", "flash_id", "<app>")),
+     "reads like a file of the case and is none: <app>"),
     (flash_core.esptool_argv("--port", "PORTX", "flash_id"),
      "A start of esptool does not say what it touches"),
-], ids=["another command", "an erase", "another module", "a program", "a path", "a plain list"])
+], ids=["another command", "an erase", "another module", "a program", "a path",
+        "the name of a stand-in", "a plain list"])
 def test_a_start_the_case_does_not_name_fails_it(monkeypatch, command: list[str],
                                                  words: str) -> None:
     _as_the_board_is_read(monkeypatch, lambda on_line: flash_core._run_stream(command, on_line))
     _fails(words)
+
+
+@pytest.mark.parametrize("folder, words", [
+    (tempfile.gettempdir, "does not provide for a start of <temp>/some-tool"),
+    (Path.home, "<home>/some-tool is not there"),
+], ids=["neither supplied nor installed", "not there"])
+def test_a_program_is_one_the_case_has_and_exists(monkeypatch, folder, words: str) -> None:
+    _as_the_board_is_read(monkeypatch, lambda on_line: flash_core._run_stream(
+        _on_the_computer([os.path.join(folder(), "some-tool")]), on_line))
+    _fails(words)
+
+
+def test_what_the_app_sets_for_itself_is_handed_to_its_tools(monkeypatch) -> None:
+    """And it is gone with the case, or no later case would show it."""
+    _as_the_board_is_read(monkeypatch, lambda _on_line: os.environ.update(SOME_SWITCH="1"))
+    case, listing = _a_case()
+    handed = record.run(case, rules.STORED, listing)
+    assert [start.environment for start in handed.starts] == [{**ADDED, "SOME_SWITCH": "1"}] * 2
+    assert "SOME_SWITCH" not in os.environ
 
 
 def test_a_tool_that_is_not_handed_the_whole_environment_fails_the_case(monkeypatch) -> None:
@@ -309,8 +331,8 @@ def test_a_case_can_name_a_profile_made_for_a_record(tmp_path: Path) -> None:
                          Computer(programs=("dfu-util",)))
     handed = record.run(case, rules.STORED, rules.Listing("", ()))
     assert case.key == "usb-dfu/chip not read/full/firmware.dfu/dfu-util"
-    assert (handed.starts[0].program, handed.starts[0].args) == (
-        ("<dfu-util>",), ("-a", "0", "-D", "<firmware>", "-R"))
+    assert not record.differences(case.key, _writes(
+        "dfu-util", "-a", "0", "-D", "<firmware>", "-R", files=(DFU,)), handed)
 
 
 @pytest.mark.parametrize("saved, speed", [(Request().baud, "230400"), (rules.SAVED_BAUD, "460800")],
@@ -346,9 +368,21 @@ def test_what_a_case_put_in_place_is_taken_away(monkeypatch) -> None:
 # same for each of its values if a stand-in ignored it.
 
 
-def _unavailable(tool: str) -> str:
-    return (f"Nothing was written. This firmware is flashed with {tool}, "
-            "which this computer does not have.")
+def _writes(program: str, *args: str, files: tuple[File, ...], environment: dict = ADDED) -> Handed:
+    return Handed((Start((f"<{program}>",), args, "board write", environment),), files, None)
+
+
+def _on(drive: str, role: str, name: str, source: str = "") -> Handed:
+    return Handed((), (File(drive, role, name, source, ""),), None)
+
+
+def _refuses(message: str) -> Handed:
+    return record._read({"refused": {"message": message}})
+
+
+def _unavailable(tool: str) -> Handed:
+    return _refuses(f"Nothing was written. This firmware is flashed with {tool}, "
+                    "which this computer does not have.")
 
 
 def _found(*programs: str) -> Computer:
@@ -365,7 +399,15 @@ REALTEK = ("rtl8720", Request(file="bundle"))
 #: One of the boards of this firmware that take a UF2 file.
 UF2 = ("meshtastic", Request(build="nrf52840", file="firmware.uf2"))
 IMAGE_TOOL = "upload_image_tool_windows.exe"
-WITH_IMAGE_TOOL = f"<{IMAGE_TOOL}> <folder of the files> PORTX --auto=1 --verbose=1"
+#: The app adds nothing to the environment of this one.
+WITH_IMAGE_TOOL = _writes(
+    IMAGE_TOOL, "<folder of the files>", "PORTX", "--auto=1", "--verbose=1", environment={},
+    files=tuple(File("", role, name, "", "") for role, name in (
+        ("loader", "imgtool_flashloader_amebad.bin"), ("km0 boot all", "km0_boot_all.bin"),
+        ("km0 km4 image2", "km0_km4_image2.bin"), ("km4 boot all", "km4_boot_all.bin"))))
+PACKAGE = File("", "package", "dfu-package.zip", "", "")
+DFU = File("", "firmware", "firmware.dfu", "", "")
+WITH_QFLIPPER = _writes("qFlipper-cli", "-d", "1", "firmware", "<firmware>", files=(DFU,))
 
 
 def _uf2(drive: str) -> tuple[str, Request]:
@@ -376,60 +418,68 @@ def _image(name: str, target: str) -> tuple[str, Request]:
     return "pwnagotchi", Request(job="drive", build=name, place=target)
 
 
+def _image_on(drive: str, name: str, packed: str = "") -> Handed:
+    return _on(drive, "drive image", name,
+               f"https://github.com/someone/image/releases/download/v1/{name}{packed}")
+
+
 #: The profile and the request, the computer, and what is then handed over, or the refusal.
 INPUTS = {
-    "adafruit-nrfutil found": (NORDIC, _found("adafruit-nrfutil"), [
-        "<adafruit-nrfutil> dfu serial -pkg <package> -p PORTX -b 115200 -fc 0"]),
-    "nrfutil found": (NORDIC, _found("nrfutil"), [
-        "<nrfutil> dfu usb-serial -pkg <package> -p PORTX"]),
-    "neither found": (NORDIC, Computer(), [_unavailable("adafruit-nrfutil")]),
-    "no switch for qFlipper": (FLIPPER, Computer(), [
+    "adafruit-nrfutil found": (NORDIC, _found("adafruit-nrfutil"), _writes(
+        "adafruit-nrfutil", "dfu", "serial", "-pkg", "<package>", "-p", "PORTX", "-b", "115200",
+        "-fc", "0", files=(PACKAGE,))),
+    "nrfutil found": (NORDIC, _found("nrfutil"), _writes(
+        "nrfutil", "dfu", "usb-serial", "-pkg", "<package>", "-p", "PORTX", files=(PACKAGE,))),
+    "neither found": (NORDIC, Computer(), _unavailable("adafruit-nrfutil")),
+    "no switch for qFlipper": (FLIPPER, Computer(), _refuses(
         "Nothing was written. qFlipper-cli, which writes the firmware, was not found on this "
-        "computer. Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it."]),
-    "CC_QFLIPPER": (FLIPPER, _set("CC_QFLIPPER", "qFlipper-cli"), [
-        "<qFlipper-cli> -d 1 firmware <firmware>"]),
-    "CC_QFLIPPER_DIR": (FLIPPER, _set("CC_QFLIPPER_DIR", "qFlipper-cli"), [
-        "<qFlipper-cli> -d 1 firmware <firmware>"]),
-    "no switch for the Realtek tool": (REALTEK, Computer(), [
-        _unavailable("the Realtek AmebaD ImageTool")]),
-    "CYBERC_AMEBAD_TOOL": (REALTEK, _set("CYBERC_AMEBAD_TOOL", IMAGE_TOOL), [WITH_IMAGE_TOOL]),
-    "RTLTOOL_HOME": (REALTEK, _set("RTLTOOL_HOME", IMAGE_TOOL), [WITH_IMAGE_TOOL]),
-    "Windows": (UF2, Computer(platform="Windows"), ["firmware.uf2 on E:\\"]),
-    "Linux": (UF2, Computer(platform="Linux"), ["firmware.uf2 on /media/someone/BOARD-ONE"]),
-    "macOS": (UF2, Computer(platform="Darwin"), ["firmware.uf2 on /Volumes/BOARD-ONE"]),
-    "two drives, the second chosen": (_uf2("the second of two"), Computer(), [
-        "firmware.uf2 on F:\\"]),
-    "two drives, none chosen": (_uf2("two, none chosen"), Computer(), [
+        "computer. Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it.")),
+    "CC_QFLIPPER": (FLIPPER, _set("CC_QFLIPPER", "qFlipper-cli"), WITH_QFLIPPER),
+    "CC_QFLIPPER_DIR": (FLIPPER, _set("CC_QFLIPPER_DIR", "qFlipper-cli"), WITH_QFLIPPER),
+    "no switch for the Realtek tool": (REALTEK, Computer(), _unavailable(
+        "the Realtek AmebaD ImageTool")),
+    "CYBERC_AMEBAD_TOOL": (REALTEK, _set("CYBERC_AMEBAD_TOOL", IMAGE_TOOL), WITH_IMAGE_TOOL),
+    "RTLTOOL_HOME": (REALTEK, _set("RTLTOOL_HOME", IMAGE_TOOL), WITH_IMAGE_TOOL),
+    "Windows": (UF2, Computer(platform="Windows"), _on("E:\\", "firmware", "firmware.uf2")),
+    "Linux": (UF2, Computer(platform="Linux"), _on(
+        "/media/someone/BOARD-ONE", "firmware", "firmware.uf2")),
+    "macOS": (UF2, Computer(platform="Darwin"), _on(
+        "/Volumes/BOARD-ONE", "firmware", "firmware.uf2")),
+    "two drives, the second chosen": (_uf2("the second of two"), Computer(), _on(
+        "F:\\", "firmware", "firmware.uf2")),
+    "two drives, none chosen": (_uf2("two, none chosen"), Computer(), _refuses(
         "Nothing was written. More than one board is in bootloader mode: "
         "E:\\ (Model: Stand-in, Board-ID: STAND-IN-0), "
-        "F:\\ (Model: Stand-in, Board-ID: STAND-IN-1). Leave one plugged in and flash again."]),
-    "the chosen drive is gone": (_uf2("one that is gone"), Computer(), [
+        "F:\\ (Model: Stand-in, Board-ID: STAND-IN-1). Leave one plugged in and flash again.")),
+    "the chosen drive is gone": (_uf2("one that is gone"), Computer(), _refuses(
         "Nothing was written. The selected UF2 drive is no longer an identified bootloader "
-        "drive. Refresh the drive list and choose again."]),
-    "no drive": (_uf2("none"), Computer(), [
+        "drive. Refresh the drive list and choose again.")),
+    "no drive": (_uf2("none"), Computer(), _refuses(
         "Nothing was written. No board in bootloader mode was found. Put the board in bootloader "
-        "mode, so that it shows up as a drive, and flash again."]),
-    "one image to one drive": (_image("one.img", "drive one"), Computer(), [
-        "one.img on drive one"]),
-    "another image": (_image("two.img.xz", "drive one"), Computer(), ["two.img on drive one"]),
-    "another drive": (_image("one.img", "drive two"), Computer(), ["one.img on drive two"]),
+        "mode, so that it shows up as a drive, and flash again.")),
+    "one image to one drive": (_image("one.img", "drive one"), Computer(), _image_on(
+        "drive one", "one.img")),
+    "another image": (_image("two.img.xz", "drive one"), Computer(), _image_on(
+        "drive one", "two.img", ".xz")),
+    "another drive": (_image("one.img", "drive two"), Computer(), _image_on(
+        "drive two", "one.img")),
 }
 if os.name == "nt":
-    # The app fetches qFlipper on Windows alone.
-    INPUTS["CC_QFLIPPER_AUTOFETCH"] = (FLIPPER, _set("CC_QFLIPPER_AUTOFETCH", "1"), [
-        "<qFlipper-cli.exe> --version", "<qFlipper-cli.exe> -d 1 firmware <firmware>"])
+    # The app fetches qFlipper on Windows alone, and asks what it fetched for its version.
+    FETCHED = ("<qFlipper-cli.exe>",)
+    INPUTS["CC_QFLIPPER_AUTOFETCH"] = (FLIPPER, _set("CC_QFLIPPER_AUTOFETCH", "1"), Handed((
+        Start(FETCHED, ("--version",), "computer", {}),
+        WITH_QFLIPPER.starts[0]._replace(program=FETCHED)), WITH_QFLIPPER.files, None))
 
 
 @pytest.mark.parametrize("asked, computer, expected", INPUTS.values(), ids=INPUTS)
 def test_each_input_reaches_the_old_path(asked: tuple[str, Request], computer: Computer,
-                                         expected: list[str]) -> None:
+                                         expected: Handed) -> None:
     """A file of the person's own stands in the place of a listing."""
     profile, request = asked
     case = rules.case_of(profile, "", Board("", None), request, computer)
     handed = record.run(case, rules.STORED, rules.Listing("", ()))
-    assert [" ".join(start.program + start.args) for start in handed.starts] + [
-        f"{file.name} on {file.place}" for file in handed.files if file.place] + (
-        [handed.refused["message"]] if handed.refused else []) == expected
+    assert not record.differences(case.key, expected, handed)
 
 
 # The command.
