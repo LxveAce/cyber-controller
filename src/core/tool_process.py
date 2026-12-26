@@ -38,6 +38,9 @@ LEFT_OPEN = 1.0
 _LEFT_READS = 16
 #: How often a tool that prints nothing is looked at.
 _TICK = 0.02
+#: Whether the system counts everything a tool started. Windows does, in the job. On POSIX a program
+#: can leave the session of its tool, and then shows only by the output, where it holds that open.
+_ALL_COUNTED = os.name == "nt"
 
 NOT_SEEN_GONE = "The app could not see the tool end, and it may still hold the port."
 #: The same, for a tool that never takes the port (``off_the_port``).
@@ -395,6 +398,9 @@ class OwnedTree:
     error: Optional[int] = None
     _job: Optional[int] = None
     _let_on = _closed = _seen_gone = False
+    #: Something that left the tree outlived it. The app cannot see when that ends, so the tree is
+    #: never said to be gone.
+    outlived = False
     #: What is to be done once the tree is seen gone, and the lock over that step, since the owner
     #: of the port asks from another thread than the one that ran the tool.
     _once_gone: tuple = ()
@@ -443,6 +449,8 @@ class OwnedTree:
     def gone(self) -> bool:
         """Whether the tool and everything it started have ended. Once they were seen gone they
         stay so. A tree that was let go of before can no longer be asked, and is not said to be."""
+        if self.outlived:
+            return False
         if not self._seen_gone and not self._closed and self._is_gone():
             with self._going:
                 self._seen_gone, waiting, self._once_gone = True, self._once_gone, ()
@@ -454,10 +462,17 @@ class OwnedTree:
         """Call *do* when the tree is seen gone: now, or by the ``gone()`` that sees it. For a tree
         that is closed before, never."""
         with self._going:
-            if not self._seen_gone:
+            if self.outlived or not self._seen_gone:
                 self._once_gone += (do,)
                 return
         do()
+
+    def left_open(self) -> bool:
+        """For a tree that was seen gone and is not closed: whether something holds its output open
+        all the same. The tree is then no longer said to be gone. What is in the pipe is dropped."""
+        if not _ALL_COUNTED and not self._closed:
+            self.outlived = b"" not in (bytes_from(self.output) for _ in range(_LEFT_READS))
+        return self.outlived
 
     def _is_gone(self) -> bool:
         if self.process is None:
@@ -496,7 +511,7 @@ class OwnedTree:
                     pass
         deadline = time.monotonic() + GONE_WAIT
         while not self.gone():
-            if self._closed or time.monotonic() >= deadline:
+            if self._closed or self.outlived or time.monotonic() >= deadline:
                 return False
             time.sleep(_TICK)
         return True
@@ -723,10 +738,11 @@ def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], 
         # Also a stand-in for the tree, which does not note itself.
         seen.started, made[:] = True, [tree]
         cut, gone = follow(tree)
+        gone = gone and (cut is None or not tree.left_open())
         return tree.process.returncode if cut is None else cut, gone
     except BaseException:
         for tree in made:
-            gone = tree.end()
+            gone = tree.end() and not tree.left_open()
         raise
     finally:
         for tree in made:

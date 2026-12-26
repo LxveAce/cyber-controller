@@ -49,6 +49,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A tool that has finished is no longer reported as stopped, timed out, silent or holding its output open because the page was slow to show its last lines.
 - When the app cannot see a tool end, it says that it asked the tool to end. It used to say that it had ended it.
 - A tool that cannot be started because of a character no program can be given is reported as not started. It used to end the job with an error.
+- On Linux and macOS, where a program that a tool left running still holds the tool's output, the port stays busy until the app is closed. It used to be free at once, though that program could still be using it.
 - The map shows each Drive alert once, at its latest recorded position.
 - After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside or the connection ends. A line printed before the stop went out is no longer taken as its answer.
 - STOP ALL keeps a network scan or a macro from starting when its request was still on its way as you pressed it. Some of these used to start right after the stop.
