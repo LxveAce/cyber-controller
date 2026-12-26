@@ -33,7 +33,7 @@ from test_firmware_schema import (
     steps_to,
 )
 
-from src.core import firmware_file, flash_engine
+from src.core import firmware_file, flash_core, flash_engine, profile_loader
 from src.core.firmware import convert
 from src.core.firmware.backend import NoOptions, options_of
 from src.core.firmware.schema import How, NotAProfile, Profile, read_text
@@ -654,6 +654,7 @@ def test_a_place_that_nothing_is_known_of_is_given_back(key):
     ({"image_model": "intel_hex", "support_files": {
         "source": "pinned", "pinned_files": {"größe.bin": {"source": "a", "offset": "0x0"}}}},
      'support_files.pinned_files."größe.bin".sha256', "is missing"),
+    ({"default_variant": {"by_chip": {"a.b": ""}}}, 'default_variant.by_chip."a.b"', "is empty"),
     (changed(NEW, ("flash.mode",), SECRET), '"flash.mode"', "is not a known key"),
     ({"": SECRET}, '""', "is not a known key"), ({"flash mode": SECRET}, "flash mode",
                                                  "is not a known key")])
@@ -754,6 +755,45 @@ def test_a_key_that_shape_two_does_not_know_is_refused_by_its_name(old, steps, v
     assert SECRET not in str(exc)
 
 
+def _default_build(old: dict) -> str:
+    builds = [{"name": "app-lite.bin", "chip": "esp32"}, {"name": "app-main.bin", "chip": "esp32"}]
+    return flash_core.GenericProfile({**old, "id": "made_up"}).default_variant(builds, "esp32")
+
+
+def _has_boot_files(old: dict) -> bool:
+    return flash_core.GenericProfile({**old, "id": "made_up"}).has_boot_chain("esp32")
+
+
+@pytest.mark.parametrize("old, steps, empty, today, problem", [
+    ({"name": "Alpha"}, ("name",), "",
+     lambda old: flash_core.GenericProfile({**old, "id": "made_up"}).label,
+     "is empty. Give the firmware a name, or leave the key out."),
+    ({"default_baud": 9600}, ("default_baud",), 0, profile_loader.default_baud,
+     "is 0. Give the speed of the serial monitor, or leave the key out."),
+    ({"boards": [{"name": "Alpha", "chip": "esp32"}]}, ("boards", 0, "chip"), "",
+     profile_loader.select_chip, "is empty. Name the chip, or leave the key out."),
+    ({"default_variant": {"strategy": "prefer_fragment", "prefer": ["main"],
+                          "by_chip": {"esp32": "lite"}}},
+     ("default_variant", "by_chip", "esp32"), "", _default_build,
+     "is empty. Name the build, or leave the chip out."),
+    (changed(OLD, ("support_files", "support_dir_by_chip"), {"esp32": "wroom"}),
+     ("support_files", "support_dir_by_chip", "esp32"), "", _has_boot_files,
+     "is empty. Name the folder, or leave the chip out.")],
+    ids=["name", "speed", "chip", "build of a chip", "folder of a chip"])
+def test_an_empty_value_that_the_app_takes_for_none_is_no_choice(old, steps, empty, today, problem):
+    told_empty, left_out = changed(old, steps, empty), changed(old, steps, without=True)
+    exc = refusal(told_empty)
+
+    assert today(told_empty) == today(left_out) != today(old)
+    assert exc is not None, "it was read"
+    assert (exc.key, exc.problem) == (place_of(steps), problem)
+    assert refusal(old) is refusal(left_out) is None
+
+
+def test_a_speed_that_is_no_number_is_not_told_as_none():
+    assert refusal({"default_baud": False}).problem == "has to be a whole number"
+
+
 OF_THE_FAMILY = sorted(
     row.rpartition(".")[2] for row in ROWS
     if re.fullmatch(r"resolver_params\(github_release\)\.chip_uf2_boards\.(?!emit)\w+", row))
@@ -785,6 +825,7 @@ def test_a_key_beside_the_method_is_not_taken_for_one_of_the_object_around_it(na
     # A text can be searched and counted through, and a number cannot.
     ("support_files.by_board.sets", 5), ("support_files.by_board.sets[0]", 5),
     ("resolver_params.chip_uf2_boards", 5),
+    ("support_files.support_dir_by_chip", 5), ("default_variant", 5),
     ("resolver_params.api_url", 5), ("resolver_params.asset_match.expand", SECRET),
     ("resolver_params.chip_uf2_boards", SECRET),
     ("resolver_params.chip_uf2_boards.emit.method", 5),

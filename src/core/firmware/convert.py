@@ -177,6 +177,13 @@ class _OldFile:
         new.holds[to or name] = write(value, place) if write else value
         self.stood_at[goes_to] = place
 
+    def expect_named(self, holds: Any, name: str, place: str, what: str) -> None:
+        """An empty text under a chip in the object *name* of *holds* is no name of a *what*."""
+        by_chip = holds.get(name) if isinstance(holds, dict) else None
+        for chip, its in by_chip.items() if isinstance(by_chip, dict) else ():
+            self.expect(its != "", _under(f"{place}.{name}", _whole(chip)),
+                        f"is empty. Name the {what}, or leave the chip out.")
+
     def leave_out_null(self, old: _Object, *names: str) -> None:
         for name in names:
             if name in old.holds and old.holds[name] is None:
@@ -186,6 +193,12 @@ class _OldFile:
         for name in ("flash", "source", "images", "notes", "aliases"):
             self.expect(name not in holds, name, _OF_SHAPE_TWO)
         old, stem = _Object("", holds), self.file.stem
+        self.expect(holds.get("name") != "", "name",
+                    "is empty. Give the firmware a name, or leave the key out.")
+        speed = holds.get("default_baud")
+        self.expect(type(speed) is not int or speed != 0, "default_baud",
+                    "is 0. Give the speed of the serial monitor, or leave the key out.")
+        self.expect_named(holds.get("default_variant"), "by_chip", "default_variant", "build")
         self.leave_out_null(old, "protocol", "support_files", "app_offset", "repo", "nrf_dfu_tool")
 
         new: dict[str, Any] = {"shape": 2, "id": stem}
@@ -250,6 +263,7 @@ class _OldFile:
         if not isinstance(holds, dict):
             return holds
         self.expect("kind" not in holds, f"{place}.kind", _OF_SHAPE_TWO)
+        self.expect_named(holds, "support_dir_by_chip", place, "folder")
         boot = _Object("images.support_files", {})
         self.move(_Object(place, holds), "source", boot, "kind")
         by_board = holds.get("by_board")
@@ -332,6 +346,8 @@ class _OldFile:
                     'stands beside "uf2_asset", and a board takes one file')
         old, new = _Object(place, holds), _Object(place, {})
         self.leave_out_null(old, "chip", "arming_pin")
+        self.expect(holds.get("chip") != "", f"{place}.chip",
+                    "is empty. Name the chip, or leave the key out.")
         for name in ("name", "chip", "asset", "variant", "note"):
             if name in holds:
                 new.holds[name] = holds.pop(name)
