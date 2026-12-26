@@ -49,9 +49,11 @@ from src.core import (
     flash_core,
     flash_engine,
     kept_files,
+    os_catalog,
     profile_loader,
     qflipper_tool,
     releases,
+    tails,
     tool_process,
 )
 from src.core.backends import rtl8720_backend, sd_backend
@@ -313,6 +315,8 @@ def _of_the_person(name: str, chip: str) -> tuple[StandIn, ...]:
     """The person's own file called *name*, where the board has *chip*. The first is the file.
     A tool is handed what is taken out of a package or lies in a folder."""
     seed, chip = _seed("of the person", name), _made_for(name, chip)
+    if name in rules.IMAGE_FILES:
+        return (StandIn(frozenset({name}), "drive image", "", "", _raw(seed).ljust(1024, b"\0")),)
     if name == "bundle":
         return tuple(StandIn(frozenset({part}), _role_of(part), "", "", _raw(_seed(name, part)))
                      for part in rtl8720_backend.AMBD_BUNDLE_FILES)
@@ -972,6 +976,16 @@ class _Bench(contextlib.ExitStack):
                      on_open=None, before_open=None) -> int:
         """The app holds the drive against the whole of *target* before it opens it, so all of
         that is what the drive is chosen by."""
+        if self.request.job in rules.LOCAL_IMAGES:
+            opened = self.request.job == "os" and self.request.image_check != "no open callback"
+            self.hold("the target", {**_card(self.request.place), "confirmed": True,
+                                     "before_open": False, "on_open": opened},
+                      {**vars(target), "confirmed": confirmed, "before_open": callable(before_open),
+                       "on_open": callable(on_open)})
+            if on_open:
+                on_open()
+            self.on_drives.append(("write", self._file(target.device, path)))
+            return 0
         self.hold("the target",
                   {**_card(self.request.place), "confirmed": True, "before_open": True},
                   {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
@@ -1026,6 +1040,8 @@ class _Bench(contextlib.ExitStack):
             return engine.backup_outcome(PORT, heard, **speed)
         if asked.job == "erase":
             return engine.erase_outcome(PORT, heard)
+        if asked.job in rules.LOCAL_IMAGES:
+            return self._local_image()
         if asked.job == "drive":
             image = {"name": asked.build, "url": _image_address(asked.build)}
             return engine.flash_sd_image(profile, image, asked.place, heard, confirmed=True,
@@ -1041,6 +1057,38 @@ class _Bench(contextlib.ExitStack):
         Path(f"{self.original}.meta").write_text("\n".join(_beside_a_backup(
             _made_for(asked.file, self.board.chip), 4, digest, "20260102_030405")) + "\n")
         return engine.restore_outcome(PORT, asked.file, heard, sha256=digest, **speed)
+
+    def _local_image(self) -> bool:
+        """Both local writers return zero on success and raise on a refused image."""
+        asked = self.request
+        path = Path(self.home, asked.file)
+        body = self.own[0].body
+        check = asked.image_check
+        if check != "missing file":
+            path.write_bytes(body)
+        digest = _sha256(_altered(body) if check == "wrong digest" else body)
+        card = _card(asked.place)
+        line = self.said.append
+        try:
+            if asked.job == "os":
+                entry = os_catalog.get_image(path.stem)
+                resolved = os_catalog.Resolved(entry.id, "1", "", entry.image_type,
+                                               entry.verify_model)
+                size = len(body) + 1 if check == "wrong size" else len(body)
+                prepared = os_catalog.PreparedImage(entry, resolved, str(path), digest, size,
+                                                    "sha256")
+                device = "another drive" if check == "another drive" else asked.place
+                return os_catalog.write_prepared_image(
+                    prepared, device, line, expected_target=card,
+                    on_open=None if check == "no open callback" else lambda: line("opened")) == 0
+            return tails.flash_local_image(
+                str(path), sd_backend.DriveTarget.from_card(card), line,
+                expected_sha256=None if check == "no checksum" else digest,
+                sig_path=f"{path}.sig" if check == "signature unavailable" else None,
+                confirmed=check != "no confirmation") == 0
+        except (ValueError, FileNotFoundError) as refused:
+            line(str(refused))
+            return False
 
     def prepare(self, profile: str, release: _Release) -> Handed:
         """Do the case's job with *release* as the one GitHub has, so that its files are kept.
@@ -1147,6 +1195,9 @@ class _Bench(contextlib.ExitStack):
         does = () if refused or self.starts else (
             "write", "check") if self.request.job == "drive" else ("copy",)
         first = self.on_drives[0][1] if self.on_drives else None
+        if self.request.job in rules.LOCAL_IMAGES:
+            self.hold("tool starts for a local image", (), tuple(self.starts))
+            does = () if refused else ("write", "check")
         self.hold("done to the drives", tuple((step, first) for step in does),
                   tuple(self.on_drives))
         self.handed += [file for step, file in self.on_drives if step != "check"]

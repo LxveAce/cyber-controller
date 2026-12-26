@@ -31,6 +31,7 @@ class Request(NamedTuple):
     uf2_drive: str = ""            # one of DIMENSIONS["uf2_drive"]
     file: str = ""                 # a kept file or a backup, by the name of its stand-in
     place: str | None = None       # where a file goes in the flash, or the drive of an image
+    image_check: str = ""          # what differs when a local drive image is checked
 
 
 class Computer(NamedTuple):
@@ -116,9 +117,17 @@ SWITCHES = ("CC_QFLIPPER_AUTOFETCH", "CC_QFLIPPER", "CC_QFLIPPER_DIR", "CYBERC_A
 NONE_NAMED, WHOLE_NAME, PART_OF_A_NAME = "none named", "the whole name", "part of a name"
 OF_ANOTHER_CHIP, NOT_IN_THE_RELEASE = "a build of another chip", "no build of the release"
 
+LOCAL_IMAGES = {
+    "os": ("", "wrong digest", "wrong size", "another drive", "no open callback"),
+    "tails": ("", "wrong digest", "missing file", "no confirmation", "no checksum",
+              "signature unavailable"),
+}
+IMAGE_FILES = ("arch.iso", "tails.img", "tails.iso")
+
 #: Every input a flash reads, with every value it may take. The profile is none of them: a
 #: folder says which profiles it records.
 DIMENSIONS: dict[str, tuple] = {
+    "image_check": tuple(dict.fromkeys(v for checks in LOCAL_IMAGES.values() for v in checks)),
     "listing": ("the release", "a later tag", "no listing"),
     "chip": (*CHIPS, ""),
     "flash_mb": (None, TOO_SMALL_MB, 4, 8, 16),
@@ -143,6 +152,8 @@ DIMENSIONS: dict[str, tuple] = {
     "served": ("as listed", "the app altered", "the archive altered", "a boot file altered",
                KEPT_ALTERED, "an app for another chip", WHOLE_FOR_AN_APP, "an empty file"),
 }
+DIMENSIONS["job"] += tuple(LOCAL_IMAGES)
+DIMENSIONS["file"] += IMAGE_FILES
 #: Those that can be any number, place or program. The values above are the ones to have a case.
 OPEN = ("flash_mb", "baud", "place", "programs")
 
@@ -177,6 +188,11 @@ def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
 def not_declared(case: Case) -> list[str]:
     """What *case* holds that ``DIMENSIONS`` does not declare. A value nothing knows would be
     run as another one."""
+    asked = case.request
+    if asked.image_check not in LOCAL_IMAGES.get(asked.job, ("",)):
+        return [f"{asked.job} has no image check {asked.image_check!r}"]
+    if asked.job in LOCAL_IMAGES and (asked.file not in IMAGE_FILES or not asked.place):
+        return [f"{asked.job} needs a local drive image and a drive"]
     return [f"{name} can not be {value!r}" for name, values in values_of(case, ()).items()
             for value in values if name not in OPEN and value not in DIMENSIONS[name]]
 
@@ -196,6 +212,8 @@ def key_of(profile: str, listing: str, board: Board, request: Request,
         parts.append(asked.file)
     if asked.place is not None:
         parts.append(f"at {asked.place}")
+    if asked.image_check:
+        parts.append(asked.image_check)
     if board.table != "two slots":
         parts.append(f"table {board.table}")
     if asked.erase_first:

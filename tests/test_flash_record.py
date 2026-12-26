@@ -457,6 +457,15 @@ def _put_altered(source: str, target: str) -> str:
     return target
 
 
+@pytest.mark.parametrize("job, name", [("os", "arch.iso"), ("tails", "tails.img")])
+def test_a_local_image_reaches_the_chosen_drive(job: str, name: str) -> None:
+    asked = Request(job=job, file=name, place="drive two")
+    case = rules.case_of("custom", "", Board("", None), asked)
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    expected = _on("drive two", "drive image", name)
+    assert not record.differences(case.key, expected, handed)
+
+
 NOT_THE_FILE = "firmware.uf2 was handed over with bytes of no file of the case"
 
 
