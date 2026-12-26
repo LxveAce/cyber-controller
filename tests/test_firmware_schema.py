@@ -480,6 +480,10 @@ def test_a_refused_control_does_not_tell_its_password(key, value):
     ("images.support_files.by_board.archive.digest", ""),
     ("images.support_files.by_board.archive.digest", DIGEST),
     ("images.support_files.by_board.archive.digest", f"sha256:{DIGEST[:-1]}"),
+    pytest.param("images.support_files.by_board.archive.digest", f"sha256:g{DIGEST[1:]}",
+                 id="nonhex archive digest"),
+    pytest.param("images.support_files.by_board.archive.digest", f"sha256:{DIGEST}+",
+                 id="trailing sign after archive digest"),
     ("images.support_files.by_board.archive.digest", f"sha512:{DIGEST}"),
     ("images.support_files.by_board.sets[0].files[0].sha256", f"sha256:{DIGEST}"),
     ("source.asset_match.include_regex", "made-(.+"),
@@ -644,7 +648,7 @@ def test_a_text_is_read_into_the_object_it_holds():
 
 @pytest.mark.parametrize("text", [
     "", "{", '{"a": 1,}', "[]", '"text"', "null", "2", '{"a": 1} {"b": 2}', '\ufeff{"a": 1}',
-    '{"size": NaN}', '{"size": -Infinity}',
+    '{"size": NaN}', '{"size": Infinity}', '{"size": -Infinity}',
     pytest.param("[" * 100_000, id="too deep"),
     pytest.param('{"size": 1' + "0" * 5_000 + "}", id="too long a number")])
 def test_a_text_that_is_no_json_object_is_refused(text):
