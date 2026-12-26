@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.3.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.3.0",
+  "commit": "c94e362317498f52bc1b477851a896213341ee92",
+  "path": "esptool/loader.py",
+  "first": 874,
+  "last": 885,
+  "sha256": "4af1ca0db8d7d2a86b002a10e49e52e0a2a0d677c70a54d5c21570772a838778",
+  "prints": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended)."
+}

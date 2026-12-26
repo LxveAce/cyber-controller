@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/loader.py",
+  "first": 989,
+  "last": 996,
+  "sha256": "21aaf5d047a88ce7928c51a8823a796304de1dc242bad4ebbb0495522daf85d0",
+  "prints": "This chip is {detected}, not {requested}. Wrong chip argument?"
+}

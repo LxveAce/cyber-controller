@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/loader.py",
+  "first": 491,
+  "last": 494,
+  "sha256": "22d46f9ddd215aaed957fba0d0f1d216ff402ee5c7555c50aad33434e8f856ea",
+  "prints": "({e})"
+}

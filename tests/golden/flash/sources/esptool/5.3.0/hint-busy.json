@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.3.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.3.0",
+  "commit": "c94e362317498f52bc1b477851a896213341ee92",
+  "path": "esptool/loader.py",
+  "first": 437,
+  "last": 464,
+  "sha256": "8a0d1a639bb21492f179fb3a54df6e9bf38dce127036fdef9a5281e5f97b60a9",
+  "prints": "Hint: Check if the port is not used by another task"
+}

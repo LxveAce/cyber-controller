@@ -67,6 +67,179 @@
               "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 calls connect before the erase or write can start. This precedes the operation at __init__.py:1174-1180."
             }
           }
+        },
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for access denied.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout or uucp group\\.",
+          "example": "Hint: Try to add user into dialout or uucp group.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-permission.json",
+            "fixed": "Try to add user into dialout or uucp group.",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for permission denied on Linux.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Could not open [^\\r\\n]{1,400}, the port is busy or doesn't exist\\.",
+          "example": "Could not open COM7, the port is busy or doesn't exist.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/open.json",
+            "fixed": "Could not open ",
+            "reading": {
+              "write-flash": "With multiple open attempts, cmds.py:267-287 prints the first error before trying again. Only the final fatal error can prove a stop.",
+              "erase-flash": "With multiple open attempts, cmds.py:267-287 prints the first error before trying again. Only the final fatal error can prove a stop."
+            }
+          }
+        },
+        {
+          "pattern": "Retrying failed connection\\.*",
+          "example": "Retrying failed connection",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/retry-open.json",
+            "fixed": "Retrying failed connection",
+            "reading": {
+              "write-flash": "The initial port loop at cmds.py:267-287 adds dots while trying to open. The retry at cmds.py:1869-1888 uses different words.",
+              "erase-flash": "The initial port loop at cmds.py:267-287 adds dots while trying to open. The retry at cmds.py:1869-1888 uses different words."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\.",
+          "example": "Detecting chip type...",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/detect.json",
+            "fixed": "Detecting chip type...",
+            "reading": {
+              "write-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank.",
+              "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\. Autodetection failed, trying again\\.\\.\\.",
+          "example": "Detecting chip type... Autodetection failed, trying again...",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/detect-again.json",
+            "fixed": "Autodetection failed, trying again...",
+            "reading": {
+              "write-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. The first probe at cmds.py:164 leaves the line open. This suffix precedes the fallback probe.",
+              "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. The first probe at cmds.py:164 leaves the line open. This suffix precedes the fallback probe."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write-flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write-flash": "The write retry at cmds.py:1869-1888 can reconnect after sending data.",
+              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write-flash": "The same guide can follow a serial exception during a write at __init__.py:1375-1383.",
+              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1375-1383. Its exception and driver note stay unknown, so that run cannot clear the erase. The URL is defined at loader.py:129-131."
+            }
+          }
         }
       ],
       "writing": [
@@ -224,6 +397,21 @@
               "erase-flash": "Only auto selection at __init__.py:550, cmds.py:420-440,325-345 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1372-1374. A named chip skips detection. This precedes the operation at __init__.py:1174-1180."
             }
           }
+        },
+        {
+          "pattern": "A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?), not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong chip argument\\?",
+          "example": "A fatal error occurred: This chip is ESP32-S3, not ESP32. Wrong chip argument?",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/wrong-chip.json",
+            "fixed": "This chip is ",
+            "reading": {
+              "write-flash": "The write retry at cmds.py:1869-1888 can reconnect after sending data.",
+              "erase-flash": "A named chip at cmds.py:325-345 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1372-1374."
+            }
+          }
         }
       ],
       "proves_nothing": [
@@ -263,7 +451,6 @@
         "Changing baud rate to 460800...",
         "Changed.",
         "Detecting chip type... ESP32",
-        "Detecting chip type...",
         "Features: WiFi, BT",
         "A fatal error occurred: The chip stopped responding.",
         "No module named esptool",
@@ -273,7 +460,6 @@
         "Crystal frequency:  40MHz",
         "MAC:                02:00:00:00:00:01",
         "USB mode:           USB-Serial/JTAG",
-        "Detecting chip type... Autodetection failed, trying again...",
         "Uploading stub flasher...",
         "Running stub flasher...",
         "Stub flasher running.",
@@ -357,6 +543,179 @@
             "reading": {
               "write-flash": "Also reached on a reconnect at cmds.py:1483-1502 after a possible send. Excluded for writes.",
               "erase-flash": "__init__.py:541,1336-1356 calls connect before the erase or write can start. This precedes the operation at __init__.py:1133-1139."
+            }
+          }
+        },
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for access denied.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout or uucp group\\.",
+          "example": "Hint: Try to add user into dialout or uucp group.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-permission.json",
+            "fixed": "Try to add user into dialout or uucp group.",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for permission denied on Linux.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Could not open [^\\r\\n]{1,400}, the port is busy or doesn't exist\\.",
+          "example": "Could not open COM7, the port is busy or doesn't exist.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/open.json",
+            "fixed": "Could not open ",
+            "reading": {
+              "write-flash": "With multiple open attempts, __init__.py:1303-1323 prints the first error before trying again. Only the final fatal error can prove a stop.",
+              "erase-flash": "With multiple open attempts, __init__.py:1303-1323 prints the first error before trying again. Only the final fatal error can prove a stop."
+            }
+          }
+        },
+        {
+          "pattern": "Retrying failed connection\\.*",
+          "example": "Retrying failed connection",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/retry-open.json",
+            "fixed": "Retrying failed connection",
+            "reading": {
+              "write-flash": "The initial port loop at __init__.py:1303-1323 adds dots while trying to open. The retry at cmds.py:1483-1502 uses different words.",
+              "erase-flash": "The initial port loop at __init__.py:1303-1323 adds dots while trying to open. The retry at cmds.py:1483-1502 uses different words."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\.",
+          "example": "Detecting chip type...",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/detect.json",
+            "fixed": "Detecting chip type...",
+            "reading": {
+              "write-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank.",
+              "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\. Autodetection failed, trying again\\.\\.\\.",
+          "example": "Detecting chip type... Autodetection failed, trying again...",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/detect-again.json",
+            "fixed": "Autodetection failed, trying again...",
+            "reading": {
+              "write-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. The first probe at cmds.py:155 leaves the line open. This suffix precedes the fallback probe.",
+              "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. The first probe at cmds.py:155 leaves the line open. This suffix precedes the fallback probe."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write-flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write-flash": "The write retry at cmds.py:1483-1502 can reconnect after sending data.",
+              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write-flash": "The same guide can follow a serial exception during a write at __init__.py:1366-1377.",
+              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1366-1377. Its exception and driver note stay unknown, so that run cannot clear the erase."
             }
           }
         }
@@ -516,6 +875,21 @@
               "erase-flash": "Only auto selection at __init__.py:541,1336-1356 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1363-1365. A named chip skips detection. This precedes the operation at __init__.py:1133-1139."
             }
           }
+        },
+        {
+          "pattern": "A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?), not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong chip argument\\?",
+          "example": "A fatal error occurred: This chip is ESP32-S3, not ESP32. Wrong chip argument?",
+          "on": [
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/wrong-chip.json",
+            "fixed": "This chip is ",
+            "reading": {
+              "write-flash": "The write retry at cmds.py:1483-1502 can reconnect after sending data.",
+              "erase-flash": "A named chip at __init__.py:1336-1356 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1363-1365."
+            }
+          }
         }
       ],
       "proves_nothing": [
@@ -555,7 +929,6 @@
         "Changing baud rate to 460800...",
         "Changed.",
         "Detecting chip type... ESP32",
-        "Detecting chip type...",
         "Features: WiFi, BT",
         "A fatal error occurred: The chip stopped responding.",
         "No module named esptool",
@@ -565,7 +938,6 @@
         "Crystal frequency:  40MHz",
         "MAC:                02:00:00:00:00:01",
         "USB mode:           USB-Serial/JTAG",
-        "Detecting chip type... Autodetection failed, trying again...",
         "Uploading stub flasher...",
         "Running stub flasher...",
         "Stub flasher running.",
@@ -652,6 +1024,147 @@
             "reading": {
               "write_flash": "__init__.py:712,1013-1033 calls connect before the erase or write can start. This precedes the operation at __init__.py:712-726,923.",
               "erase_flash": "__init__.py:712,1013-1033 calls connect before the erase or write can start. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        },
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout \\$USER",
+          "example": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout $USER",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-permission.json",
+            "fixed": "Try to add user into dialout group",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\.",
+          "example": "Detecting chip type...",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/detect.json",
+            "fixed": "Detecting chip type...",
+            "reading": {
+              "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank.",
+              "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. An unknown ID or magic value leaves the chip name blank."
+            }
+          }
+        },
+        {
+          "pattern": "Detecting chip type\\.\\.\\. Unsupported detection protocol, switching and trying again\\.\\.\\.",
+          "example": "Detecting chip type... Unsupported detection protocol, switching and trying again...",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/detect-again.json",
+            "fixed": "Unsupported detection protocol, switching and trying again...",
+            "reading": {
+              "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. The first probe at cmds.py:99 leaves the line open. This suffix precedes the fallback probe.",
+              "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. The first probe at cmds.py:99 leaves the line open. This suffix precedes the fallback probe."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write_flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate \\(--baud\\) if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate (--baud) if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write_flash": "Only the erase table uses this optional note.",
+              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write_flash": "The same guide can follow a serial exception during a write at __init__.py:1143-1154.",
+              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1143-1154. Its exception and driver note stay unknown, so that run cannot clear the erase."
             }
           }
         }
@@ -797,6 +1310,22 @@
               "erase_flash": "Only auto selection at __init__.py:712,1013-1033 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1140-1142. A named chip skips detection. This precedes the operation at __init__.py:712-726,923."
             }
           }
+        },
+        {
+          "pattern": "A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?) not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong --chip argument\\?",
+          "example": "A fatal error occurred: This chip is ESP32-S3 not ESP32. Wrong --chip argument?",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/wrong-chip.json",
+            "fixed": "This chip is ",
+            "reading": {
+              "write_flash": "A named chip at __init__.py:1013-1033 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1140-1142.",
+              "erase_flash": "A named chip at __init__.py:1013-1033 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1140-1142."
+            }
+          }
         }
       ],
       "proves_nothing": [
@@ -822,7 +1351,6 @@
         "Changing baud rate to 460800",
         "Changed.",
         "Detecting chip type... ESP32",
-        "Detecting chip type...",
         "Features: WiFi, BT",
         "A fatal error occurred: The chip stopped responding.",
         "No module named esptool",
@@ -837,7 +1365,6 @@
         "Flash params set to 0x0220",
         "WARNING: File image.bin is empty",
         "WARNING: Flash address 0x00001004 is not aligned to a 0x1000 byte flash sector. 0x4 bytes before this address will be erased.",
-        "Detecting chip type... Unsupported detection protocol, switching and trying again...",
         "Writing at 0x00000000... (0 %)",
         "Writing at 0x00000000... (1 %)",
         "Writing at 0x00000000... (2 %)",

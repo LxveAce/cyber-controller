@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/cmds.py",
+  "first": 157,
+  "last": 160,
+  "sha256": "06228ac2778d2524085f61588a1a163ef5a9eba17bb194f01890d672fa4a4601",
+  "prints": "Probably it is unsupported by this version of esptool."
+}

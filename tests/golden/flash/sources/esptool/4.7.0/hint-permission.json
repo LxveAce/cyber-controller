@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/loader.py",
+  "first": 305,
+  "last": 335,
+  "sha256": "4c3282e2b4662d7b8810863b5e0277f733464b9c3f37b751a91cc9d0eb3b978d",
+  "prints": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout $USER"
+}

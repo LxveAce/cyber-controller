@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/cmds.py",
+  "first": 279,
+  "last": 287,
+  "sha256": "3ed3c86938b60215d5c5423e78d7b39b0908ae5dc2c048527156d6690e01c67f",
+  "prints": "Retrying failed connection{dots}"
+}
