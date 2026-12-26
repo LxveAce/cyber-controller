@@ -93,6 +93,11 @@ test("desktop table", async t => {
   const panel = second(page);
   await press(panel, "second.tracks").waitFor();
   const tracks = (count = 120, current = null) => send(page, "second.tracks", {count, current});
+  assert.equal(await tracks(120, 103), "done");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const firstCurrent = panel.locator("tr[data-current]");
+  assert.equal(await firstCurrent.count(), 1, "the first answer opens on its current row");
+  assert.equal(await firstCurrent.getAttribute("data-path"), "second.tracks.rows.t-103");
   assert.equal(await tracks(), "done");
   const rows = panel.locator("[data-path='second.tracks.rows']");
   assert.equal(await rows.locator("[role=grid]").count(), 1);
@@ -221,6 +226,9 @@ test("desktop table", async t => {
   await scroll(0);
   await holds(page, view, rows, size, row, reply);
   await paged(page, panel, view);
+  const from = view.invokes.length;
+  await choose.selectOption("t-077");
+  assert.deepEqual((await arrived(view, "second.pick", from)).request, {trackId: "t-077"});
   assert.deepEqual(view.errors, []);
   assert.deepEqual(view.consoled.filter(text => text.includes("Panel outcome")), []);
 });
@@ -311,6 +319,31 @@ async function paged(page, panel, view) {
   await part.locator("[data-offer='second.part.next']").click();
   await part.locator("tr[data-path='second.part.t-061']").waitFor();
   assert.equal(await part.locator(".ct-scroll").evaluate(el => el.scrollTop), 0);
+
+  const loose = panel.locator("[data-result='second.loose']");
+  const port = loose.locator(".ct-scroll");
+  const start = panel.locator("[data-family='second.loose'] [data-field=start]");
+  await start.fill("0");
+  await press(panel, "second.loose").click();
+  await port.waitFor();
+  await port.evaluate(el => { el.scrollTop = 500; });
+  await press(panel, "second.loose").click();
+  await press(panel, "second.loose").locator("..").locator("[aria-busy]").waitFor({state: "detached"});
+  assert.equal(await port.evaluate(el => el.scrollTop), 500);
+  assert.equal(await send(page, "second.loose", {start: 0}), "done");
+  assert.equal(await port.evaluate(el => el.scrollTop), 500);
+  await loose.locator("[data-offer='second.loose.next']").click();
+  await loose.getByText("Row 61", {exact: true}).waitFor();
+  assert.equal(await port.evaluate(el => el.scrollTop), 0);
+  await port.evaluate(el => { el.scrollTop = 500; });
+  assert.equal(await send(page, "second.loose", {start: 120}), "done");
+  assert.equal(await port.evaluate(el => el.scrollTop), 0);
+  await loose.getByText("Row 121", {exact: true}).waitFor();
+
+  await send(page, "second.levels", {});
+  const levels = panel.locator("[data-result='second.levels'] tbody td");
+  assert.equal(await levels.count(), 2);
+  assert.match(await levels.first().textContent(), /No view named gauge/);
 
   const fields = panel.locator("[data-family='second.search']");
   assert.equal(await fields.locator("[data-field]").count(), 1);

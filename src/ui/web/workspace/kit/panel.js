@@ -774,8 +774,7 @@
       let after = null;
       draw((value, type, path, label) => {
         if (type.shown?.hidden || (value == null && type.type === "offer")) return;
-        const entry = render(previous.get(path), value, type, path, label);
-        if (entry.node.parentNode !== parent) parent.insertBefore(entry.node, after ? after.nextSibling : parent.firstChild);
+        const entry = render(previous.get(path), value, type, path, label, parent, after);
         after = entry.node;
         next.set(path, entry);
       });
@@ -783,12 +782,16 @@
       partsOf.set(parent, next);
     }
 
-    function render(before, value, type, path, label) {
+    function render(before, value, type, path, label, parent, after) {
       const shown = type.shown || {};
       const title = label ?? shown.label ?? "";
       const kind = value === "[withheld]" ? "string" : shown.view ? "view:" + shown.view : value == null ? "empty" : rows(type) ? "rows" : type.type;
       if (before && before.kind !== kind) { dispose(before); before = null; }
       const entry = before || {...make(kind, type, path, title, shown), kind, path};
+      // A table can scroll to the current row only after its ancestors are attached.
+      if (parent && entry.node.parentNode !== parent) {
+        parent.insertBefore(entry.node, after ? after.nextSibling : parent.firstChild);
+      }
       entry.update(value);
       return entry;
     }
