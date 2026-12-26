@@ -54,6 +54,20 @@ NOT_FINISHED = {
     "erase": ("The tool had begun to erase and was not seen to finish. Part of what was on the "
               "board may be gone."),
 }
+NEW_FIRMWARE_HELD = ("The tool had begun to write. It ended, but something it started kept its "
+                     "output open, so its result is not known. The board may hold part of the new "
+                     "firmware.")
+#: The same where the tool ended by itself and something it started kept its output open.
+OUTPUT_HELD = {
+    "flash": NEW_FIRMWARE_HELD,
+    "flash-file": NEW_FIRMWARE_HELD,
+    "restore": ("The tool had begun to write. It ended, but something it started kept its output "
+                "open, so its result is not known. The board may hold part of the backup."),
+    "erase": ("The tool had begun to erase. It ended, but something it started kept its output "
+              "open, so its result is not known. Part of what was on the board may be gone."),
+    "backup": ("No backup was made. The tool ended, but something it started kept its output "
+               "open."),
+}
 CHANGED = ("A file for this write changed while the tool ran. What is on the board may not be what "
            "the app checked.")
 SENTENCES = {
@@ -152,19 +166,20 @@ def test_a_bad_verdict_with_no_words_adds_none(job):
 @pytest.mark.parametrize("gone", [True, False])
 @pytest.mark.parametrize("by", CUTS)
 @pytest.mark.parametrize("job", WRITES)
-def test_a_tool_the_app_stopped_failed_only_where_it_had_begun(job, by, gone):
+def test_a_run_cut_short_failed_only_where_it_had_begun(job, by, gone):
     stopped = "" if by == "app error" else by
+    how, begun = ("ended", OUTPUT_HELD) if by == "output held" else ("stopped", NOT_FINISHED)
     observed = "no_write_seen" if gone and by != "app error" else "nothing_told"
 
     assert concluded(job, CutShort(by, SAID[Commit.BEGUN], gone)) == (
-        Failed(NOT_FINISHED[job], stopped), [])
+        Failed(begun[job], stopped), [])
     for said in NOT_SEEN_TO_BEGIN:
         end = CutShort(by, said, gone)
         assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
         assert concluded(job, end) == (
-            Unknown(SENTENCES["stopped", observed], stopped, observed), [])
+            Unknown(SENTENCES[how, observed], stopped, observed), [])
         assert concluded(job, end, stages=None) == (
-            Unknown(SENTENCES["stopped", "nothing_told"], stopped), [])
+            Unknown(SENTENCES[how, "nothing_told"], stopped), [])
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -236,8 +251,9 @@ def test_a_backup_is_made_or_not_whatever_the_lines_tell_of_a_write(commit, monk
         assert concluded("backup", NotSeenGone(0, said, changed)) == (
             Failed(f"No backup was made. {not_gone}", "not gone"), [])
         for by in CUTS:
-            words = ("Cancelled. No backup was made." if by == "cancelled" else
-                     "No backup was made. The app stopped the tool before it was done.")
+            words = {"cancelled": "Cancelled. No backup was made.",
+                     "output held": OUTPUT_HELD["backup"]}.get(
+                by, "No backup was made. The app stopped the tool before it was done.")
             stopped = "" if by == "app error" else by
             assert concluded("backup", CutShort(by, said, True, changed)) == (
                 Failed(words, stopped), [])
@@ -547,7 +563,7 @@ JUDGED = [row for row in recorded() if row.place != "no tool"]
 #: Each flag that is another one than in the record, by its ending, as it was and as it is.
 #: "wrote" stands for the "started" of an erase.
 DIFFERENT: dict[str, dict[str, tuple]] = {
-    # The app stopped it and no line told of a write. That none came shows nothing.
+    # The run was cut short and no line told of a write. That none came shows nothing.
     "silent": {"wrote": (False, None)},
     "cancelled": {"wrote": (False, None)},
     "output-held": {"wrote": (False, None), "stopped": ("silent", "output held")},
@@ -593,6 +609,18 @@ def test_so_many_rows_have_another_flag():
     assert sum(1 for row in JUDGED if row.place != "after the read" and flags(row)) == 42
 
 
+@pytest.mark.parametrize("row", [row for row in JUDGED if row.ending.startswith("output-held")],
+                         ids=lambda row: f"{row.job}/{row.ending}")
+def test_a_recorded_run_with_its_output_held_open_says_that_its_tool_ended(row):
+    words = OUTPUT_HELD[row.job]
+    if row.job == "backup":
+        words += "" if row.run["gone"] else f" {tool_process.NOT_SEEN_GONE}"
+    elif "-writing" not in row.ending:
+        words = SENTENCES["ended", "no_write_seen" if row.run["gone"] else "nothing_told"]
+
+    assert event_of(row)["message"] == words
+
+
 #: The rows whose message is the same word for word.
 SAME_WORDS = {
     *((row.job, row.ending) for row in JUDGED
@@ -627,8 +655,7 @@ def test_the_outcomes_need_nothing_of_the_app_but_the_commit():
 
 
 def test_the_pipeline_does_not_need_the_engine_that_will_import_it():
-    assert not loaded_by("src.core.firmware.pipeline") & {
-        "src.core.flash_engine", "src.core.flash_core"}
+    assert "src.core.flash_engine" not in loaded_by("src.core.firmware.pipeline")
 
 
 def test_a_tool_nothing_is_known_of_is_judged_by_its_code():

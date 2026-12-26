@@ -58,12 +58,26 @@ _NOT_FINISHED: Mapping[JobKind, str] = {
     "erase": ("The tool had begun to erase and was not seen to finish. Part of what was on the "
               "board may be gone."),
 }
+_FIRMWARE_NOT_KNOWN = ("The tool had begun to write. It ended, but something it started kept its "
+                       "output open, so its result is not known. The board may hold part of the "
+                       "new firmware.")
+#: In place of ``_NOT_FINISHED`` where the tool ended by itself and the app ended only what the
+#: tool had started.
+_RESULT_NOT_KNOWN: Mapping[JobKind, str] = {
+    "flash": _FIRMWARE_NOT_KNOWN,
+    "flash-file": _FIRMWARE_NOT_KNOWN,
+    "restore": ("The tool had begun to write. It ended, but something it started kept its output "
+                "open, so its result is not known. The board may hold part of the backup."),
+    "erase": ("The tool had begun to erase. It ended, but something it started kept its output "
+              "open, so its result is not known. Part of what was on the board may be gone."),
+}
 _FILE_CHANGED = ("A file for this write changed while the tool ran. What is on the board may not "
                  "be what the app checked.")
 
 _NOT_GONE = "not gone"
+_OUTPUT_HELD = "output held"
 #: The words of ``flash_core`` for work that something stopped. A refusal can have another one.
-_STOPPED = frozenset({"silent", "cancelled", "timed out", "output held", _NOT_GONE})
+_STOPPED = frozenset({"silent", "cancelled", "timed out", _OUTPUT_HELD, _NOT_GONE})
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,8 +175,13 @@ def _of_a_backup(end: Ended | CutShort | NotSeenGone | Performed,
     if isinstance(end, NotSeenGone):
         return Failed(_with(not_done, tool_process.NOT_SEEN_GONE), _NOT_GONE)
     if isinstance(end, CutShort):
-        message = (f"Cancelled. {not_done}" if end.by == "cancelled" else
-                   f"{not_done} The app stopped the tool before it was done.")
+        if end.by == "cancelled":
+            message = f"Cancelled. {not_done}"
+        elif end.by == _OUTPUT_HELD:
+            message = (f"{not_done} The tool ended, but something it started kept its output "
+                       "open.")
+        else:
+            message = f"{not_done} The app stopped the tool before it was done."
         return Failed(_with(message, "" if end.gone else tool_process.NOT_SEEN_GONE),
                       _stopped_by(end))
     verdict = end if isinstance(end, Performed) else ended(end)
@@ -188,7 +207,7 @@ def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone, say: Callable[
                ended: Callable[[Ended], Verdict], stages: Mapping[str, Stages] | None,
                command: Sequence[str]) -> Outcome:
     commit = commit_of(end, stages, command)
-    how, stopped = "ended", ""
+    how, stopped, not_finished = "ended", "", _NOT_FINISHED
     if isinstance(end, Ended):
         verdict = ended(end)
         if verdict.ok:
@@ -200,11 +219,15 @@ def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone, say: Callable[
         if verdict.message:
             say(verdict.message)
     elif isinstance(end, CutShort):
-        how, stopped = "stopped", _stopped_by(end)
+        stopped = _stopped_by(end)
+        if end.by == _OUTPUT_HELD:
+            not_finished = _RESULT_NOT_KNOWN
+        else:
+            how = "stopped"
     else:
         stopped = _NOT_GONE
     if commit is Commit.BEGUN:
-        return Failed(_NOT_FINISHED[job], stopped)
+        return Failed(not_finished[job], stopped)
     observed = observed_in(end, stages, command)
     return Unknown(NOT_KNOWN[how, observed], stopped, observed)
 
