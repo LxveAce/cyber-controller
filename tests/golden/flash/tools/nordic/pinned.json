@@ -1,0 +1,17 @@
+{
+  "id": "pinned_hex",
+  "backend": "nrf_dfu",
+  "nrf_dfu_pkg_generate": {"sd_req": "0x01"},
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"fixture": "https://raw.githubusercontent.com/example/nordic-fixtures/test"},
+    "assets": [
+      {
+        "name": "fixture.hex",
+        "source": "fixture",
+        "chip": "nrf52840",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "id": "ble",
+  "backend": "nrf_dfu",
+  "nrf_dfu_transport": "ble"
+}

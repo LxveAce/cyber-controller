@@ -1,0 +1,102 @@
+{
+  "listings": {
+    "rnode": {
+      "repo": "markqvist/RNode_Firmware",
+      "tag": "fixture",
+      "files": [
+        {"name": "rnode_firmware_techo.zip"},
+        {"name": "rnode_firmware_heltec_t114.zip"},
+        {"name": "rnode_firmware_rak4631.zip"}
+      ]
+    },
+    "rak only": {
+      "repo": "markqvist/RNode_Firmware",
+      "tag": "fixture",
+      "files": [{"name": "rnode_firmware_rak4631.zip"}]
+    },
+    "butterfly": {
+      "repo": "whad-team/butterfly",
+      "tag": "fixture",
+      "files": [{"name": "butterfly-fwupgrade.zip"}, {"name": "butterfly-mdk-fwupgrade.uf2"}]
+    },
+    "uf2 only": {
+      "repo": "whad-team/butterfly",
+      "tag": "fixture",
+      "files": [{"name": "butterfly-mdk-fwupgrade.uf2"}]
+    },
+    "one accepted": {
+      "repo": "example/nordic-fixtures",
+      "tag": "fixture",
+      "files": [{"name": "board-a.zip"}, {"name": "board-b.zip"}]
+    },
+    "one rejected": {
+      "repo": "example/nordic-fixtures",
+      "tag": "fixture",
+      "files": [{"name": "board-b.zip"}]
+    },
+    "both rejected": {
+      "repo": "example/nordic-fixtures",
+      "tag": "fixture",
+      "files": [{"name": "board-b.zip"}, {"name": "board-c.zip"}]
+    }
+  },
+  "cases": [
+    {"profile": "rnode_nrf", "request": {"file": "dfu-package.zip"}},
+    {"profile": "rnode_nrf", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "rnode_nrf", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "request": {"file": "dfu-package.zip", "backup_first": true}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "request": {"file": "raw.bin"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+
+    {"profile": "rnode_nrf", "request": {"build": "rak4631"}},
+    {"profile": "rnode_nrf", "listing": "rnode", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "nrf52840"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "rnode_firmware"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "rak"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "rnode_firmware_rak4631.zip"}, "computer": {"programs": ["nrfutil", "adafruit-nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "rnode_firmware_techo.zip"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "rnode_firmware_heltec_t114.zip"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rnode", "request": {"build": "T114"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rak only", "key": "rnode_nrf/rak only/unnamed", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "network": "nothing kept"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "network": "only the list kept"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "network": "kept"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "network": "kept from another release"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "network": "kept", "served": "the kept copies altered"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "served": "the kept copies altered"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "served": "the app altered"}},
+    {"profile": "rnode_nrf", "listing": "rak only", "request": {"build": "rak4631"}, "computer": {"programs": ["nrfutil"], "served": "an empty file"}},
+
+    {"key": "whad_butterfly/lab-only/mixed boards/unnamed", "profile": "whad_butterfly", "listing": "butterfly", "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"key": "whad_butterfly/lab-only/uf2 only", "profile": "whad_butterfly", "listing": "uf2 only", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "nrf802154_sniffer", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "nrf802154_sniffer", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "nrf802154_sniffer", "request": {"file": "firmware.hex"}},
+
+    {"profile": "golden/flash/tools/nordic/ble.json", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "firmware.hex"}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "firmware.hex", "mode": "app", "baud": 460800, "erase_first": true}, "computer": {"programs": ["nrfutil", "adafruit-nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/hex.json", "request": {"file": "raw.bin"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/preferred.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil", "nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/preferred.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/preferred.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/preferred.json", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["adafruit-nrfutil", "nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/preferred.json", "request": {"file": "dfu-package.zip"}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["nrfutil"], "network": "nothing kept"}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["nrfutil"], "network": "kept"}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["nrfutil"], "network": "kept", "served": "the kept copies altered"}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["adafruit-nrfutil"], "served": "the app altered"}},
+    {"profile": "golden/flash/tools/nordic/pinned.json", "computer": {"programs": ["adafruit-nrfutil"]}},
+
+    {"key": "boards/both rejected", "profile": "golden/flash/tools/nordic/boards.json", "listing": "both rejected", "computer": {"programs": ["nrfutil"]}},
+    {"key": "boards/one rejected/unnamed", "profile": "golden/flash/tools/nordic/boards.json", "listing": "one rejected", "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/boards.json", "listing": "one accepted", "request": {"build": "board-b.zip"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/tools/nordic/boards.json", "listing": "one accepted", "request": {"build": "board"}, "computer": {"programs": ["nrfutil"]}}
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "id": "local_hex",
+  "backend": "nrf_dfu",
+  "nrf_dfu_pkg_generate": {"hw_version": 52}
+}

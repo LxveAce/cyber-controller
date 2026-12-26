@@ -1,0 +1,8 @@
+{
+  "id": "preferred",
+  "backend": "nrf_dfu",
+  "nrf_dfu_tool": "nrfutil",
+  "nrf_dfu_baud": 230400,
+  "nrf_dfu_flow_control": 1,
+  "nrf_dfu_pkg_generate": {"hw_version": 73, "sd_req": "0xB6"}
+}

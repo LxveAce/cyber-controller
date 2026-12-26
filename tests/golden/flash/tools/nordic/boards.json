@@ -1,0 +1,13 @@
+{
+  "id": "nordic_boards",
+  "backend": "nrf_dfu",
+  "boards": [
+    {"name": "Board A", "chip": "nrf52840", "dfu_package": "board-a.zip"}
+  ],
+  "resolver": "github_release",
+  "resolver_params": {
+    "api_url": "https://api.github.com/repos/example/nordic-fixtures/releases/latest",
+    "asset_match": {"include_regex": "^board-[abc]\\.zip$"},
+    "chip_map": {"strategy": "fixed", "chip": "nrf52840"}
+  }
+}
