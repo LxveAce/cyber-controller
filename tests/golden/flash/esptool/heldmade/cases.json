@@ -1,0 +1,263 @@
+{
+  "listings": {
+    "gotchi-0.7": {
+      "tag": "v0.7",
+      "repo": "Devsur11/M5Gotchi",
+      "files": [
+        {"name": "cardputer.bin"},
+        {"name": "m5stick.bin"},
+        {"name": "README.md"}
+      ]
+    },
+    "gotchi-no-binary": {
+      "tag": "v0.7",
+      "repo": "Devsur11/M5Gotchi",
+      "files": [
+        {"name": "README.md"}
+      ]
+    },
+    "gotchi-two-names": {
+      "tag": "v0.7",
+      "repo": "Devsur11/M5Gotchi",
+      "files": [
+        {"name": "M5Gotchi-cardputer.bin"},
+        {"name": "cardputer.bin"}
+      ]
+    },
+    "nemo-3.2.1": {
+      "tag": "v3.2.1",
+      "repo": "n0xa/m5stick-nemo",
+      "files": [
+        {"name": "M5Nemo-M5Cardputer.bin"},
+        {"name": "M5Nemo-M5StickCPlus2.bin"},
+        {"name": "M5Nemo-M5StickS3.bin"},
+        {"name": "M5Nemo-M5Cardputer.pt-br.bin"},
+        {"name": "M5Nemo-M5StickCPlus2.pt-br.bin"},
+        {"name": "M5Nemo-M5StickS3.pt-br.bin"},
+        {"name": "README.md"}
+      ]
+    },
+    "nemo-another-board": {
+      "tag": "v3.2.1",
+      "repo": "n0xa/m5stick-nemo",
+      "files": [
+        {"name": "M5Nemo-M5StickCPlus.bin"},
+        {"name": "M5Nemo-M5StickCPlus2.bin"}
+      ]
+    },
+    "nemo-no-binary": {
+      "tag": "v3.2.1",
+      "repo": "n0xa/m5stick-nemo",
+      "files": [
+        {"name": "README.md"}
+      ]
+    },
+    "poseidon-0.6.8": {
+      "tag": "v0.6.8",
+      "repo": "GeneralDussDuss/poseidon",
+      "files": [
+        {"name": "poseidon-launcher.bin"},
+        {"name": "poseidon-factory.bin"},
+        {"name": "trident-c5-app.bin"}
+      ]
+    },
+    "poseidon-no-factory": {
+      "tag": "v0.6.8",
+      "repo": "GeneralDussDuss/poseidon",
+      "files": [
+        {"name": "poseidon-launcher.bin"},
+        {"name": "trident-c5-app.bin"}
+      ]
+    },
+    "porkchop-0.1.8b": {
+      "tag": "v0.1.8b-PSTH",
+      "repo": "0ct0sec/M5PORKCHOP",
+      "files": [
+        {"name": "porkchop_v0.1.8b-PSTH.bin"},
+        {"name": "porkchop_v0.1.8b-PSTH_m5burner.bin"}
+      ]
+    },
+    "porkchop-app-alone": {
+      "tag": "v0.1.8b-PSTH",
+      "repo": "0ct0sec/M5PORKCHOP",
+      "files": [
+        {"name": "porkchop_v0.1.8b-PSTH.bin"}
+      ]
+    },
+    "trex-1.0": {
+      "tag": "v1.0",
+      "repo": "abdallahnatsheh/T-REX-FIRMWARE",
+      "files": [
+        {"name": "T-Rex-v1.0-TDeck.bin"},
+        {"name": "T-Rex-v1.0-TDeck-Plus.bin"},
+        {"name": "README.md"}
+      ]
+    },
+    "trex-no-binary": {
+      "tag": "v1.0",
+      "repo": "abdallahnatsheh/T-REX-FIRMWARE",
+      "files": [
+        {"name": "README.md"}
+      ]
+    },
+    "duck-1.1.0": {
+      "tag": "v1.1.0",
+      "repo": "SpacehuhnTech/WiFiDuck",
+      "files": [
+        {"name": "dstike_wifi_duck_atmega32u4_v1.1.0.hex"},
+        {"name": "dstike_wifi_duck_esp8266_v1.1.0.bin"},
+        {"name": "malduino_w_atsamd21_v1.1.0.bin"},
+        {"name": "malduino_w_atsamd21_v1.1.0.uf2"},
+        {"name": "malduino_w_esp8266_v1.1.0.bin"}
+      ]
+    },
+    "duck-other-letters": {
+      "tag": "v1.1.0",
+      "repo": "SpacehuhnTech/WiFiDuck",
+      "files": [
+        {"name": "malduino_w_ATSAMD21_v1.1.0.bin"},
+        {"name": "malduino_w_esp8266_v1.1.0.bin"}
+      ]
+    },
+    "duck-no-esp8266": {
+      "tag": "v1.1.0",
+      "repo": "SpacehuhnTech/WiFiDuck",
+      "files": [
+        {"name": "malduino_w_atsamd21_v1.1.0.bin"}
+      ]
+    }
+  },
+  "profiles": {
+    "m5gotchi": "gotchi-0.7",
+    "m5stick_nemo": "nemo-3.2.1",
+    "nrf_bluenullifier2": "",
+    "porkchop": "porkchop-0.1.8b",
+    "poseidon": "poseidon-0.6.8",
+    "trex": "trex-1.0",
+    "wifi_duck": "duck-1.1.0"
+  },
+  "cases": [
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "m5stick"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "stick"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "README.md"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "m5stick"}},
+    {"profile": "m5gotchi", "listing": "gotchi-0.7", "board": {"chip": "esp32c61", "flash_mb": 8}, "request": {"build": "cardputer.bin"}},
+    {"profile": "m5gotchi", "listing": "gotchi-no-binary", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "m5gotchi/esp32s3/8MB/full/no build named/no binary"},
+    {"profile": "m5gotchi", "listing": "gotchi-no-binary", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "key": "m5gotchi/esp32s3/8MB/full/cardputer.bin/no binary"},
+    {"profile": "m5gotchi", "listing": "gotchi-two-names", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer.bin"}, "key": "m5gotchi/esp32s3/8MB/full/cardputer.bin/one name in another"},
+    {"profile": "m5gotchi", "listing": "gotchi-two-names", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "cardputer"}, "key": "m5gotchi/esp32s3/8MB/full/cardputer/one name in another"},
+
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5StickCPlus2"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "pt-br"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5StickS3"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5StickS3.pt-br"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "pt-br"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5Cardputer.bin"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-3.2.1", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "README.md"}},
+    {"profile": "m5stick_nemo", "listing": "nemo-another-board", "board": {"chip": "esp32", "flash_mb": 8}, "key": "m5stick_nemo/esp32/8MB/full/no build named/another board"},
+    {"profile": "m5stick_nemo", "listing": "nemo-no-binary", "board": {"chip": "esp32", "flash_mb": 8}, "key": "m5stick_nemo/esp32/8MB/full/no build named/no binary"},
+    {"profile": "m5stick_nemo", "listing": "nemo-another-board", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "m5stick_nemo/esp32s3/8MB/full/no build named/another board"},
+    {"profile": "m5stick_nemo", "listing": "nemo-no-binary", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "m5stick_nemo/esp32s3/8MB/full/no build named/no binary"},
+    {"profile": "m5stick_nemo", "listing": "nemo-another-board", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5StickCPlus"}, "key": "m5stick_nemo/esp32/8MB/full/M5StickCPlus/another board"},
+    {"profile": "m5stick_nemo", "listing": "nemo-no-binary", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "M5Nemo-M5StickCPlus2.bin"}, "key": "m5stick_nemo/esp32/8MB/full/M5Nemo-M5StickCPlus2.bin/no binary"},
+
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "a boot file altered"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin", "mode": "app"}, "computer": {"served": "the app altered"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin", "mode": "app"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin", "mode": "app"}, "computer": {"served": "an empty file"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin", "mode": "app"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin", "mode": "app", "backup_first": true}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrf24L01"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "nrfBlueNullifier-2-nrf24L01-bootloader.bin"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "nrfBlueNullifier-2-nrf24L01.bin"}},
+    {"profile": "nrf_bluenullifier2", "board": {"chip": "esp8266", "flash_mb": 4}},
+    {"profile": "nrf_bluenullifier2", "request": {"backup_first": true}},
+
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "m5burner"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH.bin"}},
+    {"profile": "porkchop", "listing": "porkchop-0.1.8b", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}},
+    {"profile": "porkchop", "listing": "porkchop-app-alone", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "porkchop/esp32s3/8MB/full/no build named/the app alone"},
+    {"profile": "porkchop", "listing": "porkchop-app-alone", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "porkchop_v0.1.8b-PSTH_m5burner.bin"}, "key": "porkchop/esp32s3/8MB/full/porkchop_v0.1.8b-PSTH_m5burner.bin/the app alone"},
+
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "factory"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-launcher.bin"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "trident-c5-app.bin"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"build": "trident-c5-app.bin"}},
+    {"profile": "poseidon", "listing": "poseidon-0.6.8", "board": {"chip": "esp32", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}},
+    {"profile": "poseidon", "listing": "poseidon-no-factory", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "poseidon/esp32s3/8MB/full/no build named/no factory image"},
+    {"profile": "poseidon", "listing": "poseidon-no-factory", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "poseidon-factory.bin"}, "key": "poseidon/esp32s3/8MB/full/poseidon-factory.bin/no factory image"},
+
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck-Plus.bin"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "TDeck"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "Plus"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck"}},
+    {"profile": "trex", "listing": "trex-1.0", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}},
+    {"profile": "trex", "listing": "trex-no-binary", "board": {"chip": "esp32s3", "flash_mb": 16}, "key": "trex/esp32s3/16MB/full/no build named/no binary"},
+    {"profile": "trex", "listing": "trex-no-binary", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "T-Rex-v1.0-TDeck.bin"}, "key": "trex/esp32s3/16MB/full/T-Rex-v1.0-TDeck.bin/no binary"},
+
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 1}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 1}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin", "backup_first": true}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "malduino"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "esp8266"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "malduino_w_atsamd21_v1.1.0.bin"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "dstike_wifi_duck_atmega32u4_v1.1.0.hex"}},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "dstike_wifi_duck_esp8266_v1.1.0.bin"}},
+    {"profile": "wifi_duck", "listing": "duck-other-letters", "board": {"chip": "esp8266", "flash_mb": 4}, "key": "wifi_duck/esp8266/4MB/full/no build named/other letters"},
+    {"profile": "wifi_duck", "listing": "duck-other-letters", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"build": "malduino_w_ATSAMD21_v1.1.0.bin"}, "key": "wifi_duck/esp8266/4MB/full/malduino_w_ATSAMD21_v1.1.0.bin/other letters"},
+    {"profile": "wifi_duck", "listing": "duck-no-esp8266", "board": {"chip": "esp8266", "flash_mb": 4}, "key": "wifi_duck/esp8266/4MB/full/no build named/no ESP8266 file"},
+    {"profile": "wifi_duck", "listing": "duck-1.1.0", "board": {"chip": "esp8266", "flash_mb": 4}, "request": {"file": "whole-image.bin"}}
+  ]
+}
