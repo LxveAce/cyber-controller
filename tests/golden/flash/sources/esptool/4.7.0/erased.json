@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/cmds.py",
+  "first": 1068,
+  "last": 1071,
+  "sha256": "ea262b9d0d72bff71379c6436821632f045b6597a15bb4a6703e8c4bb2d071ec",
+  "prints": "Chip erase completed successfully in %.1fs"
+}

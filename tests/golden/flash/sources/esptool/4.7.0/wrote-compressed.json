@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/cmds.py",
+  "first": 626,
+  "last": 630,
+  "sha256": "eda9b6fe04d95b847ea8db6f3a38bee10a36261ccc5017aa706f8cdfd3842395",
+  "prints": "Wrote %d bytes (%d compressed) at 0x%08x in %.1f seconds%s..."
+}

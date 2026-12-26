@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/loader.py",
+  "first": 1061,
+  "last": 1069,
+  "sha256": "57ba147f81663609d4401cc10b6900d6ff3ef2a30f389254b4a5a9ed0f5434ff",
+  "prints": "Took %.2fs to erase flash block"
+}

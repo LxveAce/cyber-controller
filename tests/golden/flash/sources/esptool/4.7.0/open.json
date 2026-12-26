@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/loader.py",
+  "first": 332,
+  "last": 335,
+  "sha256": "22d46f9ddd215aaed957fba0d0f1d216ff402ee5c7555c50aad33434e8f856ea",
+  "prints": "Could not open {port}, the port is busy or doesn't exist."
+}

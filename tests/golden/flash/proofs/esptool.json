@@ -587,6 +587,278 @@
         "Writing at 0x00000000 [                              ]   0.0% 0/4096 bytes... ",
         "Writing at 0x00001000 [                              ]   0.0% 0/4096 bytes... "
       ]
+    },
+    "4.7.0": {
+      "commands": [
+        "write_flash",
+        "erase_flash"
+      ],
+      "wrappers": {
+        "src/core/tool_process.py:_pass_on": "454-534 decodes UTF-8 with replacement, splits CR, LF and CRLF, and delivers a final fragment even after a cut.",
+        "src/core/tool_process.py:_as_names": "537-543 pairs absolute arguments with their final component, longest paths first.",
+        "src/core/tool_process.py:run": "648-672 substitutes those names in every line. The echo and runner notices have their own types.",
+        "src/core/flash_core.py:_tool_environment": "556-570 requests unbuffered UTF-8 with replacement and NO_COLOR. The probe does not pass this environment.",
+        "src/core/flash_core.py:_plain": "547-553 strips terminal cursor and colour sequences. Spaces survive.",
+        "src/core/flash_core.py:_run_stream": "664-740 filters with _plain, keeps echo and notice types, and can add a version warning, exit line or advice.",
+        "src/core/flash_core.py:_in_the_names_of_5": "428-450 is skipped for 4.7.0. Commands retain underscores.",
+        "src/core/flash_core.py:esptool_argv": "453-468 selects -m esptool or the frozen dispatcher. Flash and restore pass -z, the probe uses the compression default. The version comes from distribution metadata at 485-491.",
+        "src/app.py:main": "818-849 dispatches --_run-esptool before startup, rebinding missing streams to UTF-8 pipes or discarding output when no descriptor exists.",
+        "src/app.py:_run_bundled_esptool": "791-815 invokes _main with the original arguments. Unexpected exceptions get a type name after the fatal prefix and do not match the ordinary failures.",
+        "src/core/cyd_detect.py:_flash_probe": "117-143 runs the same write command at zero without -z. It bypasses _run_stream, ignores notices and echoes in the captured text, and shortens the error tail. Use the full lines before that cut."
+      },
+      "before": [
+        {
+          "pattern": "esptool\\.py v4\\.7\\.0",
+          "example": "esptool.py v4.7.0",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/version.json",
+            "fixed": "esptool.py v",
+            "reading": {
+              "write_flash": "The CLI prints its version before preparing the port. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "The CLI prints its version before preparing the port. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        },
+        {
+          "pattern": "Serial port [^\\r\\n]{1,450}",
+          "example": "Serial port COM7",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/port.json",
+            "fixed": "Serial port ",
+            "reading": {
+              "write_flash": "__init__.py:712,1013-1033 names the port before constructing the loader. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "__init__.py:712,1013-1033 names the port before constructing the loader. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        },
+        {
+          "pattern": "Connecting\\.{3,}",
+          "example": "Connecting...",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/connecting.json",
+            "fixed": "Connecting...",
+            "reading": {
+              "write_flash": "__init__.py:712,1013-1033 calls connect before the erase or write can start. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "__init__.py:712,1013-1033 calls connect before the erase or write can start. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        }
+      ],
+      "writing": [
+        {
+          "pattern": "Chip erase completed successfully in [0-9]+\\.[0-9]s",
+          "example": "Chip erase completed successfully in 7.2s",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/erased.json",
+            "fixed": "Chip erase completed",
+            "reading": {
+              "write_flash": "Only with --erase-all or -e (cmds.py:485). cmds.py:1070 returns before the success line. ERASE_FLASH is sent at loader.py:1139. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "__init__.py:712-726,923 dispatches the whole-chip erase. cmds.py:1070 returns before the success line. ERASE_FLASH is sent at loader.py:1139. loader.py:467,426,379 passes the packet through check_command, command and write to the port."
+            }
+          }
+        },
+        {
+          "pattern": "Took [0-9]+\\.[0-9]{2}s to erase flash block",
+          "example": "Took 0.32s to erase flash block",
+          "on": [
+            "write_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/rom-erase.json",
+            "fixed": "to erase flash block",
+            "reading": {
+              "write_flash": "For nonzero ROM transfers only, cmds.py:567-569 calls compressed or plain begin. Both send the erase request before reporting its duration (plain path loader.py:861-865). The stub erases as it writes. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "Not reached by the standalone erase."
+            }
+          }
+        },
+        {
+          "pattern": "Writing at 0x[0-9a-f]{8}\\.\\.\\. \\((?:1[35789]|2[1-46-9]|3[0-24-9]|4[0-9]|5[1-9]|[6-9][0-9]) %\\)",
+          "example": "Writing at 0x0000c000... (75 %)",
+          "on": [
+            "write_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/progress.json",
+            "fixed": "Writing at 0x",
+            "reading": {
+              "write_flash": "This prints before the current block. At seq zero (cmds.py:571,581) the percent is 100 divided by a positive block count, rounded down. Only values impossible on that iteration qualify. To advance seq at 613 the previous block must have returned. Flash, restore and the probe use the same loop. cmds.py:598,609 sends compressed or plain data via loader.py:1079,874. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "Not reached by the standalone erase."
+            }
+          }
+        },
+        {
+          "pattern": "Wrote [1-9][0-9]* bytes \\([1-9][0-9]* compressed\\) at 0x[0-9a-f]{8} in [0-9]+\\.[0-9] seconds(?: \\(effective [0-9]+\\.[0-9] kbit/s\\))?\\.\\.\\.",
+          "example": "Wrote 4096 bytes (2048 compressed) at 0x00001000 in 0.1 seconds (effective 327.7 kbit/s)...",
+          "on": [
+            "write_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/wrote-compressed.json",
+            "fixed": "Wrote ",
+            "reading": {
+              "write_flash": "The positive byte summary follows the completed block loop at cmds.py:578-613. Flash, restore and the probe use the same loop. cmds.py:598,609 sends compressed or plain data via loader.py:1079,874. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "Not reached by the standalone erase."
+            }
+          }
+        },
+        {
+          "pattern": "Wrote [1-9][0-9]* bytes at 0x[0-9a-f]{8} in [0-9]+\\.[0-9] seconds(?: \\([0-9]+\\.[0-9] kbit/s\\))?\\.\\.\\.",
+          "example": "Wrote 4096 bytes at 0x00001000 in 0.1 seconds (327.7 kbit/s)...",
+          "on": [
+            "write_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/wrote-plain.json",
+            "fixed": "Wrote ",
+            "reading": {
+              "write_flash": "The positive byte summary follows the completed block loop at cmds.py:578-613. Flash, restore and the probe use the same loop. cmds.py:598,609 sends compressed or plain data via loader.py:1079,874. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "Not reached by the standalone erase."
+            }
+          }
+        },
+        {
+          "pattern": "Hash of data verified\\.",
+          "example": "Hash of data verified.",
+          "on": [
+            "write_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/verified.json",
+            "fixed": "Hash of data verified.",
+            "reading": {
+              "write_flash": "The hash comparison follows the write summary. Empty inputs skip this path at cmds.py:555-557. Flash, restore and the probe use the same loop. cmds.py:598,609 sends compressed or plain data via loader.py:1079,874. loader.py:467,426,379 passes the packet through check_command, command and write to the port.",
+              "erase_flash": "Not reached by the standalone erase."
+            }
+          }
+        }
+      ],
+      "stopped_before": [
+        {
+          "pattern": "A fatal error occurred: Could not open [^\\r\\n]{1,400}, the port is busy or doesn't exist\\.",
+          "example": "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist.",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/open.json",
+            "fixed": "Could not open ",
+            "reading": {
+              "write_flash": "__init__.py:712,1013-1033 fails in the initial port constructor (loader.py:303). __init__.py:1140-1142 reports the fatal error. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "__init__.py:712,1013-1033 fails in the initial port constructor (loader.py:303). __init__.py:1140-1142 reports the fatal error. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        },
+        {
+          "pattern": "A fatal error occurred: Failed to connect to (?:Espressif device|ESP8266|ESP32(?:-[A-Z0-9]+)?): [^\\r\\n]+",
+          "example": "A fatal error occurred: Failed to connect to ESP32: No serial data received.",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/connect.json",
+            "fixed": "Failed to connect to ",
+            "reading": {
+              "write_flash": "__init__.py:712,1013-1033 cannot sync with the selected port. The exhausted connection attempts raise the fatal error printed at __init__.py:1140-1142. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "__init__.py:712,1013-1033 cannot sync with the selected port. The exhausted connection attempts raise the fatal error printed at __init__.py:1140-1142. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        },
+        {
+          "pattern": "A fatal error occurred: Unexpected chip (?:ID value [0-9]+|magic value 0x[0-9a-f]{8})\\. Failed to autodetect chip type\\.",
+          "example": "A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type.",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/autodetect.json",
+            "fixed": "Failed to autodetect chip type.",
+            "reading": {
+              "write_flash": "Only auto selection at __init__.py:712,1013-1033 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1140-1142. A named chip skips detection. This precedes the operation at __init__.py:712-726,923.",
+              "erase_flash": "Only auto selection at __init__.py:712,1013-1033 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1140-1142. A named chip skips detection. This precedes the operation at __init__.py:712-726,923."
+            }
+          }
+        }
+      ],
+      "proves_nothing": [
+        "",
+        "Enabling default SPI flash mode...",
+        "XMC flash chip boot-up fix successful!",
+        "WARNING: XMC flash chip boot-up failure detected! Running XMC25QHxxC startup flow",
+        "WARNING: XMC flash boot-up fix failed.",
+        "WARNING: ROM doesn't support changing baud rate. Keeping initial baud rate 115200",
+        "WARNING: Failed to communicate with the flash chip, read/write operations will fail. Try checking the chip connections or removing any other hardware connected to IOs.",
+        "Configuring SPI flash mode (SPI)...",
+        "WARNING: Stub loader is not supported in Secure Download Mode, setting --no-stub",
+        "WARNING: Stub loader has been disabled for compatibility, setting --no-stub",
+        "WARNING: Flasher stub doesn't fully support flash size larger than 16MB, in case of failure use --no-stub.",
+        "Warning: Could not auto-detect Flash size (FlashID=0x0, SizeID=0x0), defaulting to 4MB",
+        "WARNING: - compress and encrypt options are mutually exclusive ",
+        "Will flash image.bin uncompressed",
+        "Erasing flash (this may take a while)...",
+        "Erasing flash...",
+        "Flash will be erased from 0x00001000 to 0x00001fff...",
+        "Compressed 4096 bytes to 2048...",
+        "Configuring flash size...",
+        "Changing baud rate to 460800",
+        "Changed.",
+        "Detecting chip type... ESP32",
+        "Detecting chip type...",
+        "Features: WiFi, BT",
+        "A fatal error occurred: The chip stopped responding.",
+        "No module named esptool",
+        "Chip is ESP32-D0WDQ6 (revision v1.0)",
+        "Crystal is 40MHz",
+        "MAC: 02:00:00:00:00:01",
+        "Stub is already running. No upload is necessary.",
+        "Uploading stub...",
+        "Running stub...",
+        "Stub running...",
+        "Auto-detected Flash size: 4MB",
+        "Flash params set to 0x0220",
+        "WARNING: File image.bin is empty",
+        "WARNING: Flash address 0x00001004 is not aligned to a 0x1000 byte flash sector. 0x4 bytes before this address will be erased.",
+        "Detecting chip type... Unsupported detection protocol, switching and trying again...",
+        "Writing at 0x00000000... (0 %)",
+        "Writing at 0x00000000... (1 %)",
+        "Writing at 0x00000000... (2 %)",
+        "Writing at 0x00000000... (3 %)",
+        "Writing at 0x00000000... (4 %)",
+        "Writing at 0x00000000... (5 %)",
+        "Writing at 0x00000000... (6 %)",
+        "Writing at 0x00000000... (7 %)",
+        "Writing at 0x00000000... (8 %)",
+        "Writing at 0x00000000... (9 %)",
+        "Writing at 0x00000000... (10 %)",
+        "Writing at 0x00000000... (11 %)",
+        "Writing at 0x00000000... (12 %)",
+        "Writing at 0x00000000... (14 %)",
+        "Writing at 0x00000000... (16 %)",
+        "Writing at 0x00000000... (20 %)",
+        "Writing at 0x00000000... (25 %)",
+        "Writing at 0x00000000... (33 %)",
+        "Writing at 0x00000000... (50 %)",
+        "Writing at 0x00000000... (100 %)"
+      ]
     }
   }
 }

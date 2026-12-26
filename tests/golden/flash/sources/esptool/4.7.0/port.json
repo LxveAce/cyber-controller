@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/__init__.py",
+  "first": 1015,
+  "last": 1015,
+  "sha256": "416c0d44466ce7df98987c03a2f4a8deec45618d349d0ec86068be67c0c7537e",
+  "prints": "Serial port %s"
+}
