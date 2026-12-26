@@ -12,7 +12,7 @@ import copy
 import json
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -52,10 +52,36 @@ class Converted:
 
     def place(self, key: str) -> str:
         """Where *key*, a place in ``data``, stood in the file as it is written, or where it would
-        stand if the file had it."""
-        above = max((place for place in self.stood_at if key.startswith(place)
-                     and key[len(place):len(place) + 1] in ("", ".", "[")), key=len, default="")
+        stand if the file had it. A name with a dot or a bracket in it stands in quotes."""
+        key = _with_whole_names(self.data, key)
+        above = _start_of(key, self.stood_at)
         return self.stood_at.get(above, "") + key[len(above):]
+
+
+def _start_of(key: str, places: Iterable[str]) -> str:
+    """The longest of *places* that *key* is or stands below. Empty: none."""
+    return max((place for place in places if key.startswith(place)
+                and key[len(place):len(place) + 1] in ("", ".", "[")), key=len, default="")
+
+
+def _whole(name: str) -> str:
+    """*name* as a place tells it, in quotes where it could be read as several names."""
+    return json.dumps(name, ensure_ascii=False) if re.search(r"[.\[\]]", name) else name
+
+
+def _with_whole_names(data: Any, key: str) -> str:
+    """*key*, a place in *data*, with each of its names as ``_whole`` tells it. Where it can be read
+    in two ways the longer name is meant: ``schema.parse`` refuses a name that it does not know
+    before it looks at a value."""
+    if isinstance(data, list):
+        inside, told = {f"[{index}]": item for index, item in enumerate(data)}, str
+    else:
+        inside, told = data if isinstance(data, dict) else {}, _whole
+    if not (step := _start_of(key, inside)):
+        return key
+    below = key[len(step):]
+    dot = "." if below.startswith(".") else ""
+    return told(step) + dot + _with_whole_names(inside[step], below[len(dot):])
 
 
 def to_shape_two(data: Mapping[str, Any], *, file: Path) -> Converted:
@@ -278,7 +304,7 @@ class _OldFile:
         old = _Object("resolver_params.chip_uf2_boards.emit", family.holds.pop("emit"))
         self.expect(isinstance(old.holds, dict), old.at, _AN_OBJECT)
         for name in list(old.holds):
-            place = _under(old.at, name)
+            place = _under(old.at, _whole(name))
             self.expect(name not in family.holds, place, 'stands in "chip_uf2_boards" too')
             # In the old shape the others count in "chip_uf2_boards" itself, and not in here.
             self.expect(name == "method", place, "is not a known key")

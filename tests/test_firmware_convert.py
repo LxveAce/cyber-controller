@@ -177,6 +177,11 @@ def written_anew(value: Value, new: dict, stem: str) -> bool:
     return takes_that_name_alone(stands, value.data)
 
 
+def told(steps: tuple) -> str:
+    """The place of *steps* as a person is told it: a name with a dot in it stands in quotes."""
+    return place_of(tuple(f'"{step}"' if "." in str(step) else step for step in steps))
+
+
 def is_kept(value: Value, new: dict, stem: str) -> bool:
     stands = at(new, goes_to(value))
     if value.data is None and value.place in SAYS_NOTHING:
@@ -226,7 +231,7 @@ ADDED_WITHOUT_A_RESOLVER = {"source", "source.kind"}
 def test_no_value_is_made_up_and_each_tells_where_it_stood(stem):
     path, old = old_file(stem)
     found = convert.to_shape_two(old, file=path)
-    held = {place_of(value.steps): value for value in values_in(old)}
+    held = {told(value.steps): value for value in values_in(old)}
     added = ADDED if "resolver" in old else ADDED | ADDED_WITHOUT_A_RESOLVER
 
     def is_told(steps: tuple) -> bool:
@@ -620,7 +625,7 @@ def test_a_place_is_told_as_the_file_has_it():
     assert place("source.chip_uf2_boards.zip_regex") == "resolver_params.chip_uf2_boards.zip_regex"
     assert place("images.support_files.by_board.sets[0].flash_chip.mode") == (
         "support_files.by_board.sets[0].flash_mode")
-    assert place("images.firmware_sha256.v1.0") == "firmware_sha256.v1.0"
+    assert place("images.firmware_sha256.v1.0") == 'firmware_sha256."v1.0"'
     assert place("aliases[0]") == "id"
     assert place("aliases[1]") == "core_id"
     assert place("notes.links.latest") == "firmware_urls.latest"
@@ -630,6 +635,33 @@ def test_a_place_is_told_as_the_file_has_it():
                                  "nothing.like.it"])
 def test_a_place_that_nothing_is_known_of_is_given_back(key):
     assert convert.to_shape_two(OLD, file=FILE).place(key) == key
+
+
+@pytest.mark.parametrize("old, key, problem", [
+    ({"flash.mode": SECRET}, '"flash.mode"', "is not a known key"),
+    ({"boards": [{"name": "Alpha"}], "boards[0]": SECRET}, '"boards[0]"', "is not a known key"),
+    ({"boards": [{"name": "Alpha"}, {"name": "Beta", "flash.with": SECRET}]},
+     'boards[1]."flash.with"', "is not a known key"),
+    (changed(OLD, ("resolver_params", "chip_uf2_boards", "emit", "a.b"), SECRET),
+     'resolver_params.chip_uf2_boards.emit."a.b"', "is not a known key"),
+    ({"say \"hi\"].": SECRET}, r'"say \"hi\"]."', "is not a known key"),
+    ({"image_model": "intel_hex", "firmware_sha256": {"v1": "0" * 64, "v1.0": SECRET}},
+     'firmware_sha256."v1.0"', "has to be 64 small hex digits"),
+    ({"image_model": "intel_hex", "support_files": {
+        "source": "pinned", "pinned_files": {"boot.bin": {"source": "a", "offset": SECRET,
+                                                          "sha256": "0" * 64}}}},
+     'support_files.pinned_files."boot.bin".offset', "has to be a place in small hex digits"),
+    ({"image_model": "intel_hex", "support_files": {
+        "source": "pinned", "pinned_files": {"größe.bin": {"source": "a", "offset": "0x0"}}}},
+     'support_files.pinned_files."größe.bin".sha256', "is missing"),
+    (changed(NEW, ("flash.mode",), SECRET), '"flash.mode"', "is not a known key"),
+    ({"": SECRET}, '""', "is not a known key"), ({"flash mode": SECRET}, "flash mode",
+                                                 "is not a known key")])
+def test_a_name_with_a_dot_or_a_bracket_is_told_as_one_name(old, key, problem):
+    exc = refusal(old)
+
+    assert exc.key == key
+    assert exc.problem.startswith(problem)
 
 
 def test_the_place_of_a_long_key_is_told_at_once():
@@ -823,7 +855,7 @@ def test_a_key_taken_out_of_a_shipped_file_is_missed_by_its_own_name(stem):
         # for esptool, and what it says of another is then a key that nobody knows.
         if exc is None or steps in (("resolver",), ("backend",)):
             return True
-        return exc.problem == "is missing" and f"{exc.key}.".startswith(f"{place_of(steps)}.")
+        return exc.problem == "is missing" and f"{exc.key}.".startswith(f"{told(steps)}.")
 
     assert [place_of(steps) for steps in of_each_key.values() if not is_told(steps)] == []
 
