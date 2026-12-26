@@ -628,7 +628,7 @@ def scan_commands_for(firmware: str) -> ScanCommands:
 
 
 def summarize_wigle_csv(text: str) -> dict:
-    """Summarize networks, open/WPA/WEP counts, 2.4 and 5 GHz bands, fix coverage, RSSI range
+    """Summarize networks, open/WPA/WEP/other counts, 2.4 and 5 GHz bands, fix coverage, RSSI range
     and busiest channels. The shared reader skips headers and unusable rows so partial files
     remain readable. Ignore the missing RSSI sentinel (0) when finding extremes.
     """
@@ -689,6 +689,7 @@ def summarize_wigle_csv(text: str) -> dict:
             rssis.append(rssi)
         if mac in gps_macs:  # this BSSID had a GPS fix on at least one sighting
             summary["with_gps"] += 1
+    summary["other"] = summary["networks"] - summary["open"] - summary["wpa"] - summary["wep"]
     summary["top_channels"] = channels.most_common(5)
     if rssis:
         summary["rssi_strongest"], summary["rssi_weakest"] = max(rssis), min(rssis)
@@ -748,7 +749,8 @@ def wardrive_summary_cli(csv_path: str) -> int:
     with open(csv_path, "r", encoding="utf-8", errors="replace") as f:
         s = summarize_wigle_csv(f.read())
     print(f"[wardrive] {csv_path}")
-    print(f"  networks: {s['networks']}  (open {s['open']} / WPA {s['wpa']} / WEP {s['wep']})")
+    print(f"  networks: {s['networks']}  (open {s['open']} / WPA {s['wpa']} / WEP {s['wep']}"
+          f" / Other or unknown {s['other']})")
     print(f"  band: 2.4GHz {s['band_24ghz']} / 5GHz {s['band_5ghz']}")
     print(f"  logged with a GPS fix: {s['with_gps']}")
     if s["rssi_strongest"] is not None:

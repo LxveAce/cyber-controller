@@ -6,8 +6,10 @@ from src.core.drive import report
 from src.core.drive.store import SessionStore
 from src.core.field.observation import Observation
 from src.core.field.security import Security, SecurityLabel, parse_security
+from src.core.hostradio import wifi_sweep
 from tests.test_drive_report import saved, sighting
 from tests.test_security_table import CIPHERS, ESP, LABELS, READERS
+from tests.test_survey_security_label import incidents
 
 # Driver codes in field/radio_units.py and survey strings in test_survey_security_label.py.
 DRIVER = {
@@ -82,7 +84,11 @@ def check_label(text, mode):
     drive.add(Observation.from_json(sighting(auth=text)))
     data = drive.summary()
     assert [row["mode"] for row in data["security"] if row["count"]] == [mode]
-    assert data["wigle"]["open"] == int(mode == "Open")
+    counts = data["wigle"]
+    assert counts["open"] == int(mode == "Open")
+    assert counts["wep"] == int(mode == "WEP")
+    assert counts["wpa"] == int(mode in ("WPA", "WPA2", "WPA3", "WPA2/3", "OWE", "EAP"))
+    assert counts["other"] == int(mode in ("Unknown", "WAPI"))
 
 
 @pytest.mark.parametrize("text, mode", sorted(dict(spellings()).items()))
@@ -135,3 +141,81 @@ def test_report_points_use_parsed_flags(text, points):
     drive = report._Report()
     drive.add(Observation.from_json(sighting(auth=text)))
     assert drive.points == points
+
+
+@pytest.mark.parametrize("text, mode", [
+    ("[WPA2-PSK-CCMP-128][ESS]", "WPA2"),
+    ("[WPA2-PSK-CCMP][ESS][MFPC]", "WPA2"),
+    ("[WPA2-PSK-CCMP][ESS][P2P]", "WPA2"),
+    ("[WPA2-FT/PSK-CCMP][ESS]", "WPA2"),
+    ("WPA2-FT/PSK-CCMP", "WPA2"),
+    ("[RSN-OWE-CCMP][RSN-SAE-CCMP][ESS]", "OWE"),
+    ("WPA2-PSK AES", "WPA2"),
+    ("WPA2-PSK SHA256", "WPA2"),
+    ("WPA2-EAP SHA384", "EAP"),
+    ("[FAKE-WPA3][WPA2-PSK-CCMP][ESS]", "WPA2"),
+    ("[FAKE-EAP][WEP][ESS]", "WEP"),
+    ("[WPA20]", "Unknown"),
+    ("[WPA2][OTHER-NONE][ESS]", "Unknown"),
+    ("[FAKE][OPEN][ESS]", "Unknown"),
+    ("[WPA2][OTHER-OPEN][ESS]", "Unknown"),
+    ("[WPA2][FAKE", "Unknown"),
+    ("WPA2-PSK-MYSTERY", "Unknown"),
+])
+def test_suite_boundaries_and_board_words(text, mode):
+    check_label(text, mode)
+
+
+def test_iw_keeps_enterprise_with_an_unfamiliar_roaming_method():
+    batch = wifi_sweep._Batch("fixture", 10, {})
+    wifi_sweep._iw(batch, """BSS 02:ab:00:00:00:01(on wifi0)
+        freq: 2412
+        signal: -48 dBm
+        SSID: Lab
+        RSN:
+            * Authentication suites: IEEE 802.1X FT/IEEE 802.1X""")
+    row, = batch.rows
+    assert row.auth == "[WPA2-EAP-CCMP][RSN-FTIEEE-CCMP][ESS]"
+    check_label(row.auth, "EAP")
+
+
+def rsn_label(*selectors):
+    suite = bytes.fromhex("000fac04")
+    body = b"\x01\x00" + suite + b"\x01\x00" + suite + len(selectors).to_bytes(2, "little")
+    body += b"".join(bytes.fromhex("000fac" if code else "004096") + bytes([code])
+                     for code in selectors)
+    return wifi_sweep.security_from_elements(bytes([48, len(body)]) + body, 0x11)
+
+
+@pytest.mark.parametrize("other", [0, 14, 16, 23])
+def test_enterprise_with_an_unknown_selector(other):
+    text = rsn_label(1, other)
+    assert text == f"[WPA2-EAP-CCMP][RSN-{other}-CCMP][ESS]"
+    check_label(text, "EAP")
+
+
+def test_psk_with_an_unknown_selector():
+    text = rsn_label(2, 7)
+    assert text == "[WPA2-PSK-CCMP][RSN-7-CCMP][ESS]"
+    check_label(text, "WPA2")
+
+
+@pytest.mark.parametrize("code", [0, 7, 10, 14, 15, 16, 17, 21, 22, 23, 26])
+def test_unidentified_method_proves_protection_only(code):
+    text = rsn_label(code)
+    assert text == f"[RSN-{code}-CCMP][ESS]"
+    label = SecurityLabel.of(text)
+    assert label.is_protected and label.known and not label.is_open
+    assert label.grade == "unknown"
+    drive = report._Report()
+    drive.add(Observation.from_json(sighting(auth=text)))
+    data = drive.summary()
+    assert data["score"] == 0
+    assert [r["mode"] for r in data["security"] if r["count"]] == ["Protected (method unknown)"]
+    assert data["wigle"]["other"] == 1
+
+
+@pytest.mark.parametrize("methods", [(17,), (1, 14)])
+def test_open_copy_of_a_protected_network_still_warns(tmp_path, methods):
+    rows = incidents("[ESS]", rsn_label(*methods), "host_wifi", tmp_path)
+    assert [row["incident"] for row in rows] == ["eviltwin"]

@@ -238,7 +238,7 @@
   function showReport({ summary: s, count, plan, digest }) {
     feedback.textContent = `Networks: ${s.networks} · With GPS: ${s.with_gps} · Mappable points: ${count}`;
     add(report, "p", `Open: ${s.open} · WPA: ${s.wpa} · WEP: ${s.wep} · ` +
-      `2.4 GHz: ${s.band_24ghz} · 5 GHz: ${s.band_5ghz}`);
+      `Other or unknown: ${s.other} · 2.4 GHz: ${s.band_24ghz} · 5 GHz: ${s.band_5ghz}`);
     if (s.rssi_strongest != null) {
       add(report, "p", `Signal range: ${s.rssi_weakest} to ${s.rssi_strongest} dBm`);
     }

@@ -406,3 +406,15 @@ def test_observations_at_pairs_every_ap_with_one_fix():
     obs = wd.observations_at(aps, fix, first_seen="t")
     assert [o.ssid for o in obs] == ["One", "Two"]
     assert all(o.fix is fix and o.first_seen == "t" for o in obs)
+
+
+def test_summary_accounts_for_every_network(tmp_path, capsys):
+    text = _SUMMARY_CSV.replace("[WPA2][ESS]", "[WAPI_PSK]")
+    summary = wd.summarize_wigle_csv(text)
+    assert [summary[k] for k in ("open", "wpa", "wep", "other")] == [1, 1, 1, 1]
+    assert summary["networks"] == 4
+    assert wd.summarize_wigle_csv("")["other"] == 0
+    csv = tmp_path / "survey.csv"
+    csv.write_text(text, encoding="utf-8")
+    assert wd.wardrive_summary_cli(str(csv)) == 0
+    assert "Other or unknown 1" in capsys.readouterr().out

@@ -101,6 +101,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Saving a RuView server keeps your other servers and their tokens. If the settings file is temporarily unavailable, the app keeps your last known choices and Preferences tells you how to save pending changes.
 - If the app cannot read your settings at startup, it retries before asking you to try again. Editing Watch leaves Silenced alone, removing a sound clears its assignments first, and adding a scanner after a reset no longer restores old boards.
 - Drive scores can change because reports now group enterprise labels under EAP, count DPP as WPA3, recognize more WPA spellings and list WAPI separately at zero points.
+- Drive reports group enterprise labels under EAP, count DPP as WPA3 and list WAPI at zero points. An unfamiliar detail no longer hides a known security mode in brackets. If RSN shows protection but the key method is unknown, the report shows that separately at zero points.
+- WiGLE summaries can show fewer open networks because they count only explicit open labels. Bluetooth rows, WAPI and missing or unrecognized labels count under Other or unknown. Wi-Fi exports leave AuthMode empty when the label is missing.
+- New scanner recordings show code 8 as WAPI (0 points) and codes 17 and above as unknown (0 points). Older drives keep their saved WEP (5 points) and WPA2 (70 points) labels for those codes.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

@@ -18,7 +18,8 @@ from .store import SessionStore
 _LIMIT = 120_000
 _BANDS = ("2.4", "5", "6")
 _SCORES = {"Open": 0, "WEP": 5, "WPA": 25, "WPA2": 70, "WPA2/3": 88,
-           "WPA3": 100, "OWE": 80, "EAP": 100, "WAPI": 0, "Unknown": 0}
+           "WPA3": 100, "OWE": 80, "EAP": 100, "WAPI": 0,
+           "Protected (method unknown)": 0, "Unknown": 0}
 _GRADES = ((85, "A"), (72, "B"), (58, "C"), (42, "D"), (0, "F"))
 _BINS = ((-50, "≥ -50"), (-60, "-60 to -51"), (-70, "-70 to -61"),
          (-80, "-80 to -71"), (-90, "-90 to -81"), (-127, "< -90"))

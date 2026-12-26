@@ -22,6 +22,7 @@ class Security(enum.Enum):
     WPA3 = "wpa3"
     ENTERPRISE = "enterprise"
     WAPI = "wapi"
+    PROTECTED = "protected"
 
     @property
     def known(self) -> bool:
@@ -58,6 +59,7 @@ _JOINED = {
     "WPA2ENTERPRISE": "WPA2 ENTERPRISE", "WPA3ENTERPRISE": "WPA3 ENTERPRISE",
     "IEEE802.1X": "802.1X",
 }
+_PROTECTED = set().union(*(tokens for meaning, _, tokens in _MODES if meaning.is_protected))
 _FLAGS = {"ESS", "IBSS", "WPS"}
 _WORDS = _FLAGS.union(*(tokens for _, _, tokens in _MODES), {
     "PSK", "PERSONAL", "CERT", "MIXED", "MODE", "EXT", "FT", "IEEE", "192",
@@ -68,25 +70,56 @@ _FORMAT = re.compile(rf"{_PART}|(?:\[{_PART}\])+")
 _UNKNOWN = Security.UNKNOWN, "Unknown", frozenset()
 
 
+def _tokens(part: str) -> list[str]:
+    result = []
+    for token in re.split(r"[ /+_-]+", part):
+        result.extend(_JOINED.get(token, token).split())
+    return result
+
+
+def _bracket_words(label: str) -> tuple[frozenset[str], bool]:
+    parts = label[1:-1].split("][")
+    if label in ("[ESS]", "[IBSS]", "[WPS][ESS]", "[WPS][IBSS]", "[ESS][WPS]", "[IBSS][WPS]"):
+        return frozenset(parts) | {"OPEN"}, False
+    if parts[0] in ("OPEN", "NONE") and set(parts[1:]) <= _FLAGS:
+        return frozenset(parts), False
+    words = set()
+    unidentified = False
+    for part in parts:
+        tokens = _tokens(part)
+        if "OPEN" in tokens or "NONE" in tokens:
+            return frozenset(), False
+        if part in _FLAGS:
+            words.add(part)
+        elif tokens[0] in _PROTECTED:
+            suite = set(tokens)
+            # The host writes unknown key methods as numbers or shortened names.
+            # RSN alone cannot identify their generation.
+            if tokens[0] == "RSN" and not suite <= _WORDS and "PSK" not in suite:
+                unidentified = True
+                suite.remove("RSN")
+            words.update(suite & _WORDS)
+    return frozenset(words), unidentified
+
+
 def _read(text: str) -> tuple[Security, str, frozenset[str]]:
     label = text.strip().upper()
     if not _FORMAT.fullmatch(label):
         return _UNKNOWN
     label = re.sub(r"\bWPA/2\b", "WPA WPA2", label)
     label = re.sub(r"\bWPA2/3\b", "WPA2 WPA3", label)
-    tokens = re.split(r"[][ /+_-]+", label.strip("[]"))
-    words = frozenset(word for token in tokens for word in _JOINED.get(token, token).split())
-    if label in ("[ESS]", "[IBSS]", "[WPS][ESS]", "[WPS][IBSS]", "[ESS][WPS]", "[IBSS][WPS]"):
-        words = words | {"OPEN"}
-    if not words <= _WORDS:
-        return _UNKNOWN
+    if label.startswith("["):
+        words, unidentified = _bracket_words(label)
+        if unidentified and words.isdisjoint(_PROTECTED):
+            return Security.PROTECTED, "Protected (method unknown)", words
+    else:
+        tokens = _tokens(label)
+        words = frozenset(tokens)
+        if not words <= _WORDS or (len(tokens) > 1 and words & {"OPEN", "NONE"}):
+            return _UNKNOWN
     for meaning, mode, markers in _MODES:
         if words.isdisjoint(markers):
             continue
-        if meaning is Security.OPEN and (
-            not words <= markers | _FLAGS or (len(tokens) > 1 and "][" not in label)
-        ):
-            return _UNKNOWN
         # RSN also carries pure SAE. Only WPA2 or PSK alongside SAE signals a transition.
         if mode == "WPA3" and ("WPA2" in words or {"SAE", "PSK"} <= words):
             mode = "WPA2/3"
@@ -193,6 +226,8 @@ class SecurityLabel:
     def grade(self) -> str:
         if self.is_open:
             return "open"
+        if self.means is Security.PROTECTED:
+            return "unknown"
         if self.wps or "WEP" in self._words:
             return "weak"
         if self._words & {"WPA3", "SAE", "WPA2", "RSN"}:

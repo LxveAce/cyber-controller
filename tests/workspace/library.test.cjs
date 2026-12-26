@@ -46,7 +46,7 @@ const fixtures = {
   trails: [{ name: 'Loop', points: [[5, 6]] }],
   surveys: [{ path: 'sample:/north.csv', id: 'north', format: 'WiGLE CSV', ok: true, count: 10,
     rejected: 1, rejected_rows: [6], analyses: { 3: { ok: true, digest: 'sample', count: 10,
-      summary: { networks: 12, with_gps: 10, open: 0, wpa: 12, wep: 0, band_24ghz: 6, band_5ghz: 6 },
+      summary: { networks: 12, with_gps: 10, open: 0, wpa: 10, wep: 0, other: 2, band_24ghz: 6, band_5ghz: 6 },
       plan: 'Sample coverage for three nodes' } } }],
   folder: { id: 'sample', path: 'sample:/survey', files: [staged, { ...staged, id: 'file2' },
     { id: 'file3', name: 'other.txt', kind: 'unknown' }], skipped: 1 },
@@ -198,6 +198,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.match(await text(), /whole number/);
       await nodes.fill('3');
       await click('analyze');
+      assert.match(await text(), /Other or unknown 2/);
       await click('saveKML');
       await dialog.getByRole('button', { name: 'Save KML', exact: true }).click();
       assert.match(await text(), /Simulated local export/);

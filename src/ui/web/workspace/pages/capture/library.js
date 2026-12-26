@@ -342,6 +342,7 @@
         analysis.textContent = 'Networks ' + count(s.networks) + ' · With GPS ' + count(s.with_gps) +
           ' · Mappable points ' + count(report.count);
         note(output, ['Open ' + count(s.open), 'WPA ' + count(s.wpa), 'WEP ' + count(s.wep),
+          'Other or unknown ' + count(s.other),
           '2.4 GHz ' + count(s.band_24ghz), '5 GHz ' + count(s.band_5ghz)].join(' · '));
         if (s.rssi_strongest != null) note(output, 'Signal range ' + s.rssi_weakest + ' to ' + s.rssi_strongest + ' dBm');
         if (s.top_channels?.length) note(output, 'Busiest channels · ' +
