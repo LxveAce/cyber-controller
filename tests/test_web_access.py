@@ -1,0 +1,231 @@
+"""Compare the access record with Flask and Socket.IO without dispatching a view."""
+
+import re
+import subprocess
+from dataclasses import replace
+from inspect import unwrap
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("flask")
+
+from src.config import settings
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.security import audit_trail, physical_key, vault, web_auth, web_lockout
+from src.ui.web.app import create_app
+from tests.support.gate_home import GateHome
+from tests.support.web_rows import Seen, recorded, seen
+
+RECORD = Path(__file__).with_name("web_access.tsv")
+UPDATE = "If intended, change that line in web_access.tsv in the same commit."
+
+
+def _paths():
+    return (Path.home(), settings.SETTINGS_DIR, settings.SETTINGS_PATH,
+            web_auth._CONFIG_DIR, web_auth._WEB_AUTH_FILE, web_auth._SECRET_KEY_FILE,
+            physical_key._config_path(), web_lockout._path(), vault._dir(), audit_trail.default_path())
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    home = GateHome.make(tmp_path, monkeypatch)
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-only-password")
+    monkeypatch.setenv("CC_WEB_ALLOW_LAN", "0")
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
+    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
+    assert physical_key._config_path() == home.gate_file
+    for path in _paths():
+        assert path.resolve().is_relative_to(tmp_path.resolve()), path
+
+    def no_process(*args, **kwargs):
+        pytest.fail("Reading the web access record started a process")
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", no_process)
+
+
+def test_app_writes_stay_under_the_test_home(tmp_path):
+    for path in (*_paths(), audit_trail.app_trail().path):
+        assert path.resolve().is_relative_to(tmp_path.resolve()), path
+
+
+@pytest.fixture
+def server(_isolated, monkeypatch, request):
+    shell = getattr(request, "param", True)
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", str(int(shell)))
+    bus = EventBus()
+    app, sockets = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                              audit=audit_trail.app_trail(), host_shell_loopback=True)
+    app.config["WORKSPACE_ENABLED"] = True
+    try:
+        app.extensions["cc_begin_close"]()
+        yield app, sockets, shell
+    finally:
+        app.extensions["cc_finish_close"]()
+
+
+def _goes_on(app, route):
+    # Exercise the shutdown hook even on a new route. Never dispatch its view.
+    path = re.sub(r"<[^>]+>", "1", route.rule)
+    with app.test_request_context(path, method=route.methods):
+        answer = app.preprocess_request()
+        if answer is None:
+            return True
+        response = app.make_response(answer)
+        assert response.status_code == 503, (route, response.status)
+        return False
+
+
+def _check(server, rows):
+    app, sockets, shell = server
+    expected = {(r.methods, r.rule): r for r in rows if shell or not r.there}
+    additions = []
+    for found in seen(app, sockets):
+        key = found.methods, found.rule
+        row = expected.pop(key, None)
+        name = " ".join(key)
+        if found.methods == "event":
+            assert row, f"{name} is registered but has no row. {UPDATE}"
+            assert row.who, f"{name} has no session policy. {UPDATE}"
+            continue
+        closing = _goes_on(app, found)
+        if row is None:
+            assert found.who == "signed in", f"{name} is public without a row. {UPDATE}"
+            assert found.methods in {"GET", "HEAD", "OPTIONS"} or found.token, (
+                f"{name} has no token or row. {UPDATE}")
+            assert not closing, f"{name} goes on while closing without a row. {UPDATE}"
+            additions.append(name)
+            print(f"New protected route: {found}")
+            continue
+        wanted = Seen(row.methods, row.rule, row.endpoint, row.who.partition(":")[0], row.token)
+        assert found == wanted, f"{name} now {found}, recorded {wanted}. {UPDATE}"
+        now = "goes on" if closing else ""
+        assert now == row.while_closing, (
+            f"{name} while closing now {now!r}, recorded {row.while_closing!r}. {UPDATE}")
+    assert not expected, f"Missing from app: {list(expected.values())}. {UPDATE}"
+
+    # An erased condition or a dropped local route can silently subtract a refusal case.
+    for column, total in (("place", 118), ("gate", 17), ("limiter", 37),
+                          ("admission", 8), ("while_closing", 15), ("there", 4)):
+        count = sum(bool(getattr(row, column)) for row in rows)
+        assert count == total, (
+            f"{column} has {count} rows, expected {total}. Unrecorded: {additions}. {UPDATE}")
+
+
+@pytest.mark.parametrize("server", [False, True], indirect=True)
+def test_access_matches_the_record(server):
+    _check(server, recorded(RECORD))
+
+
+def _unexpected(*args, **kwargs):
+    pytest.fail("The access sweep dispatched a handler")
+
+
+def _replace_inner(patch, wrapper, inner):
+    # Keep the function actually called and the one exposed to introspection together.
+    cell = next(c for c in wrapper.__closure__ if c.cell_contents is wrapper.__wrapped__)
+    patch.setattr(cell, "cell_contents", inner)
+    patch.setattr(wrapper, "__wrapped__", inner)
+
+
+def test_lost_guards(server, monkeypatch):
+    app, _, _ = server
+    views = app.view_functions
+    rows = recorded(RECORD)
+    with monkeypatch.context() as patch:
+        auth = views["api_host_shell"]
+        _replace_inner(patch, auth, _unexpected)
+        patch.setitem(views, "api_host_shell", auth.__wrapped__)
+        with pytest.raises(AssertionError, match="GET /api/host-shell now .*public"):
+            _check(server, rows)
+    with monkeypatch.context() as patch:
+        auth = views["api_command"]
+        token = auth.__wrapped__
+        _replace_inner(patch, token, _unexpected)
+        _replace_inner(patch, auth, token.__wrapped__)
+        with pytest.raises(AssertionError, match="POST /api/command now .*token=''"):
+            _check(server, rows)
+    save = unwrap(views["api_map_trail_save"])
+    cells = dict(zip(save.__code__.co_freevars, save.__closure__))
+    monkeypatch.setattr(cells["save_with_csrf"], "cell_contents", _unexpected)
+    with pytest.raises(AssertionError, match="POST /api/maps/trails now .*token=''"):
+        _check(server, rows)
+    ctx = app.extensions["cc_field"]
+    monkeypatch.setitem(views, "api_map_trail_save", ctx.requires_auth(ctx.requires_csrf(save)))
+    with pytest.raises(AssertionError, match="POST /api/maps/trails now .*token='header or body'"):
+        _check(server, rows)
+
+
+@pytest.mark.parametrize(("plant", "failure"), [
+    ("public", "GET /extra is public"),
+    ("no token", "POST /extra has no token"),
+    ("event", "event extra is registered"),
+    ("closing", "POST /api/desktop-close/extra goes on"),
+    ("protected", None),
+])
+def test_new_handlers(server, plant, failure, capsys):
+    app, sockets, _ = server
+    ctx = app.extensions["cc_field"]
+    if plant == "event":
+        sockets.on_event("extra", _unexpected)
+    elif plant == "public":
+        app.add_url_rule("/extra", "extra", _unexpected)
+    else:
+        path = "/api/desktop-close/extra" if plant == "closing" else "/extra"
+        view = _unexpected if plant == "no token" else ctx.requires_csrf(_unexpected)
+        app.add_url_rule(path, "extra", ctx.requires_auth(view), methods=["POST"])
+    if failure:
+        with pytest.raises(AssertionError, match=failure):
+            _check(server, recorded(RECORD))
+    else:
+        _check(server, recorded(RECORD))
+        assert "/extra" in capsys.readouterr().out
+
+
+def test_bad_record(tmp_path):
+    header, first, second, *_ = RECORD.read_text(encoding="utf-8").splitlines()
+    path = tmp_path / RECORD.name
+    for lines, message in (
+        ([header, first, first], "duplicate GET /"),
+        ([header, first.rsplit("\t", 1)[0]], "expected 11 cells, got 10"),
+        ([header, second, first], "out of order GET /"),
+        ([header.replace("rule", "path")], "expected columns"),
+    ):
+        path.write_text("\n".join(lines), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            recorded(path)
+
+
+def test_emptied_cells_and_missing_rows(server):
+    rows = recorded(RECORD)
+    for column, rule, message in (
+        ("who", "/", "GET / now"),
+        ("token", "/api/command", "POST /api/command now"),
+        ("place", "/api/gate/drives", "place has 117"),
+        ("gate", "/api/activity-log/clear", "gate has 16"),
+        ("limiter", "/api/command", "limiter has 36"),
+        ("admission", "/api/macros/run", "admission has 7"),
+        ("while_closing", "/api/desktop-close/status", "while closing now 'goes on'"),
+        ("there", "host_shell_open", "there has 3"),
+    ):
+        changed = [replace(r, **{column: ""}) if r.rule == rule else r for r in rows]
+        with pytest.raises(AssertionError, match=message):
+            _check(server, changed)
+
+    for rule, message in (
+        ("/manifest.webmanifest", "is public"),
+        ("connect", "event connect is registered"),
+        ("/api/desktop-close/status", "goes on while closing"),
+        ("/api/gate/drives", "place has 117"),
+    ):
+        with pytest.raises(AssertionError, match=message):
+            _check(server, [r for r in rows if r.rule != rule])
+    _check(server, [r for r in rows if r.rule != "/api/targets/clear"])

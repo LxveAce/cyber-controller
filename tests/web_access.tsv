@@ -1,0 +1,398 @@
+methods	rule	endpoint	who	token	place	gate	limiter	admission	while closing	there
+GET	/	index	signed in							
+GET	/api/activity-log	activity_log	signed in							
+POST	/api/activity-log/check	activity_log_check	signed in	header or body						
+POST	/api/activity-log/clear	activity_log_clear	signed in	header or body	this computer alone	yes				
+POST	/api/activity-log/export	activity_log_export	signed in	header or body						
+DELETE	/api/activity-log/files/<name>	activity_log_file_delete	signed in	header or body	this computer alone	yes				
+GET	/api/aircraft/<icao>	aircraft_detail	signed in							
+GET	/api/aircraft/<icao>/route	aircraft_route	signed in							
+POST	/api/aircraft/capture	aircraft_capture	signed in	header or body						
+GET	/api/aircraft/captures	aircraft_captures	signed in							
+DELETE	/api/aircraft/captures/<stem>	aircraft_delete	signed in	header or body	this computer alone					
+GET	/api/aircraft/captures/<stem>/<kind>	aircraft_download	signed in		this computer alone					
+GET	/api/aircraft/list	aircraft_list	signed in							
+GET	/api/aircraft/state	aircraft_state	signed in							
+POST	/api/aircraft/viewer	aircraft_viewer	signed in	header or body	this computer alone					
+POST	/api/aircraft/viewer/stop	aircraft_viewer_stop	signed in	header or body						
+POST	/api/alerts/<id>/dismiss	alerts_dismiss	signed in	header or body						
+GET	/api/alerts/evidence/export	alerts_export	signed in							
+GET	/api/alerts/feed	alerts_feed	signed in							
+GET	/api/alerts/finder	alerts_finder	signed in							
+POST	/api/alerts/finder	alerts_finder_command	signed in	header or body						
+GET	/api/alerts/lists	alerts_lists	signed in							
+POST	/api/alerts/lists	alerts_save_lists	signed in	header or body						
+GET	/api/alerts/prefs	alerts_prefs	signed in							
+POST	/api/alerts/prefs	alerts_save_prefs	signed in	header or body						
+POST	/api/alerts/quiet	alerts_quiet	signed in	header or body						
+POST	/api/alerts/recon	alerts_recon	signed in	header or body	asked in the view: a start; after the source is read					
+GET	/api/alerts/recon/devices	alerts_devices	signed in							
+GET	/api/alerts/recon/devices/<key>	alerts_device	signed in							
+GET	/api/alerts/recon/state	alerts_recon_state	signed in							
+GET	/api/alerts/sounds	alerts_sounds	signed in							
+POST	/api/alerts/sounds	alerts_add_sound	signed in	header						
+DELETE	/api/alerts/sounds/<name>	alerts_remove_sound	signed in	header or body						
+GET	/api/alerts/sounds/<name>	alerts_play_sound	signed in							
+GET	/api/alerts/state	alerts_state	signed in							
+GET	/api/analyzers	api_analyzers	signed in							
+GET	/api/antenna	api_antenna	signed in							
+GET	/api/arm	api_arm_state	signed in							
+POST	/api/arm	api_arm_step	signed in	header or body			asked in the view: every step but disarm			
+POST	/api/arm/remove-warning	api_remove_warning	signed in	header or body						
+POST	/api/backup	api_backup	signed in	header or body	this computer alone		yes			
+GET	/api/backups	api_backups	signed in		this computer alone					
+DELETE	/api/backups/<name>	api_backup_delete	signed in	header or body	this computer alone					
+POST	/api/backups/check	api_backup_check	signed in	header or body	this computer alone		yes			
+GET	/api/ble-history	api_ble_history	signed in							
+POST	/api/ble-history/clear	api_ble_history_clear	signed in	header or body						
+DELETE	/api/ble-history/segments	api_ble_history_segment_delete	signed in	header or body	this computer alone					
+GET	/api/ble-history/storage	api_ble_history_storage	signed in							
+POST	/api/ble-history/storage	api_ble_history_storage_choice	signed in	header or body	this computer alone					
+GET	/api/ble-observations	api_ble_observations	signed in							
+DELETE	/api/ble-observations/<observation_id>	api_ble_observation_remove	signed in	header or body						
+POST	/api/ble-observations/clear	api_ble_observations_clear	signed in	header or body						
+POST	/api/board	api_board	signed in	header or body			yes			
+POST	/api/board/cyd	api_detect_cyd	signed in	header or body	this computer alone		yes			
+POST	/api/broadcast	api_broadcast	signed in	header or body			yes			
+POST	/api/broadcast/intent	api_broadcast_intent	signed in	header or body			asked in the view: every verb but stop_all			
+GET	/api/broadcast/intents	api_broadcast_intents	signed in							
+POST	/api/broadcast/owed/withdraw	api_broadcast_owed_withdraw	signed in	header or body						
+POST	/api/cancel	api_cancel	signed in	header or body			yes			
+GET	/api/captures	api_captures	signed in		words the answer					
+DELETE	/api/captures/<path:key>	api_capture_delete	signed in	header or body						
+GET	/api/captures/export	api_captures_export	signed in							
+GET	/api/channels	api_channels	signed in							
+POST	/api/command	api_command	signed in	header or body			yes			
+POST	/api/connect	api_connect	signed in	header or body						
+GET	/api/crack-tools	api_crack_tools	signed in							
+POST	/api/crack/defender-exclusion	api_crack_defender_exclusion	signed in	header or body						
+POST	/api/crack/enable-bundled	api_crack_enable_bundled	signed in	header or body						
+POST	/api/crack/enable-bundled/async	api_crack_enable_bundled_async	signed in	header or body						
+POST	/api/crack/file	api_crack_file	signed in	header	made here					
+POST	/api/crack/install-tool	api_crack_install_tool	signed in	header or body						
+POST	/api/crack/install-tool/async	api_crack_install_tool_async	signed in	header or body						
+GET	/api/crack/job/<job_id>	api_crack_job_status	signed in							
+POST	/api/crack/job/<job_id>/cancel	api_crack_job_cancel	signed in	header or body						
+GET	/api/crack/job/<job_id>/result	api_crack_job_result	signed in							
+POST	/api/crack/run	api_crack_run	signed in	header or body			yes			
+POST	/api/crack/stop	api_crack_stop	signed in	header or body						
+POST	/api/desktop-close/dismiss	desktop_close_dismiss	signed in	header or body					goes on	
+POST	/api/desktop-close/end-now	desktop_close_end_now	signed in	header or body					goes on	
+POST	/api/desktop-close/request	desktop_close_request	signed in	header or body					goes on	
+POST	/api/desktop-close/status	desktop_close_status	signed in	header or body					goes on	
+POST	/api/desktop-close/when-safe	desktop_close_when_safe	signed in	header or body					goes on	
+POST	/api/device/firmware	api_device_firmware	signed in	header or body						
+GET	/api/device/firmware/options	api_device_firmware_options	signed in							
+POST	/api/device/gate-unlock	api_gate_unlock	signed in	header or body			yes			
+POST	/api/device/gate-unlock/dismiss	api_gate_unlock_dismiss	signed in	header or body						
+POST	/api/device/identify	api_device_identify	signed in	header or body			yes			
+GET	/api/device/relayed-firmware	api_relay_choices	signed in							
+POST	/api/device/relayed-firmware	api_relayed_firmware	signed in	header or body						
+GET	/api/devices	api_devices	signed in							
+POST	/api/diagnostics	diagnostics_make	signed in	header or body	this computer alone		yes			
+GET	/api/diagnostics/<report_id>	diagnostics_give	signed in		this computer alone					
+POST	/api/diagnostics/terminal-history	diagnostics_terminal_history	signed in	header or body	this computer alone		yes			
+POST	/api/disconnect	api_disconnect	signed in	header or body						
+GET	/api/downloads	api_downloads	signed in							
+DELETE	/api/downloads/<name>	api_download_delete	signed in	header or body						
+GET	/api/drive/compare	drive_compare	signed in							
+GET	/api/drive/hardware	drive_hardware	signed in							
+GET	/api/drive/live	drive_live	signed in							
+GET	/api/drive/preflight	drive_preflight	signed in							
+POST	/api/drive/preflight	drive_review	signed in	header or body						
+GET	/api/drive/prefs	drive_prefs	signed in							
+POST	/api/drive/prefs	drive_save_prefs	signed in	header or body	asked in the view: a position source on another computer					
+GET	/api/drive/sessions	drive_sessions	signed in							
+POST	/api/drive/sessions	drive_start	signed in	header or body	asked in the view: a start with devices chosen					
+DELETE	/api/drive/sessions/<id>	drive_delete	signed in	header or body						
+GET	/api/drive/sessions/<id>	drive_session	signed in							
+GET	/api/drive/sessions/<id>/export	drive_export	signed in							
+DELETE	/api/drive/sessions/<id>/files/<group>/<name>	drive_file_delete	signed in	header or body	this computer alone					
+GET	/api/drive/sessions/<id>/files/<group>/<name>	drive_file	signed in		this computer alone					
+GET	/api/drive/sessions/<id>/report	drive_report	signed in							
+POST	/api/drive/sessions/<id>/resume	drive_resume	signed in	header or body	asked in the view: boards=1					
+POST	/api/drive/sessions/<id>/stop	drive_stop	signed in	header or body				uploads		
+GET	/api/drive/state	drive_state	signed in		asked in the view: boards=1					
+GET	/api/drive/warnings	drive_warnings	signed in							
+POST	/api/erase	api_erase	signed in	header or body			yes			
+GET	/api/event-log	api_event_log	signed in							
+GET	/api/firmware-files	api_firmware_files	signed in							
+POST	/api/firmware-files	api_firmware_file_take	signed in	header	this computer alone		yes			
+DELETE	/api/firmware-files/<name>	api_firmware_file_delete	signed in	header or body						
+GET	/api/firmware-list	api_firmware_list	signed in							
+GET	/api/firmware-requirements	api_firmware_requirements	signed in							
+POST	/api/firmware-updates	api_firmware_updates	signed in	header or body						
+POST	/api/first-run	api_first_run_acknowledge	signed in	header or body						
+POST	/api/flash	api_flash	signed in	header or body	asked in the view: a backup before the flash, or a chosen drive		yes			
+POST	/api/flash-file	api_flash_file	signed in	header or body	asked in the view: a file named by its place; after the limiter, the port and the file		yes			
+GET	/api/flock	api_flock	signed in							
+GET	/api/freshness	api_freshness	signed in							
+GET	/api/gate-status	api_gate_status	signed in		words the answer					
+GET	/api/gate/drives	gate_drives	signed in		this computer alone					
+GET	/api/gate/duress	gate_duress	signed in							
+POST	/api/gate/duress	gate_duress_set	signed in	header or body	this computer alone	yes				
+POST	/api/gate/key	gate_key	signed in	header or body	this computer alone	yes				
+POST	/api/gate/password	gate_password	signed in	header or body	this computer alone	yes				
+POST	/api/gate/policy	gate_policy	signed in	header or body	this computer alone	yes				
+POST	/api/gate/recovery-code	gate_recovery_code	signed in	header or body	this computer alone	yes				
+POST	/api/gate/recovery-code/confirm	gate_recovery_code_confirm	signed in	header or body	this computer alone					
+POST	/api/gate/recovery-code/drop	gate_recovery_code_drop	signed in	header or body	this computer alone	yes				
+POST	/api/gate/recovery-code/remove	gate_recovery_code_remove	signed in	header or body	this computer alone	yes				
+POST	/api/gate/remove	gate_remove	signed in	header or body	this computer alone	yes				
+GET	/api/geo/layers	geo_layers	signed in							
+GET	/api/geo/points	geo_points	signed in							
+GET	/api/geo/state	geo_state	signed in							
+GET	/api/geo/tracks	geo_tracks	signed in							
+GET	/api/gps	api_gps	signed in							
+GET	/api/health	api_health	signed in							
+GET	/api/health/inventory	inventory_health	signed in							
+GET	/api/help/<kind>	api_help	signed in							
+GET	/api/host-shell	api_host_shell	signed in							
+POST	/api/hostradio/ble	hostradio_ble	signed in	header or body	this computer alone					
+POST	/api/hostradio/deepscan	hostradio_deepscan	signed in	header or body	this computer alone					
+POST	/api/hostradio/programs	hostradio_programs	signed in	header or body	this computer alone					
+POST	/api/hostradio/refresh	hostradio_refresh	signed in	header or body	this computer alone					
+GET	/api/hostradio/state	hostradio_state	signed in		words the answer					
+POST	/api/hostradio/sweep	hostradio_sweep	signed in	header or body	this computer alone					
+POST	/api/incidents/import	api_incidents_import	signed in	header						
+GET	/api/logs	api_logs	signed in							
+DELETE	/api/logs/<name>	api_log_delete	signed in	header or body						
+GET	/api/lora/chat	lora_chat	signed in							
+POST	/api/lora/chat	lora_send	signed in	header or body			asked in the view: after its fields			
+POST	/api/lora/chat/stop	lora_chat_stop	signed in	header or body						
+GET	/api/lora/identity	lora_identity	signed in							
+POST	/api/lora/identity	lora_save_identity	signed in	header or body						
+POST	/api/lora/listen	lora_listen	signed in	header or body	this computer alone		asked in the view: after its fields			
+POST	/api/lora/listen/stop	lora_listen_stop	signed in	header or body						
+GET	/api/lora/nodes	lora_nodes	signed in							
+GET	/api/lora/operators	lora_operators	signed in							
+GET	/api/lora/packets	lora_packets	signed in							
+GET	/api/lora/radios	lora_radios	signed in							
+GET	/api/lora/state	lora_state	signed in							
+GET	/api/macros	api_macros	signed in							
+POST	/api/macros	api_macro_create	signed in	header or body						
+DELETE	/api/macros/<entry_id>	api_macro_delete	signed in	header or body						
+GET	/api/macros/<entry_id>	api_macro	signed in							
+PUT	/api/macros/<entry_id>	api_macro_replace	signed in	header or body						
+POST	/api/macros/import	api_macro_import	signed in	header or body						
+POST	/api/macros/record/start	api_macros_record_start	signed in	header or body						
+POST	/api/macros/record/stop	api_macros_record_stop	signed in	header or body						
+POST	/api/macros/run	api_macros_run	signed in	header or body			yes	macros		
+POST	/api/macros/stop	api_macros_stop	signed in	header or body						
+GET	/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png	api_map_tile	signed in							
+POST	/api/maps/camera-file	api_map_camera_file	signed in	header	this computer alone					
+POST	/api/maps/convert-file	api_map_file_convert	signed in	header	this computer alone					
+POST	/api/maps/import-file	api_map_file_import	signed in	header	made here					
+POST	/api/maps/tile-cache	api_map_tile_cache	signed in	header or body	this computer alone					
+GET	/api/maps/tile-providers	api_tile_providers	signed in							
+GET	/api/maps/trails	api_map_trails	signed in		made here					
+POST	/api/maps/trails	api_map_trail_save	signed in	header or body, after the place	made here					
+GET	/api/maps/trails/<name>	api_map_trail_open	signed in		made here					
+GET	/api/maps/world-outline	api_world_outline	signed in							
+GET	/api/mesh/messages	api_mesh_messages	signed in							
+POST	/api/mesh/messages	api_mesh_send	signed in	header or body			yes			
+DELETE	/api/mesh/messages/<message_id>	api_mesh_delete	signed in	header or body						
+POST	/api/mesh/messages/clear	api_mesh_clear	signed in	header or body						
+GET	/api/mesh/nodes	api_mesh_nodes	signed in							
+GET	/api/mesh/status	api_mesh_status	signed in							
+GET	/api/nodes-status	api_nodes_status	signed in							
+POST	/api/nodes/attach	api_nodes_attach	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/deprovision	api_nodes_deprovision	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/detach	api_nodes_detach	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/pair	api_nodes_pair	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/provision	api_nodes_provision	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/rotate	api_nodes_rotate	signed in	header or body	this computer alone	yes	yes			
+POST	/api/nodes/status	api_nodes_request_status	signed in	header or body	this computer alone	yes	yes			
+POST	/api/offline-metadata/summarize	api_offline_metadata_summarize	signed in	header						
+GET	/api/os/choices	os_choices	signed in		this computer alone					
+GET	/api/os/drives	api_os_drives	signed in		this computer alone					
+GET	/api/os/images	api_os_images	signed in							
+POST	/api/os/work	os_start	signed in	header or body	this computer alone					
+POST	/api/os/work/cancel	os_cancel	signed in	header or body	this computer alone					
+POST	/api/os/work/confirm	os_confirm	signed in	header or body	this computer alone					
+GET	/api/os/work/status	os_status	signed in		this computer alone					
+GET	/api/qflipper	api_qflipper	signed in							
+POST	/api/qflipper/control	api_qflipper_control	signed in	header or body	asked in the view: a backup or a restore					
+POST	/api/qflipper/install	api_qflipper_install	signed in	header or body						
+POST	/api/qm/import/archive/commit	qm_archive_commit	signed in	header	this computer alone					
+POST	/api/qm/import/archive/preview	qm_archive_preview	signed in	header	this computer alone					
+POST	/api/qm/import/commit	qm_import_commit	signed in	header or body						
+POST	/api/qm/import/files	qm_import_files	signed in	header						
+POST	/api/qm/import/folder	qm_import_folder	signed in	header or body	this computer alone					
+GET	/api/qm/import/history	qm_import_history	signed in							
+GET	/api/qm/import/staged/<id>	qm_import_staged	signed in							
+GET	/api/qm/import/state	qm_import_state	signed in							
+DELETE	/api/qm/link	qm_link_close	signed in	header or body	this computer alone					
+POST	/api/qm/link	qm_link_connect	signed in	header or body	this computer alone					
+POST	/api/qm/link/fetch	qm_link_fetch	signed in	header or body	this computer alone					
+GET	/api/qm/link/logs	qm_link_logs	signed in		this computer alone					
+GET	/api/qm/link/state	qm_link_state	signed in							
+POST	/api/qm/link/unlock	qm_link_unlock	signed in	header or body	this computer alone					
+GET	/api/quick-commands	api_quick_commands	signed in							
+GET	/api/rayhunter	api_rayhunter	signed in							
+GET	/api/rayhunter/export	api_rayhunter_export	signed in							
+POST	/api/rayhunter/install	api_rayhunter_install	signed in	header or body						
+GET	/api/rayhunter/report	api_rayhunter_report	signed in							
+GET	/api/rayhunter/snapshot	api_rayhunter_snapshot	signed in							
+POST	/api/recon/check	recon_check	signed in	header or body	asked in the view: a command that is not one of the profiles					
+GET	/api/recon/compare	recon_compare	signed in							
+GET	/api/recon/engines	recon_engines	signed in							
+POST	/api/recon/engines/nmap	recon_set_nmap	signed in	header or body	asked in the view: after the names of its fields					
+POST	/api/recon/import	recon_import	signed in	header						
+GET	/api/recon/inventory	recon_inventory	signed in							
+GET	/api/recon/profiles	recon_profiles	signed in							
+GET	/api/recon/requirements	recon_requirements	signed in							
+GET	/api/recon/scans	recon_list	signed in							
+POST	/api/recon/scans	recon_start	signed in	header or body	asked in the view: a command that is not one of the profiles			scans		
+DELETE	/api/recon/scans/<scan_id>	recon_delete	signed in	header or body						
+GET	/api/recon/scans/<scan_id>	recon_get	signed in							
+POST	/api/recon/scans/<scan_id>/cancel	recon_cancel	signed in	header or body						
+GET	/api/recon/scans/<scan_id>/export	recon_export	signed in		asked in the view: format=xml					
+GET	/api/recon/scans/<scan_id>/output	recon_output	signed in							
+POST	/api/recon/scans/<scan_id>/save	recon_save_again	signed in	header or body						
+GET	/api/remote-access	api_remote_access	signed in		words the answer					
+POST	/api/restore	api_restore	signed in	header or body	this computer alone		yes			
+GET	/api/rules	api_rules	signed in							
+POST	/api/rules	api_rules_add	signed in	header or body						
+POST	/api/rules/remove	api_rules_remove	signed in	header or body						
+POST	/api/rules/toggle	api_rules_toggle	signed in	header or body						
+POST	/api/ruview/calibration/start	api_ruview_calibration_start	signed in	header or body						
+GET	/api/ruview/calibration/status	api_ruview_calibration_status	signed in							
+POST	/api/ruview/calibration/stop	api_ruview_calibration_stop	signed in	header or body						
+GET	/api/ruview/capabilities	api_ruview_capabilities	signed in							
+GET	/api/ruview/catalog	api_ruview_catalog	signed in							
+GET	/api/ruview/config	api_ruview_config	signed in							
+POST	/api/ruview/config	api_ruview_config_save	signed in	header or body						
+POST	/api/ruview/profile/select	api_ruview_profile_select	signed in	header or body						
+POST	/api/ruview/recording/start	api_ruview_recording_start	signed in	header or body						
+POST	/api/ruview/recording/stop	api_ruview_recording_stop	signed in	header or body						
+GET	/api/ruview/recordings	api_ruview_recordings	signed in							
+GET	/api/ruview/state	api_ruview_state	signed in							
+GET	/api/safety-state	api_safety_state	signed in							
+GET	/api/scanners/events	scanners_events	signed in							
+POST	/api/scanners/firmware/folder	scanners_firmware_folder	signed in	header or body	this computer alone					
+GET	/api/scanners/hub	scanners_hub	signed in							
+POST	/api/scanners/hub	scanners_hub_control	signed in	header or body						
+POST	/api/scanners/link	scanners_link	signed in	header or body	this computer alone					
+POST	/api/scanners/nodes	scanners_nodes	signed in	header or body						
+DELETE	/api/scanners/nodes/<node_id>	scanners_remove	signed in	header or body						
+POST	/api/scanners/nodes/<node_id>/control	scanners_control	signed in	header or body						
+GET	/api/scanners/plan	scanners_plan	signed in							
+POST	/api/scanners/plan	scanners_preview	signed in	header or body						
+POST	/api/scanners/run	scanners_run	signed in	header or body						
+GET	/api/scanners/state	scanners_state	signed in							
+GET	/api/sd/drives	api_sd_drives	signed in		this computer alone					
+GET	/api/sd/images	api_sd_images	signed in		this computer alone					
+POST	/api/sd/write	api_sd_write	signed in	header or body	this computer alone		yes			
+GET	/api/sdr/bands	sdr_bands	signed in							
+GET	/api/sdr/decoders	sdr_decoders	signed in							
+GET	/api/sdr/jobs	sdr_jobs	signed in							
+POST	/api/sdr/jobs	sdr_start	signed in	header or body	this computer alone					
+DELETE	/api/sdr/jobs/<job_id>	sdr_delete	signed in	header or body						
+GET	/api/sdr/jobs/<job_id>	sdr_job	signed in							
+GET	/api/sdr/jobs/<job_id>/export	sdr_export	signed in							
+GET	/api/sdr/jobs/<job_id>/records	sdr_records	signed in							
+POST	/api/sdr/jobs/<job_id>/stop	sdr_stop	signed in	header or body						
+POST	/api/sdr/listen	sdr_listen_start	signed in	header or body	this computer alone					
+GET	/api/sdr/listen/<id>/pcm	sdr_listen_pcm	signed in							
+POST	/api/sdr/listen/<id>/record	sdr_listen_record	signed in	header or body						
+POST	/api/sdr/listen/<id>/stop	sdr_listen_stop	signed in	header or body						
+POST	/api/sdr/listen/<id>/tune	sdr_listen_tune	signed in	header or body						
+GET	/api/sdr/listen/state	sdr_listen_state	signed in		asked in the view: a refresh of the receivers					
+GET	/api/sdr/programs	sdr_programs	signed in		words the answer					
+POST	/api/sdr/programs	sdr_set_program	signed in	header or body	this computer alone					
+GET	/api/sdr/receivers	sdr_receivers	signed in							
+POST	/api/sdr/receivers/<receiver_id>/calibrate	sdr_calibrate	signed in	header or body	this computer alone					
+POST	/api/sdr/receivers/<receiver_id>/check	sdr_check	signed in	header or body	this computer alone					
+POST	/api/sdr/receivers/<receiver_id>/correction	sdr_correction	signed in	header or body	this computer alone					
+GET	/api/sdr/recordings	sdr_recordings	signed in							
+DELETE	/api/sdr/recordings/<name>	sdr_recording_delete	signed in	header or body	this computer alone					
+GET	/api/sdr/recordings/<name>	sdr_recording_get	signed in		this computer alone					
+GET	/api/sdr/spectrum	sdr_saved_sweeps	signed in							
+POST	/api/sdr/spectrum	sdr_sweep	signed in	header or body	this computer alone					
+GET	/api/sdr/spectrum/<result_id>	sdr_spectrum	signed in							
+GET	/api/sdr/state	sdr_state	signed in		words the answer					
+GET	/api/sensing	api_sensing	signed in							
+GET	/api/session-activity	session_activity	signed in							
+GET	/api/settings	api_settings_get	signed in							
+POST	/api/settings	api_settings_post	signed in	header or body	asked in the view: a reset, or a changed WiGLE token					
+GET	/api/system-health	api_system_health	signed in							
+GET	/api/tails	api_tails	signed in							
+GET	/api/targets	api_targets	signed in							
+DELETE	/api/targets/<path:key>	api_target_remove	signed in	header or body						
+POST	/api/targets/action	api_target_action	signed in	header or body			yes			
+GET	/api/targets/actions	api_target_actions	signed in							
+POST	/api/targets/clear	api_targets_clear	signed in	header or body						
+GET	/api/targets/export	api_targets_export	signed in							
+GET	/api/targets/state	api_targets_state	signed in							
+GET	/api/uf2/drives	api_uf2_drives	signed in		this computer alone					
+POST	/api/updates/check	api_updates_check	signed in	header or body						
+GET	/api/updates/install	update_install_state	signed in							
+POST	/api/updates/install	update_install_start	signed in	header or body	this computer alone					
+POST	/api/updates/install/go-back	update_install_go_back	signed in	header or body	this computer alone					
+POST	/api/updates/install/notice	update_install_notice	signed in	header or body	this computer alone					
+POST	/api/updates/install/restart	update_install_restart	signed in	header or body	this computer alone					
+GET	/api/updates/status	api_updates_status	signed in							
+POST	/api/uploads/keys	uploads_key_save	signed in	header or body	this computer alone					
+DELETE	/api/uploads/keys/<service>	uploads_key_delete	signed in	header or body	this computer alone					
+GET	/api/uploads/ledger	uploads_ledger	signed in							
+GET	/api/uploads/preview	uploads_preview	signed in		this computer alone					
+POST	/api/uploads/queue	uploads_enqueue	signed in	header or body	this computer alone			uploads		
+POST	/api/uploads/retry	uploads_retry	signed in	header or body	this computer alone			uploads		
+GET	/api/uploads/state	uploads_state	signed in							
+GET	/api/uploads/stats	uploads_stats	signed in							
+POST	/api/uploads/stats/refresh	uploads_stats_refresh	signed in	header or body	this computer alone					
+POST	/api/uploads/stats/sign-in	uploads_stats_sign_in	signed in	header or body	this computer alone					
+POST	/api/uploads/stats/sign-out	uploads_stats_sign_out	signed in	header or body	this computer alone					
+POST	/api/uploads/test	uploads_test	signed in	header or body	this computer alone			uploads		
+GET	/api/variants	api_variants	signed in							
+GET	/api/version	api_version	signed in							
+POST	/api/wardrive/upload	api_wardrive_upload	signed in	header or body	this computer alone			uploads		
+POST	/api/web-password	api_web_password	signed in	header or body	made here					
+GET	/api/wordlists	api_wordlists	signed in							
+DELETE	/api/wordlists/<name>	api_wordlist_delete	signed in	header or body						
+POST	/api/wordlists/byo	api_wordlists_byo	signed in	header or body						
+POST	/api/wordlists/byo/validate	api_wordlists_byo_validate	signed in	header or body						
+POST	/api/wordlists/download	api_wordlists_download	signed in	header or body						
+GET	/api/work/boards	workspace.boards	signed in		words the answer					
+GET	/api/work/commands	workspace.commands	signed in		words the answer					
+GET	/api/work/describe	workspace.work_describe	signed in							
+GET	/api/work/development	workspace.development	signed in							
+POST	/api/work/invoke	workspace.invoke	signed in	header	words the answer		asked in the view: every command but a stop	scans		
+GET	/api/work/maps/assets/<path:name>	workspace.map_asset	signed in							
+POST	/api/work/maps/close	workspace.close_map	signed in	header						
+POST	/api/work/maps/interactive	workspace.interactive	signed in	header			asked in the view: after its headers			
+GET	/api/work/maps/projection	workspace.map_resource	signed in							
+GET	/api/work/maps/raster	workspace.map_resource	signed in							
+GET	/api/work/maps/vector	workspace.map_resource	signed in							
+GET	/api/work/outcomes	workspace.work_outcomes	signed in							
+POST	/api/work/outcomes/seen	workspace.work_outcomes_seen	signed in	header						
+POST	/api/work/query	workspace.work_query	signed in	header						
+GET	/api/work/routes	workspace.routes	signed in							
+GET	/api/work/state	workspace.read_workspace	signed in							
+PUT	/api/work/state	workspace.save_workspace	signed in	header						
+GET	/api/work/status	workspace.payload	signed in							
+GET	/desktop-auth	desktop_auth	public: a one-time token, asked from a loopback address							
+GET	/device/<port>	device_view_page	signed in							
+GET	/devices	devices_page	signed in							
+GET	/flash	flash_page	signed in							
+GET	/manifest.webmanifest	web_manifest	public: asked for before sign-in							
+GET	/nodes	nodes_page	signed in							
+GET	/reform	reform_page	signed in							
+GET	/remote	remote_page	signed in							
+GET	/sw.js	service_worker	public: asked for before sign-in							
+GET	/targets	targets_page	signed in							
+GET	/terminal/<port>	terminal_page	signed in							
+GET	/work/<stage>/<slug>	workspace.workspace	signed in							
+GET	/work/assets/<path:name>	workspace.asset	signed in							
+GET	/static/<path:filename>	static	public: shipped files							
+event	connect		handshake: session, token in the first message, generation again under the lock; lapsed: refused						refused	
+event	subscribe_serial		session; lapsed: {following: false, reason: signed-out}				yes		no answer	
+event	unsubscribe_serial		nobody asked: it ends something; lapsed: goes on						no answer	
+event	send_command		session; lapsed: no answer				yes		no answer	
+event	host_shell_open		session, and a socket the handshake took; lapsed: no answer		made here				no answer	only when the host shell is on
+event	host_shell_input		session; lapsed: no answer				yes		no answer	only when the host shell is on
+event	host_shell_resize		session; lapsed: no answer						no answer	only when the host shell is on
+event	host_shell_close		nobody asked: it ends something; lapsed: goes on						no answer	only when the host shell is on
+event	disconnect		nobody asked: it ends something; lapsed: goes on						runs	
+event	watch_workspace_status		session, and again for each push; lapsed: no answer						no answer	
