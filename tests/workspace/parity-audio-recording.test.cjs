@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { deskClient } = require("./desk-client.cjs");
+const { deskClient, settles: settled } = require("./desk-client.cjs");
 
 async function mount(t, hz) {
   const { first: { html, assets }, send, page } =
@@ -69,15 +69,7 @@ async function mount(t, hz) {
   }
   const line = text => pane.getByRole("status").filter({ hasText: text });
   const see = text => line(text).waitFor();
-  // The file is written and closed on a thread of its own, and a busy disk may hold that up past a
-  // command's reply. The page then shows it at a later look, and the clock here brings that one.
-  async function settles(text) {
-    for (let looks = 0; looks < 40; looks++) {
-      if (await line(text).waitFor({ timeout: 250 }).then(() => true, () => false)) return;
-      await page.clock.fastForward(1000);
-    }
-    await see(text);
-  }
+  const settles = text => settled(page, line(text));
   async function refuse(id, name) {
     stale = "listen." + id;
     await press(name);

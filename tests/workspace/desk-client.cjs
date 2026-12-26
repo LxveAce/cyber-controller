@@ -134,4 +134,15 @@ async function deskClient(t, module,
   return { first, send, page };
 }
 
-module.exports = { deskClient };
+// For a page whose clock is held. A recording is written and closed on a thread of its own, and a
+// busy disk may hold that up past a command's reply. The page then shows it at a later look, and
+// the clock here brings that one.
+async function settles(page, state) {
+  for (let looks = 0; looks < 40; looks++) {
+    if (await state.waitFor({ timeout: 250 }).then(() => true, () => false)) return;
+    await page.clock.fastForward(1000);
+  }
+  await state.waitFor();
+}
+
+module.exports = { deskClient, settles };

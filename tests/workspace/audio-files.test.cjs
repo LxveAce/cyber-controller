@@ -6,6 +6,7 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 const {chromium} = require("playwright-core");
+const {settles} = require("./desk-client.cjs");
 
 async function desktop(t) {
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_audio_recording"],
@@ -122,7 +123,7 @@ for (const [hz, blocks] of [[99500000, 2], [100100000, 4]]) {
     for (let i = 0; i < blocks; i += 2) await send({input: "samples"});
     await press(finish);
     const saved = blocks * 480 + " samples saved";
-    await pane.getByText(new RegExp("Closed.*" + hz + "Hz_.*" + saved)).waitFor();
+    await settles(page, pane.getByText(new RegExp("Closed.*" + hz + "Hz_.*" + saved)));
     await refuse(list, "listen.audioGaps");
     await press(list);
     await pane.getByText(/Sample offsets/).waitFor();

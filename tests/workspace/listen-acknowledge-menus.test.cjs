@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { deskClient } = require("./desk-client.cjs");
+const { deskClient, settles } = require("./desk-client.cjs");
 
 const hint = "Choose a receiver and frequency in Listen and acknowledge its notice.";
 const HZ = 99500000;
@@ -128,7 +128,7 @@ test("Tune and Start recording from the menu and the palette wait for the notice
     await send({ input: "samples" });
     await runs("listen.beginAudio", /^Start recording/, from);
     await pane.getByRole("button", { name: "Finish recording", exact: true }).click();
-    await pane.getByRole("status").filter({ hasText: "Closed" }).waitFor();
+    await settles(page, pane.getByRole("status").filter({ hasText: "Closed" }));
   }
   for (const [from, hz] of [["menu", HZ + 100000], ["palette", HZ + 200000]]) {
     await field.fill(String(hz));
