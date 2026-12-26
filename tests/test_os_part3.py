@@ -10,12 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
 from src.core.os_work import OSWorkService
-from src.ui.web import desktop
 
 _DIRECT_TO_TEMP_FILE = sd._write_direct
 
@@ -200,7 +199,7 @@ def test_window_close_asks_the_shared_hold_before_return():
         def on_safe(self, callback):
             self.safe = callback
 
-    assert desktop._run_desktop_window(view, 45678, "token", close_hold=Hold()) == 0
+    assert run_selected(view, 45678, "token", close_hold=Hold()) == 0
     assert closing.handler() is True
     assert order == ["asked"]
 

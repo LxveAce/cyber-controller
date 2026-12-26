@@ -3,9 +3,8 @@
 import threading
 from types import SimpleNamespace
 
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
-from src.ui.web import desktop
 from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
 
 
@@ -30,7 +29,7 @@ def test_webview_registers_one_listener_and_closes_after_release():
     window = SimpleNamespace(events=SimpleNamespace(closing=closing), destroy=destroyed.set)
     view = fake_webview()
     view.create_window = lambda *_args, **_kwargs: window
-    assert desktop._run_desktop_window(view, 45678, "token", close_hold=hold) == 0
+    assert run_selected(view, 45678, "token", close_hold=hold) == 0
     assert len(closing.handlers) == 1
     assert closing.handlers[0]() is False
     hold.close_when_safe()

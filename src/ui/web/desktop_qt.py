@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import os
 import signal
 import sys
 import threading
@@ -26,6 +25,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security.desktop_bootstrap import DesktopBootstrap
+from src.ui.web import desktop_engine
 
 log = logging.getLogger(__name__)
 
@@ -33,14 +33,6 @@ _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 _WEB_SCHEMES = ("http", "https")
 #: The incident report downloads through a blob URL inside the window.
 _PAGE_SCHEMES = ("blob",)
-
-# Limit background services and renderer processes without changing Chromium's security settings.
-_LEAN_CHROMIUM_FLAGS = (
-    "--disable-features=Translate,MediaRouter,DialMediaRouteProvider,OptimizationHints,AcceptCHFrame "
-    "--disable-background-networking --disable-component-update --disable-domain-reliability "
-    "--disable-sync --disable-breakpad --renderer-process-limit=1"
-)
-
 
 #: How often the Qt loop hands the interpreter a turn so a pending signal handler can run.
 _SIGNAL_PUMP_MS = 200
@@ -162,6 +154,7 @@ def close_window_class(window_class, settings, close_hold):
     return CloseWindow
 
 
+@desktop_engine.qt_flags(lean=True)
 def launch_desktop_qt(
     device_manager: DeviceManager,
     flash_engine: FlashEngine,
@@ -169,10 +162,9 @@ def launch_desktop_qt(
     target_pool: TargetPool,
     *,
     audit: Any = None,
+    on_decline: Callable[[str], None] | None = None,
 ) -> int:
     """Run the web UI inside a native PyQt/QtWebEngine window. Returns a process exit code."""
-    # QtWebEngine reads these flags at startup. Keep any flags the user supplied.
-    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", _LEAN_CHROMIUM_FLAGS)
     try:
         from PyQt5.QtCore import (
             QFile,
@@ -209,6 +201,13 @@ def launch_desktop_qt(
         )
         return 1
 
+    app = desktop_engine.application(QApplication)
+    reason = desktop_engine.probe_qt(app).reason
+    if reason:
+        if on_decline:
+            on_decline(reason)
+        return desktop_engine.UNSUPPORTED_QT
+
     # Other local users can reach the loopback port, so it still needs authentication.
     # Chromium rejects relative fetches from URLs containing a username and password.
     bootstrap = DesktopBootstrap.for_shell()
@@ -232,11 +231,6 @@ def launch_desktop_qt(
         # Open external links in the browser so the app stays on its loopback origin.
         _ShellPage = shell_page_class(QWebEnginePage, QDesktopServices.openUrl)
 
-        # Qt reads the DPI and shared OpenGL settings when QApplication starts.
-        # Direct desktop launches skip the launcher that sets them for Linux and ARM.
-        from src.ui.qtshell.screen import enable_high_dpi
-        enable_high_dpi()
-        app = QApplication.instance() or QApplication([])
         # QSettings uses these names to find the saved window geometry.
         app.setOrganizationName("LxveAce")
         app.setApplicationName("CyberController")

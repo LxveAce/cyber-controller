@@ -3,7 +3,6 @@
 ``src.ui.dialogs.select_ui`` is what the app calls. It comes here everywhere but on Windows.
 """
 
-import sys
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
@@ -147,11 +146,9 @@ class LauncherDialog(QDialog):
 def select_ui() -> str:
     """Show the launcher dialog. Returns the chosen UI key, or ``quit`` when the dialog was
     closed without pressing Launch."""
-    app = QApplication.instance()
-    if app is None:
-        from src.ui.qtshell.screen import enable_high_dpi
-        enable_high_dpi()  # before the first QApplication so high-DPI scaling is on app-wide
-        app = QApplication(sys.argv)
+    from src.ui.web.desktop_engine import application, qt_flags
+    with qt_flags():
+        _app = application(QApplication)  # Keep the application alive through the dialog.
 
     # Close the PyInstaller splash (if present) BEFORE showing this dialog — the splash is always-on-top
     # and would otherwise cover the launcher, making it look like the app never asks which interface to

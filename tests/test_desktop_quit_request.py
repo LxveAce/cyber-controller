@@ -10,13 +10,13 @@ import pytest
 from test_desktop_qt_close_hold import BaseWindow
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.os_work import _Job
-from src.ui.web import desktop, desktop_qt, server_lifecycle
+from src.ui.web import desktop_qt, server_lifecycle
 from src.ui.web.app import create_app
 from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
 
@@ -237,7 +237,7 @@ def test_the_pywebview_window_is_destroyed_once_on_an_idle_quit():
     view = fake_webview()
     view.create_window = lambda *_args, **_kwargs: window
     hold = DesktopCloseHold(lambda: (), lambda: None)
-    assert desktop._run_desktop_window(view, 45678, "token", close_hold=hold) == 0
+    assert run_selected(view, 45678, "token", close_hold=hold) == 0
     assert hold.quit().may_close
     assert destroyed == [True]
     assert closing.handlers[0]() is True

@@ -407,81 +407,85 @@ FORCED_MSHTML = (
     "instead. Remove PYWEBVIEW_GUI=mshtml to let the app choose a supported window engine.")
 
 
+NO_WINDOW = "Cyber Controller could not open a desktop window. Opening the workspace in your browser."
+EXIT_ADVICE = (
+    "\n\nAfter work finishes, press Ctrl+C in the starting terminal or use System Monitor’s "
+    "Terminate (SIGTERM) for Cyber Controller, since closing the tab leaves it running.")
+
+
 def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
-    """Show the web UI in a loopback-only desktop window with no LAN listener.
-
-    pywebview uses WebView2 on Windows and WebKitGTK on Linux, avoiding a bundled
-    browser on ARM and x86. Fall back to self-contained QtWebEngine if the system
-    webview is unavailable. Set CC_DESKTOP_SHELL to pywebview or qtweb to force a
-    choice.
-    """
+    """Try each usable engine once. An explicit shell never hands off to another."""
+    from src.ui.web.desktop_engine import UNSUPPORTED_QT
     from src.ui.web.server_lifecycle import DesktopCleanupError
-    shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
-    if shell == "qtweb":
-        return _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit)
 
-    # A missing pywebview returns 1. A failed backend raises from webview.start(). Both need a
-    # fallback.
+    shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
+    declines = []
     no_engine = False
-    if importlib.util.find_spec("webview") is not None:
+    rc = 1
+    if shell != "qtweb" and importlib.util.find_spec("webview") is not None:
         log.info("Launching the desktop window (system webview via pywebview) over the reform UI")
         try:
             from src.ui.web.desktop import NO_ENGINE, launch_desktop
-            # A pywebview window answers SIGINT by closing, so the signals can be passed on.
             with _ctrl_c_handed_back(), _termination_as_interrupt():
-                rc = launch_desktop(dm, fe, bus, pool, audit=audit)
+                rc = launch_desktop(dm, fe, bus, pool, audit=audit, on_decline=declines.append)
             if rc == 0:
                 return rc
             no_engine = rc == NO_ENGINE
             log.warning("The system-webview shell did not start (rc=%s)", rc)
         except DesktopCleanupError:
-            # A second backend would duplicate the old listener or callback owners.
             raise
-        except Exception as exc:  # noqa: BLE001 — any backend failure should fall back, not crash
-            log.warning("The system-webview shell failed (%s): %s",
-                        type(exc).__name__, exc, exc_info=True)
-    else:
-        log.info("pywebview is not installed; trying the QtWebEngine desktop window")
+        except Exception:
+            # A backend can put the complete sign-in address in its exception.
+            log.warning("The system-webview shell could not start.")
 
-    if shell == "pywebview":
-        log.error("The selected pywebview shell could not start; see the preceding diagnostic. "
-                  "Run --ui web to try the browser interface.")
-        return 1
+    if shell != "pywebview" and rc != UNSUPPORTED_QT and not declines:
+        if shell != "qtweb" and importlib.util.find_spec("PyQt5") is None:
+            log.info("Qt is not installed, so the Qt desktop window is not tried.")
+        else:
+            try:
+                with _ctrl_c_handed_back():
+                    rc = _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit,
+                                            on_decline=declines.append)
+                if rc == 0:
+                    return rc
+            except DesktopCleanupError:
+                raise
+            except Exception:
+                log.warning("The Qt desktop window could not start.")
+                rc = 1
 
-    if importlib.util.find_spec("PyQt5") is None:
-        log.info("Qt is not installed, so the Qt desktop window is not tried.")
-        rc = 1
-    else:
-        try:
-            with _ctrl_c_handed_back():
-                rc = _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit)
-        except DesktopCleanupError:
-            # The Qt runtime did not stop. A browser runtime beside it would duplicate it.
-            raise
-        except Exception as exc:  # noqa: BLE001 -- the browser is still worth trying
-            # An ordinary error means the Qt shell cleaned up after itself before it raised.
-            log.warning("The Qt desktop window failed (%s): %s", type(exc).__name__, exc,
-                        exc_info=True)
-            rc = 1
-    if rc == 0:
-        return rc
-    # Fall back to the browser if neither native shell opens. Windowed builds have no console to
-    # explain a silent exit.
-    log.warning("No native desktop window shell available; falling back to the browser UI.")
+    if shell in ("qtweb", "pywebview"):
+        message = declines[0] if declines else f"The selected {shell} shell could not start."
+        if no_engine:
+            message = ("Remove PYWEBVIEW_GUI=mshtml to use a supported window engine."
+                       if os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml"
+                       else "Install Microsoft's WebView2 runtime to use the desktop window.")
+        if "--ui web" not in message:
+            message += " Run Cyber Controller with --ui web to open the workspace in your browser."
+        log.error("%s", message)
+        _tell_user(message)
+        return rc if shell == "qtweb" else 1
+
+    message = NO_WINDOW
     if no_engine:
-        forced_mshtml = os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml"
-        _tell_user(FORCED_MSHTML if forced_mshtml else NO_WEBVIEW2)
-    return _launch_web(dm, fe, bus, pool, health, macro, audit=audit)
+        forced = os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml"
+        message = FORCED_MSHTML if forced else NO_WEBVIEW2
+    if declines:
+        message = declines[0] + " " + (message if no_engine else "Opening the workspace in your browser.")
+    log.warning("No native desktop window shell available; falling back to the browser UI.")
+    _tell_user(message + EXIT_ADVICE)
+    return _launch_web(dm, fe, bus, pool, health, macro, audit=audit, desktop_fallback=True)
 
 
-def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
+def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None, *,
+                       on_decline=None) -> int:
     """Show the same loopback-only UI in PyQt with bundled Chromium and no LAN listener.
     Used when pywebview is unavailable or CC_DESKTOP_SHELL=qtweb.
     """
     log.info("Launching the desktop window (PyQt/QtWebEngine) over the reform UI")
     try:
         from src.ui.web.desktop_qt import launch_desktop_qt
-        return launch_desktop_qt(dm, fe, bus, pool, audit=audit)
+        return launch_desktop_qt(dm, fe, bus, pool, audit=audit, on_decline=on_decline)
     except ImportError as exc:
         log.exception("Qt desktop UI startup import failed (module: %s)",
                       exc.name or "unspecified; see traceback")
@@ -491,9 +495,6 @@ def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None) -
 _BROWSER_READY_SECONDS = 15.0
 
 
-EXIT_ADVICE = (
-    "\n\nAfter work finishes, press Ctrl+C in the starting terminal or use System Monitor’s "
-    "Terminate (SIGTERM) for Cyber Controller, since closing the tab leaves it running.")
 _OPEN_SECONDS = 5.0
 _MANUAL_LOGIN = (
     "Sign in with your configured web user and password or the generated password "

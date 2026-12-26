@@ -44,6 +44,8 @@ def routing(monkeypatch):
     def launch_desktop(*args, **kwargs):
         calls.append("pywebview")
         captured["pywebview"] = (args, kwargs)
+        if script["pywebview_rc"] == 4:
+            kwargs["on_decline"]("Qt uses Chromium 87.")
         if script["pywebview_raises"] is not None:
             raise script["pywebview_raises"]
         return script["pywebview_rc"]
@@ -56,6 +58,8 @@ def routing(monkeypatch):
     def launch_qt(*args, **kwargs):
         calls.append("qt")
         captured["qt"] = (args, kwargs)
+        if script["qt_rc"] == 4:
+            kwargs["on_decline"]("Qt uses Chromium 83.")
         return script["qt_rc"]
 
     def launch_web(*args, **kwargs):
@@ -65,7 +69,7 @@ def routing(monkeypatch):
 
     monkeypatch.setattr(app, "_launch_desktop_qt", launch_qt)
     monkeypatch.setattr(app, "_launch_web", launch_web)
-    monkeypatch.setattr(app, "_tell_user", lambda text, *more: calls.append(("told", text)))
+    monkeypatch.setattr(app, "_tell_user", lambda text, *more: captured.setdefault("notices", []).append(text))
 
     def run():
         return app._launch_desktop(*ARGS, HEALTH, MACRO, audit=AUDIT)
@@ -92,7 +96,7 @@ def test_qt_receives_every_argument(routing):
     routing.run()
     args, kwargs = routing.captured["qt"]
     assert args == (*ARGS, HEALTH, MACRO, AUDIT)
-    assert kwargs == {}
+    assert callable(kwargs.pop("on_decline")) and not kwargs
 
 
 def test_pywebview_success_returns_without_qt(routing):
@@ -100,7 +104,7 @@ def test_pywebview_success_returns_without_qt(routing):
     assert routing.calls == ["probe", "pywebview"]
     args, kwargs = routing.captured["pywebview"]
     assert args == ARGS
-    assert kwargs == {"audit": AUDIT}
+    assert callable(kwargs.pop("on_decline")) and kwargs == {"audit": AUDIT}
 
 
 def test_pywebview_nonzero_falls_through_to_qt(routing):
@@ -148,7 +152,7 @@ def test_qt_failure_falls_back_to_browser_on_loopback_defaults(routing):
     assert routing.calls == ["probe", "qt", "web"]
     args, kwargs = routing.captured["web"]
     assert args == (*ARGS, HEALTH, MACRO)
-    assert kwargs == {"audit": AUDIT}, "the browser fallback keeps the loopback host/port defaults"
+    assert kwargs == {"audit": AUDIT, "desktop_fallback": True}
 
 
 def test_every_shell_failing_returns_the_browser_code(routing):
@@ -160,7 +164,7 @@ def test_every_shell_failing_returns_the_browser_code(routing):
 def test_with_no_qt_a_failed_pywebview_goes_straight_to_the_browser(routing):
     routing.script.update(pywebview_rc=1, qt_installed=False)
     assert routing.run() == 0
-    assert routing.calls == ["probe", "pywebview", "web"], "no Qt attempt, and nothing to say"
+    assert routing.calls == ["probe", "pywebview", "web"]
 
 
 def test_with_neither_shell_installed_the_browser_opens(routing):
@@ -172,7 +176,8 @@ def test_with_neither_shell_installed_the_browser_opens(routing):
 def test_a_missing_engine_is_said_once_before_the_browser(routing):
     routing.script.update(pywebview_rc=NO_ENGINE, qt_installed=False)
     assert routing.run() == 0
-    assert routing.calls == ["probe", "pywebview", ("told", app.NO_WEBVIEW2), "web"]
+    assert routing.calls == ["probe", "pywebview", "web"]
+    assert routing.captured["notices"] == [app.NO_WEBVIEW2 + app.EXIT_ADVICE]
 
 
 def test_a_missing_engine_is_not_said_when_the_qt_window_opens(routing):
@@ -184,7 +189,8 @@ def test_a_missing_engine_is_not_said_when_the_qt_window_opens(routing):
 def test_a_missing_engine_is_said_when_the_qt_window_fails_too(routing):
     routing.script.update(pywebview_rc=NO_ENGINE, qt_rc=1)
     assert routing.run() == 0
-    assert routing.calls == ["probe", "pywebview", "qt", ("told", app.NO_WEBVIEW2), "web"]
+    assert routing.calls == ["probe", "pywebview", "qt", "web"]
+    assert routing.captured["notices"] == [app.NO_WEBVIEW2 + app.EXIT_ADVICE]
 
 
 def test_a_missing_engine_is_said_when_the_qt_window_raises(routing, monkeypatch):
@@ -196,11 +202,12 @@ def test_a_missing_engine_is_said_when_the_qt_window_raises(routing, monkeypatch
 
     monkeypatch.setattr(app, "_launch_desktop_qt", broken)
     assert routing.run() == 0
-    assert routing.calls == ["probe", "pywebview", "qt", ("told", app.NO_WEBVIEW2), "web"]
+    assert routing.calls == ["probe", "pywebview", "qt", "web"]
+    assert routing.captured["notices"] == [app.NO_WEBVIEW2 + app.EXIT_ADVICE]
 
 
 @pytest.mark.parametrize("code", [1, 2, 4, -1])
-def test_any_other_failure_of_pywebview_says_nothing(routing, code):
+def test_other_failures_of_pywebview_do_not_blame_webview2(routing, code):
     routing.script.update(pywebview_rc=code, qt_installed=False)
     assert routing.run() == 0
     assert routing.calls == ["probe", "pywebview", "web"]
@@ -230,3 +237,28 @@ def test_unknown_shell_value_is_ignored(routing):
     routing.setenv("something-else")
     assert routing.run() == 0
     assert routing.calls == ["probe", "pywebview"]
+
+
+@pytest.mark.parametrize("shell", ["qtweb", "pywebview"])
+def test_explicit_rejection_does_not_fall_back(routing, shell):
+    routing.setenv(shell)
+    routing.script.update(pywebview_rc=4, qt_rc=4)
+    assert routing.run() != 0
+    assert routing.calls == (["qt"] if shell == "qtweb" else ["probe", "pywebview"])
+    text, = routing.captured["notices"]
+    assert "--ui web" in text and "Chromium" in text
+
+
+def test_qt_rejection_skips_duplicate_probe_and_opens_one_browser(routing):
+    routing.script.update(pywebview_rc=4)
+    assert routing.run() == 0
+    assert routing.calls == ["probe", "pywebview", "web"]
+    text, = routing.captured["notices"]
+    assert "Chromium 87" in text and "browser" in text and "Ctrl+C" in text
+
+
+def test_native_failure_hides_the_window_url(routing, caplog, capsys):
+    routing.script.update(pywebview_raises=RuntimeError("private-url-sentinel"), qt_installed=False)
+    routing.run()
+    assert "private-url-sentinel" not in caplog.text + str(capsys.readouterr()) + str(
+        routing.captured["notices"])

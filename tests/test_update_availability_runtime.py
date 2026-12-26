@@ -786,7 +786,8 @@ def test_desktop_finalizer_preserves_body_control_and_cleanup_owner(isolated, mo
     primary = KeyboardInterrupt("renderer control")
     server = SimpleNamespace(start=lambda: None, wait_ready=lambda: True, port=12345,
                              close=lambda: (_ for _ in ()).throw(RuntimeError("cleanup pending")))
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace())
+    from webview_double import fake_webview
+    monkeypatch.setitem(sys.modules, "webview", fake_webview())
     monkeypatch.setattr(webapp, "create_desktop_server", lambda *a, **k: server)
     monkeypatch.setattr(desktop, "_run_desktop_window", lambda *a: (_ for _ in ()).throw(primary))
     with pytest.raises(KeyboardInterrupt) as caught:
@@ -797,6 +798,9 @@ def test_desktop_finalizer_preserves_body_control_and_cleanup_owner(isolated, mo
 def test_qt_finalizer_preserves_body_control_without_creating_a_window(isolated, monkeypatch):
     pytest.importorskip("PyQt5.QtWebEngineWidgets")
     from src.ui.web import desktop_qt
+    monkeypatch.setattr("src.ui.web.desktop_engine.application", lambda cls: object())
+    monkeypatch.setattr("src.ui.web.desktop_engine.probe_qt",
+                        lambda app: SimpleNamespace(reason=None))
     primary = SystemExit("Qt startup control")
     server = SimpleNamespace(start=lambda: (_ for _ in ()).throw(primary),
                              close=lambda: (_ for _ in ()).throw(RuntimeError("cleanup pending")))
@@ -808,7 +812,9 @@ def test_qt_finalizer_preserves_body_control_without_creating_a_window(isolated,
 
 def test_qt_finalizer_with_inert_import_surface_preserves_actual_start_control(isolated, monkeypatch):
     from src.ui.web import desktop_qt
-    # These names are never instantiated: the exact launcher fails at server.start before Qt setup.
+    monkeypatch.setattr("src.ui.web.desktop_engine.application", lambda cls: object())
+    monkeypatch.setattr("src.ui.web.desktop_engine.probe_qt",
+                        lambda app: SimpleNamespace(reason=None))
     names = {
         "QtCore": "QFile QIODevice QObject QSettings Qt QTimer QUrl pyqtSlot",
         "QtGui": "QDesktopServices QKeySequence", "QtWebChannel": "QWebChannel",

@@ -40,3 +40,12 @@ def fake_webview(*, start=None, renderer="edgechromium", screen=(1920, 1080)):
     module.create_window = create_window
     module.start = run
     return module
+
+
+def run_selected(view, port, token, *, close_hold=None):
+    from src.ui.web import desktop
+
+    def run(gui, backend):
+        return desktop._run_desktop_window(view, gui, backend, port, token, close_hold=close_hold)
+
+    return desktop._with_backend(view, run)

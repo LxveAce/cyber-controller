@@ -210,6 +210,12 @@ def run() -> int:
     if not getattr(sys, "frozen", False):
         _emit("Packaged startup check requires a frozen executable.", sys.stderr, 2)
         return 2
+    from src.ui.web.desktop_engine import qt_flags
+    with qt_flags(lean=True):
+        return _run_frozen()
+
+
+def _run_frozen() -> int:
     # These are the same Qt5 layer used by the Linux pywebview backend and direct fallback.
     # Import before QApplication, as required by QtWebEngine.
     from PyQt5.QtCore import QTimer, QUrl
@@ -218,7 +224,7 @@ def run() -> int:
     from werkzeug.serving import make_server
 
     from src.ui.launcher import LauncherDialog
-    from src.ui.qtshell.screen import enable_high_dpi
+    from src.ui.web.desktop_engine import application
 
     workspace = workspace_report()
     fixture, served = make_fixture()
@@ -235,8 +241,7 @@ def run() -> int:
         worker = threading.Thread(target=_serve, args=(server, lease, outcome),
                                   name="cc-smoke-serve", daemon=True)
         worker.start()
-        enable_high_dpi()
-        app = QApplication([])
+        app = application(QApplication)
         app.setQuitOnLastWindowClosed(False)
         view = QWebEngineView()
         errors = QWebEngineScript()

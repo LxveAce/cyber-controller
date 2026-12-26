@@ -375,7 +375,7 @@ def test_application_close_waits_for_admitted_flash_to_finish(monkeypatch):
     assert_closed(server, dm, bus, conn, handed_over=True)
 
 
-def test_qt_failure_before_application_creation_still_closes_server(monkeypatch):
+def test_qt_failure_before_application_creation_never_binds(monkeypatch):
     pytest.importorskip("PyQt5.QtWebEngineWidgets")
     from src.ui.web import desktop_qt
 
@@ -395,8 +395,7 @@ def test_qt_failure_before_application_creation_still_closes_server(monkeypatch)
     monkeypatch.setattr("src.ui.qtshell.screen.enable_high_dpi", fail_before_any_window)
     with pytest.raises(RuntimeError, match="before QApplication"):
         desktop_qt.launch_desktop_qt(dm, engine, bus, pool)
-    assert len(servers) == 1
-    assert_closed(servers[0], dm, bus, conn)
+    assert not servers
 
 
 def test_incomplete_cleanup_does_not_start_another_backend(monkeypatch):

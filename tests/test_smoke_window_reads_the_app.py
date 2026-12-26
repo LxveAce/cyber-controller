@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import smoke_fake_window
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 pytest.importorskip("flask")
 
@@ -213,7 +213,7 @@ def test_a_request_that_carries_the_sign_in_s_words_writes_no_line_taken_for_a_s
 def test_a_computer_without_webview2_writes_the_line_the_window_check_reads(app_log):
     log = app_log()
 
-    assert desktop._run_desktop_window(fake_webview(renderer="mshtml"), 45678, "first") \
+    assert run_selected(fake_webview(renderer="mshtml"), 45678, "first") \
         == desktop.NO_ENGINE
     assert smoke_window.NO_WEBVIEW2 in log()
 

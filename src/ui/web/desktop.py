@@ -13,13 +13,14 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security.desktop_bootstrap import DesktopBootstrap
+from src.ui.web import desktop_engine
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ def launch_desktop(
     target_pool: TargetPool,
     *,
     audit: Any = None,
+    on_decline: Callable[[str], None] | None = None,
 ) -> int:
     """Run the web UI inside a native desktop window. Returns a process exit code."""
     try:
@@ -47,30 +49,34 @@ def launch_desktop(
         )
         return 1
 
-    # Other local users can reach the loopback port, so it still needs authentication.
-    # Browsers reject relative fetches from URLs containing a username and password.
-    # The window trades a single-use token for a session cookie at /desktop-auth.
-    bootstrap = DesktopBootstrap.for_shell()
-    token = bootstrap.rotate()
-    from src.ui.web.app import create_desktop_server
+    def serve(gui, backend):
+        # Other local users can reach the loopback port, so it still needs authentication.
+        # Browsers reject relative fetches from URLs containing a username and password.
+        # The window trades a single-use token for a session cookie at /desktop-auth.
+        bootstrap = DesktopBootstrap.for_shell()
+        token = bootstrap.rotate()
+        from src.ui.web.app import create_desktop_server
 
-    server = create_desktop_server(
-        device_manager, flash_engine, event_bus, target_pool,
-        audit=audit, desktop_token=bootstrap, workspace_host="webview",
-    )
-    try:
-        server.start()
-        if not server.wait_ready():
-            log.error("Web server did not come up on 127.0.0.1:%d in time", server.port)
-            return 1
-        app = getattr(server, "app", None)
-        close_hold = app.extensions.get("cc_close_hold") if app is not None else None
-        if close_hold is not None:
-            return _run_desktop_window(webview, server.port, token, close_hold=close_hold)
-        return _run_desktop_window(webview, server.port, token)
-    finally:
-        from src.ui.web.server_lifecycle import close_preserving_primary
-        close_preserving_primary(server, sys.exc_info()[1])
+        server = create_desktop_server(
+            device_manager, flash_engine, event_bus, target_pool,
+            audit=audit, desktop_token=bootstrap, workspace_host="webview",
+        )
+        try:
+            server.start()
+            if not server.wait_ready():
+                log.error("Web server did not come up on 127.0.0.1:%d in time", server.port)
+                return 1
+            app = getattr(server, "app", None)
+            close_hold = app.extensions.get("cc_close_hold") if app is not None else None
+            if close_hold is not None:
+                return _run_desktop_window(webview, gui, backend, server.port, token,
+                                           close_hold=close_hold)
+            return _run_desktop_window(webview, gui, backend, server.port, token)
+        finally:
+            from src.ui.web.server_lifecycle import close_preserving_primary
+            close_preserving_primary(server, sys.exc_info()[1])
+
+    return _with_backend(webview, serve, on_decline)
 
 
 # pywebview tries GTK first on Linux, but the frozen build only ships Qt.
@@ -94,19 +100,32 @@ def _preferred_backend(*, platform: str | None = None, frozen: bool | None = Non
     return _FROZEN_LINUX_BACKEND
 
 
-def _run_desktop_window(webview, port: int, token: str, *, close_hold=None) -> int:
-    """Open the window and block until it is closed.
-
-    A backend that cannot start raises, and a renderer that cannot run the workspace returns
-    ``NO_ENGINE``. Either way the caller moves on to the next shell: this one opens no browser of
-    its own.
-    """
+def _with_backend(webview, run, on_decline=None):
     backend = _preferred_backend()
     if backend:
         log.info("Frozen Linux build: using the bundled %s webview backend "
                  "(set PYWEBVIEW_GUI to choose another)", backend)
-    # We need the renderer and screen size before creating the window.
-    gui = webview.initialize(backend)
+    with desktop_engine.qt_flags() as prior:
+        gui = webview.initialize(backend)
+        if gui.renderer in ("qtwebengine", "qtwebkit", "qt"):
+            desktop_engine.restore_override(prior)
+            if gui.renderer == "qtwebkit":
+                reason = "Qt WebKit cannot display the workspace."
+            else:
+                reason = desktop_engine.probe_qt(getattr(gui, "_app", None)).reason
+            if reason:
+                if on_decline:
+                    on_decline(reason)
+                return desktop_engine.UNSUPPORTED_QT
+            try:
+                code = run(gui, backend)
+            except Exception:
+                if on_decline:
+                    on_decline("Qt could not open the desktop window.")
+                raise
+            if code and on_decline:
+                on_decline("Qt could not open the desktop window.")
+            return code
     if gui.renderer == "mshtml":
         if os.environ.get("PYWEBVIEW_GUI", "").strip().lower() == "mshtml":
             log.warning("PYWEBVIEW_GUI=mshtml selected the Internet Explorer engine, which cannot "
@@ -116,6 +135,10 @@ def _run_desktop_window(webview, port: int, token: str, *, close_hold=None) -> i
                         "the workspace.")
         return NO_ENGINE
 
+    return run(gui, backend)
+
+
+def _run_desktop_window(webview, gui, backend, port: int, token: str, *, close_hold=None) -> int:
     from src.ui.qtshell.screen import adaptive_launch_size, adaptive_minimum_size
     screen = gui.get_screens()[0]
     min_width, min_height = adaptive_minimum_size(screen.width, screen.height)
@@ -136,8 +159,19 @@ def _run_desktop_window(webview, port: int, token: str, *, close_hold=None) -> i
     if close_hold is not None and window is not None:
         window.events.closing += lambda: close_hold.request().may_close
         close_hold.on_safe(window.destroy)
-    if backend:
-        webview.start(gui=backend)
-    else:
-        webview.start()
+    # start() looks the backend up again. Give it the exact module we qualified.
+    initialize = webview.initialize
+
+    def selected(*args, **kwargs):
+        webview.initialize = initialize
+        return gui
+
+    webview.initialize = selected
+    try:
+        if backend:
+            webview.start(gui=backend)
+        else:
+            webview.start()
+    finally:
+        webview.initialize = initialize
     return 0

@@ -60,7 +60,7 @@ def test_missing_webview2_runtime_hands_over_to_the_qt_shell(shells, caplog):
     calls, install = shells
     webview = install(fake_webview(renderer="mshtml"))
     assert _launch() == 0
-    assert calls == ["server closed", "qt"]
+    assert calls == ["qt"]
     assert webview.windows == [] and webview.starts == [], "the old engine is never started"
     assert "WebView2" in caplog.text
 
@@ -77,7 +77,7 @@ def test_with_no_webview2_and_no_qt_the_user_is_told_why_before_the_browser_open
     _qt_is(False, monkeypatch)
 
     assert _launch() == 0
-    assert calls == ["server closed", ("told", app.NO_WEBVIEW2), "browser mode"]
+    assert calls == [("told", app.NO_WEBVIEW2 + app.EXIT_ADVICE), "browser mode"]
 
 
 def test_explicit_mshtml_choice_is_named_without_claiming_webview2_is_missing(
@@ -89,7 +89,7 @@ def test_explicit_mshtml_choice_is_named_without_claiming_webview2_is_missing(
 
     assert _launch() == 0
     assert webview.windows == [] and webview.starts == []
-    assert calls == ["server closed", ("told", app.FORCED_MSHTML), "browser mode"]
+    assert calls == [("told", app.FORCED_MSHTML + app.EXIT_ADVICE), "browser mode"]
     assert "PYWEBVIEW_GUI=mshtml" in caplog.text
     assert "WebView2 runtime is not installed" not in caplog.text
 
@@ -114,7 +114,7 @@ def test_no_traceback_is_logged_for_a_qt_window_that_was_never_there(shells, mon
 
     with caplog.at_level("DEBUG"):
         assert _launch() == 0
-    assert calls == ["server closed", ("told", app.NO_WEBVIEW2), "browser mode"]
+    assert calls == [("told", app.NO_WEBVIEW2 + app.EXIT_ADVICE), "browser mode"]
     assert "Qt desktop UI startup import failed" not in caplog.text
     assert "Traceback" not in caplog.text
     assert "Qt is not installed, so the Qt desktop window is not tried." in caplog.text
@@ -128,7 +128,7 @@ def test_the_real_qt_launcher_does_log_its_failed_import(shells, monkeypatch, ca
     monkeypatch.setitem(sys.modules, "src.ui.web.desktop_qt", None)
 
     assert _launch() == 0
-    assert calls == ["server closed", ("told", app.NO_WEBVIEW2), "browser mode"]
+    assert calls == [("told", app.NO_WEBVIEW2 + app.EXIT_ADVICE), "browser mode"]
     assert "Qt desktop UI startup import failed" in caplog.text and "Traceback" in caplog.text
 
 
@@ -138,7 +138,7 @@ def test_with_no_webview2_a_qt_window_that_opens_needs_no_word_about_it(shells, 
     _qt_is(True, monkeypatch)
 
     assert _launch() == 0
-    assert calls == ["server closed", "qt"]
+    assert calls == ["qt"]
 
 
 def test_with_no_webview2_and_a_qt_window_that_fails_the_user_is_told_too(shells, monkeypatch):
@@ -147,7 +147,7 @@ def test_with_no_webview2_and_a_qt_window_that_fails_the_user_is_told_too(shells
     monkeypatch.setattr(app, "_launch_desktop_qt", lambda *a, **k: calls.append("qt") or 1)
 
     assert _launch() == 0
-    assert calls == ["server closed", "qt", ("told", app.NO_WEBVIEW2), "browser mode"]
+    assert calls == ["qt", ("told", app.NO_WEBVIEW2 + app.EXIT_ADVICE), "browser mode"]
 
 
 def test_a_window_that_failed_for_another_reason_says_nothing_about_webview2(shells, monkeypatch):
@@ -156,7 +156,7 @@ def test_a_window_that_failed_for_another_reason_says_nothing_about_webview2(she
     _qt_is(False, monkeypatch)
 
     assert _launch() == 0
-    assert calls == ["server closed", "browser mode"], "the reason is not known, so none is given"
+    assert calls == ["server closed", ("told", app.NO_WINDOW + app.EXIT_ADVICE), "browser mode"]
 
 
 def test_a_system_with_no_qt_does_not_try_the_qt_window(shells, monkeypatch):
@@ -178,7 +178,8 @@ def test_browser_is_the_last_resort_after_both_shells(shells, monkeypatch):
     install(fake_webview(start=no_runtime))
     monkeypatch.setattr(app, "_launch_desktop_qt", lambda *a, **k: calls.append("qt") or 1)
     assert _launch() == 0
-    assert calls == ["server closed", "qt", "browser mode"]
+    assert calls == ["server closed", "qt", ("told", app.NO_WINDOW + app.EXIT_ADVICE),
+                     "browser mode"]
 
 
 def _no_webview(install):
@@ -198,7 +199,8 @@ def test_a_qt_window_that_fails_to_start_still_leads_to_the_browser(shells, monk
 
     monkeypatch.setattr(app, "_launch_desktop_qt", qt)
     assert _launch() == 0
-    assert calls == ["server closed", "qt", "browser mode"]
+    assert calls == ["server closed", "qt", ("told", app.NO_WINDOW + app.EXIT_ADVICE),
+                     "browser mode"]
 
 
 def test_a_qt_runtime_that_did_not_stop_is_not_followed_by_a_browser(shells, monkeypatch):
@@ -227,9 +229,9 @@ def test_a_qt_shell_chosen_by_name_reports_its_own_failure(shells, monkeypatch):
         raise RuntimeError("QtWebEngine could not start")
 
     monkeypatch.setattr(app, "_launch_desktop_qt", qt)
-    with pytest.raises(RuntimeError, match="QtWebEngine could not start"):
-        _launch()
-    assert calls == ["qt"], "a shell picked by name has no fallback"
+    assert _launch() != 0
+    assert calls[0] == "qt" and calls[1][0] == "told" and "--ui web" in calls[1][1]
+    assert len(calls) == 2
 
 
 def test_working_webview_needs_no_other_shell(shells):

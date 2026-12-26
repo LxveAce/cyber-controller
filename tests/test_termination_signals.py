@@ -89,6 +89,7 @@ def test_serve_loop_that_ends_on_its_own_still_restores_the_handlers(served):
 def desktop_shells(monkeypatch):
     """_launch_desktop with both shells doubled. Each double reports what it saw."""
     seen = {}
+    monkeypatch.setattr(app, "_tell_user", lambda *a: None)
     monkeypatch.delenv("CC_DESKTOP_SHELL", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
     lifecycle = types.ModuleType("src.ui.web.server_lifecycle")

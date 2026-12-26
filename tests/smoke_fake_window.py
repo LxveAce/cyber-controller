@@ -37,7 +37,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from smoke_fake_app import desktop
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import app as entry  # noqa: E402
@@ -112,11 +112,12 @@ def the_app_s_window(wrong: str, home: Path) -> int:
                            renderer="mshtml" if wrong == "nowebview2" else "edgechromium")
     webview.__spec__ = importlib.machinery.ModuleSpec("webview", None)
     sys.modules["webview"] = webview
-    shell.launch_desktop = lambda *_args, **_kwargs: shell._run_desktop_window(
+    entry._tell_user = lambda *args: None
+    shell.launch_desktop = lambda *_args, **_kwargs: run_selected(
         webview, 50000, "a one-time token")
     if wrong == "windowafterline":
         # The app says that WebView2 is missing, and then a window opens all the same.
-        shell._run_desktop_window(fake_webview(renderer="mshtml"), 50000, "a one-time token")
+        run_selected(fake_webview(renderer="mshtml"), 50000, "a one-time token")
     return entry._launch_desktop(None, None, None, None)
 
 

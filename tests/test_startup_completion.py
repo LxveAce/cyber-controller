@@ -147,6 +147,7 @@ def test_non_import_runtime_errors_are_not_relabelled(monkeypatch, module, wrapp
 
 
 def test_forced_pywebview_failure_does_not_claim_package_is_missing(monkeypatch, caplog):
+    monkeypatch.setattr(app, "_tell_user", lambda *a: None)
     monkeypatch.setenv("CC_DESKTOP_SHELL", "pywebview")
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
     monkeypatch.setitem(sys.modules, "src.ui.web.desktop", SimpleNamespace(

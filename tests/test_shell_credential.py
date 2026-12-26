@@ -8,6 +8,7 @@ import sys
 import types
 
 import pytest
+from webview_double import fake_webview
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
@@ -54,7 +55,7 @@ def _assert_shell_login(holder):
 
 def test_pywebview_shell_passes_its_login_and_leaves_the_environment_alone(monkeypatch,
                                                                             server_request):
-    monkeypatch.setitem(sys.modules, "webview", types.ModuleType("webview"))
+    monkeypatch.setitem(sys.modules, "webview", fake_webview())
     with pytest.raises(StopBeforeTheWindow):
         desktop.launch_desktop(object(), object(), object(), object())
     _assert_shell_login(server_request["desktop_token"])
@@ -67,7 +68,9 @@ def test_qt_shell_passes_its_login_and_leaves_the_environment_alone(monkeypatch,
     engine = types.SimpleNamespace(QWebEnginePage=object, QWebEngineScript=object,
                                    QWebEngineSettings=object, QWebEngineView=object)
     monkeypatch.setitem(sys.modules, "PyQt5.QtWebEngineWidgets", engine)
-    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--test-double")
+    monkeypatch.setattr("src.ui.web.desktop_engine.application", lambda cls: object())
+    monkeypatch.setattr("src.ui.web.desktop_engine.probe_qt",
+                        lambda app: types.SimpleNamespace(reason=None))
     with pytest.raises(StopBeforeTheWindow):
         desktop_qt.launch_desktop_qt(object(), object(), object(), object())
     _assert_shell_login(server_request["desktop_token"])
@@ -75,7 +78,7 @@ def test_qt_shell_passes_its_login_and_leaves_the_environment_alone(monkeypatch,
 
 def test_shell_keeps_a_user_name_the_operator_set(monkeypatch, server_request):
     monkeypatch.setenv("CC_WEB_USER", "operator")
-    monkeypatch.setitem(sys.modules, "webview", types.ModuleType("webview"))
+    monkeypatch.setitem(sys.modules, "webview", fake_webview())
     with pytest.raises(StopBeforeTheWindow):
         desktop.launch_desktop(object(), object(), object(), object())
     assert server_request["desktop_token"].credential[0] == "operator"

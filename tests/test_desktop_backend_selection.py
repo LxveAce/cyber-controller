@@ -9,7 +9,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 from src.ui.web import desktop
 
@@ -75,7 +75,7 @@ def test_window_stays_visible_and_uses_the_server_close_hold(monkeypatch):
             self.safe = callback
 
     hold = Hold()
-    assert desktop._run_desktop_window(view, PORT, "token", close_hold=hold) == 0
+    assert run_selected(view, PORT, "token", close_hold=hold) == 0
     assert closing.handler() is False
     assert dialogs == []
     writing.clear()
@@ -93,7 +93,7 @@ def run_window(monkeypatch, *, platform, frozen, env=None, **double):
     for name, value in (env or {}).items():
         monkeypatch.setenv(name, value)
     webview = fake_webview(**double)
-    code = desktop._run_desktop_window(webview, PORT, "first")
+    code = run_selected(webview, PORT, "first")
     return webview, code
 
 
@@ -121,13 +121,30 @@ def test_other_cases_leave_the_choice_to_pywebview(monkeypatch, platform, frozen
     assert webview.initialized == [None]
 
 
-def test_nothing_is_written_to_the_environment(monkeypatch):
+@pytest.mark.parametrize("prior", [None, "", "--private-option"])
+def test_nothing_is_written_to_the_environment(monkeypatch, prior):
+    key = "QTWEBENGINE_CHROMIUM_FLAGS"
     monkeypatch.delenv("PYWEBVIEW_GUI", raising=False)
+    if prior is None:
+        monkeypatch.delenv(key, raising=False)
+    else:
+        monkeypatch.setenv(key, prior)
     before = dict(os.environ)
-    run_window(monkeypatch, platform="linux", frozen=True)
-    after = dict(os.environ)
-    assert "PYWEBVIEW_GUI" not in after
-    assert set(after) - set(before) == set()
+    assert desktop._preferred_backend(platform="linux", frozen=True) == "qt"
+    assert dict(os.environ) == before
+    view = fake_webview()
+    original = view.initialize
+
+    def initialize(backend):
+        expected = ("--enable-blink-features=CSSPseudoIs,CSSPseudoWhere,InertAttribute,"
+                    "CSSAspectRatioProperty,ForcedColors") if prior is None else prior
+        assert os.environ[key] == expected
+        os.environ[key] += " --enable-features=Other"
+        return original(backend)
+
+    view.initialize = initialize
+    assert run_selected(view, PORT, "first") == 0
+    assert dict(os.environ) == before
 
 
 def test_backend_failure_on_frozen_linux_reaches_the_caller(monkeypatch):

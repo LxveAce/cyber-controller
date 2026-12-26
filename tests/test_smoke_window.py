@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import smoke_fake_window
-from webview_double import fake_webview
+from webview_double import fake_webview, run_selected
 
 from src import app as entry
 from src.core.diagnostics import LogLineFormatter
@@ -350,7 +350,8 @@ def test_the_stand_in_writes_the_app_s_own_lines_for_a_computer_without_webview2
     webview.__spec__ = importlib.machinery.ModuleSpec("webview", None)
     monkeypatch.setitem(sys.modules, "webview", webview)
     monkeypatch.setattr(desktop, "launch_desktop", lambda *_args, **_kwargs:
-                        desktop._run_desktop_window(webview, 50000, "a one-time token"))
+                        run_selected(webview, 50000, "a one-time token"))
+    monkeypatch.setattr(entry, "_tell_user", lambda *a: None)
     monkeypatch.setenv("CC_DESKTOP_SHELL", "pywebview")
     caplog.set_level(logging.INFO)
     assert entry._launch_desktop(None, None, None, None) == 1

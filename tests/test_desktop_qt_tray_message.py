@@ -79,7 +79,8 @@ def _shell_bridge(monkeypatch, shown: list):
             module = ModuleType("PyQt5." + suffix)
             module.__dict__.update(members)
             stand_in.setitem(sys.modules, "PyQt5." + suffix, module)
-        stand_in.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--test-double")
+        stand_in.setattr("src.ui.web.desktop_engine.probe_qt",
+                         lambda app: type("Result", (), {"reason": None})())
         stand_in.setattr(webapp, "create_desktop_server", lambda *a, **k: server)
         stand_in.setattr(src.ui.qtshell.screen, "enable_high_dpi", lambda: False)
         stand_in.setattr(src.ui.qtshell.cc_icon, "create_cc_icon", lambda: None)
