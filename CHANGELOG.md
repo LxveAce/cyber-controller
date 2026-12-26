@@ -104,6 +104,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive reports group enterprise labels under EAP, count DPP as WPA3 and list WAPI at zero points. An unfamiliar detail no longer hides a known security mode in brackets. If RSN shows protection but the key method is unknown, the report shows that separately at zero points.
 - WiGLE summaries can show fewer open networks because they count only explicit open labels. Bluetooth rows, WAPI and missing or unrecognized labels count under Other or unknown. Wi-Fi exports leave AuthMode empty when the label is missing.
 - New scanner recordings show code 8 as WAPI (0 points) and codes 17 and above as unknown (0 points). Older drives keep their saved WEP (5 points) and WPA2 (70 points) labels for those codes.
+- The target list and Wi-Fi analyzer keep a known security label when a later reading is unclear. Unrecognized host summaries and older board rows without security details now leave the label blank.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

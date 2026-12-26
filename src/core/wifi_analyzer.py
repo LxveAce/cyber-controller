@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
-from .field.security import SecurityLabel
+from .field.security import SecurityLabel, keep_label
 
 # Bound both tables because nearby devices can flood them with spoofed addresses.
 _MAX_APS = 4096            # stalest AP is evicted when a new BSSID arrives at the cap
@@ -259,9 +259,7 @@ class WifiAnalyzerModel:
         ch = channel_of(data)
         if ch is not None:
             ap.channel = ch
-        enc = encryption_of(data)
-        if enc:
-            ap.encryption = enc
+        ap.encryption = keep_label(ap.encryption, encryption_of(data))
         if rogue:
             # sticky: a Guardian evil-twin verdict isn't cleared by a later plain hit
             ap.rogue = True

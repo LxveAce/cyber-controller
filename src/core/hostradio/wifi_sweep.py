@@ -84,7 +84,16 @@ def _security(suites, privacy=False, wps=False, ibss=False):
 
 
 def _summary_auth(value):
-    text = value.upper()
+    text = value.strip().upper()
+    # netsh gives us the whole header. Encryption: None alone says nothing about access.
+    auth = re.search(r"(?m)^[ \t]*AUTHENTICATION[ \t]*:[ \t]*(.*)$", text)
+    mode = auth[1].strip() if auth else text
+    label = SecurityLabel.of(mode)
+    if not label.known:
+        return ""
+    if label.is_open:
+        wep = bool(re.search(r"(?m)^[ \t]*ENCRYPTION[ \t]*:[ \t]*WEP\b", text))
+        return _security([], privacy=wep)
     methods = []
     if "OWE" in text:
         methods.append("OWE")
@@ -98,6 +107,8 @@ def _summary_auth(value):
         suites.append(("WPA", ["EAP" if enterprise else "PSK"], _cipher(text)))
     if methods:
         suites.append(("RSN", methods, _cipher(text)))
+    if not suites and "WEP" not in text:
+        return ""
     return _security(suites, "WEP" in text, "WPS" in text, "IBSS" in text)
 
 

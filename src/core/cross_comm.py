@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable
 
 from src.core.command_secrets import without_secrets
+from src.core.field.security import keep_label
 from src.models.target import Target, TargetType, normalize_target_key
 
 log = logging.getLogger(__name__)
@@ -169,13 +170,10 @@ class TargetPool:
                 )
                 if target.ssid:
                     existing.ssid = target.ssid
-                # A board may print an access point's security on a later line than its address
-                # (a GhostESP C5 or C6), so a later sighting fills or corrects it. One that is
-                # empty or the board's word for not knowing only fills an empty field.
-                for field in ("encryption", "vendor"):
-                    later = getattr(target, field)
-                    if later and (not getattr(existing, field) or later.casefold() != "unknown"):
-                        setattr(existing, field, later)
+                # Some boards report security on a separate line after the address.
+                existing.encryption = keep_label(existing.encryption, target.encryption)
+                if target.vendor and (not existing.vendor or target.vendor.casefold() != "unknown"):
+                    existing.vendor = target.vendor
                 # A scan index belongs to the reporting device. Keep the pair together or a
                 # reordered scan can point at a different network. Leave both alone if the new
                 # report has no index.

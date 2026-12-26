@@ -127,12 +127,12 @@ def test_a_later_value_replaces_a_word_for_not_knowing() -> None:
     assert (target.encryption, target.vendor) == ("WPA3", "Espressif Inc.")
 
 
-def test_a_value_that_holds_the_word_inside_it_still_replaces() -> None:
+def test_an_unrecognized_label_leaves_security_alone_but_the_vendor_can_change() -> None:
     pool = TargetPool(EventBus())
     pool.add(ap(encryption="WPA2", vendor="Old"))
     pool.add(ap(encryption="Unknown-PSK", vendor="Unknown Devices Ltd"))
     target = pool.get(f"ap:{BSSID}")
-    assert (target.encryption, target.vendor) == ("Unknown-PSK", "Unknown Devices Ltd")
+    assert (target.encryption, target.vendor) == ("WPA2", "Unknown Devices Ltd")
 
 
 def test_a_sighting_that_says_otherwise_replaces_the_encryption_and_the_vendor() -> None:

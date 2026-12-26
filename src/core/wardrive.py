@@ -61,7 +61,7 @@ class ApObservation:
     ssid: str = ""
     channel: int = 0
     rssi: int = 0
-    auth: str = "[ESS]"
+    auth: str = ""
     kind: str = "WIFI"
 
 
@@ -210,7 +210,11 @@ _CH_RE = re.compile(r"\bCh(?:annel)?[:=]?\s*(\d+)", re.I)
 _SSID_RE = re.compile(
     r"\bE?SSID[:=]?\s*(.+?)(?:\s*\||\s+(?:B?SSID|Ch(?:annel)?|RSSI)[:=]|\s*$)", re.I
 )
-_AUTH_RE = re.compile(r"\b(WPA3|WPA2|WPA|WEP|OPEN)\b", re.I)
+# A name can contain a security word. Only a complete field describes access.
+_AUTH_RE = re.compile(
+    r"(?:^|\|)\s*(?:(?:Security|Auth|Enc|Encryption)\s*[:=]\s*)?"
+    r"(WPA3|WPA2|WPA|WEP|OPEN)\s*(?=\||$)", re.I
+)
 
 
 def _extract_ap_fields(line: str) -> Dict[str, object]:
@@ -252,7 +256,7 @@ def _obs_from_fields(fields: Dict[str, object]) -> ApObservation:
         ssid=str(fields.get("ssid", "")),
         channel=int(fields.get("channel", 0)),   # type: ignore[arg-type]
         rssi=int(fields.get("rssi", 0)),          # type: ignore[arg-type]
-        auth=str(fields.get("auth", "[ESS]")),
+        auth=str(fields.get("auth", "")),
     )
 
 
