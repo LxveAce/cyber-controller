@@ -1,0 +1,207 @@
+{
+  "listings": {
+    "sniffle": {
+      "repo": "nccgroup/Sniffle",
+      "tag": "v1.11.0",
+      "files": [
+        {"name": "sniffle_cc1352p1_cc2652p1.hex"},
+        {"name": "sniffle_cc1352p1_cc2652p1_1M.hex"},
+        {"name": "sniffle_cc1352p7.hex"},
+        {"name": "sniffle_cc1352p7_1M.hex"},
+        {"name": "sniffle_cc1352r1.hex"},
+        {"name": "sniffle_cc1354p10.hex"},
+        {"name": "sniffle_cc2651p3.hex"},
+        {"name": "sniffle_cc2652r1.hex"},
+        {"name": "sniffle_cc2652r7.hex"},
+        {"name": "sniffle_cc2652rb.hex"},
+        {"name": "sniffle_cc2652rb_1M.hex"}
+      ]
+    },
+    "catsniffer": {
+      "repo": "ElectronicCats/CatSniffer-Firmware",
+      "tag": "v3.1.0.1",
+      "files": [
+        {"name": "airtag_scanner_CC1352P_7.hex"},
+        {"name": "airtag_spoofer_CC1352P_7.hex"},
+        {"name": "board_release.json"},
+        {"name": "catsniffer-v3.1.0.1.uf2"},
+        {"name": "SHA256SUMS.txt"},
+        {"name": "sniffer_fw_Catsniffer_v2.x_p1.hex"},
+        {"name": "sniffer_fw_Catsniffer_v3.x.hex"}
+      ]
+    },
+    "bridge only": {
+      "repo": "ElectronicCats/CatSniffer-Firmware",
+      "tag": "v3.1.0.1",
+      "files": [{"name": "catsniffer-v3.1.0.1.uf2"}]
+    },
+    "zstack": {
+      "repo": "Koenkk/Z-Stack-firmware",
+      "tag": "Z-Stack_3.x.0_coordinator_20250321",
+      "files": [
+        {"name": "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip"},
+        {"name": "CC1352P2_CC2652P_other_coordinator_20250321.zip"},
+        {"name": "CC1352P7_coordinator_20250321.zip"},
+        {"name": "CC2652R7_coordinator_20250321.zip"},
+        {"name": "CC2652RB_coordinator_20250321.zip"},
+        {"name": "CC2652R_coordinator_20250321.zip"}
+      ]
+    },
+    "mayhem": {
+      "repo": "portapack-mayhem/mayhem-firmware",
+      "tag": "v2.4.0",
+      "files": [
+        {"name": "COPY_TO_SDCARD_hackrf_mayhem_v2.4.0-no-world-map.zip"},
+        {"name": "COPY_TO_SDCARD_hackrf_mayhem_v2.4.0.zip"},
+        {"name": "COPY_TO_SDCARD_hpro_mayhem_v2.4.0-no-world-map.zip"},
+        {"name": "COPY_TO_SDCARD_hpro_mayhem_v2.4.0.zip"},
+        {"name": "COPY_TO_SDCARD_portarf_mayhem_v2.4.0-no-world-map.zip"},
+        {"name": "COPY_TO_SDCARD_portarf_mayhem_v2.4.0.zip"},
+        {"name": "FIRMWARE_mayhem_v2.4.0.zip"},
+        {"name": "OCI_hackrf_mayhem_v2.4.0.ppfw.tar"},
+        {"name": "OCI_hpro_mayhem_v2.4.0.ppfw.tar"},
+        {"name": "OCI_portarf_mayhem_v2.4.0.ppfw.tar"}
+      ]
+    },
+    "sd only": {
+      "repo": "portapack-mayhem/mayhem-firmware",
+      "tag": "v2.4.0",
+      "files": [{"name": "COPY_TO_SDCARD_hackrf_mayhem_v2.4.0.zip"}]
+    },
+    "endings": {
+      "repo": "example/hex-endings",
+      "tag": "test",
+      "files": [
+        {"name": "serial.ihx"},
+        {"name": "serial.ihex"},
+        {"name": "serial.HEX"},
+        {"name": "serial.bin"},
+        {"name": "usb.hex"}
+      ]
+    },
+    "one serial": {
+      "repo": "example/hex-endings",
+      "tag": "test",
+      "files": [{"name": "serial.ihx"}]
+    },
+    "one usb": {
+      "repo": "example/hex-endings",
+      "tag": "test",
+      "files": [{"name": "usb.hex"}]
+    },
+    "two usb": {
+      "repo": "example/hex-endings",
+      "tag": "test",
+      "files": [{"name": "usb.hex"}, {"name": "usb.ihex"}]
+    }
+  },
+  "cases": [
+    {"key": "sniffle/lab-only/missing program", "profile": "sniffle", "listing": "sniffle", "request": {"build": "cc2652p1"}},
+    {"key": "sniffle/lab-only/no build named", "profile": "sniffle", "listing": "sniffle", "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/Sonoff", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc1352p1_cc2652p1.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/CatSniffer V3/cc1352p7", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc1352p7.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/board name as build", "profile": "sniffle", "listing": "sniffle", "request": {"build": "CatSniffer V3"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc1352r1", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc1352r1.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc1354p10", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc1354p10.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc2651p3", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc2651p3.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc2652r1", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc2652r1.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc2652r7", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc2652r7.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/cc2652rb", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc2652rb.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/1M excluded", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle_cc1352p7_1M.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/chip/second program", "profile": "sniffle", "listing": "sniffle", "request": {"build": "CC1352P7"}, "computer": {"programs": ["cc2538-bsl.py"]}},
+    {"key": "sniffle/lab-only/one piece/both programs", "profile": "sniffle", "listing": "sniffle", "request": {"build": "cc1352p1"}, "computer": {"programs": ["cc2538-bsl.py", "cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/ambiguous piece", "profile": "sniffle", "listing": "sniffle", "request": {"build": "sniffle"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "sniffle/lab-only/backup first", "profile": "sniffle", "listing": "sniffle", "request": {"build": "cc2652p1", "backup_first": true}, "computer": {"programs": ["cc2538-bsl"]}},
+
+    {"profile": "catsniffer", "listing": "catsniffer"},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl.py"]}},
+    {"key": "catsniffer/other tool switches", "profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "switches": {"CC_QFLIPPER_AUTOFETCH": "1", "CC_QFLIPPER": "qFlipper-cli", "CC_QFLIPPER_DIR": "qFlipper-cli", "CYBERC_AMEBAD_TOOL": "upload_image_tool_windows.exe", "RTLTOOL_HOME": "upload_image_tool_windows.exe"}}},
+    {"profile": "catsniffer", "listing": "catsniffer", "request": {"build": "sniffer_fw_Catsniffer_v3.x.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "request": {"build": "cc1352p7"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "request": {"build": "catsniffer-v3.1.0.1.uf2"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "request": {"build": "airtag_spoofer_CC1352P_7.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "catsniffer/bridge only", "profile": "catsniffer", "listing": "bridge only", "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "request": {"mode": "app", "baud": 460800, "erase_first": true}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "network": "nothing kept"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "network": "only the list kept"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "network": "kept"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "network": "kept from another release"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "served": "the kept copies altered"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "network": "kept", "served": "the kept copies altered"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "served": "the app altered"}},
+    {"profile": "catsniffer", "listing": "catsniffer", "computer": {"programs": ["cc2538-bsl"], "served": "an empty file"}},
+    {"profile": "catsniffer", "request": {"file": "firmware.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "raw.bin"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "firmware.uf2"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "app.bin"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "whole-image.bin"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "catsniffer", "request": {"file": "bundle"}, "computer": {"programs": ["cc2538-bsl"]}},
+
+    {"profile": "zstack_coordinator", "listing": "zstack"},
+    {"profile": "zstack_coordinator", "listing": "zstack", "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC1352P2_CC2652P_launchpad_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC1352P2_CC2652P_other_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl.py"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC1352P7_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652R7_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652RB_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652R_coordinator_20250321.zip"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652P"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652R"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "cc2652"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "Other"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652RB"}, "computer": {"programs": ["cc2538-bsl"], "network": "kept"}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652RB"}, "computer": {"programs": ["cc2538-bsl"], "served": "the app altered"}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652RB"}, "computer": {"programs": ["cc2538-bsl"], "served": "an empty file"}},
+    {"profile": "zstack_coordinator", "listing": "zstack", "request": {"build": "CC2652RB"}, "computer": {"programs": ["cc2538-bsl"], "served": "the kept copies altered"}},
+
+    {"key": "mayhem/illegal-tx/missing program", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}},
+    {"key": "mayhem/illegal-tx/no build named", "profile": "mayhem", "listing": "mayhem", "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/HackRF One", "profile": "mayhem", "listing": "mayhem", "request": {"build": "FIRMWARE_mayhem_v2.4.0-hackrf"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/PortaRF/full name", "profile": "mayhem", "listing": "mayhem", "request": {"build": "FIRMWARE_mayhem_v2.4.0-portarf"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/HackRF Pro", "profile": "mayhem", "listing": "mayhem", "request": {"build": "FIRMWARE_mayhem_v2.4.0-hpro"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/hackrf", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/other tool switches", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "switches": {"CC_QFLIPPER_AUTOFETCH": "1", "CC_QFLIPPER": "qFlipper-cli", "CC_QFLIPPER_DIR": "qFlipper-cli", "CYBERC_AMEBAD_TOOL": "upload_image_tool_windows.exe", "RTLTOOL_HOME": "upload_image_tool_windows.exe"}}},
+    {"key": "mayhem/illegal-tx/portarf", "profile": "mayhem", "listing": "mayhem", "request": {"build": "portarf"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/hpro", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hpro"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/shared chip", "profile": "mayhem", "listing": "mayhem", "request": {"build": "lpc43xx"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/shared piece", "profile": "mayhem", "listing": "mayhem", "request": {"build": "mayhem"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/not a whole piece", "profile": "mayhem", "listing": "mayhem", "request": {"build": "pro"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/sd only", "profile": "mayhem", "listing": "sd only", "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/backup first", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf", "backup_first": true}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/app and saved options", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf", "mode": "app", "baud": 460800, "erase_first": true}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/nothing kept", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "network": "nothing kept"}},
+    {"key": "mayhem/illegal-tx/only the list kept", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "network": "only the list kept"}},
+    {"key": "mayhem/illegal-tx/kept", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "network": "kept"}},
+    {"key": "mayhem/illegal-tx/kept from another release", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "network": "kept from another release"}},
+    {"key": "mayhem/illegal-tx/altered cache", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "served": "the kept copies altered"}},
+    {"key": "mayhem/illegal-tx/altered cache offline", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "network": "kept", "served": "the kept copies altered"}},
+    {"key": "mayhem/illegal-tx/altered archive", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "served": "the app altered"}},
+    {"key": "mayhem/illegal-tx/empty member", "profile": "mayhem", "listing": "mayhem", "request": {"build": "hackrf"}, "computer": {"programs": ["hackrf_spiflash"], "served": "an empty file"}},
+    {"key": "mayhem/illegal-tx/raw.bin", "profile": "mayhem", "request": {"file": "raw.bin"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/firmware.hex", "profile": "mayhem", "request": {"file": "firmware.hex"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/firmware.uf2", "profile": "mayhem", "request": {"file": "firmware.uf2"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/firmware.dfu", "profile": "mayhem", "request": {"file": "firmware.dfu"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/dfu-package.zip", "profile": "mayhem", "request": {"file": "dfu-package.zip"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/flipper-package.tgz", "profile": "mayhem", "request": {"file": "flipper-package.tgz"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/app.bin", "profile": "mayhem", "request": {"file": "app.bin"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/whole-image.bin", "profile": "mayhem", "request": {"file": "whole-image.bin"}, "computer": {"programs": ["hackrf_spiflash"]}},
+    {"key": "mayhem/illegal-tx/bundle", "profile": "mayhem", "request": {"file": "bundle"}, "computer": {"programs": ["hackrf_spiflash"]}},
+
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "serial.ihx"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "serial.ihex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "serial.HEX"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "serial.bin"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "usb.hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "cc2652p"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "cc2652r"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "request": {"build": "hex"}, "computer": {"programs": ["cc2538-bsl"]}},
+    {"profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "endings", "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "hex-endings/one shared chip", "profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "one serial", "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "hex-endings/one incompatible build", "profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "one usb", "computer": {"programs": ["cc2538-bsl"]}},
+    {"key": "hex-endings/no compatible builds", "profile": "golden/flash/tools/bsl/hex-endings.json", "listing": "two usb", "computer": {"programs": ["cc2538-bsl"]}}
+  ]
+}

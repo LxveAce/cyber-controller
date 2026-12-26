@@ -1,0 +1,16 @@
+{
+  "id": "hex_endings",
+  "name": "Intel HEX filename test",
+  "backend": "cc2538_bsl",
+  "resolver": "github_release",
+  "boards": [
+    {"name": "Serial", "chip": "cc2652p"},
+    {"name": "Bridge", "chip": "cc2652p", "backend": "uf2"},
+    {"name": "USB only", "chip": "cc2652r", "backend": "uf2"}
+  ],
+  "resolver_params": {
+    "api_url": "https://api.github.com/repos/example/hex-endings/releases/latest",
+    "asset_match": {"include_suffixes": [".ihx", ".ihex", ".HEX", ".bin", ".hex"]},
+    "chip_map": {"strategy": "fragments", "rules": [["serial", "cc2652p"], ["usb", "cc2652r"]]}
+  }
+}
