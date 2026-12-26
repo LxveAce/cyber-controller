@@ -302,6 +302,19 @@ def test_a_file_is_read_up_to_one_mebibyte_and_as_utf_8(shipped):
         ("over_it.json", "", "is larger than 1 MiB"), ("wide.json", "", "is not UTF-8 text")]
 
 
+@pytest.mark.parametrize("keys", [
+    {"name": "W\ud800"}, {"W\udc00": 1}, {"shape": 2, "id": "alpha", "name": "W\ud800"}])
+def test_a_file_with_half_a_letter_is_refused_in_words_that_can_be_shown(shipped, keys):
+    """JSON can write one of the two halves of a letter, and no page and no file can hold it."""
+    old(shipped, "alpha.json", **keys)
+    new(shipped, "beta.json", name="W\U0001f600")
+    reg = load(shipped)
+
+    assert list(reg.profiles) == ["beta"]
+    assert told(reg) == [("alpha.json", "", "holds half of a letter, which UTF-8 cannot say")]
+    assert reg.errors[0].words().encode("utf-8")
+
+
 def test_a_file_that_is_gone_when_it_is_opened_is_told(shipped, monkeypatch):
     new(shipped, "alpha.json")
     listed = registry._files_in

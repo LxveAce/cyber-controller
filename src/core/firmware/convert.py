@@ -86,7 +86,12 @@ def read(file: Path) -> Converted:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise NotAProfile(file, "", "is not UTF-8 text") from None
-    return to_shape_two(read_text(text, file=file), file=file)
+    found = to_shape_two(read_text(text, file=file), file=file)
+    try:
+        as_text(found.data).encode("utf-8")
+    except UnicodeEncodeError:  # JSON can escape one of the two halves
+        raise NotAProfile(file, "", "holds half of a letter, which UTF-8 cannot say") from None
+    return found
 
 
 def profile_of(found: Converted, *, file: Path, origin: Origin,
@@ -346,15 +351,11 @@ def main(argv: Sequence[str]) -> int:
     try:
         found = read(file)
         profile_of(found, file=file, origin="yours", options_of=options_of())
-        try:
-            text = as_text(found.data).encode("utf-8")
-        except UnicodeEncodeError:  # JSON can escape one of the two halves
-            raise NotAProfile(file, "", "holds half of a letter, which UTF-8 cannot say") from None
     except NotAProfile as exc:
         print(exc, file=sys.stderr)
         return 2
     out = sys.stdout.buffer  # its text layer ends a line with two signs on Windows
-    out.write(text)
+    out.write(as_text(found.data).encode("utf-8"))
     return 0
 
 
