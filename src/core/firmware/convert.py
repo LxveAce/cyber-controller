@@ -20,6 +20,7 @@ from typing import Any, NoReturn
 
 from src.core.firmware.schema import (
     _AN_OBJECT,
+    _MISSING,
     _PLAIN,
     NotAProfile,
     Origin,
@@ -256,6 +257,7 @@ class _OldFile:
         holds = old.holds.pop("resolver_params")
         self.expect(isinstance(holds, dict), "resolver_params", _AN_OBJECT)
         self.expect("kind" not in holds, "resolver_params.kind", _OF_SHAPE_TWO)
+        self.expect(not holds or source.holds["kind"] != "none", "resolver", _MISSING)
         source.holds |= holds
         family = source.holds.get("chip_uf2_boards")
         if isinstance(family, dict) and "emit" in family:
