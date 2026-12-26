@@ -92,6 +92,8 @@ def python(*words: str, **changed: str) -> subprocess.CompletedProcess:
 @pytest.fixture(autouse=True)
 def _nothing_of_the_machine(monkeypatch):
     ask_from(monkeypatch)
+    # A Python started here is read as UTF-8, and on Windows it writes the code page unless told.
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
     # An ACL takes a program to set, and no test here is about one.
     monkeypatch.setattr(win_acl, "secure_dir", lambda _path: None)
 
