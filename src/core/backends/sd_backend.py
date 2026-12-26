@@ -32,6 +32,7 @@ import uuid
 import zipfile
 from contextlib import ExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 
@@ -1241,6 +1242,10 @@ def sd_cache_dir(on_line: Optional[Line] = None) -> str:
 
 _CACHES_ANNOUNCED: set = set()
 
+#: What a person can do when the folder they chose for the app's data is not safe for images.
+_ANOTHER_FOLDER = (f"set {paths.ROOT_VARIABLE} to a folder where only you and the system can write, "
+                   "in it and in every folder above it, or clear it")
+
 
 def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
     """The folder *name* in the app's own folder for this account, checked to be private and
@@ -1250,18 +1255,27 @@ def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
     macOS a drive is written as root, and a folder another account made or can write in would
     let that account swap the image or plant a link that root then writes through."""
     if platform.system() in ("Linux", "Darwin"):
-        app = str(paths.cache_root(system=platform.system(), euid=os.geteuid(),
-                                   own_home=_own_home))
-        home = os.path.dirname(app)
+        euid = os.geteuid()
+        app = str(paths.cache_root(system=platform.system(), euid=euid, own_home=_own_home))
         d = os.path.join(app, name)
         # Everything that exists is checked before anything is made, so nothing is created or
         # changed inside a folder another account controls. Kept.folder() is not used here
         # because it creates and chmods first.
-        _require_private_dir(home, fix=f"remove write for group and others: chmod g-w,o-w {home}")
-        missing = [path for path in (app, d) if not _private_if_there(path)]
+        fix = ""
+        if euid and paths.chosen_root() is not None:
+            fix = _ANOTHER_FOLDER
+            # Who can write in any folder above can put another in the place of the one below it.
+            # From the top down, what was checked can no longer be moved.
+            for path in reversed(Path(app).parents):
+                _require_private_dir(str(path), fix=fix, above=True)
+        else:
+            home = os.path.dirname(app)
+            _require_private_dir(home,
+                                 fix=f"remove write for group and others: chmod g-w,o-w {home}")
+        missing = [path for path in (app, d) if not _private_if_there(path, fix=fix)]
         for path in missing:
             os.mkdir(path, 0o700)
-            _require_private_dir(path)
+            _require_private_dir(path, fix=fix)
     else:
         d = kept_files.Kept(name, "").folder()
     if d not in _CACHES_ANNOUNCED:
@@ -1275,20 +1289,27 @@ def _own_home(uid: int) -> str:
     return paths.own_home(uid)
 
 
-def _private_if_there(path: str) -> bool:
+def _private_if_there(path: str, *, fix: str = "") -> bool:
     """False when *path* does not exist; raise when it exists and is not private."""
     try:
-        _require_private_dir(path)
+        _require_private_dir(path, fix=fix)
     except FileNotFoundError:
         return False
     return True
 
 
-def _require_private_dir(path: str, *, fix: str = "") -> None:
+def _require_private_dir(path: str, *, fix: str = "", above: bool = False) -> None:
     """Refuse *path* unless it is a real folder of the effective user that no one else can
-    write in. *fix* says what the person can do about it."""
+    write in. One that only lies *above* the images may be root's, and others may write in it
+    when it is sticky, because they cannot rename what is not theirs there. *fix* says what the
+    person can do about it."""
     st = os.lstat(path)
-    problem = _private_dir_problem(st.st_mode, st.st_uid, os.geteuid())
+    mode, uid, euid = st.st_mode, st.st_uid, os.geteuid()
+    if above:
+        uid = uid or euid
+        if mode & stat.S_ISVTX:
+            mode &= ~0o022
+    problem = _private_dir_problem(mode, uid, euid)
     if problem:
         raise ValueError(f"refusing the image folder {path}: it {problem}"
                          + (f"; {fix}" if fix else ""))

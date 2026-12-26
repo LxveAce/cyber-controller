@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import stat
 import subprocess
 import sys
 import uuid
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 import conftest
 import pytest
@@ -22,6 +24,7 @@ from test_data_paths import DOORS, ROOT_NAME, SETTINGS, answers, ask_from, choos
 
 from src import app
 from src.core import diagnostics, install, map_tiles
+from src.core.backends import sd_backend
 from src.core.storage import paths
 from src.security import win_acl
 
@@ -387,3 +390,110 @@ def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
     done = python("-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest", "-o",
                   "addopts=", f"--rootdir={tmp_path}", str(written), PYTHONPATH=search)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.fixture
+def folders(monkeypatch, tmp_path):
+    """Linux, for the account 1000. The folders are real ones below ``srv``. Who owns them and who
+    may write in them is told: root and no one else, unless ``told`` says otherwise. The app's
+    folder is ``shared/ace/data``, and it and ``ace`` are the account's own."""
+    srv = Path(os.path.realpath(tmp_path)) / "srv"
+    ace = srv / "shared" / "ace"
+    data = ace / "data"
+    data.mkdir(parents=True)
+    told = {ace: (0o700, 1000), data: (0o700, 1000)}
+    asked, made, euid = [], [], {"uid": 1000}
+    real_lstat, real_mkdir = os.lstat, os.mkdir
+
+    def lstat(path):
+        real_lstat(path)
+        asked.append(Path(path))
+        mode, uid = told.get(Path(path), (0o700, euid["uid"]) if Path(path) in made
+                             else (0o755, 0))
+        return SimpleNamespace(st_mode=mode if stat.S_IFMT(mode) else stat.S_IFDIR | mode,
+                               st_uid=uid)
+
+    def mkdir(path, mode=0o777):
+        real_mkdir(path, mode)
+        made.append(Path(path))
+
+    real_root = tmp_path / "roots-own"
+    real_root.mkdir()
+    told[Path(os.path.realpath(real_root))] = (0o700, 0)
+    monkeypatch.setattr(sd_backend, "platform", SimpleNamespace(system=lambda: "Linux"))
+    monkeypatch.setattr(sd_backend, "_own_home", lambda _uid: str(real_root))
+    monkeypatch.setattr(sd_backend, "_CACHES_ANNOUNCED", set())
+    monkeypatch.setattr(os, "geteuid", lambda: euid["uid"], raising=False)
+    # Only the module under test asks through these: the names of ``os`` are used by Path too.
+    monkeypatch.setattr(sd_backend, "os", SimpleNamespace(**{**vars(os), "lstat": lstat,
+                                                             "mkdir": mkdir}))
+    monkeypatch.setenv("CC_DATA_DIR", str(data))
+    return SimpleNamespace(srv=srv, shared=srv / "shared", ace=ace, data=data, told=told,
+                           asked=asked, made=made, euid=euid, roots_own=real_root)
+
+
+def images() -> Path:
+    return Path(sd_backend.private_cache_dir("sd_images", lambda _line: None))
+
+
+@pytest.mark.parametrize("where, mode, uid, says", [
+    ("shared", 0o777, 0, "it can be written by others (mode 777)"),
+    ("shared", 0o775, 0, "it can be written by its group (mode 775)"),
+    ("shared", 0o755, 1002, "it belongs to user 1002, not 1000"),
+    ("shared", 0o1777, 1002, "it belongs to user 1002, not 1000"),
+    ("shared", stat.S_IFLNK | 0o777, 0, "it is a link"),
+    ("srv", 0o777, 0, "it can be written by others (mode 777)"),
+    ("ace", 0o777, 1000, "it can be written by others (mode 777)"),
+    ("data", 0o777, 1000, "it can be written by others (mode 777)"),
+    ("data", 0o1777, 1000, "it can be written by others (mode 1777)"),
+    ("data", 0o755, 0, "it belongs to user 0, not 1000"),
+])
+def test_images_are_refused_below_a_chosen_folder_another_account_can_swap(
+        folders, where, mode, uid, says):
+    folders.told[getattr(folders, where)] = (mode, uid)
+
+    with pytest.raises(ValueError) as refused:
+        images()
+
+    words = str(refused.value)
+    assert words.startswith(f"refusing the image folder {getattr(folders, where)}: {says}; ")
+    assert "CC_DATA_DIR" in words
+    assert folders.made == []
+
+
+@pytest.mark.parametrize("where, mode, uid", [
+    ("shared", 0o755, 0), ("shared", 0o755, 1000), ("shared", 0o1777, 0),
+    ("ace", 0o755, 0), ("ace", 0o1777, 0), ("ace", 0o1775, 1000),
+], ids=["the system's", "the person's", "a shared one with the sticky bit", "a mount of the system",
+        "the temp folder", "the person's own with the sticky bit"])
+def test_images_are_kept_below_a_chosen_folder_no_other_account_can_swap(
+        folders, where, mode, uid):
+    folders.told[getattr(folders, where)] = (mode, uid)
+
+    assert images() == folders.data / "sd_images"
+
+    above = list(reversed(folders.data.parents))
+    assert folders.asked[:len(above)] == above, "from the top down, before anything is made"
+    assert folders.made == [folders.data / "sd_images"]
+
+
+def test_no_folder_above_the_home_is_asked_when_none_was_chosen(monkeypatch, folders):
+    monkeypatch.delenv("CC_DATA_DIR")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(folders.ace))
+    folders.told[folders.shared] = (0o777, 1002)
+
+    assert images() == folders.ace / ROOT_NAME / "sd_images"
+    assert folders.shared not in folders.asked
+
+    folders.told[folders.ace] = (0o755, 0)
+    with pytest.raises(ValueError, match="belongs to user 0, not 1000; remove write for group"):
+        images()
+
+
+def test_root_goes_by_its_own_home_whatever_folder_was_chosen(folders):
+    folders.euid["uid"] = 0
+    folders.told[folders.srv.parent] = (0o777, 1002)  # above both the chosen folder and that home
+
+    assert images() == Path(os.path.realpath(folders.roots_own)) / ROOT_NAME / "sd_images"
+    assert folders.srv.parent not in folders.asked
