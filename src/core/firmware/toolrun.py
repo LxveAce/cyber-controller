@@ -252,8 +252,14 @@ def _digest(path: str, held: FileIO | None) -> str:
 
 
 def _opened(path: str) -> FileIO:
-    return open(path, "rb", buffering=0,
+    """The file at *path*, to read. A pipe or a device there is refused, since a read to its end may
+    never return."""
+    file = open(path, "rb", buffering=0,
                 opener=_opened_on_windows if os.name == "nt" else _opened_on_posix)
+    if stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+        return file
+    file.close()
+    raise OSError("What lies in the place of the file is no plain file.")
 
 
 def _opened_on_posix(path: str, _flags: int) -> int:

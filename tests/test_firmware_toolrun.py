@@ -845,6 +845,20 @@ def test_a_file_the_app_cannot_take_over_from_the_system_is_let_go(work, witness
     assert work.refuses() == []
 
 
+def test_what_may_have_no_end_is_not_read_as_a_file(monkeypatch):
+    end, other_end = os.pipe()
+    for name in ("_opened_on_windows", "_opened_on_posix"):
+        monkeypatch.setattr(toolrun, name, lambda path, flags: end)
+
+    try:
+        with pytest.raises(OSError, match="no plain file"):
+            toolrun._opened("app.bin")
+        with pytest.raises(OSError):
+            os.fstat(end)
+    finally:
+        os.close(other_end)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="no pipe lies in a folder on Windows")
 def test_a_pipe_in_the_place_of_a_file_is_not_waited_for(work, witness):
     work.app.unlink()
