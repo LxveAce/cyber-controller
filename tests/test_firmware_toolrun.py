@@ -735,7 +735,8 @@ def link_to_a_folder(place: Path, behind: Path) -> None:
     lambda folder: (folder / "other.bin").write_bytes(b""),
     lambda folder: ((folder / "below").mkdir(), (folder / "below/other.bin").write_bytes(b"")),
     lambda folder: link_to_a_folder(folder / "elsewhere", folder.parent / "behind"),
-], ids=["beside", "in a folder below", "behind a link"])
+    lambda folder: os.link(folder / "app.bin", folder / "other.bin"),
+], ids=["beside", "in a folder below", "behind a link", "a second name of a checked one"])
 def test_a_file_that_was_not_checked_starts_no_tool(work, witness, add):
     add(work.folder)
 
