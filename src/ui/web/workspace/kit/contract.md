@@ -77,6 +77,12 @@ belong in Raw only. A hidden request field must accept null or be a
 `Key` that an offer fills. For sizes, use a number with `Shown(unit="B")`
 so the column sorts by size. Use a view for a record within a row.
 
+A different request returns a table to the top only if none of the
+visible row IDs remain. The table scrolls just far enough to show a new
+current row, and waits while the order is held. A hold ends after ten
+seconds without a pointer move, wheel event or key in the table. The
+focused row keeps its node when the other rows move around it.
+
 Return up to 500 rows at once. For longer lists, declare one nullable
 `Sift` field on a query and return `Paged[Row]` directly or as a field of
 the result. The table supplies the current sort and filter on each read.
