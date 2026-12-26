@@ -179,6 +179,17 @@ SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 _WRITE_LOCK = threading.RLock()
 
 
+class _MapEdits(dict[str, Any]):
+    """Keep entry edits distinct from whole maps until a refused file is readable again."""
+
+    def apply(self, target: dict[str, Any]) -> None:
+        for key, value in self.items():
+            previous = target.get(key)
+            if isinstance(previous, dict) and isinstance(value, dict):
+                previous.update(value)
+            else:
+                target[key] = value
+
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Return a new dict with override applied one level deep. Missing section keys keep
@@ -192,7 +203,12 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
             # dictionary.
             merged[key] = copy.deepcopy(base_val)
             if isinstance(over_val, dict):
-                merged[key].update(over_val)
+                for field, value in over_val.items():
+                    target = merged[key].get(field)
+                    if isinstance(value, _MapEdits) and isinstance(target, dict):
+                        value.apply(target)
+                    else:
+                        merged[key][field] = value
         elif key in override:
             merged[key] = over_val
         else:
@@ -390,7 +406,12 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
         pending = copy.deepcopy(_PENDING_EDITS.get(SETTINGS_PATH))
         current = _defaults_copy() if reset else load_settings()
         committed = _deep_merge(current, changes)
-        save_settings(committed)
+        # A second read in save_settings could succeed after the first was refused.
+        # Never replace that file with a snapshot built from defaults.
+        if not reset and SETTINGS_PATH in _NOT_TO_WRITE:
+            _SET_THIS_RUN[SETTINGS_PATH] = copy.deepcopy(committed)
+        else:
+            save_settings(committed)
         if SETTINGS_PATH in _NOT_TO_WRITE:
             if reset or pending is None:
                 _PENDING_EDITS[SETTINGS_PATH] = (copy.deepcopy(changes), reset)
@@ -399,6 +420,11 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
                 _PENDING_EDITS[SETTINGS_PATH] = (
                     _deep_merge(prior_changes, copy.deepcopy(changes)), prior_reset)
         return committed
+
+
+def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=patch_settings):
+    """Patch one entry under the settings lock. Dict values update only the supplied fields."""
+    return patch({section: {field: _MapEdits({key: value})}})
 
 
 def reset_settings() -> tuple[dict[str, Any], list[str], int]:

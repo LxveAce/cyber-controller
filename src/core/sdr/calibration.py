@@ -3,14 +3,13 @@
 import re
 import time
 
-from src.config.settings import load_settings, patch_settings
+from src.config.settings import load_settings, patch_map_entry, patch_settings
 from src.core import tool_process
 from src.core.field import codec, files
 from src.core.field.sdr import Receiver
 
 from . import discovery, programs, runner
 from .owner import Busy
-
 
 _RTL_ID = codec.pattern(r"rtlsdr:[A-Za-z0-9_.-]{1,57}")
 _RATE = re.compile(
@@ -63,7 +62,7 @@ def applied_ppm(receiver_id: str) -> int:
 def apply(receiver_id: str, ppm: int) -> None:
     _RTL_ID(receiver_id)
     codec.integer(ppm, -200, 200)
-    patch_settings({"sdr": {"receivers": {receiver_id: {"ppm_applied": ppm}}}})
+    patch_map_entry("sdr", "receivers", receiver_id, {"ppm_applied": ppm}, patch=patch_settings)
 
 
 def measure(receiver_id: str, *, should_cancel=lambda: False, on_progress=None) -> dict:

@@ -5,12 +5,12 @@ from unittest.mock import Mock
 import pytest
 from flask import Flask, request
 
+from src.config import settings
 from src.core.field.codec import Page
 from src.core.field.sdr import Receiver
 from src.core.sdr import calibration, discovery, programs, runner, service, spectrum
 from src.ui.web import sdr_api
 from src.ui.web.field_wiring import FieldContext
-
 
 STICK = Receiver("rtlsdr:abc", "rtlsdr", 0, "abc", "RTL", "", "Stick", None, None, None, None)
 
@@ -66,6 +66,21 @@ def test_program_path_requires_local_verified_choice(radio, monkeypatch):
     verify.side_effect = ValueError("Not the requested program.")
     assert client.post(path, json=data).status_code == 400
     ctx.patch_settings.assert_called_once()
+
+
+def test_changing_or_clearing_a_program_keeps_the_other_paths(radio, monkeypatch, tmp_path):
+    client, ctx, _, _ = radio
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    ctx.patch_settings = settings.patch_settings
+    ctx.load_settings = settings.load_settings
+    monkeypatch.setattr(programs, "verify", lambda path, name: programs.ProgramInfo(name, path, ""))
+    for name, path in [("rtl_test", "/first"), ("rtl_power", "/second"), ("rtl_power", "")]:
+        result = client.post("/api/sdr/programs", json={"name": name, "path": path})
+        assert result.status_code == 200
+        paths = settings.load_settings()["sdr"]["program_paths"]
+        assert paths["rtl_test"] == "/first"
+        assert paths[name] == path
 
 
 def test_correction_is_a_separate_choice_on_an_idle_receiver(radio, monkeypatch):

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Optional, Protocol, Tuple
 
-from src.config.settings import load_settings, save_settings
+from src.config.settings import load_settings, patch_settings
 
 log = logging.getLogger(__name__)
 
@@ -227,9 +227,7 @@ def choose_control_map(path: str) -> ControlMap:
     """
     control_map = _parse_control_map(path)
     try:
-        settings = load_settings()
-        settings.setdefault("bluejammer", {})["control_map_path"] = path
-        save_settings(settings)
+        patch_settings({"bluejammer": {"control_map_path": path}})
     except Exception as exc:  # noqa: BLE001
         # The map is in use now either way; only the next start would miss it.
         log.warning("BlueJammer control map path not saved: %s", exc)

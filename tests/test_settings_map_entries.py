@@ -1,0 +1,134 @@
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
+import pytest
+
+from src.config import settings
+from src.core import bluejammer_control
+from src.core.sdr import calibration
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", path)
+    return path
+
+
+def test_corrections_survive_other_receivers_and_reapplication(store):
+    calibration.apply("rtlsdr:first", 12)
+    calibration.apply("rtlsdr:second", -7)
+    assert calibration.applied_ppm("rtlsdr:first") == 12
+    calibration.apply("rtlsdr:first", 0)
+    assert calibration.applied_ppm("rtlsdr:first") == 0
+    assert calibration.applied_ppm("rtlsdr:second") == -7
+
+
+@pytest.mark.parametrize("bad", ["old", [1]])
+def test_correction_preserves_unknown_fields_and_repairs_only_its_entry(store, bad):
+    original = {"rtlsdr:first": {"gain": 7}, "rtlsdr:second": bad, "future": bad}
+    settings.patch_settings({"sdr": {"receivers": original, "extra": 3}, "other": {"a": 1}})
+    calibration.apply("rtlsdr:first", 12)
+    calibration.apply("rtlsdr:second", -7)
+    saved = json.loads(store.read_text(encoding="utf-8"))
+    assert saved["sdr"]["receivers"] == {
+        "rtlsdr:first": {"gain": 7, "ppm_applied": 12},
+        "rtlsdr:second": {"ppm_applied": -7},
+        "future": bad,
+    }
+    assert saved["other"] == {"a": 1} and saved["sdr"]["extra"] == 3
+
+
+@pytest.mark.parametrize("bad", ["old", [1]])
+def test_correction_replaces_a_malformed_map(store, bad):
+    settings.patch_settings({"sdr": {"receivers": bad}})
+    calibration.apply("rtlsdr:first", 12)
+    assert calibration.applied_ppm("rtlsdr:first") == 12
+
+
+def test_concurrent_corrections_both_reach_disk(store):
+    start = threading.Barrier(2)
+
+    def apply(identity, ppm):
+        start.wait(timeout=10)
+        calibration.apply(identity, ppm)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(apply, "rtlsdr:first", 12)
+        second = pool.submit(apply, "rtlsdr:second", -7)
+        first.result(timeout=10)
+        second.result(timeout=10)
+    assert json.loads(store.read_text(encoding="utf-8"))["sdr"]["receivers"] == {
+        "rtlsdr:first": {"ppm_applied": 12}, "rtlsdr:second": {"ppm_applied": -7},
+    }
+
+
+def test_failed_correction_preserves_previous_bytes(store):
+    calibration.apply("rtlsdr:first", 12)
+    before = store.read_bytes()
+    with patch.object(settings.os, "replace", side_effect=OSError("busy")):
+        with pytest.raises(OSError, match="busy"):
+            calibration.apply("rtlsdr:second", -7)
+    assert store.read_bytes() == before
+    assert not store.with_suffix(".json.tmp").exists()
+
+
+def test_one_refused_read_cannot_turn_defaults_into_a_full_save(store, monkeypatch):
+    settings.patch_settings({"interface": {"mode": "simple"}})
+    before = store.read_bytes()
+
+    def refuse_once(*args, **kwargs):
+        monkeypatch.setattr(settings, "open", open)
+        raise PermissionError("busy")
+
+    monkeypatch.setattr(settings, "open", refuse_once, raising=False)
+    calibration.apply("rtlsdr:first", 12)
+    assert store.read_bytes() == before
+    assert settings.load_settings()["interface"]["mode"] == "simple"
+    assert calibration.applied_ppm("rtlsdr:first") == 12
+
+
+def test_run_only_edits_rejoin_saved_receivers_after_read_access_returns(store):
+    settings.patch_settings({"sdr": {"receivers": {
+        "rtlsdr:first": {"ppm_applied": 12}, "rtlsdr:second": {"gain": 7},
+    }}})
+    before = store.read_bytes()
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        calibration.apply("rtlsdr:second", -7)
+        settings.patch_settings({"interface": {"mode": "simple"}})
+        calibration.apply("rtlsdr:third", 5)
+        assert not settings.last_change_written()
+        assert store.read_bytes() == before
+    settings.patch_settings({"sdr": {"gain": 2}})
+    saved = json.loads(store.read_text(encoding="utf-8"))
+    assert saved["sdr"]["receivers"] == {
+        "rtlsdr:first": {"ppm_applied": 12},
+        "rtlsdr:second": {"gain": 7, "ppm_applied": -7},
+        "rtlsdr:third": {"ppm_applied": 5},
+    }
+    assert saved["interface"]["mode"] == "simple"
+
+
+def test_explicit_map_replacement_still_clears_omitted_entries(store):
+    calibration.apply("rtlsdr:first", 12)
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        calibration.apply("rtlsdr:second", 5)
+        settings.patch_settings({"sdr": {"receivers": {}}})
+        calibration.apply("rtlsdr:third", -7)
+    settings.patch_settings({})
+    assert settings.load_settings()["sdr"]["receivers"] == {"rtlsdr:third": {"ppm_applied": -7}}
+
+
+def test_remembering_a_path_preserves_an_intervening_preference(store, monkeypatch):
+    settings.patch_settings({"bluejammer": {"extra": 1}})
+    snapshot = settings.load_settings()
+    monkeypatch.setattr(bluejammer_control, "_parse_control_map", lambda path: object())
+    monkeypatch.setattr(bluejammer_control, "load_settings", lambda: snapshot)
+    settings.patch_settings({"interface": {"mode": "simple"}})
+    bluejammer_control.choose_control_map("chosen.json")
+    saved = settings.load_settings()
+    assert saved["interface"]["mode"] == "simple"
+    assert saved["bluejammer"] == {"extra": 1, "control_map_path": "chosen.json"}

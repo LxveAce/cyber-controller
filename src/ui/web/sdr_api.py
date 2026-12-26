@@ -193,7 +193,7 @@ def register(app, ctx):
         path = codec.text(data.get("path"), 4096).strip()
         if path:
             path = programs.verify(path, name).path
-        ctx.patch_settings({"sdr": {"program_paths": {name: path}}})
+        settings.patch_map_entry("sdr", "program_paths", name, path, patch=ctx.patch_settings)
         ctx.audit("sdr_program_path")
         return {"name": name, "run_only": not settings.last_change_written()}
 
