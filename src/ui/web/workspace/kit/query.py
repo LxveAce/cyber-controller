@@ -265,10 +265,7 @@ _REQUEST = {"tableRef", "schemaVersion", "expression", "sort", "cursor", "limit"
 def _read_request():
     if request.content_length is None or request.content_length > 64 * 1024:
         abort(413)
-    try:
-        body = request.get_json(silent=True)
-    except RecursionError:
-        abort(400)
+    body = request.get_json(silent=True)
     if not isinstance(body, dict) or body.keys() != _REQUEST:
         abort(400)
     for key, minimum, maximum in (

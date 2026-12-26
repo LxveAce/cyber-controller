@@ -113,6 +113,7 @@ from src.ui.web import (
     tool_lines,
     update_install_api,
 )
+from src.ui.web.json_body import NestedTooDeep
 
 log = logging.getLogger(__name__)
 
@@ -281,6 +282,7 @@ def create_app(
         template_folder=str(_TEMPLATE_DIR),
         static_folder=str(_STATIC_DIR),
     )
+    app.json = NestedTooDeep(app)
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
     analyzers = analysis_api.AnalyzerState(now=clock or time.monotonic)
     app.extensions["cc_analyzers"] = analyzers

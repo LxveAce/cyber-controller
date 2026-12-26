@@ -307,10 +307,7 @@ class Places:
             token = request.headers.get("X-CSRF-Token")
             if request.endpoint == "workspace.invoke" and not csrf_valid(session.get("csrf"), token):
                 return
-            try:
-                body = request.get_json(force=True, silent=True)
-            except RecursionError:
-                return
+            body = request.get_json(force=True, silent=True)
             if not isinstance(body, dict):
                 return
             if request.endpoint == "workspace.invoke":
