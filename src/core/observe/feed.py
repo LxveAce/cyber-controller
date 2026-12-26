@@ -82,6 +82,8 @@ class HandlerState:
     late: int
     #: Records a close found waiting and never handed over.
     lost: int
+    #: Calls handed to the handler, including those that have not returned.
+    calls: int
     #: Calls that raised.
     failed: int
     #: Calls that have started and not ended.
@@ -124,7 +126,7 @@ class _Reader:
     feed's lock held."""
 
     __slots__ = ("name", "handler", "types", "queue", "at_close", "raw", "items", "held",
-                 "wake", "closed", "ended", "closing", "running", "dropped", "raw_dropped",
+                 "wake", "closed", "ended", "closing", "running", "calls", "dropped", "raw_dropped",
                  "late", "lost", "failed", "slowest_ms")
 
     def __init__(self, handler: Callable[..., object], types: tuple[type[Event], ...], name: str,
@@ -146,8 +148,13 @@ class _Reader:
         self.closing: Closing | None = None
         #: Each call that has started and not ended: its thread, and its record's session.
         self.running: list[tuple[int, int]] = []
+        self.calls = 0
         self.dropped = self.raw_dropped = self.late = self.lost = self.failed = 0
         self.slowest_ms = 0.0
+
+    def begin(self, session: int) -> None:
+        self.running.append((threading.get_ident(), session))
+        self.calls += 1
 
     def takes(self, event: Event) -> bool:
         return not self.types or isinstance(event, self.types)
@@ -187,8 +194,8 @@ class _Reader:
         return self.closed and self.ended and not self.running
 
     def state(self) -> HandlerState:
-        counts = {"dropped": self.dropped, "raw_dropped": self.raw_dropped, "late": self.late,
-                  "lost": self.lost, "failed": self.failed}
+        counts = {"calls": self.calls, "dropped": self.dropped, "raw_dropped": self.raw_dropped,
+                  "late": self.late, "lost": self.lost, "failed": self.failed}
         return HandlerState(name=self.name, queue=self.queue, at_close=self.at_close,
                             raw=self.raw, waiting=len(self.items), waiting_bytes=self.held,
                             in_flight=len(self.running), slowest_ms=self.slowest_ms, **counts)
@@ -457,7 +464,7 @@ class EventFeed:
                 with self._lock:
                     if not self._reaches(reader, event, heard):
                         continue
-                    reader.running.append((threading.get_ident(), heard.session))
+                    reader.begin(heard.session)
                 self._deliver(reader, [event, heard, raw])
             # Which classes a mailbox takes never changes, so this needs no lock.
             if not any(reader.queue and reader.takes(event) for reader in readers):
@@ -601,7 +608,7 @@ class EventFeed:
                     call = self._next(reader)
                     if call is None:
                         return
-                    reader.running.append((threading.get_ident(), call[1].session))
+                    reader.begin(call[1].session)
                 self._deliver(reader, call)
         finally:
             with self._lock:

@@ -1,7 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from threading import Event
+from random import Random
+from threading import Barrier, Event
 from time import time
 from types import SimpleNamespace
 
@@ -155,6 +156,7 @@ def test_only_selected_board_sightings_reach_the_hub(road):
     assert road.feed.idle(2)
     assert not road.rows and road.source.status()["dropped"] == 0
     assert road.feed.handlers()[0].failed == 0
+    assert road.source.stop() == stopped()
 
 
 def test_listening_exists_only_while_running(road):
@@ -317,7 +319,18 @@ def test_overlong_report_reaches_validation_without_a_partial_identity(road, mon
     assert submitted == [("", None)]
 
 
-def test_a_late_handoff_cannot_change_the_finished_recording(road, tmp_path, monkeypatch):
+@pytest.fixture
+def recording(road, tmp_path):
+    store = SessionStore(tmp_path)
+    watch = SimpleNamespace(start=lambda *_: None, stop=lambda: None)
+    services = dict(drive_store=store, boards=road.source, alert_watch=watch)
+    drive = service.build(SimpleNamespace(hub=road.hub, service=services.get,
+                                          load_settings=dict, health=None))
+    yield drive, store
+    drive.close()
+
+
+def test_a_late_handoff_cannot_change_the_finished_recording(road, recording, monkeypatch):
     entered, release = Event(), Event()
 
     def hold(row):
@@ -326,11 +339,7 @@ def test_a_late_handoff_cannot_change_the_finished_recording(road, tmp_path, mon
 
     monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.05)
     road.hub.subscribe("observation", hold)
-    store = SessionStore(tmp_path)
-    watch = SimpleNamespace(start=lambda *_: None, stop=lambda: None)
-    services = dict(drive_store=store, boards=road.source, alert_watch=watch)
-    drive = service.build(SimpleNamespace(hub=road.hub, service=services.get,
-                                          load_settings=dict, health=None))
+    drive, store = recording
     session = drive.start({"sources": ["boards"]})
     try:
         send(road)
@@ -343,7 +352,6 @@ def test_a_late_handoff_cannot_change_the_finished_recording(road, tmp_path, mon
     finally:
         release.set()
         assert road.feed.idle(2)
-        drive.close()
     assert not road.hub.callback_errors
     assert road.source.status() == stopped()
     assert store.load(session.id) == saved
@@ -440,55 +448,68 @@ def test_mailbox_loss_can_include_an_unchosen_port(road, monkeypatch):
     assert len(road.rows) == 1 and road.rows[0].source.id == "board"
 
 
-def test_a_call_dispatched_before_the_deadline_can_begin_after_it(road, monkeypatch):
-    entered, release = Event(), Event()
-    observe = board_feed._Run.observe
-    wait = Closing.wait
-
-    def dispatched(run, event, heard):
-        entered.set()
-        assert release.wait(5)
-        observe(run, event, heard)
-
-    def after_deadline(closing, timeout):
-        assert timeout == 0.1
-        assert road.source.start("next", {}) == dict(ok=False, reason="Board input is still stopping.")
-        release.set()
-        return wait(closing, timeout)
-
-    monkeypatch.setattr(board_feed._Run, "observe", dispatched)
-    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0)
-    monkeypatch.setattr(Closing, "wait", after_deadline)
-    road.source.start("drive", {})
-    try:
-        send(road)
-        assert entered.wait(2)
-        assert road.source.stop() == stopped(1)
-    finally:
-        release.set()
-    assert road.feed.idle(2) and not road.rows
-
-
-def test_a_call_that_has_not_reached_the_road_when_the_wait_ends_counts_as_lost(road, monkeypatch):
+@pytest.mark.parametrize("point, stored, lost", [
+    ("returned", 1, 0), ("between", 0, 1), ("dispatched", 0, 1), ("publishing", 1, 0),
+])
+def test_saved_loss_at_each_stage_of_one_call(road, recording, monkeypatch, point, stored, lost):
     entered, release = Event(), Event()
     observe = board_feed._Run.observe
 
-    def held(run, event, heard):
+    def pause():
         entered.set()
-        assert release.wait(5)
-        observe(run, event, heard)
+        assert release.wait(10)
 
-    monkeypatch.setattr(board_feed._Run, "observe", held)
+    def handler(run, event, heard):
+        if point in ("dispatched", "between"):
+            pause()
+        observe(run, event, heard)
+        if point == "returned":
+            pause()
+
+    monkeypatch.setattr(board_feed._Run, "observe", handler)
     monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0)
-    road.source.start("drive", {})
+    drive, store = recording
+    session = drive.start({"sources": ["boards"]})
+    run = road.source._run
+    if point == "publishing":
+        road.hub.subscribe("observation", lambda row: pause())
+    if point == "between":
+        # Let the handler return just as stop asks the feed for its final count.
+        state = Listening.state
+        in_flight = Closing.in_flight.fget
+
+        def read(count, obj):
+            if run.stopped:
+                release.set()
+                assert road.feed.idle(5)
+            return count(obj)
+
+        monkeypatch.setattr(Closing, "in_flight", property(lambda c: read(in_flight, c)))
+        monkeypatch.setattr(Listening, "state", lambda listening: read(state, listening))
+
     try:
         send(road)
-        assert entered.wait(2)
-        assert road.source.stop() == stopped(1)
+        assert entered.wait(5)
+        if point == "publishing":
+            with pytest.raises(RuntimeError, match=r"^boards did not stop\.$"):
+                drive.stop(session.id, keep=True)
+        else:
+            drive.stop(session.id, keep=True)
+        saved = store.load(session.id)
+        assert len(store.read(session.id, "observations", 0, 2).rows) == stored
+        assert (saved.counts["rows"], saved.counts["dropped"]) == (stored, lost)
+        if point == "between":
+            assert release.is_set()
+        assert run.listening.state().calls == 1
+        assert run.unsettled == (point == "publishing")
+        if point == "publishing":
+            assert any(w.text == "Recording may be incomplete." for w in saved.warnings)
     finally:
         release.set()
-    assert road.feed.idle(2) and not road.rows
-    assert road.source.status() == stopped(1)
+        assert road.feed.idle(5)
+    assert run.listening.state().calls == 1
+    assert store.load(session.id) == saved
+    assert road.source.status() == stopped(lost)
 
 
 def test_a_draining_passive_capture_refuses_start_but_answers_status(road, monkeypatch):
@@ -513,6 +534,75 @@ def test_a_draining_passive_capture_refuses_start_but_answers_status(road, monke
     assert len(road.rows) == 3 and all(row.session_id is None for row in road.rows)
     assert road.source.start("next", {})["running"]
     assert road.source.stop() == stopped()
+
+
+def test_four_publishers_account_for_every_row_at_ten_random_stops(road, recording, monkeypatch):
+    drive, store = recording
+    events = (typed("ap_found", AP), typed("ap_found", dict(index=1, run=1, ssid="no address")))
+    observe = board_feed._Run.observe
+    random = Random(61)
+    per_thread = 5000
+
+    def publish(session):
+        start.wait(10)
+        for seq in range(1, per_thread + 1):
+            road.feed.publish(events[seq % 2], replace(HEARD, session=session, seq=seq), "")
+
+    def hold(run, event, heard):
+        nonlocal delivered
+        observe(run, event, heard)
+        delivered += 1
+        if delivered == cut:
+            reached.set()
+            assert release.wait(30)
+
+    monkeypatch.setattr(board_feed._Run, "observe", hold)
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0)
+    for session in range(2, 5):
+        road.feed.open(session)
+    with ThreadPoolExecutor(4) as pool:
+        for cut in random.sample(range(2, 1000), 10):
+            start, reached, release = Barrier(4), Event(), Event()
+            delivered = 0
+            session = drive.start({"sources": ["boards"], "row_policy": "full"})
+            try:
+                list(pool.map(publish, range(1, 5)))
+                assert reached.wait(10)
+                drive.stop(session.id, keep=True)
+            finally:
+                release.set()
+            assert road.feed.idle(5)
+            saved = store.load(session.id)
+            stored = len(store.read(session.id, "observations", 0, 4 * per_thread).rows)
+            status = road.source.status()
+            assert saved.counts["rows"] == stored
+            assert saved.counts["dropped"] == status["lost"]
+            assert stored + status["dropped"] == cut
+            assert stored + status["dropped"] + status["lost"] == 4 * per_thread
+
+
+def test_two_stop_requests_keep_the_source_busy_until_the_result(road, monkeypatch):
+    road.source.start(None, {})
+    run = road.source._run
+    stop = run.stop
+    ready, release = Barrier(3), Event()
+
+    def waiting():
+        ready.wait(5)
+        assert release.wait(10)
+        stop()
+
+    monkeypatch.setattr(run, "stop", waiting)
+    with ThreadPoolExecutor(2) as pool:
+        stops = [pool.submit(road.source.stop) for _ in range(2)]
+        try:
+            ready.wait(5)
+            assert road.source.status() == dict(stopped(), busy=True,
+                                                reason="Board input is still stopping.")
+        finally:
+            release.set()
+        assert [future.result(5) for future in stops] == [stopped(), stopped()]
+    assert road.source.status() == stopped()
 
 
 def test_a_reader_cannot_orphan_its_own_listening(road):

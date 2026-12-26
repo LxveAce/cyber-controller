@@ -103,7 +103,7 @@ def nothing(event: Event, heard: Heard) -> None:
 def state(**given) -> HandlerState:
     """A state with every count at nought but for what the test gives."""
     values = dict(waiting=0, waiting_bytes=0, dropped=0, raw_dropped=0, late=0, lost=0,
-                  failed=0, in_flight=0, slowest_ms=0.0, raw=False)
+                  calls=0, failed=0, in_flight=0, slowest_ms=0.0, raw=False)
     return HandlerState(**{**values, **given})
 
 
@@ -165,6 +165,27 @@ def test_every_class_an_inline_handler_names_is_under_board_said(feed, types):
         feed.on(nothing, *types, name="inline")
 
 
+@pytest.mark.parametrize("queue", [0, 2])
+def test_calls_count_dispatches_even_before_the_handler_returns(feed, held, queue):
+    gate = held()
+    listening = feed.on(gate, Ready, name="counted", queue=queue,
+                        at_close=AtClose.DRAIN if queue else None)
+    assert listening.state().calls == 0
+    reader = threading.Thread(target=feed.publish, args=(ready(), heard(1, 1), ""))
+    reader.start()
+    try:
+        assert gate.entered.wait(PATIENCE)
+        assert listening.state().calls == 1
+        closing = listening.close(0)
+        assert closing.in_flight == 1 and listening.state().calls == 1
+    finally:
+        gate.free.set()
+        reader.join(PATIENCE)
+    assert closing.wait(PATIENCE)
+    feed.publish(ready(), heard(1, 2), "")
+    assert listening.state().calls == 1
+
+
 def test_a_board_said_class_made_here_is_handled_inline(feed):
     got = []
     listening = feed.on(lambda event, heard: got.append((event, heard, threading.get_ident())),
@@ -176,7 +197,7 @@ def test_a_board_said_class_made_here_is_handled_inline(feed):
     assert got == [(said, heard(1, 1), threading.get_ident())]
     assert listening.name == "said"
     assert listening.state() == dataclasses.replace(
-        state(name="said", queue=0, at_close=None), slowest_ms=listening.state().slowest_ms)
+        state(name="said", queue=0, at_close=None, calls=1), slowest_ms=listening.state().slowest_ms)
 
 
 def test_a_sighting_never_reaches_an_inline_handler(feed):
@@ -258,7 +279,7 @@ def test_a_held_mailbox_never_holds_the_reader(feed, held):
     assert said == [10_001]
     assert box.state() == state(name="slow", queue=8, at_close=AtClose.DROP, waiting=8,
                                 waiting_bytes=7 * weighed(seen()) + weighed(ready()),
-                                dropped=10_001 - 1 - 8, in_flight=1)
+                                dropped=10_001 - 1 - 8, calls=1, in_flight=1)
     assert slow.got == [1]
 
 
@@ -296,12 +317,12 @@ def test_a_full_mailbox_lets_its_oldest_go_and_counts_it(feed, held):
         feed.publish(seen(), heard(1, seq), "")
 
     assert box.state() == state(name="slow", queue=3, at_close=AtClose.DRAIN, waiting=3,
-                                waiting_bytes=3 * weighed(seen()), dropped=3, in_flight=1)
+                                waiting_bytes=3 * weighed(seen()), dropped=3, calls=1, in_flight=1)
     slow.free.set()
     assert feed.idle(PATIENCE)
     assert slow.got == [1, 5, 6, 7]
     assert counts(box) == dataclasses.asdict(
-        state(name="slow", queue=3, at_close=AtClose.DRAIN, dropped=3))
+        state(name="slow", queue=3, at_close=AtClose.DRAIN, dropped=3, calls=4))
 
 
 def test_a_thread_can_ask_whether_it_is_inside_one_of_the_feeds_handlers(feed, held):
@@ -530,7 +551,7 @@ def test_a_draining_close_hands_a_willing_reader_everything_that_waits(feed, hel
     assert feed.handlers() == ()
     feed.publish(seen(), heard(1, 8), "")
     assert gate.got[-1] == 7, "a closed listening was given a record"
-    assert counts(box) == dataclasses.asdict(state(name="drains", queue=16,
+    assert counts(box) == dataclasses.asdict(state(name="drains", queue=16, calls=7,
                                                    at_close=AtClose.DRAIN))
 
 
@@ -548,7 +569,7 @@ def test_a_close_cannot_wait_out_a_reader_held_inside_a_call(feed, held):
     assert time.monotonic() - began < PATIENCE / 2
     assert (closing.lost, closing.in_flight, closing.resolved, closing.names) == (
         4, 1, False, ("held",))
-    assert feed.handlers() == (state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4,
+    assert feed.handlers() == (state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4, calls=1,
                                      in_flight=1),)
     assert closing.wait(0.01) is False
     assert box.close() is closing
@@ -560,7 +581,7 @@ def test_a_close_cannot_wait_out_a_reader_held_inside_a_call(feed, held):
     assert gate.got == [1]
     assert feed.handlers() == ()
     assert counts(box) == dataclasses.asdict(
-        state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4))
+        state(name="held", queue=16, at_close=AtClose.DRAIN, lost=4, calls=1))
 
 
 def test_a_freed_call_that_raises_is_counted_as_failed(feed, held):
@@ -801,7 +822,7 @@ def test_two_listenings_that_share_a_name_each_give_their_own_state(feed, held):
     assert done.wait(PATIENCE)
 
     assert first.state() == state(name="same", queue=2, at_close=AtClose.DROP, waiting=2,
-                                  waiting_bytes=2 * weighed(seen()), dropped=2, in_flight=1)
+                                  waiting_bytes=2 * weighed(seen()), dropped=2, calls=1, in_flight=1)
     assert (second.state().at_close, second.state().waiting, second.state().dropped) == (
         AtClose.DRAIN, 0, 0)
     assert [each.name for each in feed.handlers()] == ["same", "same"]
@@ -978,7 +999,7 @@ def test_a_line_that_one_mailbox_has_no_room_for_is_left_out_and_counted(feed, k
     assert [seq for seq, _ in got] == [1, 2, 3], "the record is handed over with or without"
     assert got[0][1] is most and got[1][1] is None and got[2][1] == "a short line"
     assert counts(box) == dataclasses.asdict(
-        state(name="box", queue=4, at_close=AtClose.DRAIN, raw=True, raw_dropped=1))
+        state(name="box", queue=4, at_close=AtClose.DRAIN, raw=True, raw_dropped=1, calls=3))
 
 
 def test_lines_and_records_wait_within_one_bound_and_a_line_gives_way_first(
@@ -996,12 +1017,12 @@ def test_lines_and_records_wait_within_one_bound_and_a_line_gives_way_first(
         feed.publish(seen(), heard(1, seq), long)
 
     assert box.state() == state(name="slow", queue=100, at_close=AtClose.DRAIN, raw=True,
-                                waiting=15, waiting_bytes=10 * both + 5 * one, raw_dropped=5,
+                                waiting=15, waiting_bytes=10 * both + 5 * one, raw_dropped=5, calls=1,
                                 in_flight=1)
     feed.publish(seen(), heard(1, 17), long)
     assert box.state() == state(name="slow", queue=100, at_close=AtClose.DRAIN, raw=True,
                                 waiting=15, waiting_bytes=10 * both + 5 * one, dropped=1,
-                                raw_dropped=5, in_flight=1), "no record went to make room"
+                                raw_dropped=5, calls=1, in_flight=1), "no record went to make room"
     slow.free.set()
     assert feed.idle(PATIENCE)
     assert slow.got == [1, *range(3, 18)]
@@ -1021,7 +1042,7 @@ def test_a_record_pushed_out_of_a_full_mailbox_gives_back_the_room_of_its_line(f
 
     assert box.state() == state(name="slow", queue=2, at_close=AtClose.DRAIN, raw=True,
                                 waiting=2, waiting_bytes=weighed(seen()) + weighed(seen(), big),
-                                dropped=1, raw_dropped=1, in_flight=1)
+                                dropped=1, raw_dropped=1, calls=1, in_flight=1)
     slow.free.set()
     assert feed.idle(PATIENCE)
     assert list(zip(slow.got, slow.lines, strict=True)) == [(1, "first"), (3, None), (4, big)]
@@ -1183,7 +1204,7 @@ def test_two_sessions_inside_one_handler_are_two_calls_in_flight(feed):
             reader.join(PATIENCE)
 
     assert not any(reader.is_alive() for reader in readers)
-    assert counts(said) == dataclasses.asdict(state(name="said", queue=0, at_close=None))
+    assert counts(said) == dataclasses.asdict(state(name="said", queue=0, at_close=None, calls=2))
 
 
 def test_the_slowest_call_is_kept(feed, held):
@@ -1230,7 +1251,7 @@ def test_a_heard_and_a_state_cannot_be_changed_and_hold_no_dict():
         "session", "seq", "port", "firmware", "link", "at", "wall"]
     assert [field.name for field in dataclasses.fields(HandlerState)] == [
         "name", "queue", "at_close", "raw", "waiting", "waiting_bytes", "dropped",
-        "raw_dropped", "late", "lost", "failed", "in_flight", "slowest_ms"]
+        "raw_dropped", "late", "lost", "calls", "failed", "in_flight", "slowest_ms"]
     assert [(kind.name, kind.value) for kind in (*Link, *AtClose)] == [
         ("WIRED", "wired"), ("NODE", "node"), ("DRAIN", "drain"), ("DROP", "drop")]
 

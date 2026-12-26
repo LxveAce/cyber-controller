@@ -1,6 +1,6 @@
 """Forward parsed board sightings to the field hub."""
 
-from threading import Lock, RLock
+from threading import Condition, Lock, RLock
 from time import monotonic
 
 from src.core.field.codec import identifier, sequence
@@ -65,8 +65,9 @@ class _Run:
         self.session_id = session_id
         self.ports = ports
         self.dropped = 0
-        self.begun = self.done = 0
-        self.gate = Lock()
+        self.decided = 0
+        self.gate = Condition()
+        self.publishing = False
         self.stop_lock = Lock()
         self.stop_requests = 0
         self.stopped = False
@@ -76,31 +77,31 @@ class _Run:
                                  name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN)
 
     def observe(self, event, heard):
-        if self.ports is not None and heard.port not in self.ports:
-            return
-        if heard.firmware in (DRAGON, QUARTERMASTER):
-            return
-        if isinstance(event, ApSeen) and event.rogue:
-            return
-        self.begun += 1
-        try:
-            item = (None if isinstance(event, ApListed)
-                    else _observation(event, heard, self.session_id))
-        except (ValueError, TypeError):
-            item = None
+        skip = ((self.ports is not None and heard.port not in self.ports)
+                or heard.firmware in (DRAGON, QUARTERMASTER)
+                or (isinstance(event, ApSeen) and event.rogue))
+        item = None
+        if not skip and not isinstance(event, ApListed):
+            try:
+                item = _observation(event, heard, self.session_id)
+            except (ValueError, TypeError):
+                item = None
         with self.gate:
             if self.stopped:
                 return
-            self.done += 1
+            self.decided += 1
+            if skip:
+                return
             if item is None:
                 self.dropped += 1
-            else:
-                self.hub.publish("observation", item)
-
-    def mailbox_loss(self):
-        # The feed counts losses before we can filter ports, so this is an upper bound.
-        state = self.listening.state()
-        return state.dropped + state.late
+                return
+            self.publishing = True
+        try:
+            self.hub.publish("observation", item)
+        finally:
+            with self.gate:
+                self.publishing = False
+                self.gate.notify_all()
 
     def stop(self):
         with self.stop_lock:
@@ -108,26 +109,22 @@ class _Run:
                 return
             deadline = monotonic() + DRAIN_SECONDS
             closing = self.listening.close(DRAIN_SECONDS)
-            lost = self.mailbox_loss() + closing.lost
-            if self.gate.acquire(timeout=max(0, deadline - monotonic())):
-                try:
-                    self.stopped = True
-                finally:
-                    self.gate.release()
-                # The feed can dispatch a call just before observe increments begun.
-                closing.wait(0.1)
-                self.lost = lost + max(self.begun - self.done, closing.in_flight)
-            else:
-                # Only the recorder knows whether it accepted the row inside publish.
+            with self.gate:
                 self.stopped = True
-                self.unsettled = True
-                self.lost = lost
+                # A handoff has already used its decision. Only the recorder knows
+                # whether it was saved, so a timeout adds uncertainty but no loss.
+                self.unsettled = not self.gate.wait_for(
+                    lambda: not self.publishing, timeout=max(0, deadline - monotonic()))
+            state = self.listening.state()
+            self.lost = state.dropped + state.late + closing.lost + (state.calls - self.decided)
 
     def status(self, running):
         lost = self.lost
         if lost is None:
-            lost = self.mailbox_loss()
-        settling = self.unsettled and self.gate.locked()
+            # Losses before port selection can include another board's rows.
+            state = self.listening.state()
+            lost = state.dropped + state.late
+        settling = self.unsettled and self.publishing
         return dict(ok=not settling,
                     reason="A board row was still being saved." if settling else "",
                     running=running, session_id=self.session_id if running else None,

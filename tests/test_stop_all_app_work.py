@@ -704,9 +704,7 @@ def test_a_drive_stopped_as_stop_all_comes_does_not_upload_its_files(field, tmp_
     )
     drive = field.drive
     session = drive.start({"sources": ["boards"]})
-    observe, = field.observers
-    observe(SimpleNamespace(event_type="ap_found", data={"bssid": "02:00:00:00:00:AB", "rssi": -50}),
-            "board")
+    field.ingestor.publish("ap_found", {"bssid": "02:00:00:00:00:AB", "rssi": -50})
     ctx = context(uploads=queue, drive=drive)
     active = drive._active
     finish = active.finish
@@ -1292,9 +1290,7 @@ def test_drive_stop_request_keeps_its_export_after_stop_all(
 
     try:
         session = ws.post("/api/drive/sessions", {"sources": ["boards"]}).json
-        observe, = field.observers
-        observe(SimpleNamespace(event_type="ap_found", data={"bssid": "02:00:00:00:00:AB",
-                                                            "rssi": -50}), "board")
+        field.ingestor.publish("ap_found", {"bssid": "02:00:00:00:00:AB", "rssi": -50})
         target = {"body": drive_api._body, "admission": drive._uploads.admit,
                   "finish": drive._active.finish, "offer": queue.offer}[point]
         # The queue stop can finish while the drive stop waits for the person saving it.
