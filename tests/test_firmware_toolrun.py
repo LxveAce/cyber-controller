@@ -735,6 +735,22 @@ def test_a_file_that_was_not_checked_starts_no_tool(work, witness, add):
     refused_and_let_go(work, witness, NOT_CHECKED)
 
 
+def test_a_name_that_only_compares_as_equal_is_another_file(work, witness):
+    work.add("kernel")
+    # A Kelvin sign. Path takes it for the letter k on Windows, and the file system does not.
+    (work.folder / "\u212aernel.bin").write_bytes(b"")
+
+    refused_and_let_go(work, witness, NOT_CHECKED)
+
+
+def test_a_folder_whose_name_only_compares_as_equal_is_another_folder(work, witness, tmp_path):
+    (tmp_path / "wor\u212a").mkdir()
+    for role in list(work.files):
+        work.add(role, tmp_path / "wor\u212a")
+
+    refused_and_let_go(work, witness, NOT_CHECKED if os.name == "nt" else NOT_SEEN)
+
+
 @pytest.mark.parametrize("place", ["", "work-of-another"])
 def test_a_file_outside_the_folder_starts_no_tool(work, witness, tmp_path, place):
     (tmp_path / place).mkdir(exist_ok=True)

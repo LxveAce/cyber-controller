@@ -176,14 +176,21 @@ def _look_at(folder: object, files: Mapping[str, admission.Staged]) -> None:
         if not closed:
             raise _NotAsChecked(_NOT_CLOSED)
         top = Path(os.path.abspath(folder.path))
-        checked = {Path(os.path.abspath(staged.path)) for staged in files.values()}
+        checked = [Path(os.path.abspath(staged.path)) for staged in files.values()]
         if not all(path.is_relative_to(top) for path in checked):
             raise _NotAsChecked(_NOT_SEEN)
-        if not checked.issuperset(_files_under(top)):
-            raise _NotAsChecked(_NOT_CHECKED)
+        for found in _files_under(top):
+            if not any(_is_the_file(found, path) for path in checked):
+                raise _NotAsChecked(_NOT_CHECKED)
     except OSError as error:
         log.warning("the folder of a write could not be looked at", exc_info=True)
         raise _NotAsChecked(_NOT_SEEN) from error
+
+
+def _is_the_file(found: Path, checked: Path) -> bool:
+    """Whether both paths name one file. On Windows two that compare as equal can be two files: a
+    folder can tell case apart, and Path folds signs that the file system keeps apart."""
+    return found == checked and os.path.samestat(os.lstat(found), os.lstat(checked))
 
 
 def _files_under(folder: Path) -> Iterator[Path]:
