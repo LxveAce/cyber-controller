@@ -15,7 +15,9 @@ import ast
 import tomllib
 from collections import Counter, deque
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -196,8 +198,8 @@ def _parameters(function, method: bool) -> tuple[list[str], list[str]]:
 
 
 class _Walk(ast.NodeVisitor):
-    def __init__(self, rel: str, tree: ast.Module, passed_on: dict, methods: dict):
-        self.rel, self.module, self.passed_on = rel, _Module(tree), passed_on
+    def __init__(self, rel: str, module: _Module, passed_on: dict, methods: dict):
+        self.rel, self.module, self.passed_on = rel, module, passed_on
         self.methods = methods
         self.stack: list[ast.AST] = []
         self.shown: list[Shown] = []
@@ -337,11 +339,12 @@ def sweep(sources: dict[str, str]) -> tuple[list[Shown], dict[tuple, PassedOn]]:
             methods.setdefault(cls.name, set()).update(
                 node.name for node in cls.body
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    modules = {rel: _Module(tree) for rel, tree in trees.items()}
     passed_on: dict[tuple, PassedOn] = {}
     while True:
         shown, passing = [], {}
         for rel, tree in trees.items():
-            walk = _Walk(rel, tree, passed_on, methods)
+            walk = _Walk(rel, modules[rel], passed_on, methods)
             walk.visit(tree)
             shown += walk.shown
             passing.update(walk.passing)
@@ -350,9 +353,12 @@ def sweep(sources: dict[str, str]) -> tuple[list[Shown], dict[tuple, PassedOn]]:
         passed_on = passing
 
 
-def _sources() -> dict[str, str]:
-    return {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
-            for path in sorted((ROOT / "src").rglob("*.py"))}
+@cache
+def _sources() -> MappingProxyType:
+    return MappingProxyType({
+        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "src").rglob("*.py"))
+    })
 
 
 def unlisted(shown: list[Shown], known=KNOWN) -> list[Shown]:
@@ -445,9 +451,12 @@ def _modules(sources: dict[str, str]) -> dict[str, str]:
 def _module_named(text: str, modules: dict[str, str]) -> str | None:
     """The longest module *text* begins with: ``src.ui.qt.main_window:launch_qt`` names
     ``src.ui.qt.main_window``."""
-    return max((name for name in modules
-                if text == name or text.startswith((name + ".", name + ":"))),
-               key=len, default=None)
+    name = text.partition(":")[0]
+    while name:
+        if name in modules:
+            return name
+        name = name.rpartition(".")[0]
+    return None
 
 
 def _with_packages(name: str, modules: dict[str, str]) -> list[str]:

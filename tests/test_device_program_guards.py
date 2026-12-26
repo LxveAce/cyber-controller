@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
 import conftest
 import pytest
@@ -540,7 +541,8 @@ def _names_from_elsewhere() -> dict:
     }
 
 
-def _programs_of_the_app():
+@pytest.fixture(scope="module")
+def programs_of_the_app():
     """Map programs to example files and flag files with unlisted dynamic lookups."""
     elsewhere = _names_from_elsewhere()
     names, unlisted, looked_up_elsewhere = {}, [], set()
@@ -556,14 +558,15 @@ def _programs_of_the_app():
                 unlisted.append(f"{file}:{unsaid[0]}")
         for name in named:
             names.setdefault(conftest._program(name), file)
-    return names, unlisted, sorted(set(elsewhere) - looked_up_elsewhere)
+    stale = tuple(sorted(set(elsewhere) - looked_up_elsewhere))
+    return MappingProxyType(names), tuple(unlisted), stale
 
 
-def test_every_program_the_app_can_start_is_refused_or_known_to_reach_nothing():
+def test_every_program_the_app_can_start_is_refused_or_known_to_reach_nothing(programs_of_the_app):
     """Each program, including those chosen from tables, must be blocked or explicitly listed
     as harmless.
     """
-    names, unlisted, stale = _programs_of_the_app()
+    names, unlisted, stale = programs_of_the_app
     unknown = {name: file for name, file in names.items()
                if name not in conftest._DEVICE_TOOLS and name not in REACHES_NOTHING}
 
@@ -574,9 +577,9 @@ def test_every_program_the_app_can_start_is_refused_or_known_to_reach_nothing():
     assert not set(REACHES_NOTHING) & set(conftest._DEVICE_TOOLS), "a program is one or the other"
 
 
-def test_the_names_that_reach_nothing_are_names_the_app_has():
+def test_the_names_that_reach_nothing_are_names_the_app_has(programs_of_the_app):
     """Remove unused exceptions from the guard."""
-    names, _unlisted, _stale = _programs_of_the_app()
+    names, _unlisted, _stale = programs_of_the_app
 
     assert set(REACHES_NOTHING) <= set(names), sorted(set(REACHES_NOTHING) - set(names))
 
@@ -690,9 +693,9 @@ def drive_writes_in(source: str) -> tuple[list, list]:
     for function in ast.walk(ast.parse(source)):
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        named = {node.id for node in ast.walk(function) if isinstance(node, ast.Name)} | {
-            node.attr for node in ast.walk(function) if isinstance(node, ast.Attribute)}
-        if not _OF_A_DRIVE & named:
+        if not any((isinstance(node, ast.Name) and node.id in _OF_A_DRIVE)
+                   or (isinstance(node, ast.Attribute) and node.attr in _OF_A_DRIVE)
+                   for node in ast.walk(function)):
             continue
         for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
             called = call.func

@@ -5,6 +5,7 @@ no private name, so only a test can say no.
 from __future__ import annotations
 
 import ast
+from functools import cache
 from pathlib import Path
 
 from tests import test_serial_writer_inventory as inventory
@@ -35,9 +36,10 @@ def _names_the_port_library(tree: ast.AST) -> bool:
     return False
 
 
-def _importers() -> set[str]:
-    return {path.relative_to(SRC).as_posix() for path in SRC.rglob("*.py")
-            if _names_the_port_library(ast.parse(path.read_text(encoding="utf-8")))}
+@cache
+def _importers() -> frozenset[str]:
+    return frozenset(path.relative_to(SRC).as_posix() for path in SRC.rglob("*.py")
+                     if _names_the_port_library(ast.parse(path.read_text(encoding="utf-8"))))
 
 
 def test_only_the_named_modules_import_the_port_library():

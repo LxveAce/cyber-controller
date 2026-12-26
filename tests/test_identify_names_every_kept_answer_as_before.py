@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+from functools import cache
 from pathlib import Path
 
 from src.core.handshake import probe_device
@@ -40,13 +41,21 @@ class _Board:
 
 
 def kept_texts():
+    for lines in _answers():
+        yield list(lines)
+
+
+@cache
+def _answers():
     """Every list or tuple of strings written in the tests: the answers boards gave, and more."""
+    answers = []
     for path in sorted(TESTS.rglob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, (ast.List, ast.Tuple)) and node.elts
                     and all(isinstance(e, ast.Constant) and isinstance(e.value, str)
                             for e in node.elts)):
-                yield [e.value for e in node.elts]
+                answers.append(tuple(e.value for e in node.elts))
+    return tuple(answers)
 
 
 def digest(lines: list[str]) -> str:

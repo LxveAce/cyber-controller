@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import cache
 from pathlib import Path
 
 from tests.rows_loader import Rows
@@ -51,9 +52,11 @@ def _reads(path: Path) -> bool:
         for node in ast.walk(ast.parse(text)))
 
 
-def _readers() -> set[str]:
-    return {path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "src").rglob("*"))
-            if path.suffix in (".py", ".js", ".html") and path.is_file() and _reads(path)}
+@cache
+def _readers() -> frozenset[str]:
+    return frozenset(path.relative_to(ROOT).as_posix()
+                     for path in sorted((ROOT / "src").rglob("*"))
+                     if path.suffix in (".py", ".js", ".html") and path.is_file() and _reads(path))
 
 
 def test_only_listed_readers_use_what_a_board_says_of_itself():

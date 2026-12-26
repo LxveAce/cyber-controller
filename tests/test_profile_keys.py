@@ -6,7 +6,9 @@ from __future__ import annotations
 import ast
 import copy
 import re
+from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from conftest import PROFILES_DIR
@@ -115,6 +117,7 @@ def test_a_key_for_people_is_read_by_nobody_and_is_found_nowhere():
     assert keys_not_read("fw", profile) == set()
 
 
+@cache
 def the_source_but_the_table() -> str:
     """Every Python file of ``src``, with the lines of the table itself left out."""
     texts = []
@@ -161,7 +164,8 @@ READERS = {
 }
 
 
-def functions_of_the_core() -> dict:
+@cache
+def functions_of_the_core() -> MappingProxyType:
     """The source of each function of ``src.core``, by module and name."""
     found = {}
 
@@ -176,7 +180,7 @@ def functions_of_the_core() -> dict:
     for path in sorted((SRC / "core").glob("*.py")):
         text = path.read_text(encoding="utf-8")
         walk(ast.parse(text), path.stem, "", text)
-    return found
+    return MappingProxyType(found)
 
 
 def quoted(key: str, text: str) -> bool:

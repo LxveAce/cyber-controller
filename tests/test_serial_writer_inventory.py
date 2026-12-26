@@ -10,7 +10,9 @@ from __future__ import annotations
 import ast
 import json
 from collections import Counter
+from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -126,6 +128,11 @@ COUNTED = _add_rows(_rows_of(__file__), ALLOWED, TWO_WRITES)
 
 
 def _sites():
+    return list(_writer_sites(frozenset(WRITERS)))
+
+
+@cache
+def _writer_sites(writers: frozenset[str]):
     """(file, enclosing function, receiver, writer) for every use of a writer name in src."""
     found = []
     for path in sorted(SRC.rglob("*.py")):
@@ -141,7 +148,7 @@ def _sites():
             visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = _scoped
 
             def visit_Attribute(self, node):
-                if node.attr in WRITERS:
+                if node.attr in writers:
                     found.append((rel, ".".join(scope), ast.unparse(node.value), node.attr))
                 self.generic_visit(node)
 
@@ -149,13 +156,13 @@ def _sites():
                 # getattr(conn, "write_bytes", None) reaches a writer without naming it as one.
                 if (isinstance(node.func, ast.Name) and node.func.id == "getattr"
                         and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
-                        and node.args[1].value in WRITERS):
+                        and node.args[1].value in writers):
                     found.append((rel, ".".join(scope), ast.unparse(node.args[0]),
                                   node.args[1].value))
                 self.generic_visit(node)
 
         Visitor().visit(ast.parse(path.read_text(encoding="utf-8")))
-    return found
+    return tuple(found)
 
 
 def _unexplained(sites):
@@ -274,6 +281,7 @@ def _module_of(path: Path) -> str:
     return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
+@cache
 def _imports():
     """module -> the src modules it imports, anywhere in its body."""
     modules = {_module_of(path): path for path in SRC.rglob("*.py")}
@@ -296,7 +304,8 @@ def _imports():
                 graph[name].update(known(base))
                 for alias in node.names:
                     graph[name].update(known(f"{base}.{alias.name}"))
-    return modules, graph
+    return MappingProxyType(modules), MappingProxyType({
+        name: frozenset(edges) for name, edges in graph.items()})
 
 
 def _reached_from(graph, roots):

@@ -315,9 +315,10 @@ def test_a_target_a_person_removed_is_not_counted_as_gone(full):
 SOURCE = Path(cross_comm.__file__).resolve().parents[1]
 
 
-def _calls_by_function(predicate) -> set[tuple[str, str]]:
-    """Every (file, innermost function) in the app's source with a node that *predicate* takes."""
-    found: set[tuple[str, str]] = set()
+@pytest.fixture(scope="module")
+def calls_by_function():
+    """The files and innermost functions that match each predicate."""
+    found = {predicate: set() for predicate in (_reads_last_seen, _removes, _from_a_pool)}
 
     class Walk(ast.NodeVisitor):
         def __init__(self, name: str) -> None:
@@ -331,13 +332,15 @@ def _calls_by_function(predicate) -> set[tuple[str, str]]:
         visit_AsyncFunctionDef = visit_FunctionDef
 
         def generic_visit(self, node) -> None:
-            if self.inside and predicate(node):
-                found.add((self.name, self.inside[-1]))
+            if self.inside:
+                for predicate, matches in found.items():
+                    if predicate(node):
+                        matches.add((self.name, self.inside[-1]))
             super().generic_visit(node)
 
     for path in sorted(SOURCE.rglob("*.py")):
         Walk(path.relative_to(SOURCE).as_posix()).visit(ast.parse(path.read_text("utf-8")))
-    return found
+    return {predicate: frozenset(matches) for predicate, matches in found.items()}
 
 
 def _reads_last_seen(node) -> bool:
@@ -351,27 +354,28 @@ def _removes(node) -> bool:
         and node.func.attr in ("remove", "pop", "popitem", "clear", "discard"))
 
 
-def test_nothing_removes_a_target_by_its_age():
+def test_nothing_removes_a_target_by_its_age(calls_by_function):
     # The rollups that fade by age keep their own rows, and none of them holds a target.
     fade_by_age = {("core/ble_analyzer.py", "observe"), ("core/ble_analyzer.py", "_evict_stalest"),
                    ("core/drone_watch.py", "_evict_stalest"), ("core/sensing_model.py", "observe"),
                    ("core/sensing_model.py", "_evict_stalest"),
                    ("core/wifi_analyzer.py", "_evict_stalest")}
 
-    reads = _calls_by_function(_reads_last_seen)
-    removes = _calls_by_function(_removes)
+    reads = calls_by_function[_reads_last_seen]
+    removes = calls_by_function[_removes]
 
     assert not hasattr(TargetPool, "prune")
     assert reads & removes == fade_by_age
 
 
-def test_only_a_person_removes_a_target():
-    def from_a_pool(node) -> bool:
-        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr in ("remove", "clear", "pop", "popitem")
-                and "pool" in ast.unparse(node.func.value).lower())
+def _from_a_pool(node) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("remove", "clear", "pop", "popitem")
+            and "pool" in ast.unparse(node.func.value).lower())
 
-    assert _calls_by_function(from_a_pool) == {
+
+def test_only_a_person_removes_a_target(calls_by_function):
+    assert calls_by_function[_from_a_pool] == {
         ("ui/qt/cross_comm_tab.py", "_on_clear_pool"), ("ui/qt/device_dashboard.py", "_clear_pool"),
         ("ui/qt/targets_tab.py", "_on_clear"), ("ui/web/app.py", "api_target_remove"),
         ("ui/web/app.py", "api_targets_clear")}
