@@ -11,7 +11,6 @@ from src.core.field.drive import DriveSession
 from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
-from src.core.field.security import SecurityLabel
 from src.core.field.source import FileKind
 
 from .store import SessionStore
@@ -19,7 +18,7 @@ from .store import SessionStore
 _LIMIT = 120_000
 _BANDS = ("2.4", "5", "6")
 _SCORES = {"Open": 0, "WEP": 5, "WPA": 25, "WPA2": 70, "WPA2/3": 88,
-           "WPA3": 100, "OWE": 80, "EAP": 100, "Unknown": 0}
+           "WPA3": 100, "OWE": 80, "EAP": 100, "WAPI": 0, "Unknown": 0}
 _GRADES = ((85, "A"), (72, "B"), (58, "C"), (42, "D"), (0, "F"))
 _BINS = ((-50, "≥ -50"), (-60, "-60 to -51"), (-70, "-70 to -61"),
          (-80, "-80 to -71"), (-90, "-90 to -81"), (-127, "< -90"))
@@ -127,11 +126,11 @@ class _Report:
                 self.placed[obs.address] = obs
 
     def _classify(self, obs: Observation):
-        auth = obs.auth.upper()
-        mode = SecurityLabel.of(obs.auth).report_mode
+        label = obs.security
+        mode = label.report_mode
         self.modes[mode] += 1
-        wps = "WPS" in auth
-        tkip = "TKIP" in auth and "CCMP" not in auth and mode not in ("WEP", "WPA")
+        wps = label.wps
+        tkip = label.tkip_without_ccmp and mode not in ("WEP", "WPA")
         self.wps += wps
         self.tkip += tkip
         self.unnamed += not obs.name.strip()

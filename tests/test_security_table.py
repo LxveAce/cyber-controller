@@ -36,7 +36,7 @@ LABELS = [
     ("OWE", Security.WPA3, "OWE", "OWE", False, "unknown"),
     ("[WPA2-EAP-CCMP][ESS]", Security.ENTERPRISE, "EAP", "WPA2", False, "strong"),
     ("WPA2_ENTERPRISE", Security.ENTERPRISE, "EAP", "WPA2_ENTERPRISE", False, "strong"),
-    ("WPA3_ENT_192", Security.ENTERPRISE, "WPA3", "WPA3_ENT_192", False, "strong"),
+    ("WPA3_ENT_192", Security.ENTERPRISE, "EAP", "WPA3_ENT_192", False, "strong"),
     ("", Security.UNKNOWN, "Unknown", "", False, "unknown"),
     ("unknown", Security.UNKNOWN, "Unknown", "unknown", False, "unknown"),
     ("Misc [LE]", Security.UNKNOWN, "Unknown", "Misc [LE]", False, "unknown"),
@@ -51,13 +51,13 @@ LABELS = [
     ("[WPA3_PSK]", Security.WPA3, "WPA3", "[WPA3_PSK]", False, "strong"),
     ("[WPA3]", Security.WPA3, "WPA3", "WPA3", False, "strong"),
     ("[WPA2_WPA3_PSK]", Security.WPA3, "WPA2/3", "[WPA2_WPA3_PSK]", False, "strong"),
-    ("[WAPI_PSK]", Security.WAPI, "Unknown", "[WAPI_PSK]", False, "unknown"),
+    ("[WAPI_PSK]", Security.WAPI, "WAPI", "[WAPI_PSK]", False, "unknown"),
     ("WPA", Security.WPA, "WPA", "WPA", False, "weak"),
     ("WPA3", Security.WPA3, "WPA3", "WPA3", False, "strong"),
     ("WPA/WPA2 Mixed", Security.WPA2, "WPA2", "WPA/WPA2 Mixed", False, "strong"),
     ("WPA2 Enterprise", Security.ENTERPRISE, "EAP", "WPA2 Enterprise", False, "strong"),
     ("WPA3 Enterprise", Security.ENTERPRISE, "EAP", "WPA3 Enterprise", False, "strong"),
-    ("WAPI", Security.WAPI, "Unknown", "WAPI", False, "unknown"),
+    ("WAPI", Security.WAPI, "WAPI", "WAPI", False, "unknown"),
     ("Unknown", Security.UNKNOWN, "Unknown", "Unknown", False, "unknown"),
     ("none", Security.OPEN, "Open", "none", True, "open"),
     ("opn", Security.UNKNOWN, "Unknown", "opn", False, "unknown"),
@@ -78,7 +78,7 @@ LABELS = [
     (" ", Security.UNKNOWN, "Unknown", " ", False, "unknown"),
     ("OPN", Security.UNKNOWN, "Unknown", "OPN", False, "unknown"),
     ("ESS", Security.UNKNOWN, "Unknown", "ESS", False, "unknown"),
-    ("WAPI_PSK", Security.WAPI, "Unknown", "WAPI_PSK", False, "unknown"),
+    ("WAPI_PSK", Security.WAPI, "WAPI", "WAPI_PSK", False, "unknown"),
     ("RSN-OWE", Security.WPA3, "OWE", "RSN-OWE", False, "strong"),
     ("EAP", Security.ENTERPRISE, "EAP", "EAP", False, "unknown"),
     ("garbage", Security.UNKNOWN, "Unknown", "garbage", False, "unknown"),
@@ -107,7 +107,7 @@ def test_label_readers(text, meaning, mode, summary, opened, grade):
 
 
 ESP = {
-    -1: "[RSN-{cipher}]",
+    -1: "[UNKNOWN]",
     0: "",
     1: "[WEP]",
     2: "[WPA-PSK-{cipher}]",
@@ -116,7 +116,7 @@ ESP = {
     5: "[WPA2-EAP-{cipher}]",
     6: "[RSN-SAE-{cipher}]",
     7: "[WPA2-PSK-{cipher}][RSN-SAE-{cipher}]",
-    8: "[WEP]",
+    8: "[WAPI-PSK-{cipher}]",
     9: "[RSN-OWE-{cipher}]",
     10: "[WPA2-EAP-{cipher}]",
     11: "[RSN-SAE-{cipher}]",
@@ -125,9 +125,9 @@ ESP = {
     14: "[WPA2-EAP-{cipher}]",
     15: "[WPA2-EAP-{cipher}]",
     16: "[WPA-EAP-{cipher}]",
-    17: "[RSN-{cipher}]",
-    18: "[RSN-{cipher}]",
-    19: "[RSN-{cipher}]",
+    17: "[UNKNOWN]",
+    18: "[UNKNOWN]",
+    19: "[UNKNOWN]",
 }
 CIPHERS = {0: "CCMP", 3: "TKIP", 4: "CCMP", 5: "CCMP+TKIP", 8: "GCMP", 9: "GCMP-256", 99: "CCMP"}
 
@@ -203,7 +203,7 @@ def test_suite_limit_keeps_whole_tokens_and_suffix(protocol, last):
 
 # A blank summary keeps the writer's exact text, including its cipher and suffix.
 READERS = {
-    -1: ("WPA2", "", "strong"),
+    -1: ("Unknown", "", "unknown"),
     0: ("Open", "", "open"),
     1: ("WEP", "WEP", "weak"),
     2: ("WPA", "WPA", "weak"),
@@ -212,18 +212,18 @@ READERS = {
     5: ("EAP", "WPA2", "strong"),
     6: ("WPA3", "", "strong"),
     7: ("WPA2/3", "WPA2", "strong"),
-    8: ("WEP", "WEP", "weak"),
+    8: ("WAPI", "", "unknown"),
     9: ("OWE", "", "strong"),
     10: ("EAP", "WPA2", "strong"),
     11: ("WPA3", "", "strong"),
     12: ("WPA3", "", "strong"),
-    13: ("WPA2", "", "strong"),
+    13: ("WPA3", "", "strong"),
     14: ("EAP", "WPA2", "strong"),
     15: ("EAP", "WPA2", "strong"),
     16: ("EAP", "WPA", "weak"),
-    17: ("WPA2", "", "strong"),
-    18: ("WPA2", "", "strong"),
-    19: ("WPA2", "", "strong"),
+    17: ("Unknown", "", "unknown"),
+    18: ("Unknown", "", "unknown"),
+    19: ("Unknown", "", "unknown"),
     "": ("Open", "", "open"),
     "WEP": ("WEP", "WEP", "weak"),
     "RSN": ("WPA2", "", "strong"),
@@ -269,12 +269,13 @@ def test_readers_recognize_labels_from_both_writers():
     def check(text, key, wps):
         mode, summary, grade = READERS[key]
         opened = mode == "Open"
-        if wps and not opened:
+        if wps and mode not in ("Open", "Unknown"):
             grade = "weak"
         if not summary:
             summary = "OPEN" if text == "[ESS]" else text
         label = SecurityLabel.of(text)
-        assert label.known and label.is_open is opened, text
+        assert label.known == (mode != "Unknown"), text
+        assert label.is_open is opened, text
         assert label.report_mode == mode, text
         assert label.summary_word == summary, text
         assert label.grade == grade, text
@@ -282,8 +283,8 @@ def test_readers_recognize_labels_from_both_writers():
         assert summary_csv._security(text) == summary, text
         assert wifi_analyzer.security_grade(text) == grade, text
         assert wifi_analyzer.is_open(text) is opened, text
-        assert keep_label("WPA2", text) == text
-        assert keep_label(text, "unknown") == text
+        assert keep_label("WPA2", text) == (text if label.known else "WPA2")
+        assert keep_label(text, "unknown") == (text if label.known else "unknown")
 
     for auth, pairwise, wps in product(ESP, CIPHERS, (False, True)):
         seen = WifiSeen(1, 0, "", -60, 1, 2412, auth, pairwise, 4, 2 if wps else 0, "")

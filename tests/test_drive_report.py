@@ -56,7 +56,7 @@ def test_an_unknown_label_is_counted_apart_from_open(tmp_path):
     data = report.build_report(store, sid)
     assert [(row["mode"], row["count"]) for row in data["security"]] == [
         ("Open", 1), ("WEP", 0), ("WPA", 0), ("WPA2", 1), ("WPA2/3", 0),
-        ("WPA3", 0), ("OWE", 0), ("EAP", 0), ("Unknown", 2),
+        ("WPA3", 0), ("OWE", 0), ("EAP", 0), ("WAPI", 0), ("Unknown", 2),
     ]
     assert data["findings"][:2] == [
         "Open or legacy Wi-Fi · 1 network", "Unknown security label · 2 networks",

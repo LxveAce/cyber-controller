@@ -135,14 +135,14 @@ def test_part_cache_and_change(opened):
 
 def test_the_unknown_count_follows_the_one_label_rule(opened):
     send, store, _, _headers = opened
-    labels = ("[WPS][ESS]", "OPEN", "ESS", "", "garbage")
+    labels = ("[WPS][ESS]", "OPEN", "ESS", "", "garbage", "WAPI", "MGT", "802.1X", "CHEAP")
     rows = [sighting(i, auth=label) for i, label in enumerate(labels, 1)]
     counts = []
     for size in range(1, len(rows) + 1):
         sid = save(store, rows[:size])
         result = send(READ, request_for(sid)).json["result"]
         counts.append(result["sources"]["A"]["unknown"])
-    assert counts == [0, 0, 1, 2, 3]
+    assert counts == [0, 0, 1, 2, 3, 3, 3, 3, 4]
 
 
 def test_bluetooth_rows_do_not_change_the_unknown_wifi_count(opened):

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Dict, Optional, TextIO
 
 from src.core.field.codec import csv_field
+from src.core.field.security import Security, parse_security
 
 if TYPE_CHECKING:
     from src.core.field.observation import Observation
@@ -378,7 +379,7 @@ def to_wigle_row_full(obs: Observation) -> list[str] | None:
     return [
         obs.address.lower(),
         clean_csv_text(obs.name or obs.label or ""),
-        clean_csv_text(obs.auth) or ("[ESS]" if wifi else "Misc [LE]"),
+        clean_csv_text(obs.auth) or ("" if wifi else "Misc [LE]"),
         wigle_time(obs.heard_at),
         str(obs.channel or 0) if wifi else "0",
         str(obs.frequency_mhz) if wifi and obs.frequency_mhz is not None else "",
@@ -669,13 +670,13 @@ def summarize_wigle_csv(text: str) -> dict:
 
     for mac, r in best.items():
         summary["networks"] += 1
-        auth = r["auth"].upper()
-        if "WEP" in auth:
-            summary["wep"] += 1
-        elif "WPA" in auth:
-            summary["wpa"] += 1
-        else:
+        security = parse_security(r["auth"])
+        if security.is_open:
             summary["open"] += 1
+        elif security is Security.WEP:
+            summary["wep"] += 1
+        elif security in (Security.WPA, Security.WPA2, Security.WPA3, Security.ENTERPRISE):
+            summary["wpa"] += 1
         try:
             ch = int(r["channel"])
         except (ValueError, TypeError):
