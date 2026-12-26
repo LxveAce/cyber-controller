@@ -181,11 +181,12 @@ def test_with_warnings_off_the_name_is_judged_for_the_board_it_would_reach(hub_w
                                   "a" * 33 + " attack -t deauth"],
                          ids=["plain", "broken by a control character", "behind a long start"])
 @pytest.mark.parametrize("command", ["ssid -a -n", "sniffdeauth"], ids=["harmless", "dangerous"])
-def test_with_warnings_off_an_armed_rule_still_judges_the_name_that_is_written(
-        hub_with, command, name):
+@pytest.mark.parametrize("armed", [False, True], ids=["unarmed", "armed"])
+def test_with_warnings_off_a_rule_still_judges_the_name_that_is_written(
+        hub_with, armed, command, name):
     hub, conn, state = hub_with("marauder")
     state["suppress"] = True
-    hub.router.add_rule(_rule(command + " {ssid}", confirmed=True))
+    hub.router.add_rule(_rule(command + " {ssid}", confirmed=armed))
 
     _discover(hub, name)
     assert conn.written == []
