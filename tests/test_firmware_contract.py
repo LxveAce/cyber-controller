@@ -1,10 +1,9 @@
 """Who under ``src`` names a way to write a board or a drive that asks for no pass, and who may
 make a pass or spend one (``src/core/admission.py``).
 
-This stops an import made by accident. It is review pressure and not a type. A name built with
-``getattr`` is not seen, and neither is a call through a value that a listed module hands on. An
-old writer and ``admission.enter`` are not seen either where their module goes by a second name
-(``core = flash_core``): a name like ``erase`` is too common to be looked for alone.
+This catches accidental imports. For common names like ``enter`` and ``erase`` it follows
+imports and plain assignments such as ``core = flash_core`` in a module or function.
+It does not trace getattr, fields, lists, dictionaries or values handed on by another module.
 Each list is what the source has today, so a new caller fails here, and so does a row whose
 caller is gone.
 """
@@ -24,7 +23,6 @@ import pytest
 from tests.test_every_tool_start_is_listed import (
     Reference,
     _dotted,
-    _module_names,
     _parsed,
     _places,
     named_as,
@@ -197,58 +195,90 @@ def kind_of(file: str, source: str, place: str) -> tuple:
     return named_as({file: source}, file, place)
 
 
-def beside_references(other: str, source: str, home: str, name: str,
-                      rare: bool) -> list[Reference]:
-    """Who names *name* of the module *home* in *other* in a way that ``references`` passes over:
-    by the whole path of the module, by a star import of it, or by an import that is not used,
-    since another module can take it from there.
+def import_base(file: str, node: ast.ImportFrom) -> str:
+    above = file.split("/")[:-node.level] if node.level else []
+    return ".".join([*above, *filter(None, [node.module])])
 
-    A *rare* name is one that nothing else under ``src`` goes by. It is found whatever stands
-    before its dot and wherever it is imported from, because a module can have a second name or
-    be taken from another module. Only a module with a function of that name means its own."""
+
+def module_references(other: str, source: str, file: str, name: str,
+                      rare: bool) -> list[Reference]:
+    """Look up module functions in the order their names are bound in each scope."""
     tree = _parsed(source)
-    modules = _module_names(tree, home)
-    whatever_the_module = rare and name not in {place.rpartition(".")[2]
-                                                for place in _places(tree)}
+    home = file.removesuffix(".py").replace("/", ".")
+    package, _, stem = home.rpartition(".")
+    target = f"{home}.{name}"
+    by_name = rare and name not in {place.rpartition(".")[2] for place in _places(tree)}
     read = {node.id for node in ast.walk(tree)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
-    bare = set()
+    scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
     found = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.ImportFrom):
-            continue
-        from_home = (node.module or "").rpartition(".")[2] == home
-        for alias in node.names:
-            if alias.name == "*" and from_home:
-                bare.add(name)
-            elif alias.name == name and (from_home or rare):
-                known_as = alias.asname or name
-                if known_as not in read:
-                    found.append(Reference(other, "its imports", node.lineno, False))
-                elif not from_home:
-                    bare.add(known_as)
 
-    def names_it(node) -> bool:
-        if isinstance(node, ast.Name):
-            return isinstance(node.ctx, ast.Load) and node.id in bare
+    def resolve(node, names):
+        first, dot, rest = (_dotted(node) or "").partition(".")
+        return names.get(first, "") + dot + rest
+
+    def names_it(node, names):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            return names.get(node.id) == target
         if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
                 and node.attr == name):
             return False
-        before = _dotted(node.value) or ""
-        return before not in modules and (
-            whatever_the_module or before.rpartition(".")[2] == home)
+        module = resolve(node.value, names)
+        # A path such as toolrun.admission may expose the module under its own name.
+        return by_name or module == home or (
+            isinstance(node.value, ast.Attribute) and node.value.attr == stem
+            and isinstance(node.value.value, ast.Name)
+            and names.get(node.value.value.id, "").startswith("src."))
 
-    def walk(node, at: str):
-        for child in ast.iter_child_nodes(node):
-            inside = at
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                inside = child.name if at == "<module>" else f"{at}.{child.name}"
-            if names_it(child):
-                found.append(Reference(other, inside, child.lineno,
+    def walk(node, at, names, conditional=False):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.partition(".")[0]
+                names[alias.asname or root] = alias.name if alias.asname else root
+            return
+        if isinstance(node, ast.ImportFrom):
+            base = import_base(other, node)
+            for alias in node.names:
+                if alias.name == "*":
+                    if base == home:
+                        names[name] = target
+                    elif base == package:
+                        names[stem] = home
+                    continue
+                local = alias.asname or alias.name
+                names[local] = f"{base}.{alias.name}"
+                if alias.name == name and (rare or base == home):
+                    names[local] = target
+                    if local not in read:
+                        found.append(Reference(other, "its imports", node.lineno, False))
+            return
+        if isinstance(node, scopes):
+            at = node.name if at == "<module>" else f"{at}.{node.name}"
+            names = names.copy()
+            conditional = False
+            if not isinstance(node, ast.ClassDef):
+                for arg in ast.iter_child_nodes(node.args):
+                    if isinstance(arg, ast.arg):
+                        names.pop(arg.arg, None)
+        if isinstance(node, (ast.If, ast.For, ast.While, ast.Try, ast.Match)):
+            conditional = True
+        children = ast.iter_child_nodes(node)
+        if isinstance(node, ast.Module):
+            # Function bodies normally see the bindings left by the module's last statement.
+            children = sorted(children, key=lambda child: isinstance(child, scopes))
+        for child in children:
+            if names_it(child, names):
+                found.append(Reference(other, at, child.lineno,
                                        isinstance(node, ast.Call) and node.func is child))
-            walk(child, inside)
+            walk(child, at, names, conditional)
+        if isinstance(node, ast.Assign):
+            value = resolve(node.value, names)
+            for dest in node.targets:
+                # A conditional replacement may leave the earlier binding in use.
+                if isinstance(dest, ast.Name) and (not conditional or value == home):
+                    names[dest.id] = home if value == home else ""
 
-    walk(tree, "<module>")
+    walk(tree, "<module>", {})
     return found
 
 
@@ -257,11 +287,10 @@ def naming_in(other: str, source: str, file: str, home: str, place: str,
               rare: bool) -> tuple[Reference, ...]:
     """Who names the function *place* of *file* in the one module *other*. The answer is kept: a
     test that changes one module reads all the others again."""
-    found = [ref for ref in references({file: home, other: source} if home else {other: source},
-                                       file, place) if ref.file == other]
     if other != file and "." not in place:
-        found += beside_references(other, source, Path(file).stem, place, rare)
-    return tuple(found)
+        return tuple(module_references(other, source, file, place, rare))
+    sources = {file: home, other: source} if home else {other: source}
+    return tuple(ref for ref in references(sources, file, place) if ref.file == other)
 
 
 @lru_cache(maxsize=None)
@@ -275,9 +304,11 @@ def naming(sources: Mapping[str, str], file: str, place: str, *,
     # Only a source with these words in it can name the function, and reading all of them for
     # each name takes seconds.
     inside = "." in place
-    words = [place.rpartition(".")[2]] if inside or rare else [place, Path(file).stem]
+    word = place.rpartition(".")[2]
+    module = "" if inside or rare else Path(file).stem
     return [ref for other, source in sources.items()
-            if other == file or all(has_the_word(source, word) for word in words)
+            if other == file or has_the_word(source, word) and (
+                not module or has_the_word(source, module))
             for ref in naming_in(other, source, file, sources[file] if inside else "", place,
                                  rare)]
 
@@ -308,14 +339,12 @@ def app_imports(sources: Mapping[str, str], file: str) -> Counter[str]:
         path = name.replace(".", "/")
         return f"{path}.py" in sources or f"{path}/__init__.py" in sources
 
-    package = file.split("/")[:-1]
     found: Counter[str] = Counter()
     for node in ast.walk(_parsed(sources[file])):
         if isinstance(node, ast.Import):
             modules = {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom):
-            above = package[:len(package) + 1 - node.level] if node.level else []
-            base = ".".join([*above, *filter(None, [node.module])])
+            base = import_base(file, node)
             modules = {f"{base}.{alias.name}" if is_module(f"{base}.{alias.name}") else base
                        for alias in node.names}
         else:
@@ -498,6 +527,12 @@ FAILS = {
         added(NEW, "from src.core import admission\n"
                    "def go(**write):\n    return admission._admit(**write)\n"),
         [("MAY_NAME", NEW, ("go",), "_admit", 1, 0)]),
+    "a maker known by name alone": (
+        added(NEW, "def go(source):\n    return source._admit\n"),
+        [("MAY_NAME", NEW, ("go",), "_admit", 1, 0)]),
+    "a key known by name alone": (
+        added(NEW, "def go(source):\n    return source._KEY\n"),
+        [("MAY_NAME", NEW, ("go",), "_KEY", 1, 0)]),
     "a pass made in another function of the pipeline": (
         added(PIPELINE, "from src.core.admission import _admit\n"
                         "def run(**write):\n    return _admit(**write)\n"),
@@ -586,6 +621,22 @@ OTHER_NAMES = {
         "def go(*asked):\n    return src.core.admission.enter(*asked)\n", A_PASS),
     "a pass spent by a star import": (
         "from src.core.admission import *\ndef go(*asked):\n    return enter(*asked)\n", A_PASS),
+    "a pass spent by a second name for the module": (
+        "from src.core import admission\n"
+        "def go(*asked):\n    door = admission\n    return door.enter(*asked)\n", A_PASS),
+    "a pass spent through two module assignments": (
+        "from src.core import admission as entry\nfirst = entry\ndoor = first\n"
+        "def go(*asked):\n    return door.enter(*asked)\n", A_PASS),
+    "a function reads a module alias bound below it": (
+        "from . import admission\ndef go(*asked):\n    return door.enter(*asked)\n"
+        "door = admission\n", A_PASS),
+    "taking the function and then calling it names it once": (
+        "from src.core import admission\n"
+        "def go(*asked):\n    spend = admission.enter\n    return spend(*asked)\n", A_PASS),
+    "a conditional reassignment might still leave the pass in use": (
+        "from src.core import admission\n"
+        "def go(other, *asked):\n    door = admission\n    if other:\n        door = other\n"
+        "    return door.enter(*asked)\n", A_PASS),
     "a pass spent by the module another module has": (
         "from src.core.firmware import toolrun\n"
         "def go(*asked):\n    return toolrun.admission.enter(*asked)\n", A_PASS),
@@ -594,6 +645,13 @@ OTHER_NAMES = {
         "def go(*write):\n    return src.core.flash_core.erase(*write)\n", AN_OLD_WRITER),
     "an old writer by a star import": (
         "from src.core.flash_core import *\ndef go(*write):\n    return erase(*write)\n",
+        AN_OLD_WRITER),
+    "an old writer by a second name for the module": (
+        "from src.core import flash_core\ncore = flash_core\n"
+        "def go(*write):\n    return core.erase(*write)\n", AN_OLD_WRITER),
+    "an old writer through two local assignments": (
+        "import src.core.flash_core as original\n"
+        "def go(*write):\n    first = original\n    core = first\n    return core.erase(*write)\n",
         AN_OLD_WRITER),
     "an old writer by the module another module has": (
         "from src.core import flash_engine\n"
@@ -624,6 +682,23 @@ HOLDS = {
                     "    return entry, _write_windows, _write_posix\n"),
     "a second module calls the enter of another thing": added(
         NEW, "def go(controller):\n    return controller.enter()\n"),
+    "a parameter shadows the module": added(
+        NEW, "from src.core import admission\ndef go(admission):\n    return admission.enter()\n"),
+    "a local object shadows a module alias": added(
+        NEW, "from src.core import admission as door\n"
+             "def go():\n    door = Gate()\n    return door.enter()\n"),
+    "another package has its own admission": added(
+        NEW, "from theatre import admission\ndef go():\n    return admission.enter()\n"),
+    "another package exports its own enter": added(
+        NEW, "from theatre.admission import enter\ndef go():\n    return enter()\n"),
+    "another package under src has its own admission": added(
+        NEW, "import src.other.admission\ndef go():\n    return src.other.admission.enter()\n"),
+    "a module alias is replaced before a function uses it": added(
+        NEW, "from src.core import admission\ndoor = admission\n"
+             "def go():\n    return door.enter()\ndoor = Gate()\n"),
+    "an alias is reassigned before use": added(
+        NEW, "from src.core import admission\n"
+             "def go(other):\n    door = admission\n    door = other\n    return door.enter()\n"),
     "a module that knows of passes calls the enter of another thing": added(
         NEW, "from src.core import admission\n"
              "def go(controller):\n    return controller.enter(), admission.NotAdmitted\n"),
