@@ -433,6 +433,8 @@ class OwnedWebServer:
         self._listener_closed = False
         self._runtime_done = False
         self._runtime: WebRuntimeCleanup | None = None
+        # Whether the build gave no runtime. What it left behind has tried to close once already.
+        self._build_failed = False
         self._close_lock = threading.Lock()
         self._server = make_server("127.0.0.1", 0, lambda environ, start: (), threaded=True)
         self.port = self._server.server_port
@@ -443,6 +445,7 @@ class OwnedWebServer:
             # The factory may not return, but its runtime owner must survive alongside our socket.
             # One that returned just before an interrupt has already given it.
             if self._runtime is None:
+                self._build_failed = True
                 self._runtime = cleanup_owner_from(original)
             close_preserving_primary(self, original)
             raise
@@ -514,11 +517,13 @@ class OwnedWebServer:
                                           cleanup_owner=self)
             self._stop_requested.set()
             errors = []
-            try:
-                if runtime is not None:
+            # A runtime that a failed build left has tried its fences in a close of its own. It
+            # tries again in the one below, once the listener is closed, and not here as well.
+            if runtime is not None and not self._build_failed:
+                try:
                     runtime.begin_close()
-            except BaseException as exc:
-                errors.append(exc)
+                except BaseException as exc:
+                    errors.append(exc)
             try:
                 if self.alive:
                     if not self._ready.wait(5) and self.alive:

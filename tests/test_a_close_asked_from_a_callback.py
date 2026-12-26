@@ -12,6 +12,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from werkzeug.serving import BaseWSGIServer
 
 from src.core.cross_comm import SEEN_AGAIN, AutoRouter, RoutingRule
 from src.core.cross_comm_hub import CrossCommHub
@@ -476,3 +477,39 @@ def test_a_server_whose_app_was_never_built_asks_the_runtime_that_was_left():
     assert type(refused.value) is RuntimeError and str(refused.value) == REFUSAL["server"]
     servers[0].close()
     assert runtime.closed and runtime.hub.closed
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_a_failed_build_closes_the_listener_before_its_runtime_is_tried_again(failures, monkeypatch):
+    """The build has tried to close the runtime it leaves. The server gives that one more try,
+    after its own listener, and keeps what is still unfinished for whoever closes it next."""
+    steps = []
+    close_listener = BaseWSGIServer.server_close
+
+    def closing_listener(server):
+        steps.append("listener")
+        close_listener(server)
+
+    monkeypatch.setattr(BaseWSGIServer, "server_close", closing_listener)
+    runtime = WebRuntimeCleanup(CallbackScope(), IdleHub())
+
+    def fence():
+        steps.append("fence")
+        if steps.count("fence") <= failures:
+            raise RuntimeError("the app would not stop")
+
+    runtime.app_begin = fence
+
+    def build(_port):
+        failure = ValueError("the app would not build")
+        close_preserving_primary(runtime, failure)
+        raise failure
+
+    with pytest.raises(DesktopCleanupError) as caught:
+        OwnedWebServer(build)
+
+    assert steps == ["fence", "listener", "fence"]
+    assert runtime.closed is (failures == 1)
+    cleanup_owner_from(caught.value).close()
+    assert runtime.closed and steps.count("fence") == failures + 1
+    assert steps.count("listener") == 1
