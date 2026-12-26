@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING, Literal, NoReturn
 from src.core.firmware.schema import Pattern
 
 if TYPE_CHECKING:
-    from src.core.firmware.plan import BoardRead, Build, FileRef, Refused, RunTool, Write
+    from src.core.firmware.outcome import Refused
+    from src.core.firmware.plan import BoardRead, Build, FileRef, RunTool, Write
     from src.core.firmware.request import Job
     from src.core.firmware.schema import Images
     from src.core.firmware.toolrun import Ended
@@ -118,7 +119,11 @@ class Verdict:
 
     ok: bool
     verified: bool = False
+    #: What the tool or the check of its output says, with no word on whether the work failed.
     message: str = ""
+    #: The way the tool ended shows that it wrote, whatever its lines tell. A code of 0 alone does
+    #: not: the Realtek tool ends with it after a failure.
+    wrote: bool = False
 
 
 def by_exit_code(end: Ended) -> Verdict:
@@ -183,8 +188,9 @@ class Backend:
     plan_backup: Callable[[Asked], Planned | Refused] | None = None
     plan_restore: Callable[[Asked], Planned | Refused] | None = None
     plan_erase: Callable[[Asked], Planned | Refused] | None = None
-    #: By the exact version of the tool. With no table for a version, its lines tell nothing.
-    stages: Mapping[str, Stages] = MappingProxyType({})
+    #: By the exact version of the tool, then by the command as its table names it. With no table
+    #: for a version or a command, the lines tell nothing.
+    stages: Mapping[str, Mapping[str, Stages]] = MappingProxyType({})
     ended: Callable[[Ended], Verdict] = by_exit_code
     #: The write of a backend that starts no tool for it.
     perform: Callable[..., object] | None = None
