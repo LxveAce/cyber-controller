@@ -370,7 +370,7 @@ def register(app, ctx):
     @ctx.requires_auth
     @ctx.requires_csrf
     def alerts_remove_sound(name):
-        with changes:
+        with changes, app_settings._WRITE_LOCK:
             path = _clip(name)
             if name not in _clips():
                 _fail("Sound unavailable.", 404)

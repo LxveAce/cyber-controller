@@ -1,4 +1,5 @@
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from unittest.mock import MagicMock
 
@@ -112,6 +113,36 @@ def test_device_views_use_existing_services_and_reject_invalid_controls(web):
 def wav(samples):
     return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(samples), b"WAVE", b"fmt ",
                        16, 1, 1, 22050, 44100, 2, 16, b"data", len(samples)) + samples
+
+
+def test_removing_a_clip_keeps_a_concurrent_sound_choice(web, monkeypatch):
+    client, headers, ctx = web
+    ctx.patch_settings({"alerts": {"sounds": {"mine": "my:bell"}}})
+    monkeypatch.setattr(alerts_api, "_clips", lambda: ["bell"])
+    lock = alerts_api.app_settings._WRITE_LOCK
+
+    def change_other_sound():
+        if not lock.acquire(blocking=False):
+            return False
+        try:
+            sounds = ctx.load_settings()["alerts"]["sounds"]
+            ctx.patch_settings({"alerts": {"sounds": sounds | {"drone": "ping"}}})
+            return True
+        finally:
+            lock.release()
+
+    changed = False
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def remove(path, *, reason):
+            nonlocal changed
+            changed = pool.submit(change_other_sound).result(timeout=10)
+
+        monkeypatch.setattr(alerts_api.files, "remove_file", remove)
+        response = client.delete("/api/alerts/sounds/bell", headers=headers)
+        assert response.status_code == 200
+        if not changed:
+            assert pool.submit(change_other_sound).result(timeout=10)
+    assert ctx.load_settings()["alerts"]["sounds"] == {"drone": "ping"}
 
 
 def test_wav_upload_uses_header_and_its_own_limit(web, monkeypatch):
