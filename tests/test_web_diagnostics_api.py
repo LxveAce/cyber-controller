@@ -31,6 +31,7 @@ from src.models.target import Target, TargetType
 from src.ui.web import diagnostics_api
 from src.ui.web.app import create_app
 from tests.held_clock import HeldClock
+from tests.support.web_inputs import web_inputs as web_inputs
 from tests.test_bytes_are_heard import _Reads
 from tests.test_report_log_file import KeptWriter, Opened, free_to_another_thread
 
@@ -48,7 +49,7 @@ NOT_HERE = ("A diagnostics report is made only at this computer: in the app's ow
 
 
 @pytest.fixture(autouse=True)
-def this_computer(monkeypatch):
+def this_computer(monkeypatch, web_inputs):
     monkeypatch.setattr(redaction.Known, "here", classmethod(lambda cls: HERE))
     monkeypatch.setenv("CC_WEB_USER", "operator-of-the-test")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")

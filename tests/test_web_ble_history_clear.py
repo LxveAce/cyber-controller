@@ -17,6 +17,7 @@ from src.core.target_ingest import TargetIngestor
 from src.protocols.marauder import MarauderProtocol
 from src.ui.web.app import create_app
 from src.ui.web.ble_history_runtime import BleHistoryRuntime
+from tests.support.web_inputs import web_inputs as web_inputs
 
 TOKEN = {"X-CSRF-Token": "tok"}
 NOT_HERE = "The BLE history is not kept in memory, so there is nothing to clear here."
@@ -24,7 +25,7 @@ _SRC = {"port": "COM1", "firmware": "fw", "connection_id": "1"}
 
 
 @pytest.fixture(autouse=True)
-def _creds(monkeypatch, tmp_path):
+def _creds(monkeypatch, tmp_path, web_inputs):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")

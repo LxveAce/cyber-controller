@@ -27,6 +27,7 @@ from src.security import physical_key as pk
 from src.ui.web import activity_api, activity_words
 from src.ui.web import app as webapp
 from tests.support.gate_home import GateHome
+from tests.support.web_inputs import web_inputs as web_inputs
 
 HDR = {"X-CSRF-Token": "tok"}
 ELSEWHERE = {"REMOTE_ADDR": "192.168.1.50"}
@@ -64,7 +65,7 @@ def app_for(home, monkeypatch, audit=None, **how):
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(tmp_path, monkeypatch, web_inputs):
     return GateHome.make(tmp_path, monkeypatch)
 
 

@@ -25,8 +25,9 @@ import os
 import re
 import shutil
 import subprocess
+from functools import cache
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -58,6 +59,7 @@ from src.ui.web import activity_api, board_api, diagnostics_api, gate_api  # noq
 from src.ui.web import app as webapp  # noqa: E402
 from tests.rows_loader import Rows  # noqa: E402
 from tests.support.gate_home import GateHome  # noqa: E402
+from tests.support.web_inputs import web_inputs as web_inputs  # noqa: E402
 
 PASS = "test-pass-123"
 CSRF = "tok"
@@ -137,7 +139,7 @@ def cookie_name(form: Form) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch, tmp_path):
+def _isolated(monkeypatch, tmp_path, web_inputs):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", PASS)
@@ -147,7 +149,6 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
     monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
 
 
 class Rig:
@@ -1063,34 +1064,38 @@ ASKING = {"made_here", "asked_here", "only_here", "here", "local_request"}
 WEB = Path(__file__).parents[1] / "src" / "ui" / "web"
 
 
-def route_sources() -> dict[str, str]:
-    """The files that hold the app's routes and its socket's handlers, by name."""
-    return {path.name: path.read_text(encoding="utf-8")
-            for path in [WEB / "app.py", *sorted(WEB.glob("*_api.py"))]}
+SOURCES = MappingProxyType({
+    path.name: path.read_text(encoding="utf-8")
+    for path in [WEB / "app.py", *sorted(WEB.glob("*_api.py"))]
+})
 
 
-def _handlers(sources: dict[str, str]) -> dict:
-    """Every route that asks, by its endpoint's name, and every socket handler that asks, by
-    its event. A function asks when it calls one of :data:`ASKING`."""
+@cache
+def _asking_in(text: str):
+    """A function asks when it calls one of :data:`ASKING`."""
     found = {}
-    for module, text in sources.items():
-        for function in ast.walk(ast.parse(text)):
-            if not isinstance(function, ast.FunctionDef):
-                continue
-            called = {getattr(call.func, "id", getattr(call.func, "attr", None))
-                      for call in ast.walk(function) if isinstance(call, ast.Call)}
-            if not called & ASKING:
-                continue
-            for decorator in function.decorator_list:
-                if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
-                    if decorator.func.attr == "route":
-                        found[function.name] = (module, "SWEPT")
-                    elif decorator.func.attr == "on":
-                        found[decorator.args[0].value] = (module, "socket")
-    return found
+    for function in ast.walk(ast.parse(text)):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        called = {getattr(call.func, "id", getattr(call.func, "attr", None))
+                  for call in ast.walk(function) if isinstance(call, ast.Call)}
+        if not called & ASKING:
+            continue
+        for decorator in function.decorator_list:
+            if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
+                if decorator.func.attr == "route":
+                    found[function.name] = "SWEPT"
+                elif decorator.func.attr == "on":
+                    found[decorator.args[0].value] = "socket"
+    return tuple(found.items())
 
 
-HANDLERS = _handlers(route_sources())
+def _handlers(sources):
+    return {name: (module, table) for module, text in sources.items()
+            for name, table in _asking_in(text)}
+
+
+HANDLERS = _handlers(SOURCES)
 EXTRA = _extra_sweep(ROWS, HANDLERS, SWEPT)
 LISTED = {row.route for row in SWEPT + EXTRA}
 
@@ -1227,13 +1232,13 @@ def register(app, socketio, *, requires_auth):
 
 @pytest.mark.parametrize("call", ["made_here", "asked_here", "only_here", "here", "local_request"])
 def test_a_route_added_that_asks_and_has_no_row_is_found(call):
-    sources = {**route_sources(), "new_api.py": A_ROUTE_THAT_ASKS.format(call=call)}
+    sources = {**SOURCES, "new_api.py": A_ROUTE_THAT_ASKS.format(call=call)}
 
     assert _handlers(sources).keys() - HANDLERS.keys() == {"a_new_route", "a_new_event"}
 
 
 def test_a_row_whose_route_no_longer_asks_is_found():
-    sources = route_sources()
+    sources = dict(SOURCES)
     asking = "    def gate_key():\n        here()\n"
     assert asking in sources["gate_api.py"]
     sources["gate_api.py"] = sources["gate_api.py"].replace(asking, "    def gate_key():\n")
