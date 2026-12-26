@@ -572,7 +572,7 @@ def test_factory_failure_retains_outer_listener_and_inner_runtime(isolated, monk
     listener.fail_close = True
     monkeypatch.setattr(werkzeug.serving, "make_server", lambda *a, **k: listener)
     inner = SimpleNamespace(close=lambda: (_ for _ in ()).throw(RuntimeError("inner pending")),
-                            in_callback=lambda: False)
+                            begin_close=lambda: None, in_callback=lambda: False)
     carrier = DesktopCleanupError("factory incomplete", cleanup_owner=inner)
     primary = KeyboardInterrupt("factory control") if control else carrier
     if control:
@@ -586,12 +586,35 @@ def test_factory_failure_retains_outer_listener_and_inner_runtime(isolated, monk
     if control:
         assert caught.value is primary
     outer = cleanup_owner_from(caught.value)
-    assert outer is not inner and outer._nested_cleanup is inner and outer._server is listener
+    assert outer is not inner and outer._runtime is inner and outer._server is listener
     assert not outer._closed and listener.closes == 1
     inner.close = lambda: None
     listener.fail_close = False
     outer.close()
     assert outer._closed and outer._listener_closed and outer._runtime_done
+
+
+def test_a_server_interrupted_after_its_build_closes_the_runtime_it_was_given(monkeypatch):
+    import werkzeug.serving
+
+    class InterruptedListener(InertListener):
+        @property
+        def app(self):
+            return None
+
+        @app.setter
+        def app(self, _app):
+            raise KeyboardInterrupt("just after the build")
+
+    monkeypatch.setattr(werkzeug.serving, "make_server", lambda *a, **k: InterruptedListener())
+    asked = []
+    runtime = SimpleNamespace(begin_close=lambda: asked.append("begin"),
+                              close=lambda: asked.append("close"), in_callback=lambda: False)
+
+    with pytest.raises(KeyboardInterrupt, match="just after the build"):
+        OwnedWebServer(lambda _port: (object(), runtime))
+
+    assert asked == ["begin", "close"]
 
 
 def test_actual_native_server_bootstrap_retains_owner_until_join(monkeypatch):

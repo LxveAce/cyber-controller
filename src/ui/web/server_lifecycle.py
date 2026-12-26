@@ -432,7 +432,7 @@ class OwnedWebServer:
         self._thread_done = False
         self._listener_closed = False
         self._runtime_done = False
-        self._runtime = self._nested_cleanup = None
+        self._runtime: WebRuntimeCleanup | None = None
         self._close_lock = threading.Lock()
         self._server = make_server("127.0.0.1", 0, lambda environ, start: (), threaded=True)
         self.port = self._server.server_port
@@ -441,7 +441,9 @@ class OwnedWebServer:
             self._server.app = app
         except BaseException as original:
             # The factory may not return, but its runtime owner must survive alongside our socket.
-            self._nested_cleanup = cleanup_owner_from(original)
+            # One that returned just before an interrupt has already given it.
+            if self._runtime is None:
+                self._runtime = cleanup_owner_from(original)
             close_preserving_primary(self, original)
             raise
         original_service_actions = self._server.service_actions
@@ -497,9 +499,9 @@ class OwnedWebServer:
     def close(self) -> None:
         """Stop admission/listening, drain the app, and release only this runtime's resources.
 
-        A callback or a request the close would wait for cannot ask for it. It is refused with a
+        A call the runtime's ``in_callback`` knows of cannot ask for it. It is refused with a
         ``RuntimeError`` before anything has changed."""
-        runtime = self._runtime if self._nested_cleanup is None else self._nested_cleanup
+        runtime = self._runtime
         # Asked before the lock, which a close under way holds while it waits for this very call.
         if not self._closed and runtime is not None and runtime.in_callback():
             raise RuntimeError("the desktop server cannot close from inside a callback or a "
@@ -513,8 +515,8 @@ class OwnedWebServer:
             self._stop_requested.set()
             errors = []
             try:
-                if self._runtime is not None:
-                    self._runtime.begin_close()
+                if runtime is not None:
+                    runtime.begin_close()
             except BaseException as exc:
                 errors.append(exc)
             try:
