@@ -275,7 +275,7 @@ def _upkeep(ref, stop):
             if stop.is_set():
                 return
             recorder._check_health()
-            if recorder._battery_due or time.monotonic() - last >= 4:
+            if recorder._held or recorder._battery_due or time.monotonic() - last >= 4:
                 idle = recorder._part.full and time.time() >= recorder._settle_at
                 if recorder._dirty or recorder._batch or recorder._battery_due or idle:
                     recorder._flush("running")

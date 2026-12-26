@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from src.core.field.source import FileKind, SourceFile
 
 _APPEND = {"observations", "track", "mesh_packets", "alerts"}
 _SNAPSHOTS = {"aircraft", "mesh_nodes"}
+_RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _APPEND | _SNAPSHOTS)}
 _session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
 
 
@@ -93,14 +95,17 @@ class SessionStore:
             raise FileNotFoundError("unknown session")
         return folder
 
-    def hold(self, origin: str, name: str) -> DriveSession:
-        now = time.time()
-        stem = datetime.fromtimestamp(now, UTC).strftime("%Y%m%d-%H%M%S")
-        session = DriveSession.from_json(dict(
+    def _waiting(self, stem, origin, name, now):
+        return DriveSession.from_json(dict(
             id=stem, name=name, origin=origin, state="waiting", started_at=now,
             stopped_at=None, row_policy="representative", sources=[], counts={},
             parts=[], files=[], warnings=[], app_version=self.app_version,
         ))
+
+    def hold(self, origin: str, name: str) -> DriveSession:
+        now = time.time()
+        stem = datetime.fromtimestamp(now, UTC).strftime("%Y%m%d-%H%M%S")
+        session = self._waiting(stem, origin, name, now)
         sessions = self._sessions
         sessions.mkdir(parents=True, exist_ok=True)
         for suffix in count():
@@ -148,22 +153,43 @@ class SessionStore:
         with self._io:
             files.atomic_write(_child(self.folder(session.id), "session.json"), data)
 
+    def _load_for_recovery(self, id):
+        with self._io:
+            try:
+                return self.load(id)
+            except FileNotFoundError:
+                folder = self.folder(id)
+                if not folder.is_dir() or not any(
+                    not p.is_symlink() and p.is_file() and p.stat().st_size
+                    for p in folder.iterdir()
+                    if p.name in _RECORDING_FILES or re.fullmatch(r"part-[0-9]{5,}\.jsonl", p.name)
+                ):
+                    raise
+            started = datetime.strptime(id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+            session = self._waiting(id, "live", "", started.timestamp())
+            self.publish(session)
+            return session
+
     def list(self) -> list[DriveSession]:
+        return self._list(self.load)
+
+    def _list(self, load) -> list[DriveSession]:
         sessions = self._sessions
         if not sessions.is_dir():
             return []
         result = []
         for folder in sessions.iterdir():
             try:
-                session = self.load(folder.name)
+                session = load(folder.name)
             except (FileNotFoundError, ValueError, RecursionError):
                 continue
             if session.origin != "import" or session.state == "stopped":
                 result.append(session)
         return sorted(result, key=lambda s: s.started_at, reverse=True)
 
-    def open_incomplete(self) -> list[str]:
-        return [s.id for s in self.list() if s.state in ("waiting", "running", "stopping")]
+    def open_incomplete(self, *, restore_held=False) -> list[str]:
+        sessions = self._list(self._load_for_recovery if restore_held else self.load)
+        return [s.id for s in sessions if s.state in ("waiting", "running", "stopping")]
 
     def _stream(self, id: str, stream: str, allowed: set[str]) -> Path:
         if stream not in allowed:

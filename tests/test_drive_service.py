@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event, Thread
@@ -8,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.core.drive import board_feed, service
-from src.core.drive.recorder import DriveRecorder
+from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.drive.store import SessionStore
 from src.core.field import files
 from src.core.field.aircraft import Aircraft
@@ -94,7 +95,10 @@ def test_preflight_refuses_before_creating_a_session(field):
 def test_start_once_and_stop_in_reverse_order(field):
     drive = field.drive
     session = drive.start({"sources": ["hostradio", "aircraft"], "aircraft": {"source": "auto"}})
-    assert field.service("drive_store").load(session.id).state == "running"
+    first = field.service("drive_store").load(session.id)
+    assert first.state == "running"
+    assert first.sources == session.sources
+    assert [source.id for source in first.sources] == ["hostradio", "aircraft"]
     assert drive.start({}).id == session.id
     assert drive.state()["state"] == "waiting"
     drive.cancel_all()
@@ -545,3 +549,63 @@ def test_interrupted_start_keeps_a_row_and_propagates_the_interrupt(field):
     assert caught.value is interrupt
     saved, = store.list()
     assert len(store.read(saved.id, "observations", 0, 2).rows) == 1
+
+
+@pytest.mark.parametrize("stream", [
+    "observations", "evidence", "mesh_packets", "mesh_nodes", "aircraft", "alerts", "track",
+    "part-00001", "journal",
+])
+def test_start_recovers_a_recording_left_without_a_manifest(field, stream):
+    store = field.service("drive_store")
+    session = store.hold("live", "Interrupted")
+    folder = store.folder(session.id)
+    row = replace(BASE, session_id=session.id).to_json()
+    if stream == "journal":
+        saved = replace(session, state="running", counts={"rows": 1},
+                        sources=(SourceRef("aircraft", "aircraft", "", None, False),))
+        data = dict(session=saved.to_json(), observations=[row], alerts=[], mesh_packets=[], track=[],
+                    cursors=dict(observations=0, alerts=0, mesh_packets=0, track=0))
+        path = folder / "journal.json"
+    elif stream == "evidence":
+        data = Alert.from_json(dict(
+            id="event", time_utc=100, category="test", label="", confidence="low", evidence=[],
+            transport="mesh", key="ab123456", name="", vendor="", count=1, first_seen=100,
+            last_seen=100, sources=[], priority=1, state="new", incident="",
+        )).to_json()
+        path = folder / "evidence.jsonl"
+    else:
+        data = row
+        path = folder / (stream + ".jsonl")
+    original = (json.dumps(data) + "\n").encode()
+    path.write_bytes(original)
+    assert store.list() == [] and store.open_incomplete() == []
+    for _ in range(2):
+        new = field.drive.start({"sources": ["aircraft"]})
+        recovered = store.load(session.id)
+        assert recovered.state == "incomplete" and recovered.origin == "recovered"
+        assert len(recovered.warnings) == 1 and recovered.warnings[0].lasting
+        assert recovered in store.list() and path.read_bytes() == original
+        if stream == "journal":
+            assert recovered.name == saved.name and recovered.sources == saved.sources
+            assert store.read(session.id, "observations", 0, 2).rows == [row]
+        elif stream == "evidence":
+            assert [entry.id for entry in drive_evidence(store, session.id).entries()] == ["event"]
+        elif stream != "part-00001":
+            assert store.read(session.id, stream, 0, 2).rows == [row]
+        field.drive.stop(new.id, keep=True)
+
+
+def test_start_ignores_empty_streams_and_unrelated_files(field):
+    store = field.service("drive_store")
+    held = store.hold("live", "")
+    folder = store.folder(held.id)
+    (folder / "observations.jsonl").touch()
+    (folder / "evidence.jsonl").touch()
+    (folder / "aircraft.jsonl").touch()
+    (folder / "other.jsonl").write_bytes(b"unrelated")
+    (folder / "temporary").write_bytes(b"partial manifest")
+    (folder / "exports" / "track.jsonl").write_bytes(b"export")
+    before = set(folder.iterdir())
+    new = field.drive.start({"sources": ["aircraft"]})
+    assert store.list() == [new]
+    assert set(folder.iterdir()) == before

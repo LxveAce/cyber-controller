@@ -3,12 +3,13 @@ from dataclasses import replace
 from errno import ENOSPC
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from src.core.alerts import drive_watch, evidence_log
 from src.core.alerts.dragon import DragonLink
-from src.core.drive import service
+from src.core.drive import recorder, service
 from src.core.drive.recorder import (
     DriveRecorder,
     IgnoreList,
@@ -537,3 +538,57 @@ def test_refusal_cannot_release_a_later_hold(tmp_path, monkeypatch):
     assert recorder.refuse() is None
     recorder.publish()
     assert store.folder(later.id).is_dir() and not store.list()
+
+
+def test_held_recording_saves_on_the_first_upkeep_with_a_row(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    monkeypatch.setattr(recorder, "Thread", Mock())
+    current = DriveRecorder(store, session, None, {}, None, held=True)
+    monkeypatch.setattr(recorder, "time", SimpleNamespace(time=recorder.time.time, monotonic=lambda: 1))
+
+    def tick():
+        stop = Mock()
+        stop.wait.side_effect = [False, True]
+        stop.is_set.return_value = False
+        recorder._upkeep(lambda: current, stop)
+
+    current.count_alerts()
+    tick()
+    assert store.list() == []
+    current.on_observation(sighting(100))
+    tick()
+    assert len(store.read(session.id, "observations", 0, 2).rows) == 1
+    current.on_observation(sighting(101))
+    tick()
+    assert len(store.read(session.id, "observations", 0, 2).rows) == 1
+    current.finish(True)
+
+
+def test_empty_refusal_closes_the_gate_before_releasing_the_row_lock(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    current = DriveRecorder(store, session, None, {}, None, held=True)
+    stop = current._stop.set
+    attempted = Event()
+
+    def last_row():
+        if current._lock.acquire(blocking=False):
+            current._lock.release()
+        else:
+            attempted.set()
+        current.on_observation(sighting(100))
+        attempted.set()
+
+    def stop_with_row_waiting():
+        pending.append(pool.submit(last_row))
+        assert attempted.wait(5)
+        stop()
+
+    pending = []
+    with ThreadPoolExecutor(1) as pool:
+        monkeypatch.setattr(current._stop, "set", stop_with_row_waiting)
+        assert current.refuse() is None
+        pending[0].result(5)
+    assert not current.counters()["wifi"]
+    assert not store.folder(session.id).exists()
