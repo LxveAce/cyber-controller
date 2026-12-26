@@ -530,6 +530,43 @@ def test_a_usb_loader_is_told_which_memory_and_which_device():
     assert profile_of(found).flash.options.alt == 1
 
 
+@pytest.mark.parametrize("key", ["uf2_asset", "dfu_package"])
+def test_a_board_takes_the_file_it_names_and_any_where_it_names_none(key):
+    names = ["board1.zip", "board[12].zip"]
+
+    def taken_today(old: dict) -> list[str]:
+        profile = flash_engine.FirmwareProfile(boards=old["boards"])
+        return [name for name in names
+                if flash_engine._boards_of({"name": name, "chip": "nrf52840"}, profile)[0]]
+
+    def taken(old: dict) -> list[str]:
+        pattern = parsed(convert.to_shape_two(old, file=FILE)).boards[0].takes
+        return [name for name in names if not pattern or re.fullmatch(pattern, name)]
+
+    board = {"name": "Alpha", "chip": "nrf52840"}
+    for its, takes in ((board, names), ({**board, key: names[1]}, names[1:])):
+        assert taken({"boards": [its]}) == taken_today({"boards": [its]}) == takes
+    empty = {"boards": [{**board, key: ""}]}
+    assert taken_today(empty) == []
+    assert refusal(empty).key == f"boards[0].{key}"
+
+
+def test_a_package_is_made_where_the_file_says_what_it_needs(start_of):
+    def is_made_today(old: dict) -> bool:
+        return start_of("nrf_dfu", old)[0][1]
+
+    def is_made(old: dict) -> bool:
+        return parsed(convert.to_shape_two(old, file=FILE)).flash.options.package is not None
+
+    key, plain = "nrf_dfu_pkg_generate", {"backend": "nrf_dfu"}
+    for old, made in ((plain, False), ({**plain, key: None}, False),
+                      ({**plain, key: {"hw_version": 52}}, True)):
+        assert is_made(old) is is_made_today(old) is made
+    empty = {**plain, key: {}}
+    assert is_made_today(empty) is False
+    assert refusal(empty).key == key
+
+
 def test_a_file_names_the_program_to_look_for_first():
     found = convert.to_shape_two({"backend": "nrf_dfu", "nrf_dfu_tool": "nrfutil"}, file=FILE)
 
@@ -633,6 +670,12 @@ FAMILY = {"resolver": "github_release", "resolver_params": {"chip_uf2_boards": {
     ({"boards": [{"dfu_package": 1}]}, "boards[0].dfu_package", "has to be text"),
     ({"boards": [{"uf2_asset": SECRET, "dfu_package": SECRET}]}, "boards[0].dfu_package",
      'stands beside "uf2_asset"'),
+    ({"boards": [{}, {"uf2_asset": ""}]}, "boards[1].uf2_asset",
+     "is empty. Name the file, or leave the key out if any build fits this board."),
+    ({"boards": [{"dfu_package": ""}]}, "boards[0].dfu_package",
+     "is empty. Name the file, or leave the key out if any build fits this board."),
+    ({"nrf_dfu_pkg_generate": {}}, "nrf_dfu_pkg_generate",
+     "is empty. Say what the package needs, or leave the key out."),
     ({"resolver_params": [SECRET]}, "resolver_params", "has to be an object"),
     ({"resolver": "local", "resolver_params": None}, "resolver_params", "has to be an object"),
     (changed(FAMILY, ("resolver_params", "chip_uf2_boards", "emit"), SECRET),

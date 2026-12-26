@@ -113,7 +113,11 @@ class _Object:
 
 class _OldFile:
     """Takes the objects of one old file apart, and writes down where each value stood as it is
-    moved. It changes the objects that it is given."""
+    moved. It changes the objects that it is given.
+
+    Some empty values say one thing in the old shape and another in shape 2: a package that needs
+    nothing is no package in the one, and one with the usual settings in the other. They are refused
+    where they stand, or the file would change what it means and nobody would be told."""
 
     def __init__(self, file: Path) -> None:
         self.file = file
@@ -190,6 +194,8 @@ class _OldFile:
         self.move(old, "nrf_dfu_transport", flash, "transport")
         self.move(old, "nrf_dfu_baud", flash, "baud")
         self.move(old, "nrf_dfu_flow_control", flash, "flow_control")
+        self.expect(old.holds.get("nrf_dfu_pkg_generate") != {}, "nrf_dfu_pkg_generate",
+                    "is empty. Say what the package needs, or leave the key out.")
         self.move(old, "nrf_dfu_pkg_generate", flash, "package")
         self.move(old, "dfu_alt", flash, "alt")
         self.move(old, "dfu_id", flash, "device")
@@ -305,6 +311,8 @@ class _OldFile:
 
     def this_name_alone(self, name: Any, place: str) -> str:
         self.expect(isinstance(name, str), place, _PLAIN[str])
+        self.expect(name != "", place, "is empty. Name the file, or leave the key out if any build "
+                                       "fits this board.")
         return re.escape(name)
 
     def own_way(self, old: _Object, flash: _Object) -> dict[str, Any]:
