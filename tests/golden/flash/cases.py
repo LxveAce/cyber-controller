@@ -264,9 +264,10 @@ def esptool_cases(profile: dict, listing_name: str, builds: Sequence[Build]) -> 
     cases: list[Case] = []
 
     def add(chip: str, flash_mb: int | None, *, listing: str = listing_name,
-            table: str = "two slots", network: str = "asked", **asked) -> None:
+            table: str = "two slots", network: str = "asked", served: str = "as listed",
+            **asked) -> None:
         cases.append(case_of(profile["id"], listing, Board(chip, flash_mb, table),
-                             Request(**asked), Computer(network=network)))
+                             Request(**asked), Computer(network=network, served=served)))
 
     for mode in MODES:
         for size in sizes:
@@ -296,15 +297,23 @@ def esptool_cases(profile: dict, listing_name: str, builds: Sequence[Build]) -> 
         add(chip, size, build=name, backup_first=True)
     for network in ("only the list kept", "nothing kept"):
         add(chip, largest, build=name, network=network)
-    for table in ("one app", "unreadable"):
+    for table in ("one app", "unreadable", "slots elsewhere", "slots too small"):
         add(chip, largest, build=name, mode="app", table=table)
     part = _part_that_fits_two(builds)
     if part:
         add(part.chip, largest, build=part.name)
-    for chip in chips:
-        if any(one["chip"] == chip for one in sets):
-            add(chip, largest, listing=listing_name + LATER,
-                build=next(build.name for build in builds if build.chip == chip))
+    pinned = [next(build for build in builds if build.chip == chip)
+              for chip in chips if any(one["chip"] == chip for one in sets)]
+    for name, chip in pinned:
+        add(chip, largest, listing=listing_name + LATER, build=name)
+        add(chip, largest, network=KEPT_FROM_ANOTHER, build=name)
+    if pinned:
+        name, chip = pinned[0]
+        for served in ("the app altered", "the archive altered", "a boot file altered",
+                       KEPT_ALTERED, "an app for another chip", "an empty file", WHOLE_FOR_AN_APP):
+            add(chip, largest, build=name, served=served)
+        add(chip, largest, build=name, served=KEPT_ALTERED, network="kept")
+        add(chip, largest, build=name, served=WHOLE_FOR_AN_APP, mode="app")
     return cases
 
 
