@@ -476,11 +476,18 @@ def test_a_refused_control_does_not_tell_its_password(key, value):
     ("images.firmware_sha256.v1.0", DIGEST[:-1]),
     ("images.firmware_sha256.v1.0", DIGEST + "0"),
     ("images.firmware_sha256.v1.0", DIGEST + "\n"),
+    ("images.firmware_sha256.v1.0", "g" + DIGEST[1:]),
+    ("images.support_files.by_board.archive.digest", ""),
+    ("images.support_files.by_board.archive.digest", DIGEST),
+    ("images.support_files.by_board.archive.digest", f"sha256:{DIGEST[:-1]}"),
+    ("images.support_files.by_board.archive.digest", f"sha512:{DIGEST}"),
     ("images.support_files.by_board.sets[0].files[0].sha256", f"sha256:{DIGEST}"),
     ("source.asset_match.include_regex", "made-(.+"),
     ("source.asset_match.include_regex", "a{99999999999999999999}"),
     pytest.param("source.asset_match.include_regex", "(" * 2_000 + "a" + ")" * 2_000,
                  id="too deep a pattern"),
+    pytest.param("source.asset_match.include_regex", "a{" + "9" * 5_000 + "}",
+                 id="a pattern with too long a number"),
     ("source.chip_zip_boards.zip_regex", "*.zip"),
     ("boards[0].takes", "[alpha"),
     ("source.kind", "gitlab_release"),
@@ -512,6 +519,14 @@ def test_every_word_that_esptool_takes_of_a_flash_chip_is_read(name, words):
     """A person's own board can need one that no shipped file holds."""
     for word in words.split():
         assert read_record(FlashChip, {name: word}, file=FILE, key="") == FlashChip(**{name: word})
+
+
+def test_a_key_without_a_name_is_told_apart_from_the_whole_file():
+    assert refusal({**FROM_A_RELEASE, "": 1}).key == '""'
+    assert refusal(changed(FROM_A_RELEASE, ("control", ""), 1)).key == 'control.""'
+    with pytest.raises(NotAProfile) as caught:
+        read_text('{"": 1, "": 2}', file=FILE)
+    assert caught.value.key == '""'
 
 
 def test_a_file_without_a_shape_is_refused():
@@ -629,6 +644,7 @@ def test_a_text_is_read_into_the_object_it_holds():
 
 @pytest.mark.parametrize("text", [
     "", "{", '{"a": 1,}', "[]", '"text"', "null", "2", '{"a": 1} {"b": 2}', '\ufeff{"a": 1}',
+    '{"size": NaN}', '{"size": -Infinity}',
     pytest.param("[" * 100_000, id="too deep"),
     pytest.param('{"size": 1' + "0" * 5_000 + "}", id="too long a number")])
 def test_a_text_that_is_no_json_object_is_refused(text):

@@ -31,6 +31,8 @@ ProfileId = NewType("ProfileId", str)
 Offset = NewType("Offset", int)
 #: 64 small hex digits.
 Sha256 = NewType("Sha256", str)
+#: The digest of a file as the listing of its release gives it: "sha256:" and 64 small hex digits.
+ListedDigest = NewType("ListedDigest", str)
 #: A regular expression that compiles.
 Pattern = NewType("Pattern", str)
 #: A label for people. Nothing is refused for it.
@@ -253,8 +255,7 @@ class Archive:
     name: str
     url: str
     size: int
-    #: As the release's listing gives it: the algorithm, a colon and the digest.
-    digest: str
+    digest: ListedDigest
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,17 +415,20 @@ def read_text(text: str, *, file: Path) -> dict[str, Any]:
         found: dict[str, Any] = {}
         for name, value in pairs:
             if name in found:
-                raise NotAProfile(file, name, "is written twice in one object")
+                raise NotAProfile(file, _under("", name), "is written twice in one object")
             found[name] = value
         return found
 
+    def no_number(word: str) -> NoReturn:
+        raise ValueError(word)  # Python reads NaN and Infinity, and JSON has neither
+
     try:
-        data = json.loads(text, object_pairs_hook=once)
+        data = json.loads(text, object_pairs_hook=once, parse_constant=no_number)
     except NotAProfile:
         raise
     except json.JSONDecodeError as exc:
         problem = f"is not JSON from line {exc.lineno}, column {exc.colno}"
-    except (ValueError, RecursionError):  # a number of thousands of digits, or as many brackets
+    except (ValueError, RecursionError):  # or a number of thousands of digits, or as many brackets
         problem = "is not JSON that can be read"
     else:
         if isinstance(data, dict):
@@ -459,6 +463,7 @@ _AN_OBJECT = "has to be an object"
 _PLAIN = {str: "has to be text", int: "has to be a whole number", bool: "has to be true or false"}
 _PLACE = re.compile(r"0x(?:0|[1-9a-f][0-9a-f]*)")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_LISTED = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class _Field(NamedTuple):
@@ -475,6 +480,7 @@ def _fields_of(shape: type) -> Mapping[str, _Field]:
 
 
 def _under(key: str, name: str) -> str:
+    name = name or '""'  # an empty key stands for the whole file
     return f"{key}.{name}" if key else name
 
 
@@ -543,10 +549,13 @@ class _Reader:
             return int(text, 16)
         if kind is Sha256:
             self.expect(_DIGEST.fullmatch(text) is not None, key, "has to be 64 small hex digits")
+        if kind is ListedDigest:
+            self.expect(_LISTED.fullmatch(text) is not None, key,
+                        'has to be "sha256:" and 64 small hex digits')
         if kind is Pattern:
             try:
                 re.compile(text)
-            except (re.error, OverflowError, RecursionError):
+            except (re.error, ValueError, OverflowError, RecursionError):
                 self.refuse(key, "has to be a regular expression that compiles")
         return text
 

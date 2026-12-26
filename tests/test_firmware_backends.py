@@ -12,6 +12,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import get_args
 
 import pytest
 
@@ -30,7 +31,7 @@ from src.core.firmware.backend import (
     Verdict,
 )
 from src.core.firmware.backends import cc2538, dfu, esptool, nrfutil
-from src.core.firmware.schema import NotAProfile, read_record
+from src.core.firmware.schema import FlashFreq, NotAProfile, read_record
 
 RECORDS = backend.backends()
 #: Today's second name for the drive image. No profile holds it.
@@ -139,7 +140,7 @@ def test_a_version_is_read_from_the_package_or_from_the_tool():
 @pytest.mark.parametrize("line", [
     "qFlipper-cli 1.3.3", "qFlipper version 1.3.3", "adafruit-nrfutil version 0.5.3.post16",
     "NRFUTIL v6.1.7", "nrfutil 7.11.1 (abc 2024)", "nrfutil 7", "nrfutil", "python 3.12.4",
-    "mynrfutil 6.1.7", "starting\nnrfutil version 6.1.7\ndone", ""])
+    "nrfutil 6.1.7.2", "mynrfutil 6.1.7", "starting\nnrfutil version 6.1.7\ndone", ""])
 def test_a_tools_version_is_read_from_its_lines_as_today(line, monkeypatch):
     def run(command, heard, **_):
         for each in line.splitlines():
@@ -182,13 +183,21 @@ def test_a_code_is_all_that_an_ending_is_judged_by(code, good):
 
 
 def test_a_frequency_by_chip_is_one_that_esptool_takes():
-    options = read_record(esptool.Options, {"freq_by_chip": {"esp32": "40m"}},
+    every = {f"chip{at}": freq for at, freq in enumerate(get_args(FlashFreq))}
+    options = read_record(esptool.Options, {"freq_by_chip": every},
                           file=Path("x.json"), key="flash")
-    assert options.freq_by_chip == {"esp32": "40m"}
+    assert options.freq_by_chip == every
     with pytest.raises(NotAProfile) as caught:
         read_record(esptool.Options, {"freq_by_chip": {"esp32": "fast"}},
                     file=Path("x.json"), key="flash")
     assert caught.value.key == "flash.freq_by_chip.esp32"
+
+
+def test_a_transport_is_one_that_the_nordic_tool_takes():
+    with pytest.raises(NotAProfile) as caught:
+        read_record(nrfutil.Options, {"transport": "usb"}, file=Path("x.json"), key="flash")
+    assert (caught.value.key, caught.value.problem) == (
+        "flash.transport", 'has to be one of: "serial", "ble"')
 
 
 def test_what_a_backend_answers_with_cannot_be_changed():
