@@ -61,8 +61,15 @@ def build_script():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    catalogue = bindings.catalogue
+
+    @cache
+    def for_system(system, root, **options):
+        return catalogue(root, **options)
+
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(bindings, "catalogue", cache(bindings.catalogue))
+        patch.setattr(bindings, "catalogue",
+                      lambda root, **options: for_system(platform.system(), root, **options))
         yield module
 
 

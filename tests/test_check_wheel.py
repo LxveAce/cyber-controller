@@ -302,23 +302,23 @@ def test_a_good_wheel_passes_all_six_steps(checkout, tmp_path):
 
 
 def test_the_wheel_is_built_from_a_copy_that_holds_only_what_git_does_not_ignore(
-        checkout, tmp_path):
-    before = _files(checkout)
+        editable_checkout, tmp_path):
+    before = _files(editable_checkout)
     assert {"build/lib/src/gone.py", "old.egg-info/PKG-INFO",
             "deadmans-switch/host/provision.py"} <= before and "src/deleted.py" not in before
 
-    _, stage, _, work = run_check(checkout, tmp_path)
+    _, stage, _, work = run_check(editable_checkout, tmp_path)
 
     assert _files(work / "source") == COPIED, (
         "what an earlier build left, a deleted file or a submodule got into the copy")
     for name in ("src/version.py", "src/app.py", "assets/cc-logo.png"):
-        assert (work / "source" / name).read_bytes() == (checkout / name).read_bytes(), name
+        assert (work / "source" / name).read_bytes() == (editable_checkout / name).read_bytes(), name
     command, options = stage.command("wheel")
     assert command == ["the-python", "-m", "pip", "wheel", str(work / "source"), "--no-deps",
                        "--wheel-dir", str(work / "wheelhouse"), "--no-input",
                        "--disable-pip-version-check"]
     assert options["cwd"] == str(work), "the build is started away from the checkout"
-    assert _files(checkout) == before, "the check left something in the checkout, or took it"
+    assert _files(editable_checkout) == before, "the check left something in the checkout, or took it"
 
 
 def test_git_is_asked_for_tracked_and_new_files_and_not_for_ignored_ones(checkout, tmp_path):

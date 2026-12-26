@@ -31,7 +31,9 @@ class Listings(NamedTuple):
 
 @pytest.fixture(scope="module")
 def shipped_rows():
-    return Listings(tuple(rows(_no_tools)), tuple(rows(_all_tools)))
+    made = Listings(tuple(rows(_no_tools)), tuple(rows(_all_tools)))
+    assert tuple(rows(_no_tools)) == made.without_tools
+    return made
 
 
 def _shipped():

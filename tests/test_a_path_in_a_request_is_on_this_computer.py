@@ -441,17 +441,13 @@ def test_a_folder_named_near_a_device_is_taken(folder):
         assert asked == [] and answers == [None, None]
 
 
-def _isolate(monkeypatch, tmp_path):
+@pytest.fixture(autouse=True)
+def _isolated(monkeypatch, tmp_path, web_inputs):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
     monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
-
-
-@pytest.fixture(autouse=True)
-def _isolated(monkeypatch, tmp_path, web_inputs):
-    _isolate(monkeypatch, tmp_path)
 
 
 class _Captures:
@@ -495,7 +491,6 @@ def _app(audit=None):
 def _client(app):
     made = app.test_client()
     with made.session_transaction() as sess:
-        assert not sess, "a previous request left a session on the client"
         sess["authenticated"] = True
         sess["cred_gen"] = app.extensions["cc_web_credentials"].generation
         sess["csrf"] = "tok"
@@ -506,20 +501,6 @@ def _client(app):
 def client():
     with _app() as app:
         yield _client(app)
-
-
-@pytest.fixture(scope="module")
-def refusal_app(web_inputs, tmp_path_factory):
-    # These refusals touch neither rate limiter, start no work and have no audit sink.
-    with pytest.MonkeyPatch.context() as patch:
-        _isolate(patch, tmp_path_factory.mktemp("refusals"))
-        with _app() as app:
-            yield app
-
-
-@pytest.fixture
-def refused(refusal_app):
-    return _client(refusal_app)
 
 
 @pytest.fixture
@@ -604,8 +585,8 @@ def test_a_device_named_as_a_wordlist_is_never_asked(client, asked, route, tmp_p
     assert asked == [], f"{route} asked the file system about a device name"
 
 
-def test_a_device_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(refused, asked, tmp_path):
-    answer = post(refused, "/api/wordlists/byo/validate", {"paths": devices_under(tmp_path)})
+def test_a_device_held_by_the_page_is_left_out_of_the_wordlists_it_keeps(client, asked, tmp_path):
+    answer = post(client, "/api/wordlists/byo/validate", {"paths": devices_under(tmp_path)})
     assert asked == []
     assert answer.get_json() == {"valid": []}
 
@@ -656,8 +637,8 @@ def vault_answer(client, folder: str):
 
 
 @pytest.mark.parametrize("share", [p.replace("list.txt", "vault") for p in ON_A_SHARE])
-def test_a_network_share_named_as_the_vault_folder_is_never_asked(refused, asked, share):
-    answer = vault_answer(refused, share)
+def test_a_network_share_named_as_the_vault_folder_is_never_asked(client, asked, share):
+    answer = vault_answer(client, share)
     assert asked == [], "the vault folder was made or written on a network share"
     assert answer.status_code == 400
     assert answer.get_json()["error"] == (
@@ -665,15 +646,15 @@ def test_a_network_share_named_as_the_vault_folder_is_never_asked(refused, asked
     assert app_settings.load_settings()["vault"]["dir"] != share
 
 
-def test_a_device_named_as_the_vault_folder_is_never_asked(refused, asked, tmp_path):
+def test_a_device_named_as_the_vault_folder_is_never_asked(client, asked, tmp_path):
     for folder in (str(tmp_path / "NUL"), str(tmp_path / "COM3" / "vault")):
-        answer = vault_answer(refused, folder)
+        answer = vault_answer(client, folder)
         assert answer.status_code == 400, folder
         assert answer.get_json()["error"] == (
             f"The firmware vault folder {folder} cannot be used. "
             f"{local_paths.refusal(folder, folder=True)}")
     # The device namespace has no root, so the vault's own check refuses it as not full.
-    answer = vault_answer(refused, BS + BS + "." + BS + "COM3")
+    answer = vault_answer(client, BS + BS + "." + BS + "COM3")
     assert answer.get_json()["error"] == (
         "The firmware vault folder must be a full path, starting from a drive or from /.")
     assert asked == [], "the vault folder was asked of the file system with a device name"
@@ -842,8 +823,8 @@ FOLDERS_OFF_THIS_COMPUTER = {
 @pytest.mark.parametrize("path, words", FOLDERS_OFF_THIS_COMPUTER.values(),
                          ids=FOLDERS_OFF_THIS_COMPUTER.keys())
 def test_a_flipper_folder_off_this_computer_is_never_handed_to_the_tool(
-        refused, flipper_tool, op, path, words):
-    answer = post(refused, "/api/qflipper/control",
+        client, flipper_tool, op, path, words):
+    answer = post(client, "/api/qflipper/control",
                   {"op": op, "path": path, "confirm": op == "restore"})
     assert flipper_tool.started == [], "qFlipper-cli was handed a folder off this computer"
     assert flipper_tool.built == [], "a command line was built with a folder off this computer"
@@ -851,11 +832,11 @@ def test_a_flipper_folder_off_this_computer_is_never_handed_to_the_tool(
 
 
 @pytest.mark.parametrize("op", ["backup", "restore"])
-def test_a_flipper_folder_is_checked_after_the_tool_is_found(refused, monkeypatch, op):
+def test_a_flipper_folder_is_checked_after_the_tool_is_found(client, monkeypatch, op):
     """The route's own refusals keep their order: with no qFlipper-cli, that is what is said."""
     monkeypatch.setattr(qflipper_tool, "find_qflipper",
                         lambda: qflipper_tool.QFlipperTools(None, None, "PATH"))
-    answer = post(refused, "/api/qflipper/control",
+    answer = post(client, "/api/qflipper/control",
                   {"op": op, "path": FOLDERS_OFF_THIS_COMPUTER["a share"][0]})
     assert answer.status_code == 409
     assert "not installed" in answer.get_json()["error"]
