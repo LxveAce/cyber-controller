@@ -1,0 +1,241 @@
+"""What a job on a board comes to: one of four outcomes, read in one place from the way its tool
+ended, and the last event a page gets of it.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal, NoReturn
+
+from src.core import tool_process
+from src.core.firmware.backend import Commit, Stages, Verdict, by_exit_code
+from src.core.firmware.outcome import (
+    NOT_KNOWN,
+    Failed,
+    Outcome,
+    Performed,
+    Refused,
+    Unknown,
+    Written,
+)
+from src.core.firmware.toolrun import (
+    CutShort,
+    Ended,
+    NotSeenGone,
+    NotStarted,
+    StoppedBeforeStart,
+    ToolEnd,
+    commit_of,
+    observed_in,
+)
+
+if TYPE_CHECKING:
+    from src.core.firmware.plan import Plan
+
+JobKind = Literal["flash", "backup", "restore", "erase", "flash-file"]
+
+_NOT_DONE: Mapping[JobKind, str] = {
+    "flash": "Nothing was written.",
+    "flash-file": "Nothing was written.",
+    "restore": "Nothing was written.",
+    "erase": "Nothing was erased.",
+    "backup": "No backup was made.",
+}
+_FAILED: Mapping[JobKind, str] = {
+    "flash": "Flash failed.",
+    "flash-file": "Flash failed.",
+    "restore": "Restore failed.",
+    "erase": "Erase failed.",
+    "backup": "Backup failed.",
+}
+_FIRMWARE_NOT_FINISHED = ("The tool had begun to write and was not seen to finish. The board may "
+                          "hold part of the new firmware.")
+_NOT_FINISHED: Mapping[JobKind, str] = {
+    "flash": _FIRMWARE_NOT_FINISHED,
+    "flash-file": _FIRMWARE_NOT_FINISHED,
+    "restore": ("The tool had begun to write and was not seen to finish. The board may hold part "
+                "of the backup."),
+    "erase": ("The tool had begun to erase and was not seen to finish. Part of what was on the "
+              "board may be gone."),
+}
+_FILE_CHANGED = ("A file for this write changed while the tool ran. What is on the board may not "
+                 "be what the app checked.")
+
+_NOT_GONE = "not gone"
+#: The words of ``flash_core`` for work that something stopped. A refusal can have another one.
+_STOPPED = frozenset({"silent", "cancelled", "timed out", "output held", _NOT_GONE})
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """How a job came out, and what is known of it beside that."""
+
+    job: JobKind
+    outcome: Outcome
+    plan: Plan | None = None
+    chip: str = ""
+    #: Why the board could not be read, in ``flash_core``'s word for it (``Board.why``).
+    not_read: str = ""
+    #: The mode a firmware of parts was flashed in or refused in: "app" or "full".
+    mode: str = ""
+    #: The backup made before a flash, by its name in the store.
+    backup_name: str = ""
+    #: The backup this job made, by its name in the store.
+    made: str = ""
+    size: int = 0
+    #: False: the size is an estimate, and the backup may be cut short. None: no backup was made.
+    size_detected: bool | None = None
+    sha256: str = ""
+    release: str = ""
+    #: When the copy that was used was kept, where it was a kept one.
+    kept_copy: str = ""
+    #: Why GitHub was not asked, or gave no release.
+    not_asked: str = ""
+    wait_until: str = ""
+
+    def __bool__(self) -> NoReturn:
+        raise TypeError("a Result has one of four outcomes and is neither true nor false")
+
+    def as_event(self) -> dict:
+        """The last event of the job. None for ``wrote`` or ``started`` says that it is not
+        known whether there was a write."""
+        outcome = self.outcome
+        match outcome:
+            case Refused(reason=message, why=why):
+                wrote, stopped = False, why if why in _STOPPED else ""
+            case Written(message=message):
+                wrote, stopped = True, ""
+            case Failed(message=message, stopped=stopped):
+                wrote = True
+            case Unknown(message=message, stopped=stopped):
+                wrote = None
+        written = isinstance(outcome, Written)
+        refusal = outcome if isinstance(outcome, Refused) else Refused("", "")
+        event = {
+            "percent": 100 if written else 0,
+            "message": message,
+            "done": True,
+            "success": written,
+            "busy": refusal.why == "busy",
+            "not_read": self.not_read,
+            "chip": self.chip or refusal.chip,
+            "stopped": stopped,
+            "opened": refusal.opened,
+            "observed": outcome.observed if isinstance(outcome, Unknown) else "",
+        }
+        if self.job == "backup":
+            return {**event, "name": self.made, "size": self.size, "sha256": self.sha256,
+                    "size_detected": self.size_detected}
+        if self.job == "erase":
+            return {**event, "started": wrote}
+        event |= {"wrote": wrote, "verified": written and outcome.verified}
+        if self.job != "flash":
+            return event
+        if written and not message:
+            event["message"] = "Flash complete"
+        if self.backup_name:
+            event["backup_name"] = self.backup_name
+        return {
+            **event,
+            "choose_from": [{"name": build.name, "label": build.label}
+                            for build in refusal.choose_from],
+            "mode": self.mode,
+            "try_mode": refusal.try_mode,
+            # A page reads them as what the board was given.
+            "release": self.release if wrote else "",
+            "kept_copy": self.kept_copy if wrote else "",
+            "not_asked": self.not_asked,
+            "wait_until": self.wait_until,
+        }
+
+
+def _with(first: str, then: str) -> str:
+    return f"{first} {then}" if then else first
+
+
+def _of_a_backup(end: Ended | CutShort | NotSeenGone | Performed,
+                 ended: Callable[[Ended], Verdict]) -> Written | Failed:
+    """It only reads the board, so there is no write to ask about, and it was made or it was
+    not."""
+    not_done = _NOT_DONE["backup"]
+    if isinstance(end, NotSeenGone):
+        return Failed(_with(not_done, tool_process.NOT_SEEN_GONE), _NOT_GONE)
+    if isinstance(end, CutShort):
+        message = (f"Cancelled. {not_done}" if end.by == "cancelled" else
+                   f"{not_done} The app stopped the tool before it was done.")
+        return Failed(_with(message, "" if end.gone else tool_process.NOT_SEEN_GONE),
+                      _stopped_by(end))
+    verdict = end if isinstance(end, Performed) else ended(end)
+    if verdict.ok:
+        return Written(verdict.verified, verdict.message)
+    return Failed(_with(_FAILED["backup"], verdict.message))
+
+
+def _of_a_door(job: JobKind, end: Performed) -> Outcome:
+    if end.ok:
+        return Written(end.verified, end.message)
+    if end.began is Commit.NOT_BEGUN:
+        return Refused(end.message or _NOT_DONE[job], why="", opened=end.opened)
+    return Failed(end.message or _FAILED[job])
+
+
+def _stopped_by(end: CutShort) -> str:
+    # A page takes any word here for a stop somebody asked for or the app decided on.
+    return "" if end.by == "app error" else end.by
+
+
+def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone, say: Callable[[str], None],
+               ended: Callable[[Ended], Verdict], stages: Mapping[str, Stages] | None,
+               command: Sequence[str]) -> Outcome:
+    commit = commit_of(end, stages, command)
+    how, stopped = "ended", ""
+    if isinstance(end, Ended):
+        verdict = ended(end)
+        if verdict.ok:
+            return Written(verdict.verified, verdict.message)
+        if commit is Commit.BEGUN or verdict.wrote:
+            return Failed(_with(_FAILED[job], verdict.message))
+        if commit is Commit.NOT_BEGUN:
+            return Refused(_with(_NOT_DONE[job], verdict.message), why="")
+        if verdict.message:
+            say(verdict.message)
+    elif isinstance(end, CutShort):
+        how, stopped = "stopped", _stopped_by(end)
+    else:
+        stopped = _NOT_GONE
+    if commit is Commit.BEGUN:
+        return Failed(_NOT_FINISHED[job], stopped)
+    observed = observed_in(end, stages, command)
+    return Unknown(NOT_KNOWN[how, observed], stopped, observed)
+
+
+def _conclude(job: JobKind, end: ToolEnd | Performed, say: Callable[[str], None], *,
+              ended: Callable[[Ended], Verdict] = by_exit_code,
+              stages: Mapping[str, Stages] | None = None,
+              command: Sequence[str] = ()) -> Outcome:
+    """What *job* comes to by the *end* of its tool, or by what a door inside the app says of its
+    own write.
+
+    *ended* judges a tool that ended by itself and was seen gone. *stages* holds what the lines
+    of that version of the tool tell of the write that *command* starts. *say* takes a line for
+    the output of the run, where the words of the outcome have no place for it."""
+    if isinstance(end, NotStarted):
+        return Refused(f"{_NOT_DONE[job]} {end.why}", why="")
+    if isinstance(end, StoppedBeforeStart):
+        return Refused(f"Cancelled. {_NOT_DONE[job]}", why="cancelled")
+    if job == "backup":
+        return _of_a_backup(end, ended)
+    if isinstance(end, Performed):
+        return _of_a_door(job, end)
+    outcome = _of_a_tool(job, end, say, ended, stages, command)
+    if not end.changed:
+        return outcome
+    if isinstance(outcome, Written):
+        if outcome.message:
+            say(outcome.message)
+        return Failed(_FILE_CHANGED)
+    if isinstance(outcome, Failed):
+        return replace(outcome, message=f"{outcome.message} {_FILE_CHANGED}")
+    # The sentence speaks of a write, which neither a refusal nor an unknown end claims.
+    say(_FILE_CHANGED)
+    return outcome
