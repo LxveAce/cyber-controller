@@ -18,6 +18,7 @@ import builtins
 import collections
 import contextlib
 import csv
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -597,8 +598,13 @@ _INFORMATION = "INFO_UF2.TXT"
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
 
+#: GENERIC_WRITE, GENERIC_ALL, DELETE, FILE_WRITE_DATA and FILE_APPEND_DATA of Windows.
+_HANDLE_CAN_CHANGE = 0x50010006
+
+
 class _DriveAudit:
-    """Python cannot remove an audit hook. Only the current bench listens to it."""
+    """Python cannot remove an audit hook. Only the current bench listens to it. It cannot see a
+    write by another program, by ctypes or through a handle or a link made before the case."""
 
     watch: _DriveOpens | None = None
 
@@ -608,6 +614,9 @@ class _DriveAudit:
             return
         if event == "open":
             if args[2] & _WRITE_FLAGS and not isinstance(args[0], int):
+                watch.notice(event, args[0])
+        elif event == "_winapi.CreateFile":
+            if args[1] & _HANDLE_CAN_CHANGE:
                 watch.notice(event, args[0])
         elif event in ("shutil.copyfile", "_winapi.CopyFile2"):
             watch.notice(event, args[1])
@@ -1194,14 +1203,14 @@ class _Bench(contextlib.ExitStack):
             opened = self.request.job == "os" and self.request.image_check != "no open callback"
             self.hold("the target", {**_card(self.request.place), "confirmed": True,
                                      "before_open": False, "on_open": opened},
-                      {**vars(target), "confirmed": confirmed, "before_open": callable(before_open),
+                      {**dataclasses.asdict(target), "confirmed": confirmed, "before_open": callable(before_open),
                        "on_open": callable(on_open)})
             if on_open:
                 on_open()
         else:
             self.hold("the target",
                       {**_card(self.request.place), "confirmed": True, "before_open": True},
-                      {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
+                      {**dataclasses.asdict(target), "confirmed": confirmed, "before_open": callable(before_open)})
             before_open()
         self.writes.expected.append((target.device, "", _digest(path)))
         if target.device not in self.writes.cards:

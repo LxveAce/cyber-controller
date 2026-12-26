@@ -545,7 +545,9 @@ def test_the_app_can_write_the_file_itself(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("road", ["copy2", "information", "removed", "move", "replace",
-                                  "FileIO", "truncate"])
+                                  "FileIO", "truncate",
+                                  pytest.param("CreateFile", marks=pytest.mark.skipif(
+                                      os.name != "nt", reason="a call of Windows"))])
 def test_a_change_outside_the_usual_copy_is_seen(monkeypatch, road: str) -> None:
     def copy(source, target):
         shutil.copyfile(source, target)
@@ -574,6 +576,15 @@ def test_a_change_outside_the_usual_copy_is_seen(monkeypatch, road: str) -> None
                 stream.write(Path(source).read_bytes())
         if road == "truncate":
             os.truncate(path, path.stat().st_size)
+        if road == "CreateFile":
+            import _winapi
+            for data in (piece.read_bytes(), Path(source).read_bytes()):
+                handle = _winapi.CreateFile(str(path), _winapi.GENERIC_WRITE, 0, 0,
+                                            _winapi.OPEN_EXISTING, 0, 0)
+                try:
+                    _winapi.WriteFile(handle, data)
+                finally:
+                    _winapi.CloseHandle(handle)
         return target
 
     monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
