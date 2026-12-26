@@ -83,6 +83,22 @@ def test_changing_or_clearing_a_program_keeps_the_other_paths(radio, monkeypatch
         assert paths[name] == path
 
 
+def test_program_save_keeps_a_path_added_just_before_commit(radio, monkeypatch, tmp_path):
+    client, ctx, _, _ = radio
+    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+    ctx.load_settings = settings.load_settings
+
+    def interleaved(changes):
+        settings.patch_map_entry("sdr", "program_paths", "rtl_test", "/first")
+        return settings.patch_settings(changes)
+
+    ctx.patch_settings = interleaved
+    result = client.post("/api/sdr/programs", json={"name": "rtl_power", "path": ""})
+    assert result.status_code == 200
+    assert settings.load_settings()["sdr"]["program_paths"] == {"rtl_test": "/first", "rtl_power": ""}
+
+
 def test_correction_is_a_separate_choice_on_an_idle_receiver(radio, monkeypatch):
     client, _, owner, _ = radio
     path = "/api/sdr/receivers/" + STICK.id

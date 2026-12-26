@@ -145,6 +145,26 @@ def test_removing_a_clip_keeps_a_concurrent_sound_choice(web, monkeypatch):
     assert ctx.load_settings()["alerts"]["sounds"] == {"drone": "ping"}
 
 
+def test_clip_removal_reads_assignments_after_taking_the_settings_lock(web, monkeypatch):
+    client, headers, ctx = web
+    ctx.patch_settings({"alerts": {"sounds": {"mine": "my:bell"}}})
+    monkeypatch.setattr(alerts_api, "_clips", lambda: ["bell"])
+    monkeypatch.setattr(alerts_api.files, "remove_file", MagicMock())
+    lock = alerts_api.app_settings._WRITE_LOCK
+
+    class EditBeforeLock:
+        def __enter__(self):
+            ctx.patch_settings({"alerts": {"sounds": {"mine": "my:bell", "drone": "ping"}}})
+            lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    monkeypatch.setattr(alerts_api.app_settings, "_WRITE_LOCK", EditBeforeLock())
+    assert client.delete("/api/alerts/sounds/bell", headers=headers).status_code == 200
+    assert ctx.load_settings()["alerts"]["sounds"] == {"drone": "ping"}
+
+
 def test_wav_upload_uses_header_and_its_own_limit(web, monkeypatch):
     client, headers, _ = web
     url = "/api/alerts/sounds?name=bell"
