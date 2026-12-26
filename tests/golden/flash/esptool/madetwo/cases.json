@@ -1,0 +1,97 @@
+{
+  "listings": {
+    "launcher": {
+      "tag": "v2.8.0",
+      "repo": "bmorcelli/Launcher",
+      "files": [
+        {"name": "Launcher-m5stack-cardputer.bin"},
+        {"name": "Launcher-m5stickc-plus2.bin"},
+        {"name": "Launcher-m5stack-cores3.bin"},
+        {"name": "Launcher-esp32-generic.bin"},
+        {"name": "Launcher-cyd-2432S028.bin"},
+        {"name": "Launcher-cyd-8048S043.bin"},
+        {"name": "Launcher-t-embed-cc1101.bin"},
+        {"name": "Launcher-t-dongle-c5.bin"},
+        {"name": "Launcher-nm-cyd-c5.bin"},
+        {"name": "launcher-nesso-n1.BIN"},
+        {"name": "Launcher-esp32-c6.bin"},
+        {"name": "Launcher-esp32-s3.bin"},
+        {"name": "m5stack-cardputer.bin"}
+      ]
+    },
+    "lite": {
+      "tag": "v0.4.1",
+      "repo": "laserir/MCLite",
+      "files": [
+        {"name": "mclite-watch-v0.4.1.bin"},
+        {"name": "mclite-v0.4.1.bin"},
+        {"name": "mclite_config_tool.html"}
+      ]
+    },
+    "companion": {
+      "tag": "companion-v1.17.1",
+      "repo": "meshcore-dev/MeshCore",
+      "files": [
+        {"name": "Heltec_v3_companion_radio_ble-v1.17.1-merged.bin"},
+        {"name": "Station_G2_companion_radio_ble-v1.17.1-merged.bin"},
+        {"name": "Xiao_C3_companion_radio_ble-v1.17.1-merged.bin"},
+        {"name": "M5Stack_Unit_C6L_companion_radio_ble-v1.17.1-merged.bin"},
+        {"name": "Tbeam_SX1262_companion_radio_ble-v1.17.1-merged.bin"},
+        {"name": "Ebyte_EoRa-S3_companion_radio_ble-v1.17.1-merged.bin"}
+      ]
+    },
+    "nautilus": {
+      "tag": "v1.0.0",
+      "repo": "n0xa/Nautilus-Firmware",
+      "files": [
+        {"name": "firmware.bin"},
+        {"name": "nautilus.bin"}
+      ]
+    },
+    "node": {
+      "tag": "1.3.0",
+      "repo": "example/node",
+      "files": [
+        {"name": "quartermaster-node-1.3.0-esp32c5.bin"},
+        {"name": "quartermaster-node-1.3.0-esp32c3.bin"},
+        {"name": "quartermaster-node-1.3.0-esp32c6.bin"},
+        {"name": "quartermaster-node-1.3.0-esp32s3.bin"},
+        {"name": "node-checksums.txt"}
+      ]
+    }
+  },
+  "profiles": {
+    "m5launcher": "launcher",
+    "mclite": "lite",
+    "meshcore": "companion",
+    "nautilus": "nautilus",
+    "quartermaster_node": "node"
+  },
+  "cases": [
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": " LAUNCHER-M5STACK-CARDPUTER.BIN "}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "cores3"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32c5", "flash_mb": 4}, "request": {"build": "c5"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "cardputer"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "card"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "esp32"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32c6", "flash_mb": 4}, "request": {"build": "esp32c6"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Launcher-esp32-generic.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "m5launcher", "listing": "launcher", "board": {"chip": "esp32c5", "flash_mb": 4}, "request": {"build": "Launcher-nm-cyd-c5.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "m5launcher", "listing": "launcher", "request": {"backup_first": true}},
+    {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "watch", "backup_first": true, "baud": 460800, "erase_first": true}},
+    {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "mclite-v0.4.1.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "mclite-v0.4.1.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "mclite-v0.4.1.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "mclite-v0.4.1.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3"}},
+    {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Ebyte_EoRa-S3_companion_radio_ble-v1.17.1-merged.bin"}},
+    {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Station_G2_companion_radio_ble-v1.17.1-merged.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "nautilus", "listing": "nautilus", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "firmware.bin"}},
+    {"profile": "nautilus", "listing": "nautilus", "board": {"chip": "esp32s3", "flash_mb": 16}, "computer": {"served": "an app for another chip"}},
+    {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32c3", "flash_mb": 4}, "computer": {"served": "an app for another chip"}},
+    {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32c5", "flash_mb": 4}, "computer": {"served": "an empty file"}},
+    {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32c6", "flash_mb": 4}, "computer": {"served": "the app altered"}},
+    {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32s3", "flash_mb": 4}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32s3", "flash_mb": 4}, "computer": {"network": "kept", "served": "the kept copies altered"}}
+  ]
+}
