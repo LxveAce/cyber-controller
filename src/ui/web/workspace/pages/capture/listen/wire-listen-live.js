@@ -5,7 +5,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   const host = root.closest("#document");
   const life = new AbortController();
   let context = initial;
-  let run, pending, timer, stream, latest;
+  let run, pending, timer, stream, latest, tuneNote = "";
 
   function add(parent, tag, text = "", cls = "") {
     const node = doc.createElement(tag);
@@ -159,8 +159,11 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       ...acknowledgement(), ...options }, active || wait || invalid ||
       (!receiver.value && "Refresh and choose a free receiver.") ||
       (!accept.checked && "Acknowledge the notice first."));
+    tune.textContent = run && latest.phase === "recording" && hz !== latest.freq_hz ?
+      "Finish WAV and tune · WRITES" : "Tune · WRITES";
     bind(tune, "listen.retune", { runId: run?.runId, freq_hz: hz, ...acknowledgement() },
       wait || invalid || (!run || run.decoder ? "Start audio to tune." : "") ||
+      (latest?.phase === "finishing" && "Still finishing. Review Tune again when the file is ready.") ||
       (!accept.checked && "Acknowledge the notice first."));
     bind(stop, "listen.halt", run, run ? "" : "No active receiver.");
     gate.hidden = !run || !gated;
@@ -177,7 +180,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     volume.disabled = mute.disabled = decoder;
     frequency.disabled = !!pending || !!run?.decoder;
     host.dispatchEvent(new CustomEvent("listen-controls",
-      {detail: {frequency, mode, publish, recordable}}));
+      {detail: {frequency, mode, publish, recordable, target: run && !run.decoder ? latest : null}}));
   }
 
   function adjust() {
@@ -283,6 +286,23 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     }, 1000);
   }
 
+  function showStatus() {
+    const hz = latest.freq_hz + " Hz";
+    const receiving = latest.audioReady && latest.progress === "Receiving.";
+    const progress = receiving ? "Receiving " + hz + "." :
+      "Requested " + hz + " · " + latest.progress;
+    const finishing = latest.phase === "finishing";
+    status.textContent = [latest.label, latest.mode, progress, latest.warning, tuneNote,
+      finishing && "Finishing WAV at " + hz + ". Frequency unchanged.",
+      latest.file && (latest.record ? "Previous " : "") + latest.file.says,
+      latest.released && "Receiver released.",
+      !latest.decoder && "Requested gain " + gainText(latest.requestedGain),
+      latest.gain != null && "Reported gain " + gainText(latest.gain),
+      latest.rows &&
+      (latest.records + " records, " + latest.rows.length + " shown, " + latest.dropped + " dropped")]
+      .filter(Boolean).join(" · ");
+  }
+
   function heard({ detail: report }) {
     if (report?.receivers) {
       serial.value = "";
@@ -317,6 +337,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       found.delete(report.runId);
       status.textContent = report.progress + " Refresh receivers to check availability.";
     } else if (report?.started) {
+      tuneNote = "";
       run = { runId: report.runId, decoder: report.decoder };
       latest = { ...report, progress: "Starting", label: selected.textContent };
       state.show([latest]);
@@ -324,26 +345,49 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       audioNote.textContent = "";
       status.textContent = latest.label + " · Requested " + report.mode + " at " + report.freq_hz + " Hz.";
       if (pending?.cancelled || context.denied || context.connected === false) return halt();
-      if (!run.decoder) beginAudio();
+      if (!run.decoder) {
+        beginAudio();
+        context.invoke("listen.follow", run);
+      }
       schedule();
+    } else if (run && report?.session === run.runId && (report.rows || report.logs)) {
+      if (report.file) {
+        latest.file = report.file;
+        latest.phase = "idle";
+        latest.record = null;
+        showStatus();
+      } else {
+        const active = (report.rows || report.logs).find(row => row.runId === run.runId &&
+          ["recording", "finishing"].includes(row.state.toLowerCase()));
+        if (!active) return;
+        latest.phase = active.state.toLowerCase();
+        latest.record = active.record;
+        tuneNote = "";
+      }
     } else if (report?.runId && report.runId === run?.runId) {
       if (report.rows) observations.show(report.rows);
-      if (report.tuned && report.freq_hz !== latest.freq_hz) {
+      if (report.freq_hz && report.freq_hz !== latest.freq_hz && !run.decoder) {
         latest.progress = "Retuning.";
+        latest.audioReady = false;
         latest.warning = "";
         latest.gain = null;
         if (stream) beginAudio(stream.cursor);
       }
+      if ("tuned" in report) {
+        tuneNote = report.reason;
+        if (report.state !== "same") {
+          latest.phase = report.state === "finishing" ? "finishing" : "idle";
+          if (latest.phase === "idle") latest.record = null;
+        }
+        if (!report.file) report = {...report, file: latest.file};
+      } else if (report.audioReady && latest.tuned) {
+        tuneNote = "";
+        latest.tuned = false;
+      }
       latest = { ...latest, ...report };
       state.show([latest]);
       const released = !run.decoder && (report.halted || report.released);
-      status.textContent = [latest.label, latest.mode, "Requested " + latest.freq_hz + " Hz",
-        latest.progress, latest.warning, released && "Receiver released.",
-        !run.decoder && "Requested gain " + gainText(latest.requestedGain),
-        latest.gain != null && "Reported gain " + gainText(latest.gain),
-        report.rows &&
-        (report.records + " records, " + report.rows.length + " shown, " + report.dropped + " dropped")]
-        .filter(Boolean).join(" · ");
+      showStatus();
       if (released || ["Stopped.", "ended", "failed"].includes(report.progress)) {
         run = null;
         silence();
@@ -367,9 +411,16 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     const result = await context.attempt(id, request);
     if (life.signal.aborted) return;
     pending = null;
-    if (result.state === "unknown") status.textContent = "Receiver state unknown. Check Receivers.";
-    if (result.state === "refused") status.textContent =
-      doc.getElementById("command-announcement").textContent || "Command cancelled.";
+    if (result.state === "unknown" && id === "listen.retune" && run?.runId === request.runId) {
+      tuneNote = "Tune outcome unknown. Check receiver and file before trying again.";
+      latest.audioReady = false;
+      showStatus();
+      context.invoke("listen.follow", run);
+    } else if (result.state === "unknown") {
+      status.textContent = "Receiver state unknown. Check Receivers.";
+    } else if (result.state === "refused") {
+      status.textContent = result.reason || "Command cancelled.";
+    }
     publish();
   }
 

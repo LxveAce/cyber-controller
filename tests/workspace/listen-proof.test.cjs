@@ -115,7 +115,7 @@ test("Listen requires the notice, respects another owner and plays reviewed audi
   await notice.check();
   await review();
   await panel.getByText(/AM signal \d+% · Gate open/).waitFor();
-  await panel.getByText(/am · Requested 99100000 Hz · Receiving\./).waitFor();
+  await panel.getByText(/am · Receiving 99100000 Hz\./).waitFor();
   await button("Stop receiver").click();
   await panel.getByText(/Receiver released\./).waitFor();
   const starts = calls.filter(call => call.id === "listen.start");

@@ -65,7 +65,7 @@ async function mount(t, hz, options = {}) {
   await page.goto(origin + home);
   const live = page.getByRole("region", { name: "Live listening" });
   await live.getByText("Receiver available.", { exact: true }).waitFor();
-  if (options.gate) await live.getByLabel("Mode", { exact: true }).selectOption("am");
+  if (options.gate) await live.getByRole("combobox", { name: "Mode", exact: true }).selectOption("am");
   await live.getByLabel("Frequency (Hz)").fill(String(hz));
   await live.getByLabel("I understand", { exact: false }).check();
   const dialog = page.getByRole("dialog");

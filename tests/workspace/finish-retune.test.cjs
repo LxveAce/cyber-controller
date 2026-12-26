@@ -21,7 +21,7 @@ async function prepare(t, options = {}) {
   const source = options.logged ? gaps : pane;
   const finish = button(source, options.logged ? "Finish logged WAV" : "Finish recording");
   if (options.gate) {
-    await live.getByLabel("Receiver squelch").selectOption("5");
+    await live.getByRole("combobox", { name: "Receiver squelch" }).selectOption("5");
     await button(live, "Apply squelch · WRITES").press("Enter");
     await confirm();
     await button(live, tune).and(page.locator(":enabled")).waitFor();
@@ -31,7 +31,8 @@ async function prepare(t, options = {}) {
   await finish.and(page.locator(":enabled")).waitFor();
   await send({ input: "samples" });
   await tick();
-  await status(/Receiving.*99500000 Hz/);
+  await status(/Receiving/);
+  assert.match(await live.getByRole("status").filter({ hasText: /Receiving/ }).innerText(), /Receiving.*99500000 Hz/);
   await field.fill("99600000");
   assert.ok(await button(live, combined).isDisabled());
   await live.getByLabel("I understand").check();
@@ -87,6 +88,9 @@ for (const withLog of [false, true]) {
     assert.ok(await button(gaps, logged).isEnabled());
     assert.equal(changes().length, 2);
     assert.ok(calls.filter(c => c.id === "listen.follow").length >= 3);
+    const counts = {};
+    for (const call of calls) counts[call.id] = (counts[call.id] || 0) + 1;
+    t.diagnostic(JSON.stringify(counts));
     assert.deepEqual(errors, []);
     await page.close();
   });
@@ -129,11 +133,15 @@ for (const withLog of [false, true]) {
     await confirm();
     await status(/page changed/i);
     assert.equal(changes().length, 0);
-    await finish.press("Enter");
     const id = withLog ? "listen.finishLoggedAudio" : "listen.finishAudio";
-    await finish.and(page.locator(":disabled")).waitFor();
-    await live.getByText(/Saved .*\.wav/).first().waitFor();
+    const response = page.waitForResponse(reply => reply.url().endsWith("/api/work/invoke") &&
+      reply.request().postDataJSON().id === id);
+    await finish.press("Enter");
+    const result = await (await response).json();
+    assert.ok(result.result, result.error);
     const request = calls.find(c => c.id === id).request;
+    if (!result.result.file) await page.clock.fastForward(1000);
+    await status(/Saved .*\.wav/);
     const follow = calls.find(c => c.id === "listen.follow" && c.result?.record).result;
     assert.equal(request.record, follow.record);
     assert.equal(request.runId, follow.runId);

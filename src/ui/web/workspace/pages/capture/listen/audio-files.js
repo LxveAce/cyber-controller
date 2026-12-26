@@ -4,7 +4,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   const begin = "listen.logAudio", finish = "listen.finishLoggedAudio", list = "listen.audioGaps";
   const life = new AbortController();
   const actions = new Map();
-  let context, run, frequency, active, busy, recordable = () => false, allowed = false;
+  let context, run, frequency, active, busy, recordable = () => false, live;
 
   function add(parent, tag, text, cls = "") {
     const node = root.ownerDocument.createElement(tag);
@@ -25,6 +25,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   }
   const status = add(panel, "div", "", "listen-line listen-monitor");
   status.setAttribute("role", "status");
+  const outcomeNote = add(panel, "div", "", "listen-line");
   const history = add(panel, "div", "");
 
   function publish() {
@@ -38,19 +39,23 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
       else context.requests[id] = request;
     }
     const acknowledged = frequency ? recordable(frequency) : null;
-    allowed = !!acknowledged;
+    const file = live?.file;
+    outcomeNote.textContent = live?.phase === "finishing" && live.record === active?.record ?
+      "Finishing " + active.record + "." : file?.kind === "logged" ? file.says : "";
     bind(begin, {runId: run, freq_hz: frequency, ...acknowledged},
-      active ? "Finish the logged WAV first." : !frequency ? "Start an audio receiver first." :
-        !allowed && "Acknowledge the listening notice for this frequency first.");
+      active || live?.record ? "Finish the current WAV first." :
+        !frequency ? "Start an audio receiver first." :
+        !live?.audioReady ? "Wait for receiver audio before recording." : !acknowledged && "Acknowledge the listening notice for this frequency first.");
     bind(finish, active && {runId: active.runId, record: active.record},
-      active?.state === "Finishing" ? "The WAV is finishing." :
+      active?.state === "Finishing" || live?.phase === "finishing" ? "The WAV is finishing." :
         !active && "No active logged WAV. Check the gap logs.");
     bind(list, {runId: run});
   }
 
   function show(result) {
     const pending = result.logs.filter(row => ["Recording", "Finishing"].includes(row.state));
-    active = pending.length === 1 ? pending[0] : null;
+    active = pending.find(row => row.runId === run && row.record === live?.record) ||
+      pending.find(row => row.runId === run);
     history.replaceChildren();
     const notes = [result.logs.length ? "Sample offsets start at zero. " + result.rate +
       " samples per second." : "No gap logs found."];
@@ -81,8 +86,6 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
     const request = context.requests[id];
     if (!request) return;
     const current = context;
-    const announcement = root.ownerDocument.getElementById("command-announcement");
-    const before = announcement.firstChild;
     busy = true;
     publish();
     const outcome = await current.attempt(id, request);
@@ -90,7 +93,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
     busy = false;
     if (outcome.state !== "done") {
       status.textContent = outcome.state === "unknown" ? "Outcome unknown. Check the gap logs." :
-        (before !== announcement.firstChild && announcement.textContent) || "Command cancelled.";
+        outcome.reason ? "Refused. " + outcome.reason : "Command cancelled.";
     }
     publish();
     if (root.ownerDocument.activeElement === root.ownerDocument.body) {
@@ -128,13 +131,18 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   host.addEventListener("result", heard, {signal: life.signal});
   host.addEventListener("listen-controls", ({detail}) => {
     recordable = detail.recordable;
-    if (!busy && allowed !== (!!frequency && !!recordable(frequency))) publish();
+    live = detail.target;
+    if (!busy) publish();
   }, {signal: life.signal});
   function update(next) {
+    const contextReady = !!context;
     context = next;
-    run = "";
-    frequency = null;
-    reset();
+    busy = false;
+    if (next.denied || !contextReady) {
+      run = "";
+      live = frequency = null;
+      reset();
+    } else publish();
   }
   update(initial);
   return {
