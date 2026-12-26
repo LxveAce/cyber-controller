@@ -349,7 +349,8 @@ def bind(services):
     def version(call):
         port, identity = read_board_id(call)
         response = fixed_view(current_app, "api_command", "/api/command", body=json.dumps(
-            {"port": port, "command": "protocolinfo", "read_version": True}).encode())
+            {"port": port, "command": "protocolinfo", "read_version": True}).encode(),
+            stopped=call.stopped)
         data = response.get_json(silent=True)
         if read_board_id(call)[1] != identity:
             _refuse(CHANGED, 409)

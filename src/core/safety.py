@@ -330,6 +330,78 @@ def worst_catalog_danger(command: str) -> str:
 _SEPARATORS = re.compile(r"[;&|]")
 
 
+_END_WORDS = frozenset("""
+    stop off disarm disable disconnect commdisconnect reboot restart reset rst poweroff unpair
+    forget end close kill cancel exit quit
+""".split())
+_END_LINES = {"sleep", "power sleep", "at+blescan=0", "at+bleinit=0", "#usb"}
+_NOT_ENDS = {"webauth off", "webuiap off", "settings reset", "apps reset"}
+
+
+def _ending_argument(word: str) -> bool:
+    return word in _END_WORDS or word.endswith(("_stop", "-stop"))
+
+
+def _ends_in_catalog(words: list[str], entry: CommandInfo) -> bool:
+    if entry.description.casefold().startswith("stop"):
+        return True
+    name = _normalized(entry.name).split()
+    for index, (word, field) in enumerate(zip(words, name)):
+        if not index or not _ending_argument(word):
+            continue
+        if word == field:
+            return True
+        if field.startswith("<") and field.endswith(">"):
+            choices = field[1:-1]
+            if ("|" in choices or "/" in choices) and word in re.split(r"[|/]", choices):
+                return True
+
+    # Forms name the first argument, sometimes in place of a final <state>.
+    position = len(name) - int(name[-1].startswith("<"))
+    if position >= len(words) or not _ending_argument(words[position]):
+        return False
+    forms = _normalized(entry.args)
+    if forms.startswith("[") and forms.endswith("]"):
+        forms = forms[1:-1]
+    forms = re.sub(r"<[^>]*>", "<>", forms)
+    return any(form.strip().partition(" ")[0] == words[position] for form in forms.split("|"))
+
+
+def _ends_one(line: str) -> bool:
+    from src.protocols import PROTOCOLS
+
+    while line.startswith("#to,"):
+        node, _, line = line[4:].partition(",")
+        if not node.strip():
+            return False
+        line = line.strip()
+    if not line:
+        return False
+    words = line.split()
+    if " ".join(words[:2]) in _NOT_ENDS:
+        return False
+    verb = re.split(r"[=,*]", words[0], maxsplit=1)[0].removeprefix("at+").removeprefix("#")
+    if verb in _END_WORDS or verb.startswith("stop") or verb.endswith("stop"):
+        return True
+    if line in _END_LINES or re.fullmatch(r"gpio set \S+ 0", line):
+        return True
+
+    known = False
+    for protocol in dict.fromkeys(PROTOCOLS.values()):
+        entry = protocol().folded_command_info(line)
+        if entry is not None:
+            known = True
+            if _ends_in_catalog(words, entry):
+                return True
+    return not known and len(words) == 2 and _ending_argument(words[1])
+
+
+def ends_something(line: str) -> bool:
+    """Only an entirely stopping line may follow a STOP ALL that overtook it."""
+    parts = [_normalized(part) for part in _SEPARATORS.split(line) if part.strip()]
+    return bool(parts) and all(_ends_one(part) for part in parts)
+
+
 def _line_reading(command: str, protocol: BaseProtocol) -> str:
     """Danger class of *command* under *protocol*'s catalog: the worst of the line read as it is
     written and each part of it, cut at ``;``, ``&`` and ``|``, read as the command it spells in

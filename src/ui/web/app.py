@@ -710,15 +710,7 @@ def create_app(
         ``macro_stopped`` when a macro was playing and ``field_stopped`` with the services that
         had work running, each ``None`` when it could not be asked."""
         said: dict = {}
-        try:
-            playing = macro_recorder.is_playing
-            macro_recorder.stop_playback()
-        except Exception:  # noqa: BLE001 - the field services and the boards are still stopped
-            log.exception("STOP ALL could not ask the macro to stop")
-            said["macro_stopped"] = None
-        else:
-            if playing:
-                said["macro_stopped"] = True
+        # Publish the stop before the macro releases a port to a waiting command.
         try:
             field_work = field_ctx.ask_to_stop()
         except Exception:  # noqa: BLE001 - the boards are still stopped whatever this did
@@ -728,6 +720,15 @@ def create_app(
             said["field_stopped"] = None
         elif field_work:
             said["field_stopped"] = field_work
+        try:
+            playing = macro_recorder.is_playing
+            macro_recorder.stop_playback()
+        except Exception:  # noqa: BLE001 - the boards are still stopped
+            log.exception("STOP ALL could not ask the macro to stop")
+            said["macro_stopped"] = None
+        else:
+            if playing:
+                said["macro_stopped"] = True
         return said
 
     def _record_app_stops(said: dict) -> None:
@@ -3724,6 +3725,7 @@ def create_app(
     def _send(port: str, command: str, confirmed: bool, *, origin: Origin = Origin.PERSON,
               bound: ConnectionBinding | None = None,
               unless: Callable[[], bool] | None = None,
+              stopped: field_wiring.Stopped | None = None,
               before_write: BeforeWrite | None = None) -> tuple[int, dict]:
         """Gate and send one command. Returns the HTTP status and body for the caller to relay.
         Every body says under ``disposition`` how much of the line went to the port, as a
@@ -3739,11 +3741,20 @@ def create_app(
         if _needs_confirm(danger) and not confirmed:
             return _none_of_it_went((403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))
+        held = False
+
+        def refuse_write() -> bool:
+            nonlocal held
+            if unless is not None and unless():
+                return True
+            held = stopped is not None and stopped() and not safety.ends_something(command)
+            return held
+
         try:
             # Every path through here starts at a person's own request.
             check = {"before_write": before_write} if before_write is not None else {}
-            if unless is not None:
-                check["unless"] = unless
+            if unless is not None or stopped is not None:
+                check["unless"] = refuse_write
             heard = device_manager.send_text(port, command, origin=origin, bound=bound, **check)
         except Exception as failure:
             end = failed_write(failure)
@@ -3752,6 +3763,9 @@ def create_app(
             if isinstance(failure, PortGated) and end is not FailedWrite.MAY_HAVE_GONE:
                 return _none_of_it_went(_gated(port))
             if end is FailedWrite.REFUSED:
+                if held:
+                    return 409, {"error": safety.STOPPED_FIRST.format("command"),
+                                 "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
                 # Pre-write refusals identify the problem without exposing command text.
                 return 400, {"error": str(failure),
                              "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
@@ -3773,10 +3787,12 @@ def create_app(
                 "disposition": WriteDisposition.HOST_WRITE_COMPLETE}
         return 200, sent if heard else {**sent, "note": FLIPPER_LINE_LOW.format(port=port)}
 
+    field_wiring.admitted_on_arrival(app, "api_command", "stopped", lambda: field_ctx.admit())
+
     @app.route("/api/command", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_command():
+    def api_command(*, stopped=field_wiring.not_admitted):
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
@@ -3847,7 +3863,7 @@ def create_app(
         try:
             # The read goes on the connection it was asked on, to the board read, or nowhere.
             status, body = _send(port, command, _confirmed(data), bound=read_on or bound,
-                                 unless=not_as_read if query else None)
+                                 unless=not_as_read if query else None, stopped=stopped)
             if query and status != 200 and body.get(
                     "disposition") == WriteDisposition.DEFINITELY_NOT_WRITTEN and (
                     moved or device_manager.bind(port) != read_on):
@@ -5034,6 +5050,7 @@ def create_app(
 
     @socketio.on("send_command")
     def on_send_command(data: dict) -> None:
+        stopped = field_ctx.admit()
         if not _socket_authed():
             return
         if not isinstance(data, dict):
@@ -5068,7 +5085,7 @@ def create_app(
             return
         # Sockets have no HTTP status code. Send a separate event so the page can
         # ask for confirmation and resubmit through the same checks as /api/command.
-        status, body = _send(port, command, _confirmed(data))
+        status, body = _send(port, command, _confirmed(data), stopped=stopped)
         if status == 200:
             _audit_command("serial_command_ws", command, user=session.get("user"), port=port)
             feedback(f"> {command}")

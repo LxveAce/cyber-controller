@@ -13,7 +13,7 @@ from typing import Callable
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
-from src.ui.web.field_wiring import admitted_on_arrival
+from src.ui.web.field_wiring import Stopped, admitted_on_arrival, not_admitted
 from src.ui.web.gate_api import made_here
 
 from . import persistence, query
@@ -95,6 +95,7 @@ class Invocation:
     request: dict
     subjects: tuple[str, ...] = ()
     network_stops: int | None = None
+    stopped: Stopped = not_admitted
 
     def decision_key(self, revision):
         return json.dumps([
@@ -104,7 +105,7 @@ class Invocation:
         ], sort_keys=True, allow_nan=False)
 
 
-def fixed_view(app, endpoint, path, *, body=b"", query=""):
+def fixed_view(app, endpoint, path, *, body=b"", query="", **given):
     """Keep the outer runtime lease and pass only the fixed view's own request. *query* is an
     encoded query string the caller built from checked values."""
     identity = dict(session)
@@ -123,7 +124,7 @@ def fixed_view(app, endpoint, path, *, body=b"", query=""):
         env["HTTP_X_CSRF_TOKEN"] = request.headers.get("X-CSRF-Token", "")
     with app.app_context(), app.request_context(env):
         session.update(identity)
-        return app.make_response(app.view_functions[endpoint]())
+        return app.make_response(app.view_functions[endpoint](**given))
 
 
 def _stop_all(app):
@@ -416,11 +417,12 @@ def register(app, bp, book, services, requires_auth, authorize):
         return recon.admit() if recon is not None else None
 
     admitted_on_arrival(app, "workspace.invoke", "admission", scan_admission)
+    admitted_on_arrival(app, "workspace.invoke", "stopped", lambda: services.field.admit())
 
     @bp.post("/api/work/invoke")
     @requires_auth
     @csrf
-    def invoke(*, admission):
+    def invoke(*, admission, stopped):
         if (request.query_string or not request.is_json
                 or not 0 < (request.content_length or 0) <= 65536):
             abort(400)
@@ -453,7 +455,7 @@ def register(app, bp, book, services, requires_auth, authorize):
             return refused(call, message + " Could not verify command inputs or targets.")
         if not isinstance(prepared, Invocation):
             return prepared
-        call = prepared
+        call = replace(prepared, stopped=stopped)
         try:
             result = handler(call)
             withheld = {key for output in call.command["outputs"] for key in output["redact"]}

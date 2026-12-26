@@ -1,15 +1,28 @@
 """An emergency stop through a second client while the first is still starting work."""
-from threading import RLock
+import csv
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+from threading import Event, RLock
 from types import SimpleNamespace
 
 import pytest
 
+from src.core import safety
+from src.core.broadcast import stop_lines
 from src.core.hostradio import service, wifi_inventory, wifi_sweep
+from src.core.macro_recorder import MacroRecorder
+from src.core.serial_handler import WriteDisposition
+from src.protocols import PROTOCOLS, GenericProtocol
+from src.ui.web import arm_api
+from src.ui.web.workspace.handlers.wire_terminal import TERMINAL
 from tests.test_hostradio_wifi import ADAPTER
 from tests.test_lora_send import setup
 from tests.test_stop_all_app_work import settle
-from tests.test_stop_before_the_body import Sender
+from tests.test_stop_before_the_body import INTENT, WAIT, Sender
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.workspace.test_dispatch import COMMANDS, INVOKE
 from tests.workspace.test_wire_terminal import desk  # noqa: F401
 
 CHAT = "/api/lora/chat"
@@ -116,3 +129,239 @@ def test_no_stop(radios):
         assert radios.send(path, data, stopped=False).json["ok"]
     radios.listener.offer()
     assert radios.listener.device.frames and len(radios.seen) == 1
+
+
+COMMAND = "/api/command"
+PORT = "COM7"
+
+
+@pytest.mark.parametrize("token", ["header", "body"])
+def test_command_body(desk, token):  # noqa: F811
+    board = desk.board(PORT)
+    desk.start()
+    post = Sender(desk.app, desk.client)
+    request = dict(port=PORT, command="help")
+    answer = post(COMMAND, request, stopped=True, token=token)
+    assert post.answers[0].status_code == 200
+    assert board.wire == ["stopscan\n"]
+    assert answer.status_code == 409
+    assert answer.json == {"error": REFUSED.format("command"),
+                           "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
+    assert post.client.post(COMMAND, json=request, headers=post.headers).status_code == 200
+    assert board.wire[-1] == "help\n"
+
+
+def typed(desk, door, command):  # noqa: F811
+    request = dict(port=PORT, command=command)
+    if door == "socket":
+        peer = desk.sio.test_client(desk.app, flask_test_client=desk.client,
+                                    auth={"csrf": desk.headers["X-CSRF-Token"]})
+        try:
+            peer.emit("send_command", dict(request, confirm=True))
+            return [event["args"][0]["line"] for event in peer.get_received()
+                    if event["name"] == "serial_output"]
+        finally:
+            peer.disconnect()
+    if door == "terminal":
+        reading = desk.read(TERMINAL, PORT, command)
+        post = desk.ask(reading["send"]["id"], **request)
+        reply = post()
+        return post(reply.json["decision"]) if reply.status_code == 428 else reply
+    return desk.client.post(COMMAND, json=dict(request, confirm=True), headers=desk.headers)
+
+
+@pytest.mark.parametrize("door", ["route", "socket", "terminal"])
+@pytest.mark.parametrize("line", ["help", "stopscan; help", "stopscan"])
+def test_waiting_for_macro(desk, tmp_path, monkeypatch, door, line):  # noqa: F811
+    board = desk.board(PORT)
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    desk.start(macro_recorder=recorder)
+    post = Sender(desk.app, desk.client)
+    held, waiting, release = Event(), Event(), Event()
+    original = desk.dm._admitted
+
+    def at_lock(*args, **kwargs):
+        waiting.set()
+        return original(*args, **kwargs)
+
+    def macro():
+        with desk.dm.hold(PORT, desk.dm.bind(PORT)):
+            board.write("info")
+            held.set()
+            assert release.wait(WAIT)
+
+    with ThreadPoolExecutor(2) as pool:
+        run = pool.submit(macro)
+        try:
+            assert held.wait(WAIT)
+            monkeypatch.setattr(desk.dm, "_admitted", at_lock)
+            reply = pool.submit(typed, desk, door, line)
+            assert waiting.wait(WAIT)
+
+            def stop_playback():
+                release.set()
+                run.result(WAIT)
+                reply.result(WAIT)
+
+            with monkeypatch.context() as changes:
+                changes.setattr(recorder, "stop_playback", stop_playback)
+                post._stop_all()
+        finally:
+            release.set()
+        answer = reply.result(WAIT)
+    assert post.answers[0].status_code == 200
+    if line == "stopscan":
+        assert board.wire == ["info\n", "stopscan\n", "stopscan\n"]
+    else:
+        assert board.wire == ["info\n", "stopscan\n"]
+        if door == "socket":
+            assert f"[{REFUSED.format('command')}]" in answer
+        else:
+            assert answer.status_code == 409
+            assert answer.json["error"] == REFUSED.format("command")
+
+
+def event(desk, action, **request):  # noqa: F811
+    return dict(id=action, request=request, documentId=desk.boot["documentId"],
+                revision=desk.boot["revision"],
+                registryRevision=desk.client.get(COMMANDS).json["revision"])
+
+
+def test_terminal_before_the_body_without_review(desk):  # noqa: F811
+    board = desk.board(PORT)
+    desk.start()
+    post = Sender(desk.app, desk.client)
+    fields = event(desk, TERMINAL[()], port=PORT, command="help")
+    reply = post(INVOKE, fields, stopped=True)
+    assert post.answers[0].status_code == 200
+    assert reply.status_code == 409 and reply.json["error"] == REFUSED.format("command")
+    assert board.wire == ["stopscan\n"]
+    assert post.client.post(INVOKE, json=fields, headers=post.headers).status_code == 200
+    assert board.wire[-1] == "help\n"
+
+
+def test_stop_during_version_request(desk):  # noqa: F811
+    board = desk.board(PORT)
+    desk.start(page="/work/devices/firmware?pane=jobs")
+    post = Sender(desk.app, desk.client)
+    fields = event(desk, "firmware-jobs.version", port=PORT)
+    reply = post(INVOKE, fields, stopped=True)
+    assert post.answers[0].status_code == 200
+    assert reply.status_code == 200, reply.json
+    assert reply.json["result"]["message"] == REFUSED.format("command")
+    assert board.wire == ["stopscan\n"]
+
+
+@pytest.mark.parametrize("door", ["route", "socket", "terminal"])
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("firmware,line", [
+    ("marauder", "stopscan"), ("lxveos", "disarm"), ("ghost-esp", "blespam -s"),
+    ("bw16", "AT+STOP"), ("bruce", "reboot"),
+])
+def test_stopping_lines_after_stop(desk, monkeypatch, known, door, firmware, line):  # noqa: F811
+    board = desk.board(PORT, firmware if known else "unknown")
+    desk.start()
+    post = Sender(desk.app, desk.client)
+    original = desk.dm.send_text
+
+    def interrupted(port, text, **kwargs):
+        if kwargs.get("stop") is None:
+            post._stop_all()
+        return original(port, text, **kwargs)
+
+    monkeypatch.setattr(desk.dm, "send_text", interrupted)
+    answer = typed(desk, door, line)
+    if door == "socket":
+        assert f"> {line}" in answer
+    else:
+        assert answer.status_code == 200, answer.json
+    assert len(post.answers) == 1
+    assert board.wire[-1].strip() == line
+
+
+def test_checked_boards_and_shutdown_leave_the_count_alone(desk):  # noqa: F811
+    desk.board(PORT)
+    desk.start()
+    before = desk.field.admit()
+    reply = desk.client.post(INTENT, json={"verb": "stop_all", "ports": [PORT]},
+                             headers=desk.headers)
+    assert reply.status_code == 200
+    desk.field.stop_all()
+    assert not before()
+    post = Sender(desk.app, desk.client)
+    assert post(INTENT, {"verb": "stop_all"}, stopped=True).status_code == 200
+    assert before()
+
+
+def test_lora_stop_and_macro_stop_still_work(radios):
+    post = radios.send
+    for path in [CHAT + "/stop", "/api/macros/stop"]:
+        reply = Sender(post.client.application, post.client)(path, {}, stopped=True, token="body")
+        assert reply.status_code == 200
+
+
+def test_disarm_after_global_stop(desk, monkeypatch):  # noqa: F811
+    board = desk.board(PORT, "lxveos")
+    desk.start()
+    monkeypatch.setattr(arm_api, "answered_within", lambda *args: False)
+    post = Sender(desk.app, desk.client)
+    reply = post("/api/arm", {"port": PORT, "step": "disarm"}, stopped=True)
+    assert reply.status_code == 200
+    assert board.wire.count("disarm\n") == 2
+
+
+@pytest.mark.parametrize("line", [
+    "stopscan; stopportal", "  RECON  STOP ", "#STOP*1C", "csimotion stop",
+    "loader close", "badusb jiggle_stop", "example ramp-stop", "#TO,3,STOP",
+    "AT+STOP", "stopunknown", "customstop", "disconnect", "gpio set PA7 0",
+])
+def test_ending(line):
+    assert safety.ends_something(line)
+
+
+@pytest.mark.parametrize("line", [
+    "", " ; ", "stopscan; help", "stopscan & help", "stopscan | help", "help",
+    "AT+BEACON=stop", "startportal BusStop", "beaconspam stop", "join -a 0 -p stop",
+    "subghz scan 7 stop", "scanap stop", "#TO,3,START", "webauth off", "webuiap off",
+    "settings reset", "apps reset 7", "factory_reset", "attack -t sleep", "clearlist",
+    "watch clear", "subghz mfcodes clear", "pair clear", "sinkhole log on",
+    "gpio set PA7 1", "AT+BLEINIT=1", "AT+BLEINIT=2", "AT+BLESCAN=1",
+])
+def test_held(line):
+    assert not safety.ends_something(line)
+
+
+def test_ending_lines():
+    # A held row points into the existing catalogue. Only endings need a concrete command.
+    entries = Counter()
+    names = {}
+    stops = set()
+    for firmware, protocol in PROTOCOLS.items():
+        if protocol is GenericProtocol:
+            continue
+        for entry in protocol().get_commands():
+            key = firmware, entry.name
+            entries[key] += 1
+            names[firmware, sha256(entry.name.encode()).hexdigest()[:16]] = entry.name
+        stops.update(stop_lines(firmware))
+        heard = protocol.HEARS
+        if heard:
+            stops.update(" ".join(words) for words in (*heard.stops, *heard.restarts))
+
+    listed = Counter()
+    endings = set()
+    with Path(__file__).with_name("ending_lines.tsv").open(encoding="utf-8") as table:
+        for firmware, name, line, verdict in csv.reader(table, delimiter="\t"):
+            if line == "=":
+                name = names[firmware, name]
+                line = name
+            listed[firmware, name] += 1
+            assert verdict in {"", "ends"}
+            assert safety.ends_something(line) == bool(verdict), (firmware, name, line)
+            if verdict:
+                endings.add(line.casefold())
+    assert entries == listed, (entries - listed, listed - entries)
+    for stop in stops:
+        if stop != "\x03" * 3:
+            assert safety.ends_something(stop), stop
+            assert stop.casefold() in endings, stop

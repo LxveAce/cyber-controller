@@ -97,7 +97,7 @@ def lines(services, ids):
                          if item.startswith("board:"))
             body.update(confirm=True, connection=board["connection"])
         response = fixed_view(current_app, "api_command", "/api/command",
-                              body=json.dumps(body).encode())
+                              body=json.dumps(body).encode(), stopped=call.stopped)
         data = response.get_json(silent=True)
         if not isinstance(data, dict):
             _interrupted()
