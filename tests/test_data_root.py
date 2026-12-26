@@ -326,14 +326,12 @@ def contents(folder: Path) -> dict[str, bytes | None]:
 #: The file the app leaves in a folder it was given. It lies in folders in use: the name stays.
 MARK = "cyber-controller-data.txt"
 LOG = "logs/cyber-controller.log"
-#: What makes a folder the app's. Any other name in it can be another program's.
-SURE = [MARK, LOG]
 
 
 @pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
                          ids=["the usual log file", "a log file of its own"])
 @pytest.mark.parametrize("held", ["letter.txt", "Documents/letter.txt", "Downloads/a.bin",
-                                  "logs/another-program.log", "firmware_vault/mine.bin",
+                                  "logs/another-program.log", LOG, "firmware_vault/mine.bin",
                                   "captures/a.pcap", ".installed_version",
                                   *install._STATE_MARKERS])
 def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
@@ -470,24 +468,26 @@ def test_the_mark_is_made_before_the_app_writes_anything_else(
     assert found == [{"data": None, f"data/{MARK}": (data_root / MARK).read_bytes()}]
 
 
-@pytest.mark.parametrize("own", SURE)
-def test_a_folder_with_the_mark_or_the_apps_log_is_taken(data_root, start, own):
-    (data_root / own).parent.mkdir(parents=True, exist_ok=True)
-    (data_root / own).write_bytes(b"")
+def test_a_folder_with_the_mark_is_taken(data_root, start):
+    data_root.mkdir()
+    (data_root / MARK).write_bytes(b"")
     (data_root / "letter.txt").write_bytes(b"")
     assert start()[0] == 0
-    assert (data_root / MARK).read_bytes() == b"" if own == MARK else (data_root / MARK).is_file()
+    assert (data_root / MARK).read_bytes() == b""
 
 
-def test_a_folder_known_by_its_log_stays_the_apps_when_the_log_is_cleared(
+def test_a_project_the_app_was_told_to_log_into_stays_a_strangers(
         tmp_path, monkeypatch, data_root, start):
-    monkeypatch.chdir(tmp_path)
-    (data_root / LOG).parent.mkdir(parents=True)
-    (data_root / LOG).write_bytes(b"a line\n")
-    (data_root / "settings.json").write_text("{}", encoding="utf-8")
-    assert start("--log-file", "own.log") == (0, [])
-    (data_root / LOG).unlink()
-    assert start("--log-file", "own.log") == (0, [])
+    project = tmp_path / "project"
+    (project / LOG).parent.mkdir(parents=True)
+    (project / ".installed_version").write_text("1.0.0", encoding="utf-8")
+    assert start("--log-file", str(project / LOG)) == (0, [])
+    assert (project / LOG).is_file()
+    before = contents(project)
+
+    monkeypatch.setenv("CC_DATA_DIR", str(project))
+    assert start()[0] == 2
+    assert contents(project) == before
 
 
 @pytest.mark.parametrize("made", [False, True], ids=["a new folder", "an empty folder"])
@@ -541,18 +541,15 @@ def may_not_write(path, *_how, **_more):
     raise PermissionError(errno.EACCES, "Permission denied", str(path))
 
 
-@pytest.mark.parametrize("held", [None, "", LOG], ids=["a new folder", "an empty folder", "a log"])
+@pytest.mark.parametrize("made", [False, True], ids=["a new folder", "an empty folder"])
 @pytest.mark.parametrize("opened, why", [
     (may_not_write, "Permission denied"),
     (lambda path, mode, **how: io.TextIOWrapper(io.BufferedWriter(FullDrive(path, mode)), **how),
      "No space left on device")], ids=["read-only", "full"])
 def test_a_folder_the_app_cannot_mark_is_refused_with_the_reason(
-        tmp_path, monkeypatch, data_root, start, held, opened, why):
-    if held is not None:
+        tmp_path, monkeypatch, data_root, start, made, opened, why):
+    if made:
         data_root.mkdir()
-    if held:
-        (data_root / held).parent.mkdir()
-        (data_root / held).write_bytes(b"a line\n")
     monkeypatch.chdir(tmp_path)
     before = {"data": None, **contents(tmp_path)}
 
@@ -574,20 +571,20 @@ def tell_of_a_link(monkeypatch, link: Path) -> None:
     monkeypatch.setattr(os.path, "islink", lambda path: Path(path) == link or islink(path))
 
 
-@pytest.mark.parametrize("own", SURE)
 @pytest.mark.parametrize("kind", ["folder", "link", "what is told to be a link"])
-def test_the_name_of_such_a_file_on_something_else_proves_nothing(
-        tmp_path, monkeypatch, data_root, start, own, kind):
-    (data_root / own).parent.mkdir(parents=True, exist_ok=True)
+def test_the_name_of_the_mark_on_something_else_proves_nothing(
+        tmp_path, monkeypatch, data_root, start, kind):
+    mark = data_root / MARK
+    data_root.mkdir()
     if kind == "folder":
-        (data_root / own).mkdir()
+        mark.mkdir()
     elif kind != "link":
-        (data_root / own).write_bytes(b"")
-        tell_of_a_link(monkeypatch, data_root / own)
+        mark.write_bytes(b"")
+        tell_of_a_link(monkeypatch, mark)
     else:
         (tmp_path / "elsewhere").write_bytes(b"")
         try:
-            (data_root / own).symlink_to(tmp_path / "elsewhere")
+            mark.symlink_to(tmp_path / "elsewhere")
         except OSError:
             pytest.skip("this account may not make a link")
     before = contents(tmp_path)
@@ -599,10 +596,11 @@ def test_the_name_of_such_a_file_on_something_else_proves_nothing(
 
 
 @pytest.mark.parametrize("kind", ["folder", "what is told to be a link"])
-def test_what_lies_under_the_name_of_the_mark_is_never_replaced(
+def test_what_comes_under_the_name_of_the_mark_meanwhile_is_never_replaced(
         tmp_path, monkeypatch, data_root, start, kind):
-    (data_root / LOG).parent.mkdir(parents=True)
-    (data_root / LOG).write_bytes(b"a line\n")
+    data_root.mkdir()
+    # It comes between the look into the folder and the making of the mark.
+    monkeypatch.setattr(install, "os", SimpleNamespace(**{**vars(os), "listdir": lambda _path: []}))
     if kind == "folder":
         (data_root / MARK).mkdir()
     else:

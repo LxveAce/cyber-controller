@@ -170,10 +170,10 @@ def _make_mark(mark: Path) -> None:
 def take_folder(folder: Path) -> None:
     """Take the *folder* a person chose for the app's data, and leave the app's mark in it.
 
-    A new or empty folder is taken, and one that holds the mark or the app's own log. No other
-    name is proof: ``settings.json`` or ``.installed_version`` can be another program's, and the
-    app would write over it. A start also closes the folder, with all that lies in it, to every
-    other account.
+    A new or empty folder is taken, and one that holds the mark. No other name is proof:
+    ``settings.json`` or ``.installed_version`` can be another program's, and the app would write
+    over it. The app's own log is none either, since a person can send it into any folder. A start
+    also closes the folder, with all that lies in it, to every other account.
 
     Raises:
         paths.RootRefused: the folder holds other files, or it cannot be read, made or marked.
@@ -184,8 +184,7 @@ def take_folder(folder: Path) -> None:
         names = sorted(os.listdir(folder))
         if log_files.plain_file(str(mark)):
             return
-        if names and not log_files.plain_file(
-                str(paths.dir("logs", root=folder) / log_files.NAME)):
+        if names:
             why = (f"where other files already lie, \"{names[0]}\" among them. The app would close "
                    "them to every other account")
             way_on = (" If the folder holds the app's own data, put an empty file named "
