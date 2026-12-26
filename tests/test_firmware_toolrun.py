@@ -860,10 +860,12 @@ def test_what_may_have_no_end_is_not_read_as_a_file(monkeypatch):
         monkeypatch.setattr(toolrun, name, lambda path, flags: end)
 
     try:
-        with pytest.raises(OSError, match="no plain file"):
+        # While the error is kept, so is what the app opened, unless it was closed.
+        with pytest.raises(OSError, match="no plain file") as refused:
             toolrun._opened("app.bin")
         with pytest.raises(OSError):
             os.fstat(end)
+        del refused
     finally:
         os.close(other_end)
 
