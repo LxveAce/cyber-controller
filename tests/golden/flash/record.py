@@ -43,6 +43,7 @@ import requests
 
 from src.core import (
     backup,
+    downloads,
     firmware_files,
     flash_backends,
     flash_badges,  # noqa: F401 - loaded before a program's start is a stray
@@ -96,6 +97,8 @@ _BOOTLOADER_AT = {"esp32": 0x1000, "esp32s2": 0x1000, "esp32c5": 0x2000, "esp32p
 #: The size of the flash as an image's header says it.
 _SIZE_CODE = {2: 1, 4: 2, 8: 3, 16: 4}
 _TABLE_AT, _TABLE_BYTES, _APP_AT, _SLOT_DATA_BYTES = 0x8000, 0xC00, 0x10000, 0x2000
+#: The least a partition can hold is one sector of the flash.
+_LEAST_PARTITION = 0x1000
 
 
 def profile_file(profile: str) -> Path:
@@ -128,6 +131,11 @@ def _sha256(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
 
 
+def _altered(body: bytes) -> bytes:
+    """*body* as long as it was, with its last byte another."""
+    return body[:-1] + bytes([body[-1] ^ 1])
+
+
 def _table(flash_mb: int, seed: bytes) -> bytes:
     """A partition table with two places for an app, which ends where the flash does."""
     return binary_partition_table(flash_mb * MIB, entries=(
@@ -138,9 +146,26 @@ def _table(flash_mb: int, seed: bytes) -> bytes:
         VectorPartition(f"data-{seed.hex()[:8]}", 1, 0x82, 0x3D0000, flash_mb * MIB - 0x3D0000)))
 
 
-_TABLE_OF_ONE_APP = binary_partition_table(4 * MIB, entries=(
-    VectorPartition("nvs", 1, 0x02, 0x9000, 0x5000),
-    VectorPartition("factory", 0, 0x00, 0x10000, 0x3F0000)))
+def _table_of_two(slot_data: int, first: int, second: int, size: int) -> bytes:
+    """A partition table with two places of *size* bytes for an app, from *first* and *second* on,
+    and the data that says which of them the board starts at *slot_data*."""
+    return binary_partition_table(4 * MIB, entries=(
+        VectorPartition("nvs", 1, 0x02, 0x9000, 0x5000),
+        VectorPartition("otadata", 1, 0x00, slot_data, 0x2000),
+        VectorPartition("app0", 0, 0x10, first, size),
+        VectorPartition("app1", 0, 0x11, second, size)))
+
+
+#: What the board itself holds at the place of its partition table.
+_BOARD_TABLES = {
+    "two slots": _table(4, _seed("the board's own")),
+    "one app": binary_partition_table(4 * MIB, entries=(
+        VectorPartition("nvs", 1, 0x02, 0x9000, 0x5000),
+        VectorPartition("factory", 0, 0x00, 0x10000, 0x3F0000))),
+    "slots elsewhere": _table_of_two(0xF000, 0x20000, 0x200000, 0x1E0000),
+    "slots too small": _table_of_two(0xE000, 0x10000, 0x20000, _LEAST_PARTITION),
+    "unreadable": b"",
+}
 
 
 def _bootloader(chip: str, flash_mb: int, seed: bytes) -> bytes:
@@ -152,8 +177,9 @@ def _bootloader(chip: str, flash_mb: int, seed: bytes) -> bytes:
 def _app(chip: str, seed: bytes) -> bytes:
     if chip == "esp8266":
         return esp8266_rom_image_bytes((0x40100000, seed), (0x3FFE8000, b"a stand-in image"))
+    # Larger than the least partition, so that a board can have no room for it.
     return esp_image_bytes(kind="app", chip_id=_CHIP_NUMBER[chip], flash_size_code=2,
-                           extra_segments=((0x40380000, seed),))
+                           extra_segments=((0x40380000, seed + bytes(_LEAST_PARTITION)),))
 
 
 def _whole(chip: str, seed: bytes) -> bytes:
@@ -272,12 +298,14 @@ _LOADER = StandIn(frozenset({"imgtool_flashloader_amebad.bin"}), "loader", "", "
                   _raw(_seed("loader")))
 
 
+def _another(chip: str) -> str:
+    return "esp32" if chip == "esp32s3" else "esp32s3"
+
+
 def _made_for(file: str, chip: str) -> str:
     """The chip the person's own *file* was made for, where the board has *chip*."""
     chip = chip if chip in rules.CHIPS else "esp32"
-    if "another-chip" not in file:
-        return chip
-    return "esp32" if chip == "esp32s3" else "esp32s3"
+    return _another(chip) if "another-chip" in file else chip
 
 
 def _of_the_person(name: str, chip: str) -> tuple[StandIn, ...]:
@@ -308,10 +336,14 @@ def _of_the_person(name: str, chip: str) -> tuple[StandIn, ...]:
 
 class _Release:
     """What each address of a profile's release answers with, what each of its files is, and the
-    profile with the pins of these files in the place of its own."""
+    profile with the pins of these files in the place of its own.
 
-    def __init__(self, profile: str, listing: Listing) -> None:
-        self.path = profile_file(profile)
+    *served* says what is wrong with a file (``DIMENSIONS["served"]``). One that is altered is not
+    the file that is listed or pinned. One that is the wrong kind of file is listed and pinned as
+    it is, so that what it holds is all there is to tell it by."""
+
+    def __init__(self, profile: str, listing: Listing, served: str) -> None:
+        self.path, self.served = profile_file(profile), served
         self.cfg = _profile(profile)
         self.core_id = profile_loader.core_id_for(self.cfg["id"])
         self.answers: dict[str, bytes] = {}
@@ -333,6 +365,22 @@ class _Release:
             self.answers[address] = _zip(members)
         if listing.files:
             self.answers[api] = self._listed(listing)
+        self._alter([build["url"] for build in builds])
+        if served not in ("as listed", rules.KEPT_ALTERED) and (
+                self.answers == _release_of(profile, listing).answers):
+            raise ValueError(f"{self.cfg['id']} has nothing to be served as {served}")
+
+    def _alter(self, builds: Iterable[str]) -> None:
+        """Have each address of *builds*, or that of the archive of the boot files, answer with
+        other bytes than are listed or pinned, where the case says so."""
+        by_board = (self.cfg.get("support_files") or {}).get("by_board")
+        addresses: set[str] = set()
+        if self.served == "the app altered":
+            addresses.update(builds)
+        elif self.served == "the archive altered" and by_board:
+            addresses.add(by_board["archive"]["url"])
+        for address in addresses:
+            self.answers[address] = _altered(self.answers[address])
 
     def _listed(self, listing: Listing) -> bytes:
         """GitHub's answer for *listing*, with the size and the digest of each file served."""
@@ -368,8 +416,12 @@ class _Release:
         member = build.get("zip_member") or ""
         if build.get("zip_member_ending"):
             member = os.path.splitext(name)[0] + build["zip_member_ending"]
-        whole = flash_core.IMAGE_MERGED == self.cfg.get("image_model", flash_core.IMAGE_MULTI)
-        role, body = _build_file(method, whole, chip, member or name, seed)
+        whole = (self.served == rules.WHOLE_FOR_AN_APP or flash_core.IMAGE_MERGED
+                 == self.cfg.get("image_model", flash_core.IMAGE_MULTI))
+        made_for = _another(chip) if self.served == "an app for another chip" else chip
+        role, body = _build_file(method, whole, made_for, member or name, seed)
+        if self.served == "an empty file":
+            body = b""
         if member:
             self._archives[address][member] = body
             self._add(_kept_member(archive, member), role, address, pin, body)
@@ -391,15 +443,21 @@ class _Release:
         support = self.cfg.get("support_files") or {}
         if support.get("source") == "repo_tree":
             self._serve_a_tree(support, dict.fromkeys(chips))
-        for name, pinned in (support.get("pinned_files") or {}).items() if chips else ():
+        pins = (support.get("pinned_files") or {}) if chips else {}
+        for name, pinned in pins.items():
             address = flash_core._pinned_url(self.cfg, pinned["source"], name)
             role = _role_of(name)
             body = _beside_an_app(role, chips[0], 4, _seed(pinned["sha256"]))
-            self.answers[address] = body
+            self.answers[address] = self._as_it_comes(body, name == [*pins][-1])
             self._add(f"{self.core_id}_{name}", role, address, pinned["sha256"], body)
             pinned["sha256"] = _sha256(body)
         if support.get("by_board"):
             self._serve_the_sets(support["by_board"])
+
+    def _as_it_comes(self, body: bytes, last: bool) -> bytes:
+        """The boot file *body*, or an altered one where the case has one. It is the *last* that is
+        altered, so that a look at the first alone does not find it."""
+        return _altered(body) if last and self.served == "a boot file altered" else body
 
     def _serve_a_tree(self, support: dict, chips: Iterable[str]) -> None:
         folders = support.get("support_dir_by_chip")
@@ -435,7 +493,7 @@ class _Release:
                 body = _beside_an_app(role, boot_set["chip"], flash_mb, _seed(pin))
                 for board in boot_set["boards"]:
                     member = by_board["member"].format(board=board, part=file["part"])
-                    members[member] = body
+                    members[member] = self._as_it_comes(body, file is boot_set["files"][-1])
                     self._add(_kept_member(archive["name"], member), role, archive["url"], pin,
                               body)
                 file["sha256"], file["size"] = _sha256(body), len(body)
@@ -443,14 +501,15 @@ class _Release:
         archive["size"], archive["digest"] = len(whole), f"sha256:{_sha256(whole)}"
 
 
-_RELEASES: dict[tuple[str, str], _Release] = {}
+_RELEASES: dict[tuple[str, str, str], _Release] = {}
 
 
-def _release_of(profile: str, listing: Listing) -> _Release:
-    """The release, made once for each profile and listing of a process."""
-    known = profile, repr(listing)
+def _release_of(profile: str, listing: Listing, served: str = "as listed") -> _Release:
+    """The release, made once for each profile and listing of a process, and for each way its
+    files are *served*."""
+    known = profile, repr(listing), served
     if known not in _RELEASES:
-        _RELEASES[known] = _Release(profile, listing)
+        _RELEASES[known] = _Release(profile, listing, served)
     return _RELEASES[known]
 
 
@@ -546,7 +605,10 @@ class _Bench(contextlib.ExitStack):
         self.handed: list[File] = []
         self.own = _of_the_person(request.file, board.chip) if request.file else ()
         self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
-        for file in (*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER):
+        self._know((*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER))
+
+    def _know(self, files: Iterable[StandIn]) -> None:
+        for file in files:
             self._known[_sha256(file.body)].append(file)
 
     def stray(self, words: str) -> None:
@@ -685,7 +747,7 @@ class _Bench(contextlib.ExitStack):
         if self.request.job == "drive":
             image = _drive_image(self.request.build)
             other[_image_address(self.request.build)] = _packed(self.request.build, image.body)
-            self._known[_sha256(image.body)].append(image)
+            self._know([image])
         network = _Network(self, other)
         self.stand_in(urllib.request, "urlopen", network.open)
         self.stand_in(requests, "get", network.get)
@@ -738,7 +800,11 @@ class _Bench(contextlib.ExitStack):
 
     def run(self, command, on_line: Callable[[str], None], *, echo: str, name: str,
             silence: float, env=None, whole: float | None = None) -> int:
-        """``tool_process.run``. It is noted, starts nothing, and answers as the case says."""
+        """``tool_process.run``. It is noted, starts nothing, and answers as the case says.
+
+        The two limits, *silence* and *whole*, are not noted, since no tool comes to one here. The
+        words for a tool that the app ended name its limit, and the folder ``endings`` beside this
+        file holds those."""
         touches = getattr(command, "touches", None)
         if touches is None:
             self.stray(f"A start of {name} does not say what it touches.")
@@ -863,8 +929,7 @@ class _Bench(contextlib.ExitStack):
                    f"Detected flash size: {f'{flash_mb}MB' if flash_mb else 'Unknown'}"]
 
     def _read_into(self, path: str, begins: int, length: int) -> None:
-        table = (_TABLE_OF_ONE_APP if self.board.table == "one app"
-                 else _table(4, _seed("the board's own")))
+        table = _BOARD_TABLES[self.board.table]
         with open(path, "wb") as file:
             file.truncate(length)
             if begins <= _TABLE_AT and _TABLE_AT + len(table) <= begins + length:
@@ -902,6 +967,8 @@ class _Bench(contextlib.ExitStack):
         kept_files._KEPT_TO_THE_ACCOUNT.clear()
         engine = flash_engine.FlashEngine(arbiter=PortArbiter())
         asked = self.request
+        # The usual speed is not handed on: it is the app's own default that has to give it.
+        speed = {} if asked.baud == Request().baud else {"baud": asked.baud}
 
         def heard(_percent: int, message: str) -> None:
             self.said.append(message)
@@ -912,7 +979,7 @@ class _Bench(contextlib.ExitStack):
             return engine.flash_outcome("" if tool.port == "none" else PORT, firmware, heard,
                                         pre_backup=asked.backup_first)
         if asked.job == "backup":
-            return engine.backup_outcome(PORT, heard, baud=asked.baud)
+            return engine.backup_outcome(PORT, heard, **speed)
         if asked.job == "erase":
             return engine.erase_outcome(PORT, heard)
         if asked.job == "drive":
@@ -925,18 +992,32 @@ class _Bench(contextlib.ExitStack):
         with open(path, "wb") as kept:
             kept.write(file.body)
         if asked.job == "file":
-            return engine.flash_file_outcome(PORT, asked.file, heard, baud=asked.baud,
-                                             place=asked.place, sha256=_sha256(file.body))
+            return engine.flash_file_outcome(PORT, asked.file, heard, place=asked.place,
+                                             sha256=_sha256(file.body), **speed)
         backup.write_meta(path, chip=_made_for(asked.file, self.board.chip), port=PORT,
                           flash_size=hex(4 * MIB), size_detected=True)
-        return engine.restore_outcome(PORT, asked.file, heard, baud=asked.baud,
-                                      sha256=_sha256(file.body))
+        return engine.restore_outcome(PORT, asked.file, heard, sha256=_sha256(file.body), **speed)
+
+    def ask_of(self, release: _Release, profile: str) -> None:
+        """Do the case's job with *release* as the one GitHub has, so that its files are kept."""
+        self._know(release.files)
+        with _Swapped(flash_core._OPENER, "files", release.answers):
+            self.ask(profile)
+
+    def alter_what_is_kept(self) -> None:
+        kept = [Path(downloads.folder(), name) for name, _record in downloads.kept()]
+        if not kept:
+            raise ValueError("the case keeps no file that could be altered")
+        for path in kept:
+            path.write_bytes(_altered(path.read_bytes()))
 
     def _firmware(self) -> "flash_engine.FirmwareProfile":
         """The profile with the case's request, made as the app's own route makes it."""
         asked = self.request
         firmware = flash_engine.FirmwareProfile.from_file(self.release.path)
-        firmware.variant, firmware.flash_mode, firmware.baud = asked.build, asked.mode, asked.baud
+        firmware.variant, firmware.flash_mode = asked.build, asked.mode
+        if asked.baud != Request().baud:
+            firmware.baud = asked.baud
         firmware.erase_first = firmware.erase_first or asked.erase_first
         chip = flash_backends.backend_of(firmware.raw, asked.build)[1]
         if chip:
@@ -1042,13 +1123,20 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
             provide for, used a mark twice, or handed over a file that is not what it is
             called.
     """
-    with _Bench(case.board, case.request, case.computer, variant,
-                _release_of(case.profile, listing)) as bench:
-        if case.computer.network == "kept":
+    network, served = case.computer.network, case.computer.served
+    release = _release_of(case.profile, listing, served)
+    with _Bench(case.board, case.request, case.computer, variant, release) as bench:
+        if network in ("kept", rules.KEPT_FROM_ANOTHER) or served == rules.KEPT_ALTERED:
             bench.ask(case.profile)
-        elif case.computer.network == "only the list kept":
-            flash_core.get_profile(bench.release.core_id).latest_release()
-        bench.out_of_reach = case.computer.network != "asked"
+        if network == rules.KEPT_FROM_ANOTHER:
+            # What was kept of the listed release stays, but for the app: its boot files are there
+            # to be written with an app they are not for.
+            bench.ask_of(_release_of(case.profile, _another_release(listing)), case.profile)
+        if network in ("only the list kept", rules.KEPT_FROM_ANOTHER):
+            flash_core.get_profile(release.core_id).latest_release()
+        if served == rules.KEPT_ALTERED:
+            bench.alter_what_is_kept()
+        bench.out_of_reach = network != "asked"
         return bench.what_was_handed(bench.ask(case.profile))
 
 
@@ -1084,17 +1172,25 @@ def _asked_in(folder: Path) -> dict:
     return json.loads((Path(folder) / "cases.json").read_text(encoding="utf-8"))
 
 
+def _another_release(listing: Listing) -> Listing:
+    """The files of *listing* under a tag that came after its own, or under the one before where
+    *listing* is of such a tag."""
+    if not listing.files:
+        raise ValueError("a release that is not listed has none that came after")
+    tag = (listing.tag.removesuffix(".later") if listing.tag.endswith(".later")
+           else f"{listing.tag}.later")
+    return Listing(tag, tuple(
+        {**file, "browser_download_url": file["browser_download_url"].replace(
+            f"/{listing.tag}/", f"/{tag}/")} for file in listing.files))
+
+
 def listing_of(folder: Path, name: str) -> Listing:
     """The listing that ``cases.json`` of *folder* calls *name*. One with no name has no files:
     a profile that pins its builds asks for no listing."""
     if not name:
         return Listing("", ())
     if name.endswith(rules.LATER):
-        now = listing_of(folder, name.removesuffix(rules.LATER))
-        later = f"{now.tag}.later"
-        return Listing(later, tuple(
-            {**file, "browser_download_url": file["browser_download_url"].replace(
-                f"/{now.tag}/", f"/{later}/")} for file in now.files))
+        return _another_release(listing_of(folder, name.removesuffix(rules.LATER)))
     said = _asked_in(folder)["listings"][name]
     files = said.get("files")
     if files is None:

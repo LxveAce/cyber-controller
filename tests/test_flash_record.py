@@ -39,7 +39,7 @@ def _first(found: list[str], what: str) -> str:
                          ids=lambda variant: f"esptool {variant.major}"
                                              + (" packaged" if variant.packaged else ""))
 def test_each_case_hands_over_what_the_record_holds(folder: Path, variant: Variant) -> None:
-    stored = record.read(folder)[1]
+    _builds, stored = record.read(folder)
     cases = [case for case in record.cases_of(folder) if case.key in stored]
     handed, found = record.run_each(cases, variant, record.listings_of(folder, cases))
     for key, now in handed.items():
@@ -64,6 +64,14 @@ def test_the_app_finds_the_builds_the_record_holds(folder: Path) -> None:
 def test_the_record_is_as_the_command_writes_it(folder: Path) -> None:
     """A record that was edited by hand, or that a merge put together, is not."""
     assert record.text_in(folder) == record.text_of(*record.read(folder))
+
+
+def test_the_archive_of_the_boot_files_is_pinned_as_upstream_has_it() -> None:
+    """A case runs with the size and the digest of a stand-in, so no record shows a wrong one."""
+    support = json.loads(record.profile_file("marauder").read_text(encoding="utf-8"))
+    archive = support["support_files"]["by_board"]["archive"]
+    assert (archive["size"], archive["digest"]) == (
+        33_555_155, "sha256:f512b02f5d566d354cd7118aa700c74207d946a67da054dfaffe409570dffc75")
 
 
 def test_every_chip_of_the_app_is_a_chip_of_the_cases() -> None:
@@ -264,10 +272,20 @@ def test_a_drive_that_was_not_the_one_written_fails_the_case(monkeypatch) -> Non
                    rules.Listing("", ()))
 
 
-def test_a_switch_the_app_does_not_have_is_not_run() -> None:
-    case = rules.case_of("marauder", "", Board("", None),
-                         computer=Computer(switches=(("CC_NO_SWITCH", "1"),)))
-    with pytest.raises(ValueError, match="no switch of the app: CC_NO_SWITCH"):
+@pytest.mark.parametrize("profile, computer, words", [
+    ("marauder", Computer(switches=(("CC_NO_SWITCH", "1"),)), "no switch of the app: CC_NO_SWITCH"),
+    ("marauder", Computer(served="slowly"), "marauder has nothing to be served as slowly"),
+    ("bruce", Computer(served="the archive altered"),
+     "bruce has nothing to be served as the archive altered"),
+    ("bruce", Computer(served=rules.KEPT_ALTERED), "keeps no file that could be altered"),
+    ("bruce", Computer(network=rules.KEPT_FROM_ANOTHER), "has none that came after"),
+], ids=["another switch", "another way to be served", "an archive the profile does not have",
+        "a kept copy where none is kept", "another release where none is listed"])
+def test_a_case_that_would_show_nothing_is_not_run(profile: str, computer: Computer,
+                                                   words: str) -> None:
+    """Each of these would hand over what the case without it does."""
+    case = rules.case_of(profile, "", Board("", None), computer=computer)
+    with pytest.raises(ValueError, match=words):
         record.run(case, rules.STORED, rules.Listing("", ()))
 
 
@@ -293,6 +311,21 @@ def test_a_case_can_name_a_profile_made_for_a_record(tmp_path: Path) -> None:
     assert case.key == "usb-dfu/chip not read/full/firmware.dfu/dfu-util"
     assert (handed.starts[0].program, handed.starts[0].args) == (
         ("<dfu-util>",), ("-a", "0", "-D", "<firmware>", "-R"))
+
+
+@pytest.mark.parametrize("saved, speed", [(Request().baud, "230400"), (rules.SAVED_BAUD, "460800")],
+                         ids=["none saved", "one saved"])
+def test_a_profile_is_flashed_at_its_own_speed_where_none_is_saved(tmp_path: Path, saved,
+                                                                   speed: str) -> None:
+    made = tmp_path / "marauder.json"
+    made.write_text(json.dumps({**json.loads(record.profile_file("marauder").read_text(
+        encoding="utf-8")), "flash_baud": 230400}), encoding="utf-8")
+    case, listing = _a_case()
+    handed = record.run(case._replace(profile=made.as_posix(),
+                                      request=case.request._replace(baud=saved)),
+                        rules.STORED, listing)
+    args = handed.starts[-1].args
+    assert args[args.index("--baud") + 1] == speed
 
 
 def test_what_a_case_put_in_place_is_taken_away(monkeypatch) -> None:

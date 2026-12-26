@@ -18,14 +18,14 @@ class Listing(NamedTuple):
 class Board(NamedTuple):
     chip: str                      # "" when it could not be read
     flash_mb: int | None           # None when the board did not say
-    table: str = "two slots"       # or "one app", or "unreadable"
+    table: str = "two slots"       # what its partition table gives, one of DIMENSIONS["table"]
 
 
 class Request(NamedTuple):
     job: str = "flash"             # "flash", "backup", "restore", "erase", "file", "drive"
     build: str = ""                # the build a person named, "" for none
     mode: str = "full"             # or "app"
-    baud: int = 921600
+    baud: int = 921600             # any other is one that a person saved
     erase_first: bool = False
     backup_first: bool = False
     uf2_drive: str = ""            # one of DIMENSIONS["uf2_drive"]
@@ -37,7 +37,8 @@ class Computer(NamedTuple):
     programs: tuple[str, ...] = ()                # what a search of PATH finds
     switches: tuple[tuple[str, str], ...] = ()    # those of the five that are set
     platform: str = "Windows"                     # or "Linux", "Darwin"
-    network: str = "asked"                        # or "kept", "only the list kept", "nothing kept"
+    network: str = "asked"                        # or what is kept, where GitHub is out of reach
+    served: str = "as listed"                     # or what is wrong with a file of the release
 
 
 class Case(NamedTuple):
@@ -100,6 +101,12 @@ SAVED_BAUD = 460800
 NO_SUCH_BUILD = "no_such_build.bin"
 #: After the name of a listing: the same files under a tag that came after.
 LATER = " under a later tag"
+#: The copy that is kept is of another release than the list that is kept.
+KEPT_FROM_ANOTHER = "kept from another release"
+#: What was kept by a run before has other bytes now. Every other way a file is wrong is one in
+#: which it comes.
+KEPT_ALTERED = "the kept copies altered"
+WHOLE_FOR_AN_APP = "a whole image for an app"
 
 #: The variables of the environment by which a person tells the app where a tool is, or lets it
 #: fetch one.
@@ -115,7 +122,7 @@ DIMENSIONS: dict[str, tuple] = {
     "listing": ("the release", "a later tag", "no listing"),
     "chip": (*CHIPS, ""),
     "flash_mb": (None, TOO_SMALL_MB, 4, 8, 16),
-    "table": ("two slots", "one app", "unreadable"),
+    "table": ("two slots", "one app", "slots elsewhere", "slots too small", "unreadable"),
     "job": ("flash", "backup", "restore", "erase", "file", "drive"),
     "build": (NONE_NAMED, WHOLE_NAME, PART_OF_A_NAME, OF_ANOTHER_CHIP, NOT_IN_THE_RELEASE),
     "mode": MODES,
@@ -132,7 +139,9 @@ DIMENSIONS: dict[str, tuple] = {
                  "upload_image_tool_windows.exe"),
     "switches": ("", *SWITCHES),
     "platform": ("Windows", "Linux", "Darwin"),
-    "network": ("asked", "kept", "only the list kept", "nothing kept"),
+    "network": ("asked", "kept", KEPT_FROM_ANOTHER, "only the list kept", "nothing kept"),
+    "served": ("as listed", "the app altered", "the archive altered", "a boot file altered",
+               KEPT_ALTERED, "an app for another chip", WHOLE_FOR_AN_APP, "an empty file"),
 }
 #: Those that can be any number, place or program. The values above are the ones to have a case.
 OPEN = ("flash_mb", "baud", "place", "programs")
@@ -158,7 +167,8 @@ def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
     listing = "the release" if case.listing else "no listing"
     one = {"listing": "a later tag" if case.listing.endswith(LATER) else listing,
            **case.board._asdict(), **case.request._asdict(), "build": way,
-           "platform": case.computer.platform, "network": case.computer.network}
+           "platform": case.computer.platform, "network": case.computer.network,
+           "served": case.computer.served}
     return {**{name: (value,) for name, value in one.items()},
             "programs": case.computer.programs or ("",),
             "switches": tuple(name for name, _value in case.computer.switches) or ("",)}
@@ -195,6 +205,8 @@ def key_of(profile: str, listing: str, board: Board, request: Request,
         parts.append(computer.platform)
     if computer.network != here.network:
         parts.append(computer.network)
+    if computer.served != here.served:
+        parts.append(computer.served)
     if listing.endswith(LATER):
         parts.append(LATER.strip())
     return "/".join(parts)

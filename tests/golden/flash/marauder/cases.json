@@ -19,6 +19,19 @@
     {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "app.bin"}},
     {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "whole-image.bin"}},
     {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "raw.bin", "place": "0x210000"}},
-    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "app-for-another-chip.bin"}}
+    {"profile": "marauder", "board": {"chip": "esp32c5", "flash_mb": 8}, "request": {"job": "file", "file": "app-for-another-chip.bin"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16, "table": "slots elsewhere"}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin", "mode": "app"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16, "table": "slots too small"}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin", "mode": "app"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c6", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261206_m5nanoc6.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "the archive altered"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "a boot file altered"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "marauder", "listing": "v1.21.1", "board": {"chip": "esp32c5", "flash_mb": 16}, "request": {"build": "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin", "mode": "app"}, "computer": {"served": "a whole image for an app"}}
   ]
 }
