@@ -33,6 +33,7 @@ def rig(monkeypatch):
     owner = ReceiverOwner()
     settings = {"lora": {"country": "US", "sending": True}}
     ctx = SimpleNamespace(
+        admit=lambda: lambda: False,
         hub=FieldHub(), event_bus=Mock(), service=services.get, load_settings=lambda: settings,
         requires_auth=lambda fn: fn, requires_csrf=lambda fn: fn, starting=lambda: nullcontext(True),
         limited=lambda: False, audit=Mock(), local_only=True, behind_proxy=False, patch_settings=Mock(),

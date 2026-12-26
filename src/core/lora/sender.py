@@ -174,7 +174,7 @@ class Sender:
                 return packet_id
         raise RuntimeError("packet identifiers unavailable")
 
-    def submit(self, network, text, *, user, confirmed=False):
+    def submit(self, network, text, *, user, confirmed=False, stopped=None):
         permission = self.permission(network)
         if not permission["ok"]:
             return {"ok": False, "error": permission["reason"], **permission}
@@ -195,9 +195,13 @@ class Sender:
                 return {"ok": False, "status": 409, "error": "confirm_required",
                         "level": safety.LAB_ONLY,
                         "notes": [f'transmits on {permission["frequency_hz"] / 1_000_000:g} MHz']}
-            self._confirmed = True
             self._busy = True
             self._cancel.clear()
+            # A stop after this check stays visible to the worker.
+            if stopped is not None and stopped():
+                self._busy = False
+                return {"ok": False, "status": 409, "error": safety.STOPPED_FIRST.format("message")}
+            self._confirmed = True
         result = self._send(network, body, profile, renamed)
         if not result.get("id"):
             with self._lock:

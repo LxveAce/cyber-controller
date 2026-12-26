@@ -6,7 +6,7 @@ from threading import Condition, Event, Lock, RLock, Thread
 from time import monotonic
 from typing import TYPE_CHECKING
 
-from .. import tool_process
+from .. import safety, tool_process
 from ..health_monitor import UsbLoad, connection_owners
 from ..sdr.owner import Busy, Claim, ReceiverOwner
 from . import wifi_inventory, wifi_sweep
@@ -631,7 +631,7 @@ class HostRadioService:
                     return
             delay = max(1.6 - elapsed, pause, backoff)
 
-    def sweep_now(self, adapter) -> dict:
+    def sweep_now(self, adapter, *, stopped=None) -> dict:
         name = adapter.get("interface") if isinstance(adapter, dict) else adapter
         if not isinstance(name, str) or not name.strip():
             return {"ok": False, "reason": "Choose a Wi-Fi adapter."}
@@ -645,6 +645,8 @@ class HostRadioService:
         claim = None
         resumed = None
         try:
+            if stopped is not None and stopped():
+                return {"ok": False, "reason": safety.STOPPED_FIRST.format("sweep")}
             # A rejected one-off request must not reconfigure an active drive.
             with tool_process.for_work(stop), self._lookup:
                 adapters = wifi_inventory.wifi_adapters()

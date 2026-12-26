@@ -7,6 +7,7 @@ from flask import request, session
 from src.core.field.codec import Page
 from src.core.lora import identity, plans, radios
 from src.ui.web import gate_api
+from src.ui.web.field_wiring import admitted_on_arrival, not_admitted
 
 _ALIASES = {"alias_mt": 39, "short_mt": 4, "alias_mc": 31}
 _NETWORKS = ("meshtastic", "meshcore")
@@ -170,10 +171,12 @@ def register(app, ctx):
     def lora_chat():
         return feed("chat")
 
+    admitted_on_arrival(app, "lora_send", "stopped", lambda: ctx.admit())
+
     @app.route("/api/lora/chat", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
-    def lora_send():
+    def lora_send(*, stopped=not_admitted):
         data = _body("network", "text", "confirm")
         if (not data or data.get("network") not in _NETWORKS
                 or not isinstance(data.get("text"), str) or type(data.get("confirm", False)) is not bool):
@@ -189,7 +192,7 @@ def register(app, ctx):
             if radio is None or listener.radio() is not radio:
                 return {"error": "Radio unavailable. Check the listener before sending."}, 409
             result = sender.submit(data["network"], data["text"], user=session.get("user"),
-                                   confirmed=data.get("confirm") is True)
+                                   confirmed=data.get("confirm") is True, stopped=stopped)
         return result, result.get("status", 200)
 
     @app.route("/api/lora/chat/stop", methods=["POST"])

@@ -20,6 +20,7 @@ def desktop(monkeypatch):
     monkeypatch.setattr(wifi_sweep.Scanner, "sweep", direct)
     services = {}
     ctx = SimpleNamespace(
+        admit=lambda: lambda: False,
         hub=FieldHub(), service=services.get, local_only=True, behind_proxy=False,
         requires_auth=lambda view: view, requires_csrf=lambda view: view,
         starting=lambda: nullcontext(True), patch_settings=Mock(),

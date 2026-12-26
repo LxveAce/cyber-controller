@@ -11,6 +11,7 @@ from src.core.hostradio.ble_host import _MAX_RESTARTS
 from src.core.hostradio.service import radio_control
 from src.core.hostradio.service_status import RadioSession
 from src.ui.web import gate_api
+from src.ui.web.field_wiring import admitted_on_arrival, not_admitted
 
 
 def _status(service):
@@ -141,11 +142,13 @@ def register(app, ctx):
                 check["inventory"] = (adapters, deep.capabilities())
         return {"ok": True, "count": len(adapters)}
 
+    admitted_on_arrival(app, "hostradio_sweep", "stopped", lambda: ctx.admit())
+
     @app.route("/api/hostradio/sweep", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def hostradio_sweep():
+    def hostradio_sweep(*, stopped=not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A Wi-Fi sweep is started")
         adapter = gate_api.sent("adapter").get("adapter")
         if not adapter or not adapter.strip():
@@ -162,7 +165,7 @@ def register(app, ctx):
                     or any(row["interface"] == adapter and row.get("restoration_uncertain")
                            for row in scan.get("completed", ()))):
                 return {"error": "busy", "message": "Deep scan is using this adapter."}, 409
-            answer = wifi.sweep_now(adapter)
+            answer = wifi.sweep_now(adapter, stopped=stopped)
         return _result({k: v for k, v in answer.items() if k != "observations"})
 
     @app.route("/api/hostradio/ble", methods=["POST"])

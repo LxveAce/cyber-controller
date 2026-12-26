@@ -28,13 +28,14 @@ def web():
 
     def csrf(view):
         @wraps(view)
-        def checked():
+        def checked(**given):
             if request.headers.get("X-CSRF-Token") != "test":
                 return {}, 403
-            return view()
+            return view(**given)
         return checked
 
     ctx = SimpleNamespace(
+        admit=lambda: sender.stopped,
         requires_auth=lambda view: view, requires_csrf=csrf, limited=lambda: False,
         starting=lambda: nullcontext(True),
         local_only=True, behind_proxy=False, load_settings=lambda: settings, patch_settings=patch,
@@ -96,10 +97,12 @@ def test_chat_uses_signed_in_person_and_explicit_confirmation(web):
     sender.submit.return_value = {"error": "confirm_required", "status": 409, "level": "lab-only"}
     response = post("chat", body)
     assert response.status_code == 409 and response.json == sender.submit.return_value
-    sender.submit.assert_called_once_with("meshcore", "hello", user="operator", confirmed=False)
+    sender.submit.assert_called_once_with("meshcore", "hello",
+                                          user="operator", confirmed=False, stopped=sender.stopped)
     sender.submit.return_value = {"ok": True, "state": "sent"}
     assert post("chat", dict(body, confirm=True)).json == sender.submit.return_value
-    sender.submit.assert_called_with("meshcore", "hello", user="operator", confirmed=True)
+    sender.submit.assert_called_with("meshcore", "hello",
+                                     user="operator", confirmed=True, stopped=sender.stopped)
     assert post("chat/stop").json["ok"]
     sender.cancel_all.assert_called_once_with()
 

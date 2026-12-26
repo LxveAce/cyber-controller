@@ -46,6 +46,9 @@ from src.protocols.base import BaseProtocol, CommandInfo, _normalized
 
 log = logging.getLogger(__name__)
 
+STOPPED_FIRST = ("STOP ALL was pressed before this {} could start. It was not started "
+                 "and sent nothing.")
+
 #: No confirmation required.
 SAFE: str = ""
 #: RF transmission, deauth, jamming, brute force and spam are restricted to authorized

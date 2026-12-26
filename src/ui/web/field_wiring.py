@@ -14,6 +14,13 @@ from flask import current_app, has_request_context, request
 log = logging.getLogger(__name__)
 
 RETRY_SECONDS = 30
+Stopped = Callable[[], bool]
+
+
+def not_admitted() -> bool:
+    """A view entered by name without the original request's admission."""
+    return True
+
 
 SERVICE_MODULES = {
     "receiver_owner": "src.core.sdr.owner",
@@ -100,6 +107,11 @@ class FieldContext:
     _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
     _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
     _before_uploads: object = field(init=False, default_factory=object)
+    _stops: object = field(init=False, default_factory=object)
+
+    def admit(self) -> Stopped:
+        before = self._stops
+        return lambda: self._stops is not before
 
     def service_error(self, name: str) -> str | None:
         with self._lock:
@@ -170,6 +182,7 @@ class FieldContext:
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
+        self._stops = object()
         self._before_uploads = object()
         services = self._services.copy()
         named, told = [], True

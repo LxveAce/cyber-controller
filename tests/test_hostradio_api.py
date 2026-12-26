@@ -23,6 +23,7 @@ def radios():
     deep.capabilities.return_value = [{"interface": "usb1", "reason": "needs privilege"}]
     services = {"hostradio": wifi, "host_ble": ble, "deepscan": deep}
     ctx = SimpleNamespace(
+        admit=lambda: wifi.stopped,
         requires_auth=lambda view: view, requires_csrf=lambda view: view,
         local_only=True, behind_proxy=False, starting=lambda: nullcontext(True),
         service=services.get, load_settings=lambda: {"hostradio": {"tshark_path": "private"}},
@@ -83,7 +84,7 @@ def test_sweep_summary_and_bluetooth_controls(radios):
     wifi.sweep_now.return_value = {"ok": True, "count": 1, "observations": [{}]}
     result = client.post("/api/hostradio/sweep", json={"adapter": "usb1"})
     assert result.json == {"ok": True, "count": 1}
-    wifi.sweep_now.assert_called_once_with("usb1")
+    wifi.sweep_now.assert_called_once_with("usb1", stopped=wifi.stopped)
     ble.start.return_value = ble.stop.return_value = {"ok": True}
     assert client.post("/api/hostradio/ble", json={"action": "on"}).status_code == 200
     ctx.starting = lambda: nullcontext(False)

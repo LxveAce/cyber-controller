@@ -73,6 +73,7 @@ def radio(monkeypatch):
                    bands=["2.4"], monitor=True)
     wifi = SimpleNamespace(adapters=lambda **kw: [adapter], status=lambda: {})
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
+                          admit=lambda: lambda: False,
                           local_only=True, behind_proxy=False, starting=lambda: nullcontext(True),
                           load_settings=lambda: {})
     scan = deepscan.DeepScan(ctx)
