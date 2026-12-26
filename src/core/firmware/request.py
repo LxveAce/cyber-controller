@@ -68,7 +68,7 @@ class FoundByTool:
 Target = OnPort | OnDrive | OnUf2Volume | FoundByTool
 
 _Mode = Literal["app", "full"]
-_ImageKind = Literal["pi", "os"]
+_ImageKind = Literal["pi", "os", "tails"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,18 +119,26 @@ class Probe:
 
 @dataclass(frozen=True, slots=True)
 class DriveImage:
-    """An image for a whole drive: one of a Pi profile's release ("pi") or an operating system
-    ("os")."""
+    """An image for a whole drive: one of a Pi profile's release ("pi"), an operating system as the
+    catalogue has it ("os"), or Tails as its own feed has it ("tails").
+
+    The catalogue has Tails too, and that is another way to it. Where the feed does not answer, the
+    catalogue goes on with the release that is pinned in it. "tails" stops there, and with an image
+    on this computer it does not ask the feed at all."""
 
     kind: _ImageKind
-    #: The id of the profile, or that of the system in the catalogue.
+    #: The id of the profile, or that of the system in the catalogue. For "tails" it is "tails",
+    #: since the feed has no other system.
     of: str
-    #: The image of the release by its name. A "pi" needs one, and an "os" has none.
+    #: The image of the release by its name. A "pi" needs one, since its release has several. The
+    #: other two have none: the catalogue and the feed give one image each, so there is no choice to
+    #: name.
     name: str = ""
-    #: The path of an image on this computer, in place of a download. This and the next three are
-    #: for an "os" alone.
+    #: The path of an image on this computer, in place of a download. Neither this nor one of the
+    #: next three is for a "pi".
     local: str = ""
-    #: The release that the catalogue names, and not the latest.
+    #: The release that the catalogue names, and not the latest. For an "os" alone: the feed has
+    #: only the latest.
     pinned: bool = False
     #: The hash that the person gave.
     sha256: Sha256 | None = None
@@ -191,6 +199,13 @@ _GOES_TO: Mapping[type, tuple[tuple[type, ...], str]] = {
     Erase: _ON_A_PORT,
     Probe: _ON_A_PORT,
     DriveImage: ((OnDrive,), "Choose a drive for this job."),
+}
+
+#: What each kind of image leaves no meaning.
+_LEFT_OUT: Mapping[_ImageKind, tuple[str, ...]] = {
+    "pi": ("local", "pinned", "sha256", "signature"),
+    "os": ("name",),
+    "tails": ("name", "pinned"),
 }
 
 #: esptool erases whole sectors. A write that began inside one would erase what lies before it.
@@ -336,14 +351,13 @@ def _hold_together(job: Job, target: Target) -> None:
         _refuse("job.pre_backup", "Choose a serial port for the backup, or turn the backup off.")
     if type(job) is not DriveImage:
         return
-    if job.kind == "pi":
-        if not job.name:
-            _refuse("job.name", "Choose an image of the release.")
-        for name in ("local", "pinned", "sha256", "signature"):
-            if getattr(job, name):
-                _refuse(f"job.{name}", "Leave this out for this kind of image.")
-    elif job.name:
-        _refuse("job.name", "Leave this out for this kind of image.")
+    if job.kind == "pi" and not job.name:
+        _refuse("job.name", "Choose an image of the release.")
+    if job.kind == "tails" and job.of != "tails":
+        _refuse("job.of", "Use tails here. The Tails feed has no other system.")
+    for name in _LEFT_OUT[job.kind]:
+        if getattr(job, name):
+            _refuse(f"job.{name}", "Leave this out for this kind of image.")
 
 
 def _consent(given: _Words) -> frozenset[Confirm]:

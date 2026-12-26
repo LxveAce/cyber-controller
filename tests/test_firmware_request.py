@@ -122,9 +122,15 @@ ASKS = {
     "--flash-os": Asks(
         DriveImage("os", of="kali", pinned=True, local="kali.iso", signature="kali.iso.sig"),
         OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE, Confirm.UNVERIFIED_IMAGE}}),
-    "--flash-tails": Asks(
-        DriveImage("os", of="tails", sha256=DIGEST), OnDrive(DRIVE),
+    "--flash-os, Tails of the catalogue": Asks(
+        DriveImage("os", of="tails", pinned=True), OnDrive(DRIVE),
         {"consent": {Confirm.ERASES_DRIVE}}),
+    "--flash-tails": Asks(
+        DriveImage("tails", of="tails"), OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
+    "--flash-tails, an image from this computer": Asks(
+        DriveImage("tails", of="tails", local="tails.img", sha256=DIGEST,
+                   signature="tails.img.sig"),
+        OnDrive(DRIVE), {"consent": {Confirm.ERASES_DRIVE}}),
     "a batch": Asks(Firmware("marauder", mode="app", erase_first=True), OnPort("COM8")),
 }
 
@@ -240,6 +246,7 @@ BACKUP = ASKS["a backup"]
 RESTORE = ASKS["a restore"]
 IMAGE = ASKS["a Pi image"]
 SYSTEM = ASKS["an operating system from this computer"]
+TAILS = ASKS["--flash-tails, an image from this computer"]
 
 #: No text, or a text that is not a plain one.
 NO_TEXT = [None, 7, b"COM7", ["COM7"], Confirm.ERASES_BOARD]
@@ -278,6 +285,7 @@ HELD_TO = [
     ("job.sha256", RESTORE, [DIGEST], [None, *NO_HASH]),
     ("target.drive", IMAGE, [DRIVE], [CARD, None, DRIVE.device, MyDrive.from_card(CARD)]),
     ("job.kind", IMAGE, ["pi"], ["", "Pi", "file", Word("pi"), None, 1]),
+    ("job.kind", SYSTEM, ["os", "tails"], ["Tails", Word("tails")]),
     ("job.of", IMAGE, ["pwnagotchi"], NO_NAME),
     ("job.name", IMAGE, ["a.img.xz", "x" * 255], [*NO_NAME, "x" * 256]),
     ("job.read_back", IMAGE, [True, False], NO_FLAG),
@@ -285,6 +293,12 @@ HELD_TO = [
     ("job.pinned", SYSTEM, [True, False], NO_FLAG),
     ("job.sha256", SYSTEM, [None, DIGEST], NO_HASH),
     ("job.signature", SYSTEM, ["", "a.sig"], [*NO_TEXT, "a\x00.sig"]),
+    ("job.of", TAILS, ["tails"], [*NO_NAME, "kali", "Tails", "tails.img"]),
+    ("job.name", TAILS, [""], ["tails.img"]),
+    ("job.local", TAILS, ["", "tails.img"], ["a\x00.img"]),
+    ("job.pinned", TAILS, [False], [True]),
+    ("job.sha256", TAILS, [None, DIGEST], NO_HASH),
+    ("job.signature", TAILS, ["", "a.sig"], ["a\x00.sig"]),
     ("work_id", FLASH, ["4f1c22aa", "a b"], [*NO_TEXT, "", "a\nb"]),
     ("baud", FLASH, [None, 1, 921600], [*NO_NUMBER, 0, -1, "921600"]),
     ("network", FLASH, [True, False], NO_FLAG),
@@ -321,7 +335,8 @@ SENTENCES = {
     "Use 0 or a higher multiple of 0x1000.",
     "Use a function, or leave this out.",
     "Use one of these words: app, full.",
-    "Use one of these words: pi, os.",
+    "Use one of these words: pi, os, tails.",
+    "Use tails here. The Tails feed has no other system.",
     "Give a list of the confirmations that the app asks for.",
 }
 #: What is refused beside the values of HELD_TO, by its field.
@@ -409,6 +424,17 @@ def test_only_a_pi_image_has_a_name_and_it_needs_one():
     assert refused(DriveImage("pi", of="pwnagotchi"), OnDrive(DRIVE)).field == "job.name"
     assert refused(DriveImage("os", of="tails", name="tails.img"),
                    OnDrive(DRIVE)).field == "job.name"
+
+
+@pytest.mark.parametrize("said", [
+    {}, {"local": "tails.img"}, {"local": "tails.img", "sha256": DIGEST, "signature": "a.sig"}])
+def test_the_two_ways_to_a_tails_stick_are_two_requests(said):
+    """They prepare it differently, so what was asked has to say which."""
+    catalogue, feed = (
+        ask(DriveImage(kind, of="tails", **said), OnDrive(DRIVE), work_id="4f1c22aa")
+        for kind in ("os", "tails"))
+
+    assert catalogue != feed
 
 
 def test_a_place_is_held_to_what_the_engine_takes():
