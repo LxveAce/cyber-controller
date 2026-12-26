@@ -42,7 +42,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive saves the first readings while an input is still starting. The next start recovers saved rows even if the session file or journal was interrupted. Drive skips a locked recording and tries again at the next start.
 - A refused Drive start no longer leaves a blank recording. Drive tells you if it kept a recording or could not confirm that it saved the recording and stopped the inputs.
 - The map shows each Drive alert once, at its latest recorded position.
-- Drive reports list unknown Wi-Fi security labels separately from open networks. Scores and grades stay the same.
+- Drive reports list unknown Wi-Fi security labels separately from open networks.
 - After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside or the connection ends. A line printed before the stop went out is no longer taken as its answer.
 - STOP ALL keeps a network scan or a macro from starting when its request was still on its way as you pressed it. Some of these used to start right after the stop.
 - Page and tab links open the matching tab in the existing pages, including after you accept the first-run notice or switch to Pro. Unavailable panes link to their page.
@@ -100,6 +100,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Correcting one receiver now keeps the corrections for your other receivers. Changing or clearing the path to one receiver program keeps the paths to the others.
 - Saving a RuView server keeps your other servers and their tokens. If the settings file is temporarily unavailable, the app keeps your last known choices and Preferences tells you how to save pending changes.
 - If the app cannot read your settings at startup, it retries before asking you to try again. Editing Watch leaves Silenced alone, removing a sound clears its assignments first, and adding a scanner after a reset no longer restores old boards.
+- Drive scores can change because reports now group enterprise labels under EAP, count DPP as WPA3, recognize more WPA spellings and list WAPI separately at zero points.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
