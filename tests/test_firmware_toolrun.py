@@ -4,8 +4,10 @@ with a short script, and the port is a made-up word.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import stat
 import sys
 import threading
 from dataclasses import FrozenInstanceError
@@ -13,7 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from src.core import tool_process
+from src.core import admission, tool_process
+from src.core.admission import Door, NotAdmitted, Staged
+from src.core.firmware import toolrun
 from src.core.firmware.backend import Backend, Commit, Stages, Verdict, by_exit_code
 from src.core.firmware.toolrun import (
     CutShort,
@@ -24,9 +28,11 @@ from src.core.firmware.toolrun import (
     commit_of,
     observed_in,
     run_tool,
+    run_write,
 )
 from src.core.flash_core import _plain
-from src.core.tool_process import Command, CommandEcho, PortChanged, RunnerNotice, Touch
+from src.core.tool_process import Command, CommandEcho, PortChanged, RunnerNotice, StaleMark, Touch
+from src.security.win_acl import Protection, secure_dir
 from tests.golden.flash.proofs import table
 
 PORT = "PORT-OF-A-TEST"
@@ -256,7 +262,20 @@ def by_tool(argv, on_line, *, name="demo", silence=60, **given):
     return run_tool(Command(argv, Touch.COMPUTER), on_line, name=name, silence=silence, **given)
 
 
-@pytest.fixture(params=[by_tool], ids=["run_tool"])
+def a_mark() -> tool_process.WriteMark:
+    return tool_process._write_mark(f"flash on {PORT}", lambda: True)
+
+
+def a_pass(argv, *, mark=None, live=lambda: True, target=PORT, files={}, folder=None):
+    return admission._admit(door=Door.TOOL, target=target, live=live, mark=mark or a_mark(),
+                            argv=argv, files=files, folder=folder)
+
+
+def by_write(argv, on_line, *, name="demo", silence=60, **given):
+    return run_write(a_pass(argv), PORT, on_line, name=name, silence=silence, **given)
+
+
+@pytest.fixture(params=[by_tool, by_write], ids=["run_tool", "run_write"])
 def start(request):
     """Each way to start a tool. They share one reading of how it ended."""
     return request.param
@@ -289,7 +308,8 @@ SAYS = "print('Connecting...', flush=True); "
 def test_each_run_has_one_record_of_how_it_ended(start, monkeypatch, ended, whole, gone):
     if not gone:
         not_seen_gone(monkeypatch)
-    monkeypatch.setattr(tool_process, "LEFT_OPEN", 0.2)
+    if ended == "output held":
+        monkeypatch.setattr(tool_process, "LEFT_OPEN", 0.2)
     script = {
         "silent": WAITS, "timed out": WAITS, "cancelled": SAYS + WAITS,
         "output held": SAYS + "import subprocess, sys; "
@@ -451,7 +471,7 @@ def test_an_error_of_the_page_at_the_exit_line_changes_nothing(start, caplog):
     assert caplog.records[-1].exc_info[1] is page.error
 
 
-@pytest.mark.parametrize("error", [PortChanged(), tool_process.StaleMark("spent")])
+@pytest.mark.parametrize("error", [PortChanged(), StaleMark("spent")])
 def test_an_error_that_would_say_nothing_was_started_does_not_leave_a_run(start, error):
     end = start(child(SAYS + WAITS), Page("Connecting", error))
 
@@ -491,7 +511,7 @@ def test_an_interrupt_is_raised_on(start):
     lambda argv, mark: None,
 ], ids=["a marked command", "a list", "a tuple", "a slice of a command", "None"])
 def test_run_tool_takes_only_a_command_that_writes_no_board(witness, make):
-    mark = tool_process._write_mark("a write of this test", lambda: True)
+    mark = a_mark()
 
     with pytest.raises(TypeError):
         run_tool(make(leaves(witness), mark), print, name="demo", silence=60)
@@ -501,5 +521,417 @@ def test_run_tool_takes_only_a_command_that_writes_no_board(witness, make):
 
 def test_run_tool_starts_one_that_reads_a_board():
     end = run_tool(Command(child(SAYS), Touch.READS_BOARD), print, name="demo", silence=60)
+
+    assert end == Ended(0, ("Connecting...",))
+
+
+def used(argv):
+    given = a_pass(argv)
+    admission.enter(given, Door.TOOL, PORT)
+    return given
+
+
+@pytest.mark.parametrize("make", [
+    lambda argv: a_mark(),
+    lambda argv: Command(argv, a_mark()),
+    lambda argv: argv,
+    lambda argv: None,
+    used,
+    lambda argv: a_pass(argv, target="ANOTHER-PORT"),
+    lambda argv: a_pass(argv, live=lambda: False),
+], ids=["a mark", "a marked command", "a list", "None", "a used pass", "a pass for another port",
+        "a pass of work that ended"])
+def test_run_write_takes_only_a_pass_for_this_write(witness, make):
+    with pytest.raises(NotAdmitted):
+        run_write(make(leaves(witness)), PORT, print, name="demo", silence=60)
+
+    assert not witness.exists()
+
+
+@pytest.mark.parametrize("why", ["spent", "ended"])
+def test_a_mark_that_can_start_nothing_is_told_by_the_error_itself(witness, why):
+    running = why != "ended"
+    mark = tool_process._write_mark("flash", lambda: running)
+    if why == "spent":
+        run_write(a_pass(child("pass"), mark=mark), PORT, print, name="demo", silence=60)
+
+    with pytest.raises(StaleMark):
+        run_write(a_pass(leaves(witness), mark=mark), PORT, print, name="demo", silence=60)
+
+    assert not witness.exists()
+
+
+NOT_CLOSED = NotStarted("The folder with the files for this write is not closed to other accounts "
+                        "on this computer.")
+NOT_CHECKED = NotStarted("The folder for this write holds a file the app did not check.")
+NOT_SEEN = NotStarted("The app could not check the folder with the files for this write.")
+NOT_KEPT = NotStarted("The app could not keep the app file for this write from being changed.")
+CHANGED = NotStarted("The app file for this write changed after it was checked.")
+
+on_windows = pytest.mark.skipif(os.name != "nt", reason="POSIX has no way to hold a file")
+
+
+class Work:
+    """The private folder of a write, with a boot file and an app file in it."""
+
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir(mode=0o700)
+        self.folder = folder
+        self.protection: object = Protection(str(folder), applied=os.name == "nt", failed=False)
+        self.files: dict[str, Staged] = {}
+        self.app = self.add("app")
+        self.add("boot")
+        self.mark = a_mark()
+
+    def add(self, role: str, place: Path | None = None) -> Path:
+        file = (place or self.folder) / f"{role}.bin"
+        file.write_bytes(f"The {role} image".encode())
+        self.files[role] = Staged(str(file), hashlib.sha256(file.read_bytes()).hexdigest())
+        return file
+
+    def write(self, argv, on_line=print, *, silence=60):
+        """Start the tool *argv* for this write, with the same mark each time."""
+        given = a_pass(argv, mark=self.mark, files=self.files, folder=self.protection)
+        return run_write(given, PORT, on_line, name="demo", silence=silence)
+
+    def refuses(self) -> list[str]:
+        """What another program cannot do to the app file now. What it can is undone."""
+        aside = self.folder.parent / "aside.bin"
+
+        def change():
+            with open(self.app, "r+b") as file:
+                file.write(b"T")
+
+        def rename():
+            os.rename(self.app, aside)
+            os.rename(aside, self.app)
+
+        def delete():
+            kept = self.app.read_bytes()
+            os.unlink(self.app)
+            self.app.write_bytes(kept)
+
+        refused = []
+        for act in (change, rename, delete):
+            try:
+                act()
+            except PermissionError:
+                refused.append(act.__name__)
+        return refused
+
+
+@pytest.fixture
+def work(tmp_path):
+    yield Work(tmp_path / "work")
+    while toolrun._still_held:
+        toolrun._still_held.pop().close()
+
+
+ALL = ["change", "rename", "delete"]
+
+
+def refused_and_let_go(work: Work, witness: Path, expected: NotStarted) -> None:
+    """No tool is started, its mark is not spent, and no file stays open."""
+    assert work.write(leaves(witness)) == expected
+    assert not witness.exists() and work.mark._why_not() == ""
+    assert toolrun._still_held == []
+
+
+def test_a_tool_reads_the_files_of_its_write_in_a_folder_made_for_it(tmp_path):
+    work = Work(tmp_path / "work")
+    work.protection = secure_dir(work.folder)
+    script = "import sys; print(open(sys.argv[1], 'rb').read().decode())"
+
+    assert work.write(child(script, work.app)) == Ended(0, ("The app image",))
+    assert work.refuses() == [] and work.mark._why_not() != ""
+
+
+def test_a_file_of_the_write_can_lie_further_down_in_its_folder(work):
+    below = work.folder / "below"
+    below.mkdir()
+    work.add("data", below)
+
+    assert work.write(child(SAYS)) == Ended(0, ("Connecting...",))
+
+
+@on_windows
+def test_a_path_in_other_letters_is_the_same_file(work):
+    work.files["app"] = Staged(str(work.app).upper().replace("\\", "/"), work.files["app"].sha256)
+
+    assert work.write(child(SAYS)) == Ended(0, ("Connecting...",))
+
+
+def test_a_folder_others_can_enter_starts_no_tool_and_spends_no_mark(work, witness):
+    closed = work.protection
+    if os.name == "nt":
+        work.protection = Protection(str(work.folder), applied=False, failed=True)
+    else:
+        work.folder.chmod(0o755)
+    refused_and_let_go(work, witness, NOT_CLOSED)
+
+    work.folder.chmod(0o700)
+    work.protection = closed
+    assert work.write(leaves(witness)) == Ended(0, ("Connecting...",)) and witness.exists()
+
+
+@pytest.mark.parametrize("folder", [None, "C:/work", object()])
+def test_a_write_with_files_and_no_protected_folder_starts_no_tool(work, witness, folder):
+    work.protection = folder
+
+    refused_and_let_go(work, witness, NOT_CLOSED)
+
+
+@pytest.mark.parametrize("mode, owner, closed", [
+    (stat.S_IFDIR | 0o700, 1000, True),
+    (stat.S_IFDIR | 0o755, 1000, False),
+    (stat.S_IFDIR | 0o770, 1000, False),
+    (stat.S_IFDIR | 0o710, 1000, False),
+    (stat.S_IFDIR | 0o701, 1000, False),
+    (stat.S_IFDIR | 0o700, 0, False),
+    (stat.S_IFLNK | 0o700, 1000, False),
+    (stat.S_IFREG | 0o700, 1000, False),
+])
+def test_only_a_real_folder_of_the_user_with_no_way_in_for_others_is_closed(mode, owner, closed):
+    assert toolrun._closed_to_others(mode, owner, 1000) is closed
+
+
+def link_to_a_folder(place: Path) -> None:
+    behind = place.parent.parent / "behind"
+    behind.mkdir()
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(behind), str(place))
+    else:
+        place.symlink_to(behind, target_is_directory=True)
+
+
+@pytest.mark.parametrize("add", [
+    lambda folder: (folder / "other.bin").write_bytes(b""),
+    lambda folder: ((folder / "below").mkdir(), (folder / "below/other.bin").write_bytes(b"")),
+    lambda folder: link_to_a_folder(folder / "elsewhere"),
+], ids=["beside", "in a folder below", "behind a link"])
+def test_a_file_that_was_not_checked_starts_no_tool(work, witness, add):
+    add(work.folder)
+
+    refused_and_let_go(work, witness, NOT_CHECKED)
+
+
+@pytest.mark.parametrize("place", ["", "work-of-another"])
+def test_a_file_outside_the_folder_starts_no_tool(work, witness, tmp_path, place):
+    (tmp_path / place).mkdir(exist_ok=True)
+    work.add("data", tmp_path / place)
+
+    refused_and_let_go(work, witness, NOT_SEEN)
+
+
+def test_a_folder_that_cannot_be_listed_starts_no_tool(work, witness, monkeypatch, caplog):
+    below = work.folder / "below"
+    below.mkdir()
+    scandir = os.scandir
+
+    def refuses(path):
+        if Path(path) == below:
+            raise PermissionError(13, "Access is denied")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refuses)
+
+    refused_and_let_go(work, witness, NOT_SEEN)
+    assert isinstance(caplog.records[-1].exc_info[1], PermissionError)
+
+
+def test_a_folder_that_is_gone_starts_no_tool(work, witness):
+    work.folder.rename(work.folder.with_name("moved"))
+
+    refused_and_let_go(work, witness, NOT_SEEN)
+
+
+def test_a_file_changed_before_the_start_starts_no_tool(work, witness):
+    work.app.write_bytes(b"The app imagE")
+
+    refused_and_let_go(work, witness, CHANGED)
+    assert work.refuses() == []
+
+
+@pytest.mark.parametrize("instead", [lambda file: None, Path.mkdir], ids=["gone", "a folder"])
+def test_a_file_that_cannot_be_read_starts_no_tool(work, witness, caplog, instead):
+    work.app.unlink()
+    instead(work.app)
+
+    refused_and_let_go(work, witness, NOT_KEPT)
+    assert isinstance(caplog.records[-1].exc_info[1], OSError)
+
+
+def test_a_link_in_the_place_of_a_file_starts_no_tool(work, witness, tmp_path):
+    image = work.app.rename(tmp_path / "image.bin")
+    try:
+        work.app.symlink_to(image)
+    except OSError:
+        pytest.skip("this account may not make a link")
+
+    assert work.write(leaves(witness)) in (NOT_KEPT, CHANGED)
+    assert not witness.exists() and work.mark._why_not() == ""
+
+
+@on_windows
+def test_on_windows_a_link_is_opened_itself(work, monkeypatch):
+    import _winapi
+    asked, create = [], _winapi.CreateFile
+    monkeypatch.setattr(_winapi, "CreateFile", lambda *args: asked.append(args) or create(*args))
+
+    toolrun._opened(str(work.app)).close()
+
+    (name, access, share, _, disposition, flags, _), = asked
+    assert (name, access, disposition) == (str(work.app), _winapi.GENERIC_READ,
+                                           _winapi.OPEN_EXISTING)
+    # FILE_SHARE_READ and FILE_FLAG_OPEN_REPARSE_POINT.
+    assert (share, flags) == (0x1, 0x00200000)
+
+
+def test_on_posix_no_link_is_followed_and_no_pipe_waited_for(monkeypatch):
+    for name, bit in [("O_NOFOLLOW", 0x100), ("O_NONBLOCK", 0x200), ("O_NOCTTY", 0x400)]:
+        monkeypatch.setattr(os, name, bit, raising=False)
+    asked = []
+    monkeypatch.setattr(os, "open", lambda path, flags: asked.append((path, flags)) or 7)
+
+    assert toolrun._opened_on_posix("/work/app.bin", os.O_RDONLY) == 7
+    assert asked == [("/work/app.bin", os.O_RDONLY | 0x100 | 0x200 | 0x400)]
+
+
+@on_windows
+def test_a_file_the_app_cannot_take_over_from_the_system_is_let_go(work, witness, monkeypatch):
+    import msvcrt
+
+    def fails(handle, flags):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(msvcrt, "open_osfhandle", fails)
+
+    refused_and_let_go(work, witness, NOT_KEPT)
+    assert work.refuses() == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no pipe lies in a folder on Windows")
+def test_a_pipe_in_the_place_of_a_file_is_not_waited_for(work, witness):
+    work.app.unlink()
+    os.mkfifo(work.app)
+
+    refused_and_let_go(work, witness, NOT_KEPT)
+
+
+@on_windows
+def test_a_file_that_another_program_can_write_starts_no_tool(work, witness):
+    with open(work.app, "r+b"):
+        refused_and_let_go(work, witness, NOT_KEPT)
+
+    assert work.write(leaves(witness)) == Ended(0, ("Connecting...",))
+
+
+@on_windows
+@pytest.mark.parametrize("gone", [True, False], ids=["gone", "not seen gone"])
+def test_no_other_program_can_change_a_file_while_the_tool_runs(work, tmp_path, monkeypatch, gone):
+    if not gone:
+        not_seen_gone(monkeypatch)
+    go, refused = tmp_path / "go on", []
+    script = ("import os, sys, time\n" + SAYS + "\n"
+              "while not os.path.exists(sys.argv[1]): time.sleep(0.01)")
+
+    def on_line(line):
+        if line == "Connecting...":
+            refused.append(work.refuses())
+            go.touch()
+
+    end = work.write(child(script, go), on_line)
+
+    assert end == (Ended if gone else NotSeenGone)(0, ("Connecting...",))
+    assert refused == [ALL]
+    assert work.refuses() == ([] if gone else ALL)
+    while toolrun._still_held:
+        toolrun._still_held.pop().close()
+    assert work.refuses() == []
+
+
+@on_windows
+@pytest.mark.parametrize("how, held", [
+    ("ended", False), ("cancelled", False), ("not started", False), ("stopped", False),
+    ("another board", False), ("spent", False),
+    ("cancelled, not seen gone", True), ("app error", True), ("interrupt", True)])
+def test_the_files_are_let_go_only_when_nothing_can_still_read_them(
+        work, tmp_path, monkeypatch, how, held):
+    if how.endswith("not seen gone"):
+        not_seen_gone(monkeypatch)
+    if how == "spent":
+        work.mark._spend()
+    stop, argv = threading.Event(), child(SAYS + ("" if how == "ended" else WAITS))
+    if how == "stopped":
+        stop.set()
+    if how == "not started":
+        argv = [str(tmp_path / "missing.exe")]
+    errors = {"app error": RuntimeError("The page is gone."), "interrupt": KeyboardInterrupt()}
+    raised = {"another board": PortChanged, "spent": StaleMark, "interrupt": KeyboardInterrupt}
+    page = Page("Connecting" if how in errors else "never", errors.get(how, RuntimeError()))
+
+    def on_line(line):
+        if how.startswith("cancelled") and line == "Connecting...":
+            stop.set()
+        page(line)
+
+    with tool_process.for_work(stop, check=lambda: how != "another board"):
+        if how in raised:
+            with pytest.raises(raised[how]):
+                work.write(argv, on_line)
+        else:
+            work.write(argv, on_line)
+
+    assert work.refuses() == (ALL if held else [])
+
+
+REWRITES = "import sys; open(sys.argv[1], 'wb').write(b'other'); "
+
+
+@pytest.mark.parametrize("ended", [0, 1, "cancelled", "app error", "not seen gone"])
+def test_a_file_that_changed_during_the_run_is_named(work, monkeypatch, ended):
+    monkeypatch.setattr(toolrun, "_SHARE_READ", 7)
+    if ended == "not seen gone":
+        not_seen_gone(monkeypatch)
+    stop = threading.Event()
+    said = ("Connecting...",)
+    script = REWRITES + SAYS + {0: "", 1: "sys.exit(1)", "not seen gone": ""}.get(ended, WAITS)
+    page = Page("Connecting" if ended == "app error" else "never", RuntimeError())
+
+    def on_line(line):
+        if ended == "cancelled" and line == said[0]:
+            stop.set()
+        page(line)
+
+    with tool_process.for_work(stop):
+        end = work.write(child(script, work.app), on_line)
+
+    assert end == {
+        0: Ended(0, said, ("app",)), 1: Ended(1, said, ("app",)),
+        "cancelled": CutShort("cancelled", said, True, ("app",)),
+        "app error": CutShort("app error", said, False, ("app",)),
+        "not seen gone": NotSeenGone(0, said, ("app",))}[ended]
+
+
+def test_a_file_that_cannot_be_read_after_the_run_is_named(work, monkeypatch, caplog):
+    digest, asked = hashlib.file_digest, []
+
+    def fails_at_the_third(file, name):
+        asked.append(file)
+        if len(asked) == 3:
+            raise OSError(1117, "The request could not be performed")
+        return digest(file, name)
+
+    monkeypatch.setattr(hashlib, "file_digest", fails_at_the_third)
+
+    assert work.write(child(SAYS)) == Ended(0, ("Connecting...",), changed=("app",))
+    assert len(asked) == 4 and isinstance(caplog.records[-1].exc_info[1], OSError)
+
+
+def test_an_erase_needs_no_folder(tmp_path):
+    given = a_pass(child(SAYS), folder=Protection(str(tmp_path), applied=False, failed=True))
+
+    end = run_write(given, PORT, print, name="demo", silence=60)
 
     assert end == Ended(0, ("Connecting...",))

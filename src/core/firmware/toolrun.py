@@ -1,14 +1,28 @@
-"""Start a tool, say how its run ended, and read from its lines whether its write had begun."""
+"""Start a tool, say how its run ended, and read from its lines whether its write had begun.
+
+``run_write`` is the door for a tool that writes a board. It reads the digest of each file right
+before the start and again after the end. On Windows it holds the files open from before the first
+digest until the tool was seen gone, and meanwhile no process can write, rename or delete them. On
+POSIX there is no hold: the files lie in a folder that only the app's user can enter, and a process
+of the same user is not kept out. The digests are looks before and after. A file that was changed
+and put back between them is not seen, and what the tool read is not proven.
+"""
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+import stat
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
+from io import FileIO
+from pathlib import Path
 from typing import Literal
 
-from src.core import flash_core, tool_process
+from src.core import admission, flash_core, tool_process
 from src.core.firmware.backend import Commit, Stages
+from src.security.win_acl import Protection
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +100,172 @@ def run_tool(command: tool_process.Command, on_line: Line, *, name: str, silence
         raise TypeError("A command that writes a board needs a pass and is no command for "
                         "run_tool.")
     return _run(command, on_line, name=name, silence=silence, echo=echo, env=env, whole=whole)
+
+
+def run_write(admitted: admission.Admitted, port: str, on_line: Line, *, name: str,
+              silence: float, echo: str = "", env: Mapping[str, str] | None = None,
+              whole: float | None = None) -> ToolEnd:
+    """Start the tool that the pass *admitted* is for, to write the board on *port*. The rest is
+    as ``run_tool`` takes it. Where a file or its folder is not as it was checked, no tool is
+    started and the mark in the pass is still good.
+
+    Raises, with nothing started:
+        NotAdmitted: *admitted* is no pass for this write now.
+        StaleMark: the mark in the pass is spent, or its work has ended.
+        TargetChanged: the board is another one than before.
+    """
+    entry = admission.enter(admitted, admission.Door.TOOL, port)
+    held: dict[str, FileIO] = {}
+    may_run = False
+    try:
+        if entry.files:
+            _look_at(entry.folder, entry.files)
+            _compare(entry.files, held)
+        may_run = True
+        end = _run(tool_process.Command(entry.argv, entry.mark), on_line, name=name,
+                   silence=silence, echo=echo, env=env, whole=whole)
+        may_run = isinstance(end, NotSeenGone) or isinstance(end, CutShort) and not end.gone
+        if isinstance(end, Ended | CutShort | NotSeenGone):
+            end = replace(end, changed=_changed(entry.files, held))
+        return end
+    except _NotAsChecked as refused:
+        return NotStarted(str(refused))
+    except (tool_process.TargetChanged, tool_process.StaleMark):
+        may_run = False
+        raise
+    finally:
+        if may_run:
+            _still_held.extend(held.values())
+        else:
+            for file in held.values():
+                file.close()
+
+
+#: The files of the runs that were not seen gone. What is left of such a tool may still read them,
+#: so they stay open until the app ends.
+_still_held: list[FileIO] = []
+
+
+class _NotAsChecked(Exception):
+    """The files of a write are not as they were checked. Its words are for the person."""
+
+
+_NOT_CLOSED = ("The folder with the files for this write is not closed to other accounts on this "
+               "computer.")
+_NOT_CHECKED = "The folder for this write holds a file the app did not check."
+_NOT_SEEN = "The app could not check the folder with the files for this write."
+
+
+def _closed_to_others(mode: int, owner: int, user: int) -> bool:
+    """Whether what has *mode* and belongs to *owner* is a folder that only *user* can enter."""
+    return stat.S_ISDIR(mode) and owner == user and not mode & 0o077
+
+
+def _look_at(folder: object, files: Mapping[str, admission.Staged]) -> None:
+    """Hold *folder* to be closed to others, and to have all of *files* in it and no other file: a
+    tool that is handed the folder reads whatever is there."""
+    if not isinstance(folder, Protection):
+        raise _NotAsChecked(_NOT_CLOSED)
+    try:
+        if os.name == "nt":
+            closed = folder.applied
+        else:
+            # A Protection says nothing of a folder there, and the mode does.
+            found = os.lstat(folder.path)
+            closed = _closed_to_others(found.st_mode, found.st_uid, os.geteuid())
+        if not closed:
+            raise _NotAsChecked(_NOT_CLOSED)
+        top = Path(os.path.abspath(folder.path))
+        checked = {Path(os.path.abspath(staged.path)) for staged in files.values()}
+        if not all(path.is_relative_to(top) for path in checked):
+            raise _NotAsChecked(_NOT_SEEN)
+        if not checked.issuperset(_files_under(top)):
+            raise _NotAsChecked(_NOT_CHECKED)
+    except OSError as error:
+        log.warning("the folder of a write could not be looked at", exc_info=True)
+        raise _NotAsChecked(_NOT_SEEN) from error
+
+
+def _files_under(folder: Path) -> Iterator[Path]:
+    """Each file in *folder* and below it, and each link to a folder, since a tool can read what
+    is behind it."""
+    def refuse(error: OSError) -> None:
+        raise error
+
+    for place, folders, names in os.walk(folder, onerror=refuse):
+        yield from (Path(place, name) for name in names)
+        for path in (Path(place, name) for name in folders):
+            if path.is_symlink() or path.is_junction():
+                yield path
+
+
+def _compare(files: Mapping[str, admission.Staged], held: dict[str, FileIO]) -> None:
+    """Open each of *files* on Windows, into *held*, and hold its digest to the one it was checked
+    with."""
+    role = ""
+    try:
+        if os.name == "nt":
+            for role, staged in files.items():
+                held[role] = _opened(staged.path)
+        for role, staged in files.items():
+            if _digest(staged.path, held.get(role)) != staged.sha256:
+                raise _NotAsChecked(f"The {role} file for this write changed after it was checked.")
+    except OSError as error:
+        log.warning("the %s file of a write could not be held or read", role, exc_info=True)
+        raise _NotAsChecked(f"The app could not keep the {role} file for this write from being "
+                            "changed.") from error
+
+
+def _changed(files: Mapping[str, admission.Staged], held: Mapping[str, FileIO]) -> tuple[str, ...]:
+    """The roles of *files* that have another digest now, or cannot be read."""
+    changed = []
+    for role, staged in files.items():
+        try:
+            same = _digest(staged.path, held.get(role)) == staged.sha256
+        except OSError:
+            log.warning("the %s file of a write could not be read after it", role, exc_info=True)
+            same = False
+        if not same:
+            changed.append(role)
+    return tuple(changed)
+
+
+def _digest(path: str, held: FileIO | None) -> str:
+    if held is None:
+        with _opened(path) as file:
+            return hashlib.file_digest(file, "sha256").hexdigest()
+    held.seek(0)
+    return hashlib.file_digest(held, "sha256").hexdigest()
+
+
+def _opened(path: str) -> FileIO:
+    return open(path, "rb", buffering=0,
+                opener=_opened_on_windows if os.name == "nt" else _opened_on_posix)
+
+
+def _opened_on_posix(path: str, _flags: int) -> int:
+    """A descriptor to read *path*, for ``open``. No link put at the path is followed, and a pipe
+    there is not waited for."""
+    return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+
+
+#: CreateFileW's share mode that lets others read the file and neither write, rename nor delete it
+#: while it is open here, and its flag to open a link itself and follow none (winnt.h, WinBase.h).
+_SHARE_READ, _OPEN_REPARSE_POINT = 0x1, 0x00200000
+
+
+def _opened_on_windows(path: str, _flags: int) -> int:
+    """A descriptor to read *path*, for ``open``, that keeps every other process from changing the
+    file while it is open. The handle is the descriptor's once it is made."""
+    import _winapi
+    import msvcrt
+    handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, _SHARE_READ, 0, _winapi.OPEN_EXISTING,
+                                _OPEN_REPARSE_POINT, 0)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+    except BaseException:
+        _winapi.CloseHandle(handle)
+        raise
 
 
 def _run(command: tool_process.Command, on_line: Line, *, name: str, silence: float, echo: str,
