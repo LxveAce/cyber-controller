@@ -171,6 +171,7 @@ main { flex: 1; }
   font-weight: 600;
 }
 #field-safety-root:has(span:not(:empty)) { padding: 6px 12px; }
+body.ws-detached { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 #announcements div:not(:empty) { padding: 8px 12px; }
 #receipts { max-height: 40%; overflow: auto; padding: 0 12px 8px; font-size: 13px; }
 #receipts .caption { flex-wrap: nowrap; }

@@ -9,6 +9,8 @@
     const windows = new Map();
     const emergency = doc.getElementById("stop-all");
     const receipts = doc.getElementById("stop-status");
+    const safety = doc.getElementById("field-safety-root");
+    const words = safety.querySelector("span");
     let current = context;
     let menuOpener;
 
@@ -140,7 +142,14 @@
       dest.title = "Cyber Controller – " + label;
       dest.documentElement.lang = doc.documentElement.lang;
       for (const sheet of doc.head.querySelectorAll('style, link[rel="stylesheet"]')) {
-        dest.head.append(sheet.cloneNode(true));
+        // A blank popup can leave linked stylesheets unloaded, including the safety warning.
+        if (sheet.sheet && sheet.href && new URL(sheet.href).origin === win.location.origin) {
+          const style = dest.createElement("style");
+          style.textContent = Array.from(sheet.sheet.cssRules, rule => rule.cssText).join("\n");
+          dest.head.append(style);
+        } else {
+          dest.head.append(sheet.cloneNode(true));
+        }
       }
       const body = dest.body;
       body.className = "ws-detached";
@@ -167,13 +176,18 @@
       receipt.className = "ws-detach-receipt ws-status";
       receipt.setAttribute("role", "status");
       receipt.textContent = receipts.textContent;
-      body.append(bar, main, receipt);
+      const line = safety.cloneNode(true);
+      line.querySelector("button").onclick = () => {
+        win.focus();
+        if (!doc.querySelector("dialog[open]")) safety.querySelector("button").click();
+      };
+      body.append(bar, line, main, receipt);
       const home = doc.createElement("div");
       home.className = "ws-detach-home";
       home.append(label + " · Second window", button(command.label, back));
       page.replaceWith(home);
       main.append(page);
-      windows.set(id, {child, body, page, home, label, receipt});
+      windows.set(id, {child, body, page, home, label, receipt, line});
       child.addEventListener("pagehide", () => {
         if (windows.get(id)?.child === child) redock(id, true, true);
       }, {once: true});
@@ -236,9 +250,17 @@
       doc.addEventListener(type, tabAction, {signal});
     }
     const observer = new MutationObserver(() => {
-      for (const {receipt} of windows.values()) receipt.textContent = receipts.textContent;
+      for (const {receipt, line} of windows.values()) {
+        if (receipt.textContent !== receipts.textContent) receipt.textContent = receipts.textContent;
+        const message = line.querySelector("span");
+        if (message.textContent !== words.textContent) {
+          message.textContent = words.textContent;
+          line.querySelector("button").hidden = !words.textContent;
+        }
+      }
     });
     observer.observe(receipts, {childList: true});
+    observer.observe(words, {childList: true});
     win.addEventListener("focus", () => {
       for (const [id, entry] of windows) {
         if (entry.child.closed) redock(id, false, true);

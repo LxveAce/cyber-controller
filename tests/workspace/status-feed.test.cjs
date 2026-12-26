@@ -139,6 +139,40 @@ test("only a current reading clears the safety line after expiry, read failure o
   await checkLine(page, stale);
 });
 
+test("the detached document mirrors current and last known safety beside STOP ALL", async t => {
+  const page = await feed(t, "/work/devices/inventory");
+  await page.evaluate(state => pushStatus(2, state), safety);
+  const [child] = await Promise.all([page.waitForEvent("popup"),
+    page.locator("#tools button").filter({hasText: "Detach"}).click()]);
+  assert.equal(await child.evaluate(() => getComputedStyle(document.body).display), "grid");
+  await checkLine(child, summary);
+  for (const target of [page, child]) {
+    const colors = new Set();
+    for (const [width, theme] of [[360, "light"], [1280, "dark"]]) {
+      await target.setViewportSize({width, height: 720});
+      await target.evaluate(theme => { document.body.dataset.theme = theme; }, theme);
+      colors.add(await line(target).evaluate(root => getComputedStyle(root).color));
+      assert.ok(await line(target).evaluate(root => {
+        const box = root.getBoundingClientRect();
+        const stop = document.querySelector("#stop-all, .ws-detach-bar .ws-danger").getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= stop.bottom &&
+          box.bottom <= innerHeight && root.scrollWidth <= root.clientWidth;
+      }), theme + " at " + width);
+    }
+    assert.equal(colors.size, 2);
+  }
+  await page.evaluate(() => pushStatus(3, null));
+  await checkLine(child, "Last known · " + summary);
+  await line(child).getByRole("button").click();
+  assert.equal(await page.locator("#details").isVisible(), true);
+  assert.match(await page.locator("#evidence").innerText(), /Last known · Another board lost contact/);
+  await page.locator("#cancel").click();
+  await page.evaluate(() => pushStatus(4, {still_running: [], not_known: []}));
+  assert.equal(await line(child).isVisible(), false);
+  await child.getByRole("button", {name: "Re-dock"}).click();
+  assert.equal(await page.locator("#document").isVisible(), true);
+});
+
 test("a pending command and its review survive live readings", async t => {
   const page = await feed(t);
   const lamp = page.locator("#lamp");
