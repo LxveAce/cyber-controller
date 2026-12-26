@@ -1035,9 +1035,9 @@ def test_the_length_of_a_survey_reaches_the_survey_as_a_number_of_seconds(rig, m
     asked = []
     start = rig.service.start_radio_survey
 
-    def noted(port, mode, seconds):
+    def noted(port, mode, seconds, *, stopped):
         asked.append((port, mode, seconds))
-        return start(port, mode, seconds)
+        return start(port, mode, seconds, stopped=stopped)
 
     monkeypatch.setattr(rig.service, "start_radio_survey", noted)
     plugged(rig)
@@ -1347,10 +1347,10 @@ def test_an_address_is_taken_with_spaces_round_it_and_a_sweep_takes_a_length(rig
     asked = []
     start = rig.service.start_radio_net
 
-    def noted(port, plan, seconds, *, confirmed):
+    def noted(port, plan, seconds, *, confirmed, stopped):
         assert confirmed is True
         asked.append((port, plan.kind, plan.service, plan.address, seconds))
-        return start(port, plan, seconds, confirmed=confirmed)
+        return start(port, plan, seconds, confirmed=confirmed, stopped=stopped)
 
     monkeypatch.setattr(rig.service, "start_radio_net", noted)
     joined(rig)

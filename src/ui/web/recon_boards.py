@@ -18,6 +18,7 @@ from src.core.recon.radio import SEND_NOT_KNOWN, BoardInfo, RadioRefused, SendNo
 from src.core.recon.radio_net import NetScan
 from src.core.serial_handler import WriteDisposition
 from src.protocols import resolve_protocol_name
+from src.ui.web.field_wiring import Stopped
 
 _VERSION = re.compile(r"\bv\d{1,3}\.\d{1,3}(?:\.\d{1,3})?\b")
 _MARAUDER = "marauder"
@@ -30,7 +31,7 @@ class AppBoards:
     """*send* is the app's gated send for one command, returning its status and body. *hub*
     gives the running hub, or None before it is there and after it is gone."""
 
-    def __init__(self, device_manager: Any, send: Callable[[str, str, bool], tuple[int, dict]],
+    def __init__(self, device_manager: Any, send: Callable[..., tuple[int, dict]],
                  hub: Callable[[], Any], *,
                  record_line: Callable[[str, str], None] | None = None) -> None:
         self._devices = device_manager
@@ -38,9 +39,11 @@ class AppBoards:
         self._hub = hub
         self._record_line = record_line
         self._consent: tuple[str, NetScan] | None = None
+        self._stopped: Stopped | None = None
 
     def for_job(self, scan_id: str, lines: Iterator[int], *,
-                consent: tuple[str, NetScan] | None = None) -> AppBoards:
+                consent: tuple[str, NetScan] | None = None,
+                stopped: Stopped | None = None) -> AppBoards:
         # Bind the recorder and any approval to this job before leaving the request context.
         record = current_app.extensions.get("cc_activity_record") if has_app_context() else None
 
@@ -54,6 +57,7 @@ class AppBoards:
         job = AppBoards(self._devices, self._send, self._hub,
                         record_line=record_line if record is not None else None)
         job._consent = consent
+        job._stopped = stopped
         return job
 
     def _take_consent(self, port: str, command: str) -> bool:
@@ -103,7 +107,8 @@ class AppBoards:
         a person reads only when it is text; else the survey says it in its own words."""
         went = None
         try:
-            status, body = self._send(port, command, self._take_consent(port, command))
+            check = {"stopped": self._stopped} if self._stopped is not None else {}
+            status, body = self._send(port, command, self._take_consent(port, command), **check)
             answer = body if isinstance(body, dict) else {}
             went, said = answer.get("disposition"), answer.get("error")
             if went is WriteDisposition.HOST_WRITE_COMPLETE and (status != 200 or "error" in answer):

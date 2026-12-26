@@ -25,7 +25,7 @@ from src.core.recon.nmap_xml import NmapXmlError
 from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
 from src.ui.web import gate_api
-from src.ui.web.field_wiring import admitted_on_arrival
+from src.ui.web.field_wiring import admitted_on_arrival, not_admitted
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
 _READ_CHUNK = 256 * 1024
@@ -462,11 +462,14 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         plan = _plan(body(), starting=False, made_here=gate_api.made_here(behind_proxy))
         return jsonify(plan.answer())
 
-    # Reading the targets and asking Nmap its version can take seconds: STOP ALL from the
-    # request's arrival on, also while it waits to be let in, keeps a network scan from
-    # starting. A radio job is left to its board's own stop. ``admit`` is looked up then and not
-    # here: an app that starts no scan is made with a service that has none.
+    # A board job can still be waiting to write after the board received its stop.
+    # The field context is installed after these routes are registered.
+    def board_admission():
+        field = app.extensions.get("cc_field")
+        return field.admit() if field is not None else not_admitted
+
     admitted_on_arrival(app, "recon_start", "stops", lambda: service.admit())
+    admitted_on_arrival(app, "recon_start", "stopped", board_admission)
 
     # The workspace enters this view by name, for a radio job. No count is taken then, and -1 is
     # never the service's: a network scan asked for that way is refused.
@@ -474,7 +477,7 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
     @requires_auth
     @requires_csrf
     @refusals
-    def recon_start(*, stops=-1):
+    def recon_start(*, stops=-1, stopped=not_admitted):
         data = body()
         plan = _plan(data, starting=True, made_here=gate_api.made_here(behind_proxy))
         confirmed = isinstance(data, dict) and data.get("confirm") is True
@@ -502,9 +505,10 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                                               admitted=admitted)
                 elif plan.net is not None:
                     scan = service.start_radio_net(plan.board, plan.net, plan.seconds,
-                                                   confirmed=confirmed)
+                                                   confirmed=confirmed, stopped=stopped)
                 elif plan.engine == "radio":
-                    scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds)
+                    scan = service.start_radio_survey(plan.board, plan.mode, plan.seconds,
+                                                      stopped=stopped)
                 else:
                     scan = service.start_builtin(plan.target_set, plan.options, plan.label,
                                                  admitted=admitted)

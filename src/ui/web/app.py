@@ -589,8 +589,8 @@ def create_app(
     recon_service = recon(_start_scan_thread)
     # Radio jobs use the same send checks as interactive commands.
     recon_service.attach_boards(recon_boards.AppBoards(
-        device_manager, lambda port, command, confirmed: _send(
-            port, command, confirmed, origin=Origin.STEP),
+        device_manager, lambda port, command, confirmed, *, stopped=None: _send(
+            port, command, confirmed, origin=Origin.STEP, stopped=stopped),
         lambda: app.config.get("cc_hub")))
     app.extensions["cc_recon"] = recon_service
 

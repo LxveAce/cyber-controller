@@ -13,6 +13,9 @@ from src.core import safety
 from src.core.broadcast import stop_lines
 from src.core.hostradio import service, wifi_inventory, wifi_sweep
 from src.core.macro_recorder import MacroRecorder
+from src.core.recon import radio, radio_net
+from src.core.recon.scan_store import ScanStore
+from src.core.recon.service import ReconService
 from src.core.serial_handler import WriteDisposition
 from src.protocols import PROTOCOLS, GenericProtocol
 from src.ui.web import arm_api
@@ -20,7 +23,7 @@ from src.ui.web.workspace.handlers.wire_terminal import TERMINAL
 from tests.test_hostradio_wifi import ADAPTER
 from tests.test_lora_send import setup
 from tests.test_stop_all_app_work import settle
-from tests.test_stop_before_the_body import INTENT, WAIT, Sender
+from tests.test_stop_before_the_body import INTENT, WAIT, Sender, soon
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace.test_dispatch import COMMANDS, INVOKE
 from tests.workspace.test_wire_terminal import desk  # noqa: F401
@@ -252,6 +255,7 @@ def test_stop_during_version_request(desk):  # noqa: F811
     assert board.wire == ["stopscan\n"]
 
 
+
 @pytest.mark.parametrize("door", ["route", "socket", "terminal"])
 @pytest.mark.parametrize("known", [True, False])
 @pytest.mark.parametrize("firmware,line", [
@@ -365,3 +369,102 @@ def test_ending_lines():
         if stop != "\x03" * 3:
             assert safety.ends_something(stop), stop
             assert stop.casefold() in endings, stop
+
+
+SCANS = "/api/recon/scans"
+
+
+@pytest.fixture
+def survey(desk, tmp_path):  # noqa: F811
+    board = desk.board(PORT)
+    desk.start(recon=lambda start_thread: ReconService(
+        ScanStore(tmp_path / "scans"), start_thread=start_thread))
+    desk.hub._attach_ingestor(PORT, board)
+    return SimpleNamespace(board=board, post=Sender(desk.app, desk.client),
+                           service=desk.app.extensions["cc_recon"])
+
+
+@pytest.mark.parametrize("token", ["header", "body"])
+def test_survey_body(survey, token):
+    post = survey.post
+    request = dict(engine="radio", board=PORT, mode="wifi")
+    answer = post(SCANS, request, stopped=True, token=token)
+    assert post.answers[0].status_code == 200
+    if answer.status_code == 202:
+        soon(lambda: len(survey.board.wire) > 1)
+    assert survey.board.wire == ["stopscan\n"]
+    assert answer.status_code == 409
+    assert answer.json == {"error": "busy", "message": REFUSED.format("scan")}
+    assert not survey.service.list()
+    assert post.client.post(SCANS, json=request, headers=post.headers).status_code == 202
+    soon(lambda: len(survey.board.wire) > 1)
+
+
+@pytest.mark.parametrize("mode", ["wifi", "ping"])
+def test_registered_job_cannot_write_after_stop(survey, monkeypatch, mode):
+    post, service = survey.post, survey.service
+
+    def stopped(*args):
+        post._stop_all()
+        return ""
+
+    if mode == "ping":
+        monkeypatch.setattr(radio_net, "_quiet", stopped)
+    else:
+        launch = service._launch
+
+        def delaying(*args):
+            stopped()
+            return launch(*args)
+
+        monkeypatch.setattr(service, "_launch", delaying)
+    answer = post.client.post(SCANS, json=dict(engine="radio", board=PORT, mode=mode, confirm=True),
+                              headers=post.headers)
+    assert answer.status_code == 202, answer.json
+    scan = answer.json["scan"]["id"]
+    soon(lambda: scan not in service._live)
+    assert post.answers[0].status_code == 200
+    assert survey.board.wire == ["stopscan\n"] * (2 if mode == "ping" else 1)
+    result = service.get(scan)[0]
+    assert result.state == "failed"
+    assert result.message.startswith(REFUSED.format("command"))
+
+
+@pytest.mark.parametrize("how", ["global", "cancel", "close"])
+def test_survey_can_always_send_its_stop(survey, how, monkeypatch):
+    post, service = survey.post, survey.service
+    started = Event()
+
+    def wait(link, wanted, *args, **kwargs):
+        if wanted == radio.MODES["wifi"].started:
+            started.set()
+        return True
+
+    monkeypatch.setattr(radio.Link, "wait_for", wait)
+    answer = post(SCANS, dict(engine="radio", board=PORT, mode="wifi"), stopped=False)
+    assert answer.status_code == 202, answer.json
+    scan = answer.json["scan"]["id"]
+    assert started.wait(WAIT)
+    if how == "global":
+        post._stop_all()
+        assert post.answers[0].status_code == 200
+    if how == "close":
+        post.client.application.extensions["cc_begin_close"]()
+    else:
+        reply = post.client.post(f"{SCANS}/{scan}/cancel", json={}, headers=post.headers)
+        assert reply.status_code == 200
+    soon(lambda: scan not in service._live)
+    assert survey.board.wire == ["scanall\n"] + ["stopscan\n"] * (2 if how == "global" else 1)
+
+
+def test_stop_during_survey_confirmation(desk, survey):  # noqa: F811
+    desk.open_page("/work/scan/wifi")
+    fields = event(desk, "wifi.start", port=PORT)
+    review = desk.client.post(INVOKE, json=fields, headers=desk.headers)
+    assert review.status_code == 428, review.json
+    headers = {"X-Workspace-Confirm": "true", "X-Workspace-Decision": review.json["decision"]}
+    reply = survey.post(INVOKE, fields, stopped=True, headers=headers)
+    assert survey.post.answers[0].status_code == 200
+    assert reply.status_code == 409 and reply.json["error"] == REFUSED.format("scan")
+    assert not survey.service.list()
+    assert survey.board.wire == ["stopscan\n"]

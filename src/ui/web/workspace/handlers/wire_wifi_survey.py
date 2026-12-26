@@ -110,7 +110,8 @@ def start_survey(services, call, mode):
             or safety.device_danger(MODES[mode].command, device) != safety.SAFE):
         abort(409, description="Choose a connected board that supports this survey.")
     body = json.dumps({"engine": "radio", "mode": mode, "board": port}).encode()
-    response = fixed_view(current_app, "recon_start", "/api/recon/scans", body=body)
+    response = fixed_view(current_app, "recon_start", "/api/recon/scans", body=body,
+                          stopped=call.stopped)
     data = response.get_json()
     if response.status_code != 202:
         abort(response.status_code, description=data.get("message") or data["error"])

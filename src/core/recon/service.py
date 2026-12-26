@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import count
 from typing import BinaryIO, Callable
 
-from src.core import netscan
+from src.core import netscan, safety
 
 from . import builtin_scan, nmap_runner, radio, radio_net
 from .builtin_scan import BuiltinOptions
@@ -65,8 +65,7 @@ class ReconStopped(ReconBusy):
     before it could start. It was not started."""
 
     def __init__(self) -> None:
-        super().__init__("STOP ALL was pressed before this scan could start. It was not started "
-                         "and sent nothing.")
+        super().__init__(safety.STOPPED_FIRST.format("scan"))
 
 
 @dataclass
@@ -277,7 +276,8 @@ class ReconService:
 
         return self._launch(live, run)
 
-    def start_radio_survey(self, port: str, mode: str, seconds: float | None) -> Scan:
+    def start_radio_survey(self, port: str, mode: str, seconds: float | None, *,
+                           stopped: Callable[[], bool] | None = None) -> Scan:
         """Listen with the board on *port* for access points and stations (``wifi``) or for
         Bluetooth (``bluetooth``), until it is stopped or *seconds* have passed. Returns the
         scan at once.
@@ -286,7 +286,8 @@ class ReconService:
             RadioRefused: no such board is connected, or it already has a radio job.
         """
         chosen = radio.MODES[mode]
-        boards, board, live = self._begin_on_board(port, chosen.label, chosen.command)
+        boards, board, live = self._begin_on_board(port, chosen.label, chosen.command,
+                                                   stopped=stopped)
         live.survey = SurveyLog()
         return self._launch(live, lambda **hooks: self._run_survey(
             boards, board, chosen, seconds,
@@ -294,7 +295,7 @@ class ReconService:
             on_idle=lambda: self._checkpoint_survey(live), **hooks))
 
     def start_radio_net(self, port: str, plan: NetScan, seconds: float | None, *,
-                        confirmed: bool = False) -> Scan:
+                        confirmed: bool = False, stopped: Callable[[], bool] | None = None) -> Scan:
         """Have the board on *port* scan the network it has joined: a sweep, or every port of
         one address. Returns the scan at once.
 
@@ -302,7 +303,8 @@ class ReconService:
             RadioRefused: no such board is connected, or it already has a radio job.
         """
         boards, board, live = self._begin_on_board(
-            port, plan.label, plan.command, plan.targets, approved=plan if confirmed is True else None)
+            port, plan.label, plan.command, plan.targets, stopped=stopped,
+            approved=plan if confirmed is True else None)
         # The board reports an address first and its open ports later, so a host comes more
         # than once. The service's own hook for hosts only adds.
         return self._launch(live, lambda on_host, **hooks: self._run_net(
@@ -311,6 +313,7 @@ class ReconService:
 
     def _begin_on_board(self, port: str, label: str, command: str,
                         targets: list[str] | None = None, *,
+                        stopped: Callable[[], bool] | None = None,
                         approved: NetScan | None = None) -> tuple[Boards, BoardInfo, _Live]:
         """A new scan of the radio engine that holds the board on *port*. One board takes one
         job at a time. *targets* is what the scan is pointed at, when that is known before the
@@ -319,6 +322,8 @@ class ReconService:
         if board is None or self._boards is None:
             raise RadioRefused(f"No board that runs Marauder is connected on {port}.")
         with self._lock:
+            if stopped is not None and stopped():
+                raise ReconStopped()
             if any(live.port == port for live in self._live.values()):
                 raise RadioRefused(f"The board on {port} already has a Recon job. Wait for it "
                                    "or stop it.")
@@ -327,7 +332,8 @@ class ReconService:
             live.port = port
         bind = getattr(self._boards, "for_job", None)
         consent = (port, approved) if approved is not None else None
-        boards = bind(live.scan.id, count(1), consent=consent) if bind else self._boards
+        boards = (bind(live.scan.id, count(1), consent=consent, stopped=stopped)
+                  if bind else self._boards)
         return boards, board, live
 
     def _begin(self, engine, label, command, targets, scanner, admitted=None):
