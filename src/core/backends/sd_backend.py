@@ -31,7 +31,7 @@ import urllib.parse
 import uuid
 import zipfile
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
@@ -684,10 +684,13 @@ def detect_sd_cards(on_line: Line) -> List[Dict]:
     return cards
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DriveTarget:
     """A drive as the picker listed it when the person chose it. A raw write takes one of
-    these: the drive is listed again and must still match it before anything is opened."""
+    these: the drive is listed again and must still match it before anything is opened.
+
+    So nothing may change it on the way. It has slots because ``vars`` of a record without them is
+    the record itself and can be written to, and it takes no value that can be changed."""
 
     device: str
     name: str
@@ -702,6 +705,20 @@ class DriveTarget:
     fixed: Optional[bool]
     labels: Tuple[str, ...]
     labels_known: bool
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if field.name == "fixed":
+                good = value is None or type(value) is bool
+            elif field.name == "labels":
+                good = type(value) is tuple and all(type(label) is str for label in value)
+            else:
+                # Not isinstance: True is an int.
+                good = type(value) is field.type
+            if not good:
+                raise ValueError(f"drive {field.name} is not what a drive listing gives; "
+                                 "list the drives again")
 
     @classmethod
     def from_card(cls, card: Mapping) -> "DriveTarget":

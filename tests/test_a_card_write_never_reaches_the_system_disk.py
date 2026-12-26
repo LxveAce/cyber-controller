@@ -13,12 +13,14 @@ import os
 import plistlib
 import stat
 import threading
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import pytest
 
 from src.core import os_catalog, tails
 from src.core.backends import sd_backend as sd
+from src.core.firmware.request import DriveImage, OnDrive, ask
 
 # The suite's guard replaces the platform detectors with ones that list nothing; these tests
 # put the real ones back so the record shapes come from the detectors themselves.
@@ -64,16 +66,30 @@ DISKUTIL_INFO_CARD = {"TotalSize": 16_000_000_000, "Removable": True, "Internal"
                       "MediaName": "Card", "BusProtocol": "USB", "SerialNumber": "SERIAL-4",
                       "DiskUUID": "DISK-UUID-4", "MediaUUID": "MEDIA-4"}
 
+GET_DISK_CARD = {"Number": 3, "FriendlyName": "Card Reader", "Size": 16_000_000_000,
+                 "BusType": "USB", "PartitionStyle": "MBR", "IsSystem": False, "IsBoot": False,
+                 "MediaType": "Removable Media", "Capabilities": [3, 4, 7],
+                 "UniqueId": "SERIAL-5", "DiskGuid": None, "DiskSignature": 1519025035,
+                 "VolumeIds": [None, "VOLUME-3"], "VolumePaths": ["VOLUME-PATH-3"],
+                 "VolumeLabels": ["DATA", "(unlabeled)"], "LabelsKnown": True}
+# PowerShell writes a list of one as its one text.
+GET_DISK_ONE_LABEL = {**GET_DISK_CARD, "MediaType": "Fixed hard disk media",
+                      "Capabilities": [3, 4], "VolumeLabels": "DATA"}
+GET_DISK_BLANK = {**GET_DISK_CARD, "PartitionStyle": "RAW", "MediaType": None,
+                  "Capabilities": None, "DiskSignature": None, "VolumeIds": None,
+                  "VolumePaths": None, "VolumeLabels": None, "LabelsKnown": False}
+
 
 class Device:
     """Stands in for every program the backend starts and for the raw device. ``written``
     records each raw write that would have reached a disk."""
 
-    def __init__(self, monkeypatch, system: str, *, lsblk=None, diskutil=None,
+    def __init__(self, monkeypatch, system: str, *, lsblk=None, diskutil=None, get_disk=None,
                  unmount_fails: str = "", mounted_again: bool = False, raw: bool = False):
         self.system = system
         self.lsblk = lsblk
         self.diskutil = diskutil or (None, None)
+        self.get_disk = get_disk
         self.unmount_fails = unmount_fails
         self.mounted_again = mounted_again
         self.unmounted: set[str] = set()
@@ -104,7 +120,9 @@ class Device:
         self.started.append(list(argv))
         text = kwargs.get("text")
         out, err, code = "", "", 0
-        if argv[0] == "lsblk" and "-b" in argv:
+        if argv[0] == "powershell":
+            out = json.dumps(self.get_disk)
+        elif argv[0] == "lsblk" and "-b" in argv:
             out = json.dumps(self.lsblk)
         elif argv[0] == "lsblk":
             disk = self.lsblk["blockdevices"][0]
@@ -136,6 +154,32 @@ def the_picked_drive(system: str) -> sd.DriveTarget:
     """The record the drive picker returns, built by the platform's own detector."""
     card, = sd.detect_sd_cards(lambda _line: None)
     return sd.DriveTarget.from_card(card)
+
+
+@pytest.mark.parametrize("system, listing, fixed", [
+    pytest.param("Windows", {"get_disk": GET_DISK_CARD}, False, id="windows"),
+    pytest.param("Windows", {"get_disk": GET_DISK_ONE_LABEL}, True, id="windows, one label"),
+    pytest.param("Windows", {"get_disk": GET_DISK_BLANK}, None, id="windows, blank"),
+    pytest.param("Linux", {"lsblk": LSBLK_CARD}, False, id="linux"),
+    pytest.param("Linux", {"lsblk": LSBLK_SYSTEM_USB}, True, id="linux, fixed"),
+    pytest.param("Darwin", {"diskutil": (DISKUTIL_LIST_CARD, DISKUTIL_INFO_CARD)}, False,
+                 id="macos"),
+    pytest.param("Darwin", {"diskutil": (DISKUTIL_LIST_SYSTEM, DISKUTIL_INFO_SYSTEM)}, True,
+                 id="macos, fixed"),
+])
+def test_each_drive_that_is_listed_can_be_chosen_and_asked_for(monkeypatch, system, listing,
+                                                               fixed):
+    Device(monkeypatch, system, **listing)
+    card, = sd.detect_sd_cards(lambda _line: None)
+    target = sd.DriveTarget.from_card(card)
+
+    held = asdict(target)
+    assert held == {**{name: card[name] for name in held}, "labels": tuple(card["labels"])}
+    assert target.fixed is fixed
+    # The web keeps the list in its session, which goes through JSON.
+    assert sd.DriveTarget.from_card(json.loads(json.dumps(card))) == target
+    made = ask(DriveImage("os", of="arch"), OnDrive(target), work_id="4f1c22aa")
+    assert made.target.drive is target
 
 
 def an_image(tmp_path):

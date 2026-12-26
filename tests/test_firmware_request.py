@@ -469,7 +469,7 @@ def test_a_request_made_around_ask_says_nothing():
 
 
 @pytest.mark.parametrize("record", [
-    PLAIN, *JOBS.values(), *TARGETS.values()], ids=lambda record: type(record).__name__)
+    PLAIN, *JOBS.values(), *TARGETS.values(), DRIVE], ids=lambda record: type(record).__name__)
 def test_nothing_of_a_request_can_be_changed(record):
     assert dataclasses.is_dataclass(record) and not hasattr(record, "__dict__")
     for field in fields(record):

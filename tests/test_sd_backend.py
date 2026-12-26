@@ -1,5 +1,9 @@
 """SD safety checks use temporary files and never write to a card."""
 
+import copy
+import pickle
+from dataclasses import FrozenInstanceError, asdict, fields, replace
+
 import pytest
 
 sd = pytest.importorskip("src.core.backends.sd_backend")
@@ -93,6 +97,72 @@ def test_validate_write_target_device_not_found():
 def test_validate_write_target_refuses_a_system_or_boot_drive(flag):
     with pytest.raises(ValueError, match="system or boot"):
         _check(_card(**{flag: True}))
+
+
+_PICKED = sd.DriveTarget.from_card(_card(name="Card of Kim", bus="usb", medium_id="m",
+                                         disk_id="d", fixed=False, labels=["BOOT", "ROOT"],
+                                         labels_known=True))
+
+
+class _Text(str):
+    """A text that equals a plain one and is another type."""
+
+
+def test_a_picked_drive_cannot_be_changed():
+    with pytest.raises(TypeError):
+        vars(_PICKED)
+    for field in fields(_PICKED):
+        with pytest.raises(FrozenInstanceError):
+            setattr(_PICKED, field.name, getattr(_PICKED, field.name))
+        with pytest.raises(FrozenInstanceError):
+            delattr(_PICKED, field.name)
+
+
+def test_a_copy_of_a_picked_drive_for_display_is_its_own():
+    shown = asdict(_PICKED)
+    shown.update(device="/dev/sda", labels=())
+
+    assert _PICKED.device == "/dev/sdb" and _PICKED.labels == ("BOOT", "ROOT")
+
+
+def test_what_happens_to_the_card_afterwards_does_not_reach_the_picked_drive():
+    card = _card(labels=["BOOT"])
+    picked = sd.DriveTarget.from_card(card)
+
+    card["labels"].append("ROOT")
+    card["device"] = "/dev/sda"
+
+    assert picked.device == "/dev/sdb" and picked.labels == ("BOOT",)
+
+
+@pytest.mark.parametrize("again", [
+    copy.copy, copy.deepcopy, replace, lambda drive: pickle.loads(pickle.dumps(drive)),
+    lambda drive: sd.DriveTarget(**asdict(drive)), sd.DriveTarget.from_card,
+], ids=["copy", "deepcopy", "replace", "pickle", "its own values", "from_card"])
+def test_a_picked_drive_can_be_made_again_from_itself(again):
+    assert again(_PICKED) == _PICKED
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    *((name, value) for name in ("device", "name", "bus", "identity", "medium_id", "disk_id")
+      for value in (None, 7, b"KIM", ["KIM"], _Text("KIM"))),
+    *(("size", value) for value in (None, True, 1.0, "KIM")),
+    *((name, value) for name in ("removable", "system", "boot", "labels_known")
+      for value in (None, 0, 1, "KIM")),
+    *(("fixed", value) for value in (0, 1, "KIM", ["KIM"])),
+    *(("labels", value) for value in (None, "KIM", ["KIM"], ("KIM", None), (_Text("KIM"),))),
+])
+def test_a_drive_is_held_by_values_of_their_form_only(name, value):
+    with pytest.raises(ValueError, match=f"^drive {name} ") as why:
+        replace(_PICKED, **{name: value})
+
+    assert "KIM" not in str(why.value)
+
+
+@pytest.mark.parametrize("fixed", [0, "no", ["no"]])
+def test_a_card_is_not_read_as_fixed_or_removable_by_anything_but_a_yes_or_a_no(fixed):
+    with pytest.raises(ValueError, match="^drive fixed "):
+        sd.DriveTarget.from_card(_card(fixed=fixed))
 
 
 def test_write_image_refuses_image_larger_than_card(tmp_path, monkeypatch):
