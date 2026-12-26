@@ -3,8 +3,8 @@ make a pass or spend one (``src/core/admission.py``).
 
 This stops an import made by accident. It is review pressure and not a type. A name built with
 ``getattr`` is not seen, and neither is a call through a value that a listed module hands on. An
-old writer is not seen either where its module goes by a second name (``core = flash_core``):
-its own name, like ``erase``, is too common to be looked for alone.
+old writer and ``admission.enter`` are not seen either where their module goes by a second name
+(``core = flash_core``): a name like ``erase`` is too common to be looked for alone.
 Each list is what the source has today, so a new caller fails here, and so does a row whose
 caller is gone.
 """
@@ -124,9 +124,7 @@ NOT_LISTED_BY_NAME = CORE
 #: The functions that may make a pass and the doors that may spend one. Beside them, who may name
 #: what lies under a door: the raw drive writers, which leave it to their caller to look whether
 #: the drive is removable and no system disk, the key a mark is made with, and what each pass
-#: stands for. A place that is not in the source yet is no fault. These are looked for by the
-#: name alone, so another thing with a method ``enter`` that a second module calls is found here
-#: too, and needs a name of its own.
+#: stands for. A place that is not in the source yet is no fault.
 MAY_NAME = {
     (ADMISSION, "_admit"): {
         ("src/core/firmware/pipeline.py", "_clear"),
@@ -159,6 +157,9 @@ MAY_NAME = {
         (SD_BACKEND, "_write_windows"),
     },
 }
+
+#: Of those, the names that other things go by too. They are looked for with their module.
+COMMON_NAMES = frozenset({(ADMISSION, "enter")})
 
 #: What ``admission.py`` imports beside the standard library. Every door imports it, so with
 #: anything else of the app in it an import could come round in a circle.
@@ -355,7 +356,8 @@ def what_is_wrong(sources: Mapping[str, str]) -> list[Difference]:
                                     len(found), rows[file, name]))
 
     for (file, place), allowed in MAY_NAME.items():
-        elsewhere = [ref for ref in naming(sources, file, place)
+        rare = (file, place) not in COMMON_NAMES
+        elsewhere = [ref for ref in naming(sources, file, place, rare=rare)
                      if (ref.file, ref.place) not in allowed]
         wrong += compared("MAY_NAME", place, counted(elsewhere), {})
 
@@ -584,9 +586,9 @@ OTHER_NAMES = {
         "def go(*asked):\n    return src.core.admission.enter(*asked)\n", A_PASS),
     "a pass spent by a star import": (
         "from src.core.admission import *\ndef go(*asked):\n    return enter(*asked)\n", A_PASS),
-    "a pass spent by a second name for the module": (
-        "from src.core import admission\n"
-        "def go(*asked):\n    door = admission\n    return door.enter(*asked)\n", A_PASS),
+    "a pass spent by the module another module has": (
+        "from src.core.firmware import toolrun\n"
+        "def go(*asked):\n    return toolrun.admission.enter(*asked)\n", A_PASS),
     "an old writer by the whole path": (
         "import src.core.flash_core\n"
         "def go(*write):\n    return src.core.flash_core.erase(*write)\n", AN_OLD_WRITER),
@@ -620,6 +622,11 @@ HOLDS = {
                     "def write_drive(given, disk):\n"
                     "    entry = admission.enter(given, admission.Door.DRIVE, disk)\n"
                     "    return entry, _write_windows, _write_posix\n"),
+    "a second module calls the enter of another thing": added(
+        NEW, "def go(controller):\n    return controller.enter()\n"),
+    "a module that knows of passes calls the enter of another thing": added(
+        NEW, "from src.core import admission\n"
+             "def go(controller):\n    return controller.enter(), admission.NotAdmitted\n"),
     "another thing with a method of its own of a listed name": added(
         NEW, "class Gate:\n    def enter(self):\n        return True\n"
              "def go(gate: Gate):\n    return gate.enter()\n"),
