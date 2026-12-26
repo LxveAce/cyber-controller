@@ -64,7 +64,8 @@ class Failed:
     """The write began and did not end well, or no backup was made."""
 
     message: str
-    #: The word for what cut the work short. Empty where its tool ended by itself.
+    #: The word for what cut the run of its tool short, or "not gone" where the tool ended by
+    #: itself and was not seen gone. Empty for every other end, and for an error of the app.
     stopped: str = ""
 
 

@@ -61,8 +61,8 @@ _NOT_FINISHED: Mapping[JobKind, str] = {
 _FIRMWARE_NOT_KNOWN = ("The tool had begun to write. It ended, but something it started kept its "
                        "output open, so its result is not known. The board may hold part of the "
                        "new firmware.")
-#: In place of ``_NOT_FINISHED`` where the tool ended by itself and the app ended only what the
-#: tool had started.
+#: In place of ``_NOT_FINISHED`` where the tool ended by itself, the app ended only what the tool
+#: had started, and all of it was seen gone.
 _RESULT_NOT_KNOWN: Mapping[JobKind, str] = {
     "flash": _FIRMWARE_NOT_KNOWN,
     "flash-file": _FIRMWARE_NOT_KNOWN,
@@ -178,8 +178,9 @@ def _of_a_backup(end: Ended | CutShort | NotSeenGone | Performed,
         if end.by == "cancelled":
             message = f"Cancelled. {not_done}"
         elif end.by == _OUTPUT_HELD:
+            # That the tool was not seen to end follows below, and stands alone.
             message = (f"{not_done} The tool ended, but something it started kept its output "
-                       "open.")
+                       "open.") if end.gone else not_done
         else:
             message = f"{not_done} The app stopped the tool before it was done."
         return Failed(_with(message, "" if end.gone else tool_process.NOT_SEEN_GONE),
@@ -220,10 +221,10 @@ def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone, say: Callable[
             say(verdict.message)
     elif isinstance(end, CutShort):
         stopped = _stopped_by(end)
-        if end.by == _OUTPUT_HELD:
-            not_finished = _RESULT_NOT_KNOWN
-        else:
+        if end.by != _OUTPUT_HELD:
             how = "stopped"
+        elif end.gone:
+            not_finished = _RESULT_NOT_KNOWN
     else:
         stopped = _NOT_GONE
     if commit is Commit.BEGUN:

@@ -57,7 +57,8 @@ NOT_FINISHED = {
 NEW_FIRMWARE_HELD = ("The tool had begun to write. It ended, but something it started kept its "
                      "output open, so its result is not known. The board may hold part of the new "
                      "firmware.")
-#: The same where the tool ended by itself and something it started kept its output open.
+#: The same where the tool ended by itself, something it started kept its output open, and all of
+#: it was seen gone.
 OUTPUT_HELD = {
     "flash": NEW_FIRMWARE_HELD,
     "flash-file": NEW_FIRMWARE_HELD,
@@ -168,7 +169,8 @@ def test_a_bad_verdict_with_no_words_adds_none(job):
 @pytest.mark.parametrize("job", WRITES)
 def test_a_run_cut_short_failed_only_where_it_had_begun(job, by, gone):
     stopped = "" if by == "app error" else by
-    how, begun = ("ended", OUTPUT_HELD) if by == "output held" else ("stopped", NOT_FINISHED)
+    how = "ended" if by == "output held" else "stopped"
+    begun = OUTPUT_HELD if by == "output held" and gone else NOT_FINISHED
     observed = "no_write_seen" if gone and by != "app error" else "nothing_told"
 
     assert concluded(job, CutShort(by, SAID[Commit.BEGUN], gone)) == (
@@ -257,6 +259,8 @@ def test_a_backup_is_made_or_not_whatever_the_lines_tell_of_a_write(commit, monk
             stopped = "" if by == "app error" else by
             assert concluded("backup", CutShort(by, said, True, changed)) == (
                 Failed(words, stopped), [])
+            if by == "output held":
+                words = "No backup was made."
             assert concluded("backup", CutShort(by, said, False, changed)) == (
                 Failed(f"{words} {not_gone}", stopped), [])
 
@@ -304,6 +308,10 @@ def test_what_holds_for_every_end(job, stages):
         if isinstance(end, CutShort):
             assert not isinstance(outcome, Refused), end
         assert event["message"] or isinstance(outcome, Written), end
+        # "could not see" and "not seen to finish"
+        assert not ("ended" in event["message"] and "not see" in event["message"]), end
+        if isinstance(end, NotSeenGone) or isinstance(end, CutShort) and not end.gone:
+            assert "ended" not in event["message"] or isinstance(outcome, Unknown), end
         if job == "backup":
             assert not isinstance(outcome, Unknown), end
             assert wrote == "no word on a write"
@@ -611,12 +619,15 @@ def test_so_many_rows_have_another_flag():
 
 @pytest.mark.parametrize("row", [row for row in JUDGED if row.ending.startswith("output-held")],
                          ids=lambda row: f"{row.job}/{row.ending}")
-def test_a_recorded_run_with_its_output_held_open_says_that_its_tool_ended(row):
-    words = OUTPUT_HELD[row.job]
+def test_a_recorded_run_with_its_output_held_open_says_what_was_seen_of_its_tool(row):
+    gone = row.run["gone"]
     if row.job == "backup":
-        words += "" if row.run["gone"] else f" {tool_process.NOT_SEEN_GONE}"
-    elif "-writing" not in row.ending:
-        words = SENTENCES["ended", "no_write_seen" if row.run["gone"] else "nothing_told"]
+        words = (OUTPUT_HELD["backup"] if gone else
+                 f"No backup was made. {tool_process.NOT_SEEN_GONE}")
+    elif "-writing" in row.ending:
+        words = (OUTPUT_HELD if gone else NOT_FINISHED)[row.job]
+    else:
+        words = SENTENCES["ended", "no_write_seen" if gone else "nothing_told"]
 
     assert event_of(row)["message"] == words
 
