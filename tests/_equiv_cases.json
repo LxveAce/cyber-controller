@@ -23,6 +23,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/MatthewKuKanich/ESP32-AirTag-Scanner/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -104,6 +105,7 @@
   "bluejammer-bw16": {
     "assets": [],
     "expected": {
+      "api": null,
       "assets": [
         {
           "bundle": true,
@@ -218,6 +220,7 @@
   "bluejammer-esp32": {
     "assets": [],
     "expected": {
+      "api": null,
       "assets": [
         {
           "chip": "esp32",
@@ -233,10 +236,16 @@
         "esp32": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -244,10 +253,16 @@
         "esp32c3": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -255,10 +270,16 @@
         "esp32c5": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -266,10 +287,16 @@
         "esp32c6": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -277,10 +304,16 @@
         "esp32s2": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -288,10 +321,16 @@
         "esp32s3": {
           "app_offset": "0x10000",
           "default": "BlueJammer-V2.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": "644de0067047e22380034b8989c39e5d2882f7538c698788866ca5130427322e",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": "148b959cbff1c38aa8e1d5c0ba9d612c54997b945e56a63f41223eef650653a1",
+              "url": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/download/v0.2/BlueJammer-V2.ino.partitions.bin"
+            }
+          },
           "variants": [
             "BlueJammer-V2.ino.bin"
           ]
@@ -338,6 +377,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/BruceDevices/firmware/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -454,6 +494,7 @@
   "custom": {
     "assets": [],
     "expected": {
+      "api": null,
       "assets": [],
       "chips": {
         "esp32": {
@@ -522,6 +563,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/ArgeliusLabs/Chasing-Your-Tail-NG/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -606,6 +648,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/cifertech/ESP32-DIV/releases/latest",
       "assets": [
         {
           "chip": "esp32s3",
@@ -628,11 +671,20 @@
         "esp32": {
           "app_offset": "0x10000",
           "default": "ESP32-DIV.ino.bin",
-          "support": [
-            "0x1000",
-            "0x8000",
-            "0xe000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32/ESP32-DIV.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32/ESP32-DIV.ino.partitions.bin"
+            },
+            "0xe000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32-div-flasher/bundled/boot_app0.bin"
+            }
+          },
           "variants": [
             "ESP32-DIV.ino.bin",
             "ESP32-DIV-s3.bin"
@@ -685,11 +737,20 @@
         "esp32s3": {
           "app_offset": "0x10000",
           "default": "ESP32-DIV.ino.bin",
-          "support": [
-            "0x0",
-            "0x8000",
-            "0xe000"
-          ],
+          "support": {
+            "0x0": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32s3/ESP32-DIV.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32s3/ESP32-DIV.ino.partitions.bin"
+            },
+            "0xe000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/cifertech/ESP32-DIV/main/tools/esp32-div-flasher/bundled/boot_app0.bin"
+            }
+          },
           "variants": [
             "ESP32-DIV.ino.bin",
             "ESP32-DIV-s3.bin"
@@ -725,6 +786,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/colonelpanichacks/flock-you/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -838,6 +900,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/GhostESP-Revival/GhostESP/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -990,6 +1053,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/JesseCHale/HaleHound-CYD/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -1102,6 +1166,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -1162,11 +1227,20 @@
         "esp32": {
           "app_offset": "0x10000",
           "default": "esp32_marauder_v8_old_hardware.bin",
-          "support": [
-            "0x1000",
-            "0x8000",
-            "0xe000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/MarauderV4/esp32_marauder.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/MarauderV4/esp32_marauder.ino.partitions.bin"
+            },
+            "0xe000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroMultiBoardS3/boot_app0.bin"
+            }
+          },
           "variants": [
             "esp32_marauder_v8_old_hardware.bin",
             "esp32_marauder_lddb.bin",
@@ -1203,11 +1277,20 @@
         "esp32s2": {
           "app_offset": "0x10000",
           "default": "esp32_marauder_flipper.bin",
-          "support": [
-            "0x1000",
-            "0x8000",
-            "0xe000"
-          ],
+          "support": {
+            "0x1000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroDevBoard/esp32_marauder.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroDevBoard/esp32_marauder.ino.partitions.bin"
+            },
+            "0xe000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroMultiBoardS3/boot_app0.bin"
+            }
+          },
           "variants": [
             "esp32_marauder_flipper.bin",
             "esp32_marauder_rev_feather.bin"
@@ -1216,11 +1299,20 @@
         "esp32s3": {
           "app_offset": "0x10000",
           "default": "esp32_marauder_multiboardS3.bin",
-          "support": [
-            "0x0",
-            "0x8000",
-            "0xe000"
-          ],
+          "support": {
+            "0x0": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroMultiBoardS3/esp32_marauder.ino.bootloader.bin"
+            },
+            "0x8000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroMultiBoardS3/esp32_marauder.ino.partitions.bin"
+            },
+            "0xe000": {
+              "sha256": null,
+              "url": "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/master/FlashFiles/FlipperZeroMultiBoardS3/boot_app0.bin"
+            }
+          },
           "variants": [
             "esp32_marauder_multiboardS3.bin",
             "esp32_marauder_m5cardputer.bin"
@@ -1272,6 +1364,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/meshtastic/firmware/releases/latest",
       "assets": [
         {
           "chip": "esp32",
@@ -1669,6 +1762,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/dj1ch/minigotchi-ESP32/releases/latest",
       "assets": [
         {
           "chip": "esp32s3",
@@ -1826,6 +1920,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/Next-Flip/Momentum-Firmware/releases/latest",
       "assets": [
         {
           "chip": "flipper",
@@ -1935,6 +2030,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/colonelpanichacks/oui-spy-unified-blue/releases/latest",
       "assets": [
         {
           "chip": "esp32s3",
@@ -2015,6 +2111,7 @@
   "rtl8720": {
     "assets": [],
     "expected": {
+      "api": null,
       "assets": [
         {
           "bundle": true,
@@ -2146,6 +2243,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/colonelpanichacks/Sky-Spy/releases/latest",
       "assets": [
         {
           "chip": "esp32s3",
@@ -2239,6 +2337,7 @@
       }
     ],
     "expected": {
+      "api": "https://api.github.com/repos/DarkFlippers/unleashed-firmware/releases/latest",
       "assets": [
         {
           "chip": "flipper",
