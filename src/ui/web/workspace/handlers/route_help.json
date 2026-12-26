@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "help", "id": "help.guide", "handler": "help.open", "classes": ["READ"]},
+    {"scope": "help", "id": "help.howto", "handler": "help.howto", "classes": ["READ"]},
+    {"scope": "help", "id": "help.recon", "handler": "help.recon", "classes": ["READ"]},
+    {"scope": "help", "id": "help.parity", "handler": "help.parity", "classes": ["READ"]},
+    {"scope": "help", "id": "help.terms", "handler": "help.terms", "classes": ["READ"]},
+    {"scope": "help", "id": "help.user", "handler": "help.user", "classes": ["READ"]},
+    {"scope": "help", "id": "help.shortcuts", "handler": "help.shortcuts", "classes": ["READ"]},
+    {"scope": "help", "id": "help.layout", "handler": "help.layout", "classes": ["READ"]},
+    {"scope": "help", "id": "help.credits", "handler": "help.credits", "classes": ["READ"]},
+    {"scope": "help", "id": "help.about", "handler": "help.about", "classes": ["READ"]}
+  ]
+}

@@ -133,7 +133,7 @@ def test_real_session_display_and_access_changes():
         assert [row["port"] for row in result["page"]] == ["USB-A"]
         other = submit(request={"expression": 'port == "USB-B"'})
         assert [row["port"] for row in other.json["result"]["page"]] == ["USB-B"]
-        assert "Not available in this build" in submit(id="help.guide", request={}).json["error"]
+        assert "Not available in this build" in submit(id="help.support", request={}).json["error"]
         for changes in [dict(module="other"), dict(request={"path": "other"}),
                         dict(documentId="unknown"), dict(revision=True),
                         dict(registryRevision=None)]:
