@@ -165,8 +165,7 @@ KNOWN = [
     ('src/ui/qt/device_tab.py', 'DeviceTab._update_capabilities',
      'self._caps_chip_html(caps)', BOARD),
     ('src/ui/qt/device_tab.py', 'DeviceTab._update_telemetry', 'line', BOARD),
-    ('src/ui/qt/device_tab.py', 'DeviceTab._bj_on_event',
-     "f'[BlueJammer {kind}: {mode.value} via {transport}]'", APP_OWN),
+    ('src/ui/qt/device_tab.py', 'DeviceTab.__init__', 'self._bj_show', APP_OWN),
     ('src/ui/qt/device_tab.py', 'DeviceTab._bj_set_mode',
      "f'Arm BlueJammer in {mode.value} mode?\\n\\nOperating an RF jammer is illegal outside an aut"
      'horized, RF-shielded enclosure (47 U.S.C. §333), on hardware you own. STOP is always availab'
