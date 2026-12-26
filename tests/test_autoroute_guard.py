@@ -177,19 +177,21 @@ def test_with_warnings_off_the_name_is_judged_for_the_board_it_would_reach(hub_w
     assert conn.written == []
 
 
-@pytest.mark.parametrize("name", ["attack -t deauth", "att\x01ack -t deauth",
+@pytest.mark.parametrize("name", ["attack -t deauth", "att\x01ack -t dea\x01uth",
                                   "a" * 33 + " attack -t deauth"],
                          ids=["plain", "broken by a control character", "behind a long start"])
-def test_with_warnings_off_an_armed_rule_still_judges_the_name_that_is_written(hub_with, name):
+@pytest.mark.parametrize("command", ["ssid -a -n", "sniffdeauth"], ids=["harmless", "dangerous"])
+def test_with_warnings_off_an_armed_rule_still_judges_the_name_that_is_written(
+        hub_with, command, name):
     hub, conn, state = hub_with("marauder")
     state["suppress"] = True
-    hub.router.add_rule(_rule("ssid -a -n {ssid}", confirmed=True))
+    hub.router.add_rule(_rule(command + " {ssid}", confirmed=True))
 
     _discover(hub, name)
     assert conn.written == []
 
     _discover(hub, "lab-ap", mac="AA:BB:CC:DD:EE:01")
-    assert conn.written == ["ssid -a -n lab-ap"]
+    assert conn.written == [command + " lab-ap"]
 
 
 @pytest.mark.parametrize("choice", [{"confirm": False}, {"suppress": True}])
@@ -205,11 +207,3 @@ def test_a_harmless_name_cannot_turn_a_harmless_command_into_a_dangerous_one(
 
     _discover(hub, "lab-ap", mac="AA:BB:CC:DD:EE:01")
     assert conn.written == ["sniffpmkid lab-ap"]
-
-
-def test_with_warnings_off_a_dangerous_command_may_carry_a_harmless_name(hub_with):
-    hub, conn, state = hub_with("marauder")
-    state["suppress"] = True
-    hub.router.add_rule(_rule("sniffdeauth {ssid}"))
-    _discover(hub, "lab-ap")
-    assert conn.written == ["sniffdeauth lab-ap"]
