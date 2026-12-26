@@ -54,6 +54,91 @@ async function feed(t, url = path) {
   return page;
 }
 
+const safety = {
+  still_running: [{port: "demo", what: ["survey"]}],
+  not_known: [{why: "ended_armed", words: "Another board lost contact while armed."}]
+};
+const summary = "demo · No stop observed for survey · 1 more";
+const line = page => page.locator("#field-safety-root");
+
+async function checkLine(page, words) {
+  assert.equal(await line(page).isVisible(), true, words);
+  assert.equal(await line(page).getAttribute("role"), "status");
+  assert.equal(await line(page).locator("span").textContent(), words);
+  assert.deepEqual(await line(page).getByRole("button", {includeHidden: true}).allTextContents(), ["Details"]);
+}
+
+test("a viewer keeps one safety announcement through quiet, dismissals and failed alerts", async t => {
+  const page = await feed(t);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.evaluate(state => {
+    const root = document.querySelector("#field-safety-root");
+    window.changes = [];
+    new MutationObserver(() => changes.push(root.innerText))
+      .observe(root, {subtree: true, characterData: true, childList: true});
+    const alerts = {at: Date.now() / 1000, good_for: 30, value: [{state: "dismissed"}], temporary: true};
+    pushStatus(2, state, {alerts, operator: true});
+  }, safety);
+  await checkLine(page, summary);
+  assert.equal(await page.locator("#field-safety-root + #announcements").count(), 1);
+  await page.evaluate(state => {
+    pushStatus(3, state, {operator: true, alerts: {value: null, unknown_because: "Alerts unavailable"}});
+  }, safety);
+  await checkLine(page, summary);
+  await page.evaluate(state => {
+    pushStatus(4, state, {operator: false, alerts: {value: null, unknown_because: "Local operator access required."}});
+  }, safety);
+  await page.clock.fastForward(1100);
+  await checkLine(page, summary);
+  assert.equal(await page.evaluate(() => changes.length), 1);
+  await line(page).getByRole("button").click();
+  assert.equal(await page.locator("#dialog-title").textContent(), "Safety evidence");
+  assert.match(await page.locator("#evidence").innerText(), /Another board lost contact/);
+  await page.evaluate(state => pushStatus(5, state, {operator: false}), {not_known: safety.not_known});
+  await checkLine(page, safety.not_known[0].words);
+  assert.equal(await page.locator("#details").isVisible(), true);
+  await page.locator("#cancel").click();
+  assert.equal(await page.evaluate(() => changes.length), 2);
+  assert.deepEqual(errors, []);
+});
+
+test("only a current reading clears the safety line after expiry, read failure or disconnect", async t => {
+  const page = await feed(t, "/work/operate/calculator");
+  await page.evaluate(state => {
+    const at = Date.now() / 1000;
+    pushStatus(2, state, {safety: {at, good_for: 2, value: state}});
+  }, safety);
+  await page.clock.fastForward(2100);
+  const stale = "Last known · " + summary;
+  await checkLine(page, stale);
+  await page.evaluate(() => pushStatus(3, null,
+    {safety: {at: Date.now() / 1000 - 31, good_for: 30, value: {still_running: [], not_known: []}}}));
+  await checkLine(page, stale);
+  await page.evaluate(state => pushStatus(4, state), safety);
+  await checkLine(page, summary);
+  await page.evaluate(() => pushStatus(5, null));
+  await checkLine(page, stale);
+  await page.evaluate(async state => {
+    pushStatus(6, state);
+    const fetch = window.fetch;
+    window.fetch = (url, options) => url === "/api/work/status"
+      ? Promise.resolve(new Response(null, {status: 503})) : fetch(url, options);
+    await eventForTest("safety_changed");
+  }, safety);
+  await checkLine(page, stale);
+  await page.clock.fastForward(1100);
+  await checkLine(page, stale);
+  await page.evaluate(() => pushStatus(7, {still_running: [], not_known: []}));
+  assert.equal(await line(page).isVisible(), false);
+  await page.evaluate(state => {
+    pushStatus(8, state);
+    const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+    workspace.update({documentId: boot.documentId, revision: boot.revision + 1, connected: false});
+  }, safety);
+  await checkLine(page, stale);
+});
+
 test("a pending command and its review survive live readings", async t => {
   const page = await feed(t);
   const lamp = page.locator("#lamp");

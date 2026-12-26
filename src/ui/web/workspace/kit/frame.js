@@ -17,6 +17,21 @@
     return n > 0 ? n + "+" : "Unknown";
   }
 
+  function boardReasons(state) {
+    const running = list(state?.still_running).map(job =>
+      job?.port + " · No stop observed for " + list(job?.what).join(", "));
+    const unknown = list(state?.not_known).map(item => ({
+      lost: item?.why === "ended_running" || item?.why === "ended_armed",
+      words: text(item?.words) || "Missing device evidence.",
+    }));
+    return {running, unknown};
+  }
+
+  function safetyLines(safety) {
+    const {running, unknown} = boardReasons(safety);
+    return running.concat(unknown.filter(item => item.lost).map(item => item.words));
+  }
+
   function lamp(state, consent = false) {
     const reasons = [];
     if (consent) reasons.push("Broadcast or macro consent is active on this page.");
@@ -24,13 +39,10 @@
     for (const board of list(state?.armed_boards)) {
       if (board?.state === "armed") reasons.push(board.port + " reported armed.");
     }
-    for (const job of list(state?.still_running)) {
-      reasons.push(job?.port + " · No stop observed for " + list(job?.what).join(", "));
-    }
+    const {running, unknown} = boardReasons(state);
+    reasons.push(...running);
     const armed = reasons.length > 0;
-    for (const item of list(state?.not_known)) {
-      reasons.push(text(item?.words) || "Missing device evidence.");
-    }
+    for (const item of unknown) reasons.push(item.words);
     // The server also sets armed=true when it cannot establish certainty.
     const complete = ["not_known", "armed_boards", "armed_rules", "still_running"]
       .every(key => state?.[key] === undefined || Array.isArray(state[key]));
@@ -231,6 +243,9 @@
     const popup = get("popup");
     const picker = get("device");
     const emergency = get("stop-all");
+    const safetyRoot = get("field-safety-root");
+    const safetyText = safetyRoot.querySelector("span");
+    const safetyDetails = safetyRoot.querySelector("button");
     const now = adapters.now || (() => new Date());
     const log = stopLog(adapters, renderResults);
     let snapshot = { documentId: "inventory", revision: -1 };
@@ -238,6 +253,7 @@
     let online = false;
     const waiting = {reason: "Waiting for a current safety reading."};
     let evidence = {...waiting};
+    let lastSafety = [];
     let status;
     let activityTimer;
     let expiry;
@@ -313,6 +329,9 @@
       const details = get("evidence");
       details.replaceChildren(make("p", reading.label + " · " + origin));
       for (const reason of reading.reasons) details.append(make("p", reason));
+      if (!safety) {
+        for (const reason of lastSafety) details.append(make("p", "Last known · " + reason));
+      }
       for (const device of list(picked().devices)) {
         const board = list(safety?.armed_boards).find(item => item?.port === device.port);
         details.append(make("p", [device.label || device.id, device.link || "Unknown",
@@ -327,7 +346,10 @@
     }
 
     function statusFailed(reason) {
-      if (!life.signal.aborted && online) setEvidence({reason});
+      if (life.signal.aborted || !online) return;
+      if (status) status = {...status, safety: null};
+      drawActivity();
+      setEvidence({reason});
     }
 
     let decideWithdrawal;
@@ -531,6 +553,7 @@
       if (review) closeDialog();
       const initial = snapshot.revision < 0;
       online = next.connected === true;
+      if (!online && status) status = {...status, safety: null};
       if (online || snapshot.revision < 0) snapshot = next;
       else snapshot = { ...snapshot, revision: next.revision };
       get("connection").textContent = online ? "Connected" : "Offline · Snapshot frozen";
@@ -613,6 +636,16 @@
       ].filter(Boolean).join(" · ");
     }
 
+    function drawSafety(safety) {
+      if (safety) lastSafety = safetyLines(safety);
+      const more = lastSafety.length - 1;
+      const words = lastSafety.length ? (safety ? "" : "Last known · ") + lastSafety[0] +
+        (more ? " · " + more + " more" : "") : "";
+      if (safetyText.textContent === words) return;
+      safetyText.textContent = words;
+      safetyDetails.hidden = !words;
+    }
+
     function drawActivity() {
       clearTimeout(activityTimer);
       const {devices, currentDevice} = picked();
@@ -641,6 +674,7 @@
         online && count(age) !== "Unknown" ? age + " s ago" : "Age unknown",
       ].join(" · ");
       if (!status) return;
+      drawSafety(read("safety"));
       const warnings = read("warnings");
       const drive = read("drive");
       drawSummary({warnings: warnings?.length, alert: read("alerts")?.[0]?.message,
@@ -838,6 +872,7 @@
       get("history").focus();
     });
     listen(get("lamp"), "click", () => openDialog(null));
+    listen(safetyDetails, "click", () => openDialog(null));
     listen(get("lamp"), "pointerenter", drawLamp);
     listen(get("refresh"), "click", refreshSafety);
     listen(get("cancel"), "click", closeDialog);
@@ -1139,7 +1174,7 @@
     };
   }
 
-  const api = { current, lamp, receipt, stopLog, mount };
+  const api = { current, lamp, safetyLines, receipt, stopLog, mount };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;

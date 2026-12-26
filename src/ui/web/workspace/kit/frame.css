@@ -160,6 +160,17 @@ aside h2 {
 main { flex: 1; }
 .caption { background: var(--chrome); justify-content: space-between; }
 .caption h1 { font-size: 13px; color: var(--focus); }
+#field-safety-root {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  color: var(--ws-danger, var(--danger));
+  background: var(--ws-header, var(--header));
+  font-weight: 600;
+}
+#field-safety-root:has(span:not(:empty)) { padding: 6px 12px; }
 #announcements div:not(:empty) { padding: 8px 12px; }
 #receipts { max-height: 40%; overflow: auto; padding: 0 12px 8px; font-size: 13px; }
 #receipts .caption { flex-wrap: nowrap; }

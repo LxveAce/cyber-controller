@@ -2,13 +2,32 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { lamp, current, receipt, stopLog } =
+const { lamp, safetyLines, current, receipt, stopLog } =
   require("../../src/ui/web/workspace/kit/frame.js");
 
 const clear = { armed: false, sure: true };
 const reply = (status, body) => ({ status, json: async () => body });
 const devices = [{ port: "demo-a" }, { port: "demo-b" }];
 const owed = { port: "demo-a", owed_id: 7, state: "owed", firmware: "demo" };
+
+test("only running work and connections lost while running or armed reach the safety line", () => {
+  const running = {port: "demo", what: ["one", "two"]};
+  const lost = {why: "ended_running", words: "Lost while running."};
+  const armed = {why: "ended_armed", words: "Lost while armed."};
+  const missing = {why: "not_read", words: "No reading."};
+  const words = "demo · No stop observed for one, two";
+  for (const [state, expected] of [
+    [null, []], [clear, []], [{armed_rules: ["rule"], not_known: [missing]}, []],
+    [{not_known: [armed]}, [armed.words]],
+    [{still_running: [running, running], not_known: [missing, lost, armed]},
+      [words, words, lost.words, armed.words]],
+  ]) {
+    assert.deepEqual(safetyLines(state), expected);
+    for (const reason of expected) assert.ok(lamp(state).reasons.includes(reason));
+  }
+  assert.deepEqual(lamp({not_known: [missing, lost]}),
+    {label: "NOT SURE", reasons: [missing.words, lost.words]});
+});
 
 test("SAFE needs a certain negative reading without contradictory evidence", () => {
   for (const source of [null, {}, { armed: false }, { sure: true, armed: 0 },
