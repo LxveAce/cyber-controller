@@ -38,6 +38,7 @@ import zipfile
 import zlib
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
+from unittest import mock
 
 import requests
 
@@ -657,18 +658,7 @@ class _Bench(contextlib.ExitStack):
     def put(self, owner, name: str, value) -> None:
         if callable(value):
             value = self._answers(name, value)
-        if hasattr(owner, name):
-            self.callback(setattr, owner, name, getattr(owner, name))
-        else:
-            self.callback(delattr, owner, name)
-        setattr(owner, name, value)
-
-    @staticmethod
-    def set(name: str, value: str | None) -> None:
-        """Set the variable *name* of the environment, or take it out."""
-        os.environ.pop(name, None)
-        if value is not None:
-            os.environ[name] = value
+        self.enter_context(mock.patch.object(owner, name, value, create=True))
 
     def __enter__(self) -> "_Bench":
         super().__enter__()
@@ -680,14 +670,8 @@ class _Bench(contextlib.ExitStack):
         return self
 
     def _put_all(self) -> None:
-        before = dict(os.environ)
-
-        def back() -> None:
-            for name in {*os.environ} - {*before}:
-                del os.environ[name]
-            os.environ.update(before)
-
-        self.callback(back)
+        # The whole environment is as it was after the case, with all that the app set in it.
+        self.enter_context(mock.patch.dict(os.environ))
         root = os.path.realpath(tempfile.mkdtemp(prefix="flash-record-"))
         self.callback(shutil.rmtree, root, ignore_errors=True)
         self.root = root
@@ -698,13 +682,11 @@ class _Bench(contextlib.ExitStack):
                                     for name in ("backups", "firmware-files"))
         for folder in (self.home, self.temp, self.programs):
             os.mkdir(folder)
-        for name in ("HOME", "USERPROFILE"):
-            self.set(name, self.home)
-        for name in ("TMP", "TEMP", "TMPDIR"):
-            self.set(name, self.temp)
+        os.environ.update(HOME=self.home, USERPROFILE=self.home,
+                          TMP=self.temp, TEMP=self.temp, TMPDIR=self.temp)
         self.put(tempfile, "tempdir", self.temp)
-        for name in _TAKEN_OUT:
-            self.set(name, None)
+        for name in (*_TAKEN_OUT, *rules.SWITCHES):
+            os.environ.pop(name, None)
         self._put_the_tools()
         self._put_the_network()
         self._put_the_drives()
@@ -734,14 +716,12 @@ class _Bench(contextlib.ExitStack):
         self.put(sys, "frozen", self.variant.packaged)
         found = {name: self._program("path", name) for name in self.computer.programs}
         self.put(shutil, "which", lambda name, *_more, **_how: found.get(name))
-        switches = dict(self.computer.switches)
-        for name in rules.SWITCHES:
-            value = switches.get(name)
-            if value is not None and name != "CC_QFLIPPER_AUTOFETCH":
+        for name, value in self.computer.switches:
+            if name != "CC_QFLIPPER_AUTOFETCH":
                 value = self._program(name, value)
                 if name in _NAMES_A_FOLDER:
                     value = os.path.dirname(value)
-            self.set(name, value)
+            os.environ[name] = value
         self.put(qflipper_tool, "_STD_INSTALL_DIRS", ())
         self.put(rtl8720_backend, "_bundled_tools_dirs",
                  lambda: list(filter(None, (os.environ.get("RTLTOOL_HOME"),))))
@@ -800,7 +780,7 @@ class _Bench(contextlib.ExitStack):
         self.put(sd_backend, "write_image", self._write_image)
         self.put(sd_backend, "verify_write", self._verify_write)
         self._copyfile = shutil.copyfile
-        self.enter_context(_Swapped(shutil, "copyfile", self._copies))
+        self.enter_context(mock.patch.object(shutil, "copyfile", self._copies))
         if self.computer.platform != "Windows" and os.name == "nt":
             # Asked only where the app takes the computer for one with accounts of this kind.
             self.put(os, "geteuid", lambda: 1000)
@@ -817,8 +797,8 @@ class _Bench(contextlib.ExitStack):
                 raise FileNotFoundError(folder)
             return sorted(found)
 
-        with _Swapped(os, "name", "nt" if self.computer.platform == "Windows" else "posix"), \
-                _Swapped(os, "listdir", listdir):
+        name = "nt" if self.computer.platform == "Windows" else "posix"
+        with mock.patch.multiple(os, name=name, listdir=listdir):
             looked_at = _LOOKS_FOR_VOLUMES(engine)
         if self.computer.platform != "Windows":
             looked_at = [volume.replace("\\", "/") for volume in looked_at]
@@ -1067,7 +1047,7 @@ class _Bench(contextlib.ExitStack):
         No record holds what this starts, so it is held here to what the job has to start, and
         to the first of it where the app refuses."""
         self._know(release.files)
-        with _Swapped(flash_core._OPENER, "files", release.answers):
+        with mock.patch.object(flash_core._OPENER, "files", release.answers):
             handed = self.what_was_handed(self.ask(profile))
         known = _starts_of(self.request) if self.commands else ("board write",)
         now = tuple(self.commands) or tuple(
@@ -1171,15 +1151,6 @@ class _Bench(contextlib.ExitStack):
                   tuple(self.on_drives))
         self.handed += [file for step, file in self.on_drives if step != "check"]
         return Handed(tuple(self.starts), tuple(self.handed), refused)
-
-
-class _Swapped(contextlib.ExitStack):
-    """*name* of *owner* is *value* while the block runs."""
-
-    def __init__(self, owner, name: str, value) -> None:
-        super().__init__()
-        self.callback(setattr, owner, name, getattr(owner, name))
-        setattr(owner, name, value)
 
 
 def _digest(path: str | Path) -> str:
