@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import traceback
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -592,6 +593,18 @@ def test_a_place_is_told_as_the_file_has_it():
                                  "nothing.like.it"])
 def test_a_place_that_nothing_is_known_of_is_given_back(key):
     assert convert.to_shape_two(OLD, file=FILE).place(key) == key
+
+
+def test_the_place_of_a_long_key_is_told_at_once():
+    """A file of 1 MiB can hold a key of a million dots, and one refusal may not take minutes."""
+    place = convert.to_shape_two(OLD, file=FILE).place
+    key = "." * 200_000
+    before = time.process_time()
+    given_back = place(key) == key
+    took = time.process_time() - before
+
+    assert given_back
+    assert took < 1
 
 
 OPENED = {"resolver": "local", "resolver_params": {}}

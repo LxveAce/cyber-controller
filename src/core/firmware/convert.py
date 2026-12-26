@@ -51,10 +51,9 @@ class Converted:
     def place(self, key: str) -> str:
         """Where *key*, a place in ``data``, stood in the file as it is written. A key that the
         file does not have is told under the nearest object above it that the file has."""
-        for end in range(len(key), 0, -1):
-            if key[end:end + 1] in ("", ".", "[") and key[:end] in self.stood_at:
-                return self.stood_at[key[:end]] + key[end:]
-        return key
+        above = max((place for place in self.stood_at if key.startswith(place)
+                     and key[len(place):len(place) + 1] in ("", ".", "[")), key=len, default="")
+        return self.stood_at.get(above, "") + key[len(above):]
 
 
 def to_shape_two(data: Mapping[str, Any], *, file: Path) -> Converted:
