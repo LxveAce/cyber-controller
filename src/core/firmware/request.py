@@ -8,7 +8,7 @@ says which word it needs, and the person can then be asked for it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, get_args
@@ -155,8 +155,9 @@ class Request:
     def __new__(cls, *args, **kwargs):
         raise TypeError("A Request is made by ask.")
 
-    def __reduce_ex__(self, protocol):
-        # The two oldest forms of pickle make their object without __new__.
+    def __setstate__(self, state):
+        # The dataclass's own would write each field unchecked, and the two oldest forms of pickle
+        # come to it without __new__.
         raise TypeError("A Request is not copied. ask makes each one.")
 
 
@@ -332,16 +333,18 @@ def _hold_together(job: Job, target: Target) -> None:
         _refuse("job.name", "is only for a Pi image")
 
 
-def _consent(given: Collection[Confirm]) -> frozenset[Confirm]:
-    words = tuple(given) if isinstance(given, Collection) else (given,)
+def _consent(given: Set[Confirm] | Sequence[Confirm]) -> frozenset[Confirm]:
+    # Not any collection: a dict of words and answers would say yes to a word it has a no for.
+    words = tuple(given) if isinstance(given, (Set, Sequence)) else (given,)
     # Before they are a set: a text equals its member, and a set would keep one of the two.
     if any(type(word) is not Confirm for word in words):
         _refuse("consent", "has to hold members of Confirm and nothing else")
     return frozenset(words)
 
 
-def ask(job: Job, target: Target, *, work_id: str, consent: Collection[Confirm] = frozenset(),
-        baud: int | None = None, network: bool = True, reviewed: str | None = None) -> Request:
+def ask(job: Job, target: Target, *, work_id: str,
+        consent: Set[Confirm] | Sequence[Confirm] = frozenset(), baud: int | None = None,
+        network: bool = True, reviewed: str | None = None) -> Request:
     """The request for *job* on *target*, with every value as it was given.
 
     It opens, asks and logs nothing, and does not call ``same_board``.
@@ -351,8 +354,6 @@ def ask(job: Job, target: Target, *, work_id: str, consent: Collection[Confirm] 
     """
     if type(job) not in _GOES_TO:
         _refuse("job", "has to be one of the jobs")
-    if type(target) not in get_args(Target):
-        _refuse("target", "has to be one of the targets")
     if type(target) not in _GOES_TO[type(job)]:
         _refuse("target", f"cannot be {type(target).__name__} for {type(job).__name__}")
     _hold_each("job", job)

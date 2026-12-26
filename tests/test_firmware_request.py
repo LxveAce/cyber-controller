@@ -198,6 +198,14 @@ class MyPort(OnPort):
     pass
 
 
+class MyDrive(DriveTarget):
+    pass
+
+
+class Word(str):
+    """A text that equals a plain one and is another type."""
+
+
 @pytest.mark.parametrize("job", [MyErase(), Erase, {"job": "erase"}, "erase", None, COM7])
 def test_a_job_is_exactly_one_of_the_seven(job):
     assert refused(job, COM7).field == "job"
@@ -241,7 +249,7 @@ HELD_TO = [
      [value for value in NO_NAME if value != ""] + ["x" * 256]),
     ("job.board", FLASH, ["", "CatSniffer V3", "x" * 255],
      [value for value in NO_NAME if value != ""] + ["x" * 256]),
-    ("job.mode", FLASH, [None, "app", "full"], ["", "App", "app ", 1, True, ["app"]]),
+    ("job.mode", FLASH, [None, "app", "full"], ["", "App", "app ", Word("app"), 1, True, ["app"]]),
     ("job.erase_first", FLASH, [True, False], NO_FLAG),
     ("job.pre_backup", FLASH, [True, False], NO_FLAG),
     ("target.port", FLASH, ["COM7", "com7", "/dev/ttyUSB0", "/dev/cu.My Board"], NO_NAME),
@@ -259,8 +267,8 @@ HELD_TO = [
      [*NO_TEXT, "x" * 81]),
     ("job.name", RESTORE, ["board.bin", " "], [*NO_TEXT, "", "a/b.bin", "board\x00.bin"]),
     ("job.sha256", RESTORE, [DIGEST], [None, *NO_HASH]),
-    ("target.drive", IMAGE, [DRIVE], [CARD, None, DRIVE.device]),
-    ("job.kind", IMAGE, ["pi"], ["", "Pi", "file", None, 1]),
+    ("target.drive", IMAGE, [DRIVE], [CARD, None, DRIVE.device, MyDrive.from_card(CARD)]),
+    ("job.kind", IMAGE, ["pi"], ["", "Pi", "file", Word("pi"), None, 1]),
     ("job.of", IMAGE, ["pwnagotchi"], NO_NAME),
     ("job.name", IMAGE, ["a.img.xz", "x" * 255], [*NO_NAME, "x" * 256]),
     ("job.read_back", IMAGE, [True, False], NO_FLAG),
@@ -274,7 +282,7 @@ HELD_TO = [
     ("reviewed", FLASH, [None, PLAN], NO_HASH),
     ("consent", FLASH, [frozenset(), frozenset(Confirm)],
      [None, 7, "erases-board", ["erases-board"], {Confirm.ERASES_BOARD, None}, [[]],
-      Confirm.ERASES_BOARD]),
+      Confirm.ERASES_BOARD, Confirm, {Confirm.ERASES_BOARD: False}]),
 ]
 
 
@@ -441,10 +449,11 @@ VALUES = {field.name: getattr(PLAIN, field.name) for field in fields(Request)}
     lambda: copy.deepcopy(PLAIN),
     lambda: replace(PLAIN),
     lambda: replace(PLAIN, consent=frozenset()),
+    lambda: PLAIN.__setstate__(list(VALUES.values())),
     *(lambda protocol=protocol: pickle.loads(pickle.dumps(PLAIN, protocol))
       for protocol in range(pickle.HIGHEST_PROTOCOL + 1)),
 ], ids=["with nothing", "by name", "in order", "a subclass", "a subclass by name", "copy",
-        "deepcopy", "replace", "replace with a change",
+        "deepcopy", "replace", "replace with a change", "a state set again",
         *(f"pickle {protocol}" for protocol in range(pickle.HIGHEST_PROTOCOL + 1))])
 def test_a_request_is_made_by_ask_only(make):
     with pytest.raises(TypeError, match="ask"):
