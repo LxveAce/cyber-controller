@@ -1,0 +1,84 @@
+{
+  "listings": {
+    "bit_pirate": {
+      "tag": "synthetic-16",
+      "repo": "geo-tp/ESP32-Bit-Pirate",
+      "files": [
+        {"name": "bit_pirate_16_xiao-esp32s3.bin"},
+        {"name": "bit_pirate_16_m5-cardputer.bin"},
+        {"name": "bit_pirate_16_m5-sticks3.bin"},
+        {"name": "bit_pirate_16_lilygo-t-embed-cc1101.bin"},
+        {"name": "bit_pirate_16_lilygo-t-display-s3.bin"},
+        {"name": "bit_pirate_16_s3-devkit.bin"},
+        {"name": "bit_pirate_16_m5-atoms3-lite.bin"},
+        {"name": "bit_pirate_16_m5-stamp-s3.bin"},
+        {"name": "bit_pirate_16_s3-devkit.bin.sha256"}
+      ]
+    }
+  },
+  "profiles": {
+    "bit_pirate": "bit_pirate",
+    "ble_collector": "",
+    "bluestress": "",
+    "custom": "",
+    "drone_mesh_mapper": "",
+    "esp_at": ""
+  },
+  "cases": [
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "XIAO-esp32s3"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "lilygo"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "m5-card"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"served": "the app altered"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"served": "an empty file"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3-devkit"}, "computer": {"network": "kept from another release"}},
+    {"profile": "bit_pirate", "listing": "bit_pirate", "request": {"backup_first": true}},
+
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "ESP32"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"mode": "app", "build": "ESP32S3"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2", "backup_first": true}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"network": "nothing kept"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"served": "the app altered"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"served": "a whole image for an app"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"served": "an empty file"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "ble_collector", "board": {"chip": "esp32", "flash_mb": 16}, "request": {"mode": "app", "build": "M5Core2"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+
+    {"profile": "bluestress", "board": {"chip": "esp32", "flash_mb": 4}},
+    {"profile": "bluestress", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"mode": "app"}},
+    {"profile": "bluestress", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"mode": "app", "erase_first": true}},
+
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}},
+    {"profile": "custom", "request": {"file": "whole-image.bin"}},
+    {"profile": "custom", "board": {"chip": "esp32"}, "request": {"file": "whole-image.bin"}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 2}, "request": {"file": "whole-image.bin"}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "whole-image.bin"}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "whole-image.bin", "baud": 460800, "erase_first": true}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "app.bin", "mode": "app"}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "app.bin", "mode": "app", "erase_first": true}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "app-for-another-chip.bin"}},
+    {"profile": "custom", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "raw.bin"}},
+
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "dual"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "node-mode", "baud": 115200}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "drone_mesh_mapper", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3-wifi-rid.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+
+    {"profile": "esp_at", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "factory_WROOM-32.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32"}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32", "flash_mb": 2}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32s2", "flash_mb": 4}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"mode": "app", "file": "whole-image.bin"}},
+    {"profile": "esp_at", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"file": "app-for-another-chip.bin"}}
+  ]
+}
