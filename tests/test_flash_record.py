@@ -13,6 +13,7 @@ import shutil
 import socket
 import sys
 import tempfile
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -158,7 +159,8 @@ def _fails(words: str, mode: str = "full") -> None:
 
 
 def _as_the_board_is_read(monkeypatch, do) -> None:
-    """Have the app *do* one thing more, which is handed where the lines go."""
+    """Have the app *do* one thing more, which is handed where the lines go. The engine answers
+    what that raises, so a fault of it does not show by itself."""
     look = flash_core.read_board
 
     def and_do(port, on_line):
@@ -235,9 +237,34 @@ def test_a_tool_that_is_not_handed_the_whole_environment_fails_the_case(monkeypa
     _fails("variables of the environment were kept from a tool")
 
 
-def test_a_fault_of_a_stand_in_is_no_refusal(monkeypatch) -> None:
-    monkeypatch.setattr(record._Bench, "_says_what_it_is", lambda _bench: 1 / 0)
-    _fails("The stand-in for run failed: ZeroDivisionError")
+@pytest.mark.parametrize("owner, name, fault, words", [
+    (record._Bench, "_says_what_it_is", ZeroDivisionError(), "for run failed: ZeroDivisionError"),
+    (record.GitHub, "open", RuntimeError("broken"), "for open failed: RuntimeError"),
+    (record.GitHub, "open", urllib.error.URLError("broken"), "for open failed: URLError"),
+], ids=["a tool", "GitHub", "GitHub, as if it were out of reach"])
+def test_a_fault_of_a_stand_in_is_no_refusal(monkeypatch, owner, name: str, fault: Exception,
+                                             words: str) -> None:
+    case, listing = _a_case()
+    record._release_of(case.profile, listing)
+
+    def fails(*_args, **_how):
+        raise fault
+
+    monkeypatch.setattr(owner, name, fails)
+    _fails(f"The stand-in {words}")
+
+
+def test_a_fault_of_the_resolver_is_no_release_without_builds(monkeypatch) -> None:
+    case, listing = _a_case()
+    assert record.builds_of("bluestress", rules.Listing("", ())) == []
+
+    def fails(_profile):
+        raise ValueError("broken")
+
+    monkeypatch.setattr(record, "_RELEASES", {})
+    monkeypatch.setattr(flash_core.GenericProfile, "latest_release", fails)
+    assert record.run_each([case], rules.STORED, {case.listing: listing}) == (
+        {}, [f"{case.key}: ValueError('broken')"])
 
 
 def test_a_program_started_past_the_runner_fails_the_case(monkeypatch) -> None:
@@ -257,6 +284,32 @@ def test_an_address_the_case_does_not_serve_fails_it(monkeypatch) -> None:
     address = next(address for address in answers if address.endswith(case.request.build))
     monkeypatch.delitem(answers, address)
     _fails(f"serves nothing at {re.escape(address)}")
+
+
+def test_an_address_is_no_less_a_stray_where_github_is_out_of_reach(monkeypatch) -> None:
+    case, listing = _a_case()
+    _as_the_board_is_read(monkeypatch, lambda _on_line: flash_core._OPENER.open(
+        "https://github.com/someone/else"))
+    with pytest.raises(record.NotProvidedFor, match="nothing at https://github.com/someone/else"):
+        record.run(case._replace(computer=Computer(network="nothing kept")), rules.STORED, listing)
+
+
+def test_what_prepares_a_case_starts_what_the_job_has_to_start(monkeypatch) -> None:
+    """The files of a case are kept by a flash before it, which no record holds."""
+    case, listing = _a_case()
+    looks = []
+
+    def once_more(on_line) -> None:
+        looks.append(on_line)
+        if len(looks) == 1:
+            flash_core._run_stream(tool_process.Command(
+                flash_core.esptool_argv("--port", "PORTX", "flash_id"),
+                tool_process.Touch.READS_BOARD), on_line)
+
+    _as_the_board_is_read(monkeypatch, once_more)
+    with pytest.raises(record.NotProvidedFor, match=(
+            r"started to prepare the case\[1\] 'write_flash' is now 'flash_id'")):
+        record.run(case._replace(computer=Computer(network="kept")), rules.STORED, listing)
 
 
 def test_two_starts_on_one_mark_fail_the_case(monkeypatch) -> None:
@@ -294,19 +347,22 @@ def test_a_drive_that_was_not_the_one_written_fails_the_case(monkeypatch) -> Non
                    rules.Listing("", ()))
 
 
-@pytest.mark.parametrize("profile, computer, words", [
-    ("marauder", Computer(switches=(("CC_NO_SWITCH", "1"),)), "no switch of the app: CC_NO_SWITCH"),
-    ("marauder", Computer(served="slowly"), "marauder has nothing to be served as slowly"),
-    ("bruce", Computer(served="the archive altered"),
+@pytest.mark.parametrize("profile, asked, words", [
+    ("marauder", {"request": Request(job="eraze", file="backup.bin")}, "job can not be 'eraze'"),
+    ("marauder", {"computer": Computer(switches=(("CC_NO_SWITCH", "1"),))},
+     "switches can not be 'CC_NO_SWITCH'"),
+    ("marauder", {"computer": Computer(served="slowly")}, "served can not be 'slowly'"),
+    ("bruce", {"computer": Computer(served="the archive altered")},
      "bruce has nothing to be served as the archive altered"),
-    ("bruce", Computer(served=rules.KEPT_ALTERED), "keeps no file that could be altered"),
-    ("bruce", Computer(network=rules.KEPT_FROM_ANOTHER), "has none that came after"),
-], ids=["another switch", "another way to be served", "an archive the profile does not have",
-        "a kept copy where none is kept", "another release where none is listed"])
-def test_a_case_that_would_show_nothing_is_not_run(profile: str, computer: Computer,
-                                                   words: str) -> None:
-    """Each of these would hand over what the case without it does."""
-    case = rules.case_of(profile, "", Board("", None), computer=computer)
+    ("bruce", {"computer": Computer(served=rules.KEPT_ALTERED)},
+     "keeps no file that could be altered"),
+    ("bruce", {"computer": Computer(network=rules.KEPT_FROM_ANOTHER)}, "has none that came after"),
+], ids=["another job", "another switch", "another way to be served",
+        "an archive the profile does not have", "a kept copy where none is kept",
+        "another release where none is listed"])
+def test_a_case_that_would_show_nothing_is_not_run(profile: str, asked: dict, words: str) -> None:
+    """Each of these would hand over what another case does."""
+    case = rules.case_of(profile, "", Board("", None), **asked)
     with pytest.raises(ValueError, match=words):
         record.run(case, rules.STORED, rules.Listing("", ()))
 
@@ -320,6 +376,22 @@ def test_a_fault_names_its_case_and_the_others_are_run(monkeypatch) -> None:
     handed, faults = record.run_each([first, second], rules.STORED, {first.listing: listing})
     assert faults == [f"{first.key}: The case serves nothing at {address}."]
     assert list(handed) == [second.key]
+
+
+def test_a_case_that_cannot_be_prepared_says_why_and_the_others_are_run(monkeypatch) -> None:
+    first, listing = _a_case()
+    kept, altered = (first._replace(key=key, computer=computer) for key, computer in (
+        ("kept", Computer(network="kept")), ("altered", Computer(served=rules.KEPT_ALTERED))))
+    last = rules.case_of("marauder", first.listing, first.board, Request(job="erase"))
+
+    def fails(*_args, **_how):
+        raise FileNotFoundError(2, "The system cannot find the path specified")
+
+    monkeypatch.setattr(flash_core.downloads, "keep", fails)
+    handed, faults = record.run_each([kept, altered, last], rules.STORED, {first.listing: listing})
+    assert [fault.split(": ")[0] for fault in faults] == ["kept", "altered"]
+    assert all("The system cannot find the path specified" in fault for fault in faults)
+    assert list(handed) == [last.key]
 
 
 def test_a_case_can_name_a_profile_made_for_a_record(tmp_path: Path) -> None:
@@ -519,27 +591,25 @@ def test_counting_writes_nothing(small: Path, capsys) -> None:
     assert re.search(r"^\d+ cases in all$", said, re.MULTILINE)
 
 
-@pytest.mark.parametrize("cases, words", [
-    ([{"profile": "marauder", "request": {"job": "erase"}}] * 2,
-     "more than one case is called marauder/chip not read/erase"),
-    ([{"profile": "marauder", "computer": {"network": "slow"}}], "network can not be 'slow'"),
-], ids=["one case twice", "a value the app does not have"])
-def test_cases_that_cannot_be_meant_are_not_recorded(small: Path, cases: list[dict],
-                                                     words: str) -> None:
-    (small / "cases.json").write_text(json.dumps({"cases": cases}), encoding="utf-8")
-    with pytest.raises(ValueError, match=words):
+def test_one_case_twice_is_not_recorded(small: Path) -> None:
+    (small / "cases.json").write_text(json.dumps(
+        {"cases": [{"profile": "marauder", "request": {"job": "erase"}}] * 2}), encoding="utf-8")
+    with pytest.raises(ValueError, match="more than one case is called marauder/chip not read/era"):
         record.main([str(small)])
     assert not (small / "record.json").exists()
 
 
-def test_a_case_that_came_to_a_fault_ends_the_command_with_1(small: Path, monkeypatch,
-                                                             capsys) -> None:
+@pytest.mark.parametrize("case, words", [
+    ({"request": {"job": "erase"}}, "erase: The case serves no address of 127.0.0.1."),
+    ({"computer": {"network": "slow"}}, "slow: ValueError(\"network can not be 'slow'\")"),
+], ids=["a stray", "a value the app does not have"])
+def test_a_case_that_came_to_a_fault_ends_the_command_with_1(small: Path, monkeypatch, capsys,
+                                                             case: dict, words: str) -> None:
     (small / "cases.json").write_text(json.dumps(
-        {"cases": [{"profile": "marauder", "request": {"job": "erase"}}]}), encoding="utf-8")
+        {"cases": [{"profile": "marauder", **case}]}), encoding="utf-8")
     _as_the_board_is_read(monkeypatch, lambda _on_line: socket.getaddrinfo("127.0.0.1", 9))
     assert record.main([str(small)]) == 1
-    said = capsys.readouterr().out
-    assert "marauder/chip not read/erase: The case serves no address of 127.0.0.1." in said
+    assert words in capsys.readouterr().out
     assert not (small / "record.json").exists()
 
 

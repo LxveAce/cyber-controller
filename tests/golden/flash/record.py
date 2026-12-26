@@ -402,6 +402,9 @@ class _Release:
             except ValueError:
                 # The app refuses a release whose pins are not filled in, and each case of it
                 # holds that refusal. Such a release has no build.
+                sources = (self.cfg.get("resolver_params") or {}).get("url_sources") or {}
+                if not any("<" in address for address in sources.values()):
+                    raise
                 builds = []
         bench.held_to_the_case()
         return builds
@@ -524,10 +527,10 @@ class _Network(GitHub):
 
     def open(self, request, timeout=None):
         address = request if isinstance(request, str) else request.full_url
-        if self.bench.out_of_reach:
-            raise urllib.error.URLError(ConnectionError(OUT_OF_REACH))
         if address not in self.files:
             self.bench.stray(f"The case serves nothing at {address}.")
+        if self.bench.out_of_reach:
+            raise urllib.error.URLError(ConnectionError(OUT_OF_REACH))
         if isinstance(request, str):
             request = urllib.request.Request(request)
         return super().open(request, timeout)
@@ -580,14 +583,14 @@ _LOOKS_FOR_VOLUMES = getattr(sys, "_cc_device_guards", {}).get(
     "drives", flash_engine.FlashEngine._uf2_candidate_volumes)
 
 
-def _starts_of(request: Request) -> set[str]:
-    """What a case with *request* provides for of esptool's commands."""
+def _starts_of(request: Request) -> tuple[str, ...]:
+    """What a case with *request* provides for of esptool's commands, in their order."""
     table_of = request.job == "file" or request.job == "flash" and request.mode == "app"
-    return {"flash": {"flash_id", "write_flash"}, "backup": {"flash_id", _READS_IT_ALL},
-            "restore": {"flash_id", "write_flash"}, "erase": {"flash_id", "erase_flash"},
-            "file": {"flash_id", "write_flash"}}.get(request.job, set()) | (
-                {_READS_THE_TABLE} if table_of else set()) | (
-                {_READS_IT_ALL} if request.backup_first else set())
+    write = ("flash_id", *((_READS_THE_TABLE,) if table_of else ()), "write_flash")
+    backup = ("flash_id", _READS_IT_ALL)
+    return {"flash": (backup if request.backup_first else ()) + write, "backup": backup,
+            "restore": write, "erase": ("flash_id", "erase_flash"),
+            "file": write}.get(request.job, ())
 
 
 class _Bench(contextlib.ExitStack):
@@ -604,6 +607,7 @@ class _Bench(contextlib.ExitStack):
         self.strays: list[str] = []
         self.said: list[str] = []
         self.starts: list[Start] = []
+        self.commands: list[str] = []
         self.handed: list[File] = []
         self.own = _of_the_person(request.file, board.chip) if request.file else ()
         self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
@@ -632,21 +636,25 @@ class _Bench(contextlib.ExitStack):
 
     # Putting the stand-ins in place.
 
-    def stand_in(self, owner, name: str, does: Callable) -> None:
-        """Have *does* answer for *name* of *owner*. A fault of its own is a stray too: the
-        engine would answer it with an outcome, and a record would hold that."""
+    def _answers(self, name: str, does: Callable) -> Callable:
+        """*does* in the place of *name*. A fault of its own is a stray too: the engine would
+        answer it with an outcome, and a record would hold that."""
         def answers(*args, **how):
             try:
                 return does(*args, **how)
-            except (NotProvidedFor, urllib.error.URLError, requests.RequestException):
+            except NotProvidedFor:
                 raise
             except Exception as fault:
-                self.strays.append(f"The stand-in for {name} failed: {fault!r}.")
+                if not (self.out_of_reach and isinstance(
+                        fault, (urllib.error.URLError, requests.RequestException))):
+                    self.strays.append(f"The stand-in for {name} failed: {fault!r}.")
                 raise
 
-        self.put(owner, name, answers)
+        return answers
 
     def put(self, owner, name: str, value) -> None:
+        if callable(value):
+            value = self._answers(name, value)
         if hasattr(owner, name):
             self.callback(setattr, owner, name, getattr(owner, name))
         else:
@@ -713,9 +721,9 @@ class _Bench(contextlib.ExitStack):
         self.environment = dict(os.environ)
 
     def _put_the_tools(self) -> None:
-        self.stand_in(tool_process, "run", self.run)
+        self.put(tool_process, "run", self.run)
         for name in ("Popen", "run"):
-            self.stand_in(subprocess, name, self._no_program)
+            self.put(subprocess, name, self._no_program)
         self.put(flash_core, "esptool_major", lambda: self.variant.major)
         self.put(flash_core, "esptool_version", lambda: f"{self.variant.major}.9.9")
         self.put(sys, "frozen", self.variant.packaged)
@@ -723,14 +731,12 @@ class _Bench(contextlib.ExitStack):
         self.put(shutil, "which", lambda name, *_more, **_how: found.get(name))
         switches = dict(self.computer.switches)
         for name in rules.SWITCHES:
-            value = switches.pop(name, None)
+            value = switches.get(name)
             if value is not None and name != "CC_QFLIPPER_AUTOFETCH":
                 value = self._program(name, value)
                 if name in _NAMES_A_FOLDER:
                     value = os.path.dirname(value)
             self.set(name, value)
-        if switches:
-            raise ValueError(f"no switch of the app: {', '.join(switches)}")
         self.put(qflipper_tool, "_STD_INSTALL_DIRS", ())
         self.put(rtl8720_backend, "_bundled_tools_dirs",
                  lambda: list(filter(None, (os.environ.get("RTLTOOL_HOME"),))))
@@ -753,7 +759,9 @@ class _Bench(contextlib.ExitStack):
         self.stray(f"A program was started past the runner: {os.path.basename(words[0])}.")
 
     def _put_the_network(self) -> None:
-        self.put(flash_core, "_OPENER", _Network(self, self.release.answers))
+        github = _Network(self, self.release.answers)
+        self.put(flash_core, "_OPENER", github)
+        self.put(github, "open", github.open)
         other: dict[str, bytes] = {}
         if dict(self.computer.switches).get("CC_QFLIPPER_AUTOFETCH"):
             other = _qflipper_index()
@@ -762,14 +770,14 @@ class _Bench(contextlib.ExitStack):
             other[_image_address(self.request.build)] = _packed(self.request.build, image.body)
             self._know([image])
         network = _Network(self, other)
-        self.stand_in(urllib.request, "urlopen", network.open)
-        self.stand_in(requests, "get", network.get)
+        self.put(urllib.request, "urlopen", network.open)
+        self.put(requests, "get", network.get)
 
         def asked_for_a_host(host, *_more, **_how):
             self.stray(f"The case serves no address of {host}.")
 
         # Every way out of the process that no other stand-in has comes by here for its host.
-        self.stand_in(socket, "getaddrinfo", asked_for_a_host)
+        self.put(socket, "getaddrinfo", asked_for_a_host)
 
     def _put_the_drives(self) -> None:
         self.put(platform, "system", lambda: self.computer.platform)
@@ -782,10 +790,10 @@ class _Bench(contextlib.ExitStack):
                 file.write(b"UF2 Bootloader v2.0\r\nModel: Stand-in\r\n"
                            b"Board-ID: STAND-IN-%d\r\n" % number)
         self.chosen = None if chosen is None else self.drives.get(names[chosen], names[chosen])
-        self.stand_in(flash_engine.FlashEngine, "_uf2_candidate_volumes", self._volumes)
-        self.stand_in(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
-        self.stand_in(sd_backend, "write_image", self._write_image)
-        self.stand_in(sd_backend, "verify_write", self._verify_write)
+        self.put(flash_engine.FlashEngine, "_uf2_candidate_volumes", self._volumes)
+        self.put(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
+        self.put(sd_backend, "write_image", self._write_image)
+        self.put(sd_backend, "verify_write", self._verify_write)
         if self.computer.platform != "Windows" and os.name == "nt":
             # Asked only where the app takes the computer for one with accounts of this kind.
             self.put(os, "geteuid", lambda: 1000)
@@ -927,6 +935,7 @@ class _Bench(contextlib.ExitStack):
             command = _READS_THE_TABLE if of_the_table else _READS_IT_ALL
         if command not in self.provided:
             self.stray(f"The case does not provide for esptool {command}.")
+        self.commands.append(command)
         if command == "flash_id":
             return self._says_what_it_is()
         if command == _READS_THE_TABLE and self.board.table == "unreadable":
@@ -979,6 +988,7 @@ class _Bench(contextlib.ExitStack):
     def ask(self, profile: str):
         """Do the case's job through the engine's own entry, in a new run of the app."""
         self.starts.clear()
+        self.commands.clear()
         self.handed.clear()
         for copied in self._on_the_drives():
             os.remove(copied)
@@ -1005,7 +1015,7 @@ class _Bench(contextlib.ExitStack):
             image = {"name": asked.build, "url": _image_address(asked.build)}
             return engine.flash_sd_image(profile, image, asked.place, heard, confirmed=True,
                                          expected_target=_card(asked.place))
-        store = backup if asked.job == "restore" else firmware_files
+        store = {"restore": backup, "file": firmware_files}[asked.job]
         file = self.own[0]
         path = os.path.join(store.folder(), asked.file)
         with open(path, "wb") as kept:
@@ -1017,16 +1027,25 @@ class _Bench(contextlib.ExitStack):
                           flash_size=hex(4 * MIB), size_detected=True)
         return engine.restore_outcome(PORT, asked.file, heard, sha256=_sha256(file.body), **speed)
 
-    def ask_of(self, release: _Release, profile: str) -> None:
-        """Do the case's job with *release* as the one GitHub has, so that its files are kept."""
+    def prepare(self, profile: str, release: _Release) -> Handed:
+        """Do the case's job with *release* as the one GitHub has, so that its files are kept.
+        No record holds what this starts, so it is held here to what the job has to start, and
+        to the first of it where the app refuses."""
         self._know(release.files)
         with _Swapped(flash_core._OPENER, "files", release.answers):
-            self.ask(profile)
+            handed = self.what_was_handed(self.ask(profile))
+        known = _starts_of(self.request) if self.commands else ("board write",)
+        now = tuple(self.commands) or tuple(
+            start.touches for start in self.starts if start.touches != "computer")
+        if handed.refused or not self.starts and handed.files:
+            known = known[:len(now)]
+        self.hold("started to prepare the case", known, now)
+        return handed
 
     def alter_what_is_kept(self) -> None:
         kept = [Path(downloads.folder(), name) for name, _record in downloads.kept()]
         if not kept:
-            raise ValueError("the case keeps no file that could be altered")
+            raise ValueError(f"the case keeps no file that could be altered. {self.said[-1]}")
         for path in kept:
             path.write_bytes(_altered(path.read_bytes()))
 
@@ -1138,37 +1157,48 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
     """What the app hands its tools for *case*, and what it refuses.
 
     Raises:
-        NotProvidedFor: the run came to a start, an address or a program the case does not
-            provide for, used a mark twice, or handed over a file that is not what it is
-            called.
+        NotProvidedFor: the run came to something the case does not provide for, or a check of
+            what a record does not hold failed, or the case could not be prepared.
+        ValueError: the case holds a value that is not declared, or would show nothing.
     """
+    if undeclared := rules.not_declared(case):
+        raise ValueError("; ".join(undeclared))
     network, served = case.computer.network, case.computer.served
     release = _release_of(case.profile, listing, served)
+    keeps = []
+    if network in ("kept", rules.KEPT_FROM_ANOTHER) or served == rules.KEPT_ALTERED:
+        keeps.append(release)
+    if network == rules.KEPT_FROM_ANOTHER:
+        # What was kept of the listed release stays, but for the app: its boot files are there
+        # to be written with an app they are not for.
+        keeps.append(_release_of(case.profile, _another_release(listing)))
     with _Bench(case.board, case.request, case.computer, variant, release) as bench:
-        if network in ("kept", rules.KEPT_FROM_ANOTHER) or served == rules.KEPT_ALTERED:
-            bench.ask(case.profile)
-        if network == rules.KEPT_FROM_ANOTHER:
-            # What was kept of the listed release stays, but for the app: its boot files are there
-            # to be written with an app they are not for.
-            bench.ask_of(_release_of(case.profile, _another_release(listing)), case.profile)
+        prepared = [bench.prepare(case.profile, one) for one in keeps]
         if network in ("only the list kept", rules.KEPT_FROM_ANOTHER):
             flash_core.get_profile(release.core_id).latest_release()
         if served == rules.KEPT_ALTERED:
             bench.alter_what_is_kept()
         bench.out_of_reach = network != "asked"
-        return bench.what_was_handed(bench.ask(case.profile))
+        handed = bench.what_was_handed(bench.ask(case.profile))
+    for one in prepared:
+        # What the app refuses in any case, as a build that has no app alone, it refuses here too.
+        if one.refused not in (None, handed.refused):
+            raise NotProvidedFor(f"The case could not be prepared. {one.refused['message']}")
+    return handed
 
 
 def run_each(cases: Iterable[Case], variant: Variant,
              listings: dict[str, Listing]) -> tuple[dict[str, Handed], list[str]]:
     """What each of *cases* hands over by its key, and for each that came to something it does not
-    provide for, its key and what that was."""
+    provide for, or could not be run, its key and what that was."""
     handed, faults = {}, []
     for case in cases:
         try:
             handed[case.key] = run(case, variant, listings[case.listing])
         except NotProvidedFor as fault:
             faults.append(f"{case.key}: {fault}")
+        except Exception as fault:
+            faults.append(f"{case.key}: {fault!r}")
     return handed, faults
 
 
@@ -1399,8 +1429,6 @@ def _by_dimension(cases: Sequence[Case], builds: dict[str, list[Build]]) -> list
     lines = []
     for name, values in rules.DIMENSIONS.items():
         others = [value for value in held[name] if value not in values]
-        if others and name not in rules.OPEN:
-            raise ValueError(f"{name} can not be {', '.join(map(repr, others))}")
         lines.append(f"{name}:")
         lines += [f"  {held[name][value]:5}  {value!r}" + ("" if held[name][value] else ", no case")
                   for value in (*values, *others)]
@@ -1430,7 +1458,7 @@ def main(argv: list[str]) -> int:
     handed, faults = run_each(cases, STORED, listings_of(asked.folder, cases))
     if faults:
         print("\n".join((*faults, f"{len(faults)} cases came to something they do not provide "
-                                  "for. Nothing was written.")))
+                                  "for, or could not be run. Nothing was written.")))
         return 1
     with (asked.folder / "record.json").open("w", encoding="utf-8", newline="\n") as file:
         file.write(text_of(builds, handed))

@@ -174,6 +174,13 @@ def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
             "switches": tuple(name for name, _value in case.computer.switches) or ("",)}
 
 
+def not_declared(case: Case) -> list[str]:
+    """What *case* holds that ``DIMENSIONS`` does not declare. A value nothing knows would be
+    run as another one."""
+    return [f"{name} can not be {value!r}" for name, values in values_of(case, ()).items()
+            for value in values if name not in OPEN and value not in DIMENSIONS[name]]
+
+
 def key_of(profile: str, listing: str, board: Board, request: Request,
            computer: Computer) -> str:
     """The name of a case, which reads as a path: the board, the mode or the job, and the build,
