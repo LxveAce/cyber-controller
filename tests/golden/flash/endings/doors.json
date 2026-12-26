@@ -1,0 +1,3725 @@
+{
+  "jobs": {
+    "os-image": {
+      "image-changed": {
+        "gave": {
+          "message": "image changed after verification; prepare it again",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "image-changed-later": {
+        "gave": {
+          "code": 0,
+          "opened": true
+        },
+        "last_said": [
+          -1,
+          "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[os] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      },
+      "not-confirmed": {
+        "gave": {
+          "message": "flash requires confirmed=True \u2014 the entire target USB will be erased",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "other-drive": {
+        "gave": {
+          "message": "the chosen drive is 'DRIVE', not 'OTHER-DRIVE'; nothing was written",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "raises-after-open": {
+        "gave": {
+          "message": "short raw write; drive is incomplete",
+          "opened": true,
+          "raised": "OSError"
+        },
+        "last_said": [
+          -1,
+          "[sd] unmounting partitions on DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ]
+        ]
+      },
+      "read-back-differs": {
+        "gave": {
+          "code": 1,
+          "opened": true
+        },
+        "last_said": [
+          -1,
+          "[os] read-back verification FAILED \u2014 the USB may be bad; re-flash."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[os] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            -1,
+            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            -1,
+            "[os] read-back verification FAILED \u2014 the USB may be bad; re-flash."
+          ]
+        ]
+      },
+      "read-back-raises": {
+        "gave": {
+          "message": "[Errno 5] Read-back failed",
+          "opened": true,
+          "raised": "OSError"
+        },
+        "last_said": [
+          -1,
+          "[verify] reading 1537 bytes back from DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[os] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ]
+        ]
+      },
+      "write-failed": {
+        "gave": {
+          "code": 1,
+          "opened": true
+        },
+        "last_said": [
+          -1,
+          "[os] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            -1,
+            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+          ],
+          [
+            -1,
+            "[os] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "write-failed-before-open": {
+        "gave": {
+          "code": 1,
+          "opened": false
+        },
+        "last_said": [
+          -1,
+          "[os] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            -1,
+            "[error] CreateFile failed for DRIVE (error 5)"
+          ],
+          [
+            -1,
+            "[error] run as Administrator for raw disk access"
+          ],
+          [
+            -1,
+            "[os] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "write-refused": {
+        "gave": {
+          "message": "refusing to write to non-removable drive: DRIVE",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "written": {
+        "gave": {
+          "code": 0,
+          "opened": true
+        },
+        "last_said": [
+          -1,
+          "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[os] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      }
+    },
+    "pi-image": {
+      "cannot-stop": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "download-failed": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: [Errno 5] Download failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] flash failed: [Errno 5] Download failed"
+          ]
+        ]
+      },
+      "drive-busy": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] target DRIVE is busy with another flash/backup/erase \u2014 aborted."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] target DRIVE is busy with another flash/backup/erase \u2014 aborted."
+          ]
+        ]
+      },
+      "drive-changed": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: drive identity changed since selection"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: drive identity changed since selection"
+          ]
+        ]
+      },
+      "drive-not-listed": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: device 'DRIVE' not found once among detected removable drives \u2014 re-scan first"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: device 'DRIVE' not found once among detected removable drives \u2014 re-scan first"
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "image-gone": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: image not found: IMAGE"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: image not found: IMAGE"
+          ]
+        ]
+      },
+      "no-identity": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: drive identity is unavailable"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: drive identity is unavailable"
+          ]
+        ]
+      },
+      "not-confirmed": {
+        "gave": {
+          "message": "flash_sd_image requires confirmed=True \u2014 the entire target drive will be erased",
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "not-read-back": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "not-removable": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: refusing to write to non-removable drive: DRIVE"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: refusing to write to non-removable drive: DRIVE"
+          ]
+        ]
+      },
+      "other-drive": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: the chosen drive is 'DRIVE', not 'OTHER-DRIVE'"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] flash failed: the chosen drive is 'DRIVE', not 'OTHER-DRIVE'"
+          ]
+        ]
+      },
+      "over-256-gb": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: refusing to write: drive size 275951648768 exceeds 256 GB limit"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: refusing to write: drive size 275951648768 exceeds 256 GB limit"
+          ]
+        ]
+      },
+      "read-back-differs": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            100,
+            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "stopped-in-download": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "system-drive": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: refusing a system or boot drive: DRIVE"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: refusing a system or boot drive: DRIVE"
+          ]
+        ]
+      },
+      "too-large": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: refusing to write: image is 1537 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] flash failed: refusing to write: image is 1537 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
+          ]
+        ]
+      },
+      "unsupported-system": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[error] unsupported platform for SD write: Unsupported"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      }
+    },
+    "pi-image-linux": {
+      "another-id": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+          ]
+        ]
+      },
+      "another-size": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 4096; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 4096; nothing was written"
+          ]
+        ]
+      },
+      "drive-held": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: DRIVE is mounted or held by the system; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: DRIVE is mounted or held by the system; nothing was written"
+          ]
+        ]
+      },
+      "first-write-fails": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: [Errno 5] Write failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: [Errno 5] Write failed"
+          ]
+        ]
+      },
+      "flush-fails": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] flash failed: [Errno 5] Flush failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] flash failed: [Errno 5] Flush failed"
+          ]
+        ]
+      },
+      "mounts-not-listed": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not list the mounts on DRIVE: [Errno 5] Cannot list mounts; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not list the mounts on DRIVE: [Errno 5] Cannot list mounts; nothing was written"
+          ]
+        ]
+      },
+      "mounts-not-read": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not read the mounts on DRIVE: Expecting value: line 1 column 1 (char 0); nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not read the mounts on DRIVE: Expecting value: line 1 column 1 (char 0); nothing was written"
+          ]
+        ]
+      },
+      "mounts-refused": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not list the mounts on DRIVE: Listing refused; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not list the mounts on DRIVE: Listing refused; nothing was written"
+          ]
+        ]
+      },
+      "no-permission": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: Writing an OS image needs this app to run with administrator rights on this system."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: Writing an OS image needs this app to run with administrator rights on this system."
+          ]
+        ]
+      },
+      "not-a-disk": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: DRIVE is not a block device; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: DRIVE is not a block device; nothing was written"
+          ]
+        ]
+      },
+      "not-opened": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: [Errno 5] Open failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: [Errno 5] Open failed"
+          ]
+        ]
+      },
+      "read-back-not-started": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading back at write-privilege (sudo dd, cache bypassed)..."
+          ],
+          [
+            100,
+            "[verify] privileged read-back failed to start ([Errno 5] Cannot start read-back); run the imaging as root to verify"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "read-back-raises": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] flash failed: [Errno 5] Read-back failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[sd] flash failed: [Errno 5] Read-back failed"
+          ]
+        ]
+      },
+      "read-back-refused": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading back at write-privilege (sudo dd, cache bypassed)..."
+          ],
+          [
+            100,
+            "[verify] privileged read-back (sudo dd) exited 1"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "short-write": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: short raw write; drive is incomplete"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: short raw write; drive is incomplete"
+          ]
+        ]
+      },
+      "still-mounted": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: still mounted after unmounting: PARTITION at MOUNT; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: still mounted after unmounting: PARTITION at MOUNT; nothing was written"
+          ]
+        ]
+      },
+      "unmount-not-started": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not unmount PARTITION at MOUNT: [Errno 5] Cannot start unmount; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not unmount PARTITION at MOUNT: [Errno 5] Cannot start unmount; nothing was written"
+          ]
+        ]
+      },
+      "unmount-refused": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not unmount PARTITION at MOUNT: Unmount refused; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not unmount PARTITION at MOUNT: Unmount refused; nothing was written"
+          ]
+        ]
+      },
+      "written": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      }
+    },
+    "pi-image-macos": {
+      "not-a-disk": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: RAW-DRIVE is not a raw disk device; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: RAW-DRIVE is not a raw disk device; nothing was written"
+          ]
+        ]
+      },
+      "not-opened": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: [Errno 5] Open failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: [Errno 5] Open failed"
+          ]
+        ]
+      },
+      "read-back-denied": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to RAW-DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] permission denied reading device \u2014 run as root/Administrator"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "short-write": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: short raw write; drive is incomplete"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: short raw write; drive is incomplete"
+          ]
+        ]
+      },
+      "unmount-not-started": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not unmount DRIVE: [Errno 5] Cannot start unmount; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not unmount DRIVE: [Errno 5] Cannot start unmount; nothing was written"
+          ]
+        ]
+      },
+      "unmount-refused": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not unmount DRIVE: Unmount refused; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not unmount DRIVE: Unmount refused; nothing was written"
+          ]
+        ]
+      },
+      "written": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 1537 bytes to RAW-DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      }
+    },
+    "pi-image-windows": {
+      "another-id": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+          ]
+        ]
+      },
+      "first-write-fails": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[error] WriteFile failed at offset 0 (error 5)"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "flush-fails": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 2048 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "id-not-read": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not read the medium signature through its write handle"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not read the medium signature through its write handle"
+          ]
+        ]
+      },
+      "not-opened": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[error] CreateFile failed for DRIVE (error 5)"
+          ],
+          [
+            0,
+            "[error] run as Administrator for raw disk access"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "not-rewound": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not reset the write handle after checking the medium"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not reset the write handle after checking the medium"
+          ]
+        ]
+      },
+      "read-back-cut": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          66,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 2048 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            66,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            66,
+            "[verify] device SHA-256: 39693f8c1c36f5f5523393a4b38e0a18894bd27afe6468141d0932a85f4e4c0c"
+          ],
+          [
+            66,
+            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 39693f8c1c36f5f5523393a4b38e0a18894bd27afe6468141d0932a85f4e4c0c"
+          ],
+          [
+            66,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "read-back-not-opened": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 2048 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] failed to open DRIVE for reading"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "short-write": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            0,
+            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "volume-not-locked": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[error] could not lock and dismount volume VOLUME-OF-A-TEST"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "volume-not-opened": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[error] could not open volume VOLUME-OF-A-TEST for locking"
+          ],
+          [
+            0,
+            "[sd] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "written": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 2048 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      }
+    },
+    "tails-image": {
+      "image-changed-later": {
+        "gave": {
+          "code": 0
+        },
+        "last_said": [
+          -1,
+          "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "code": 0
+        },
+        "last_said": [
+          -1,
+          "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[tails] WARNING: image is UNVERIFIED (no valid signature or --tails-sha256 given). Strongly verify against the official Tails checksum/signature before writing."
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      },
+      "read-back-differs": {
+        "gave": {
+          "code": 1
+        },
+        "last_said": [
+          -1,
+          "[tails] read-back verification FAILED \u2014 the USB may be bad; re-flash."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            -1,
+            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+          ],
+          [
+            -1,
+            "[tails] read-back verification FAILED \u2014 the USB may be bad; re-flash."
+          ]
+        ]
+      },
+      "read-back-raises": {
+        "gave": {
+          "message": "[Errno 5] Read-back failed",
+          "raised": "OSError"
+        },
+        "last_said": [
+          -1,
+          "[verify] reading 1537 bytes back from DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ]
+        ]
+      },
+      "signature-refused": {
+        "gave": {
+          "message": "GPG signature is NOT valid for the Tails signing key \u2014 refusing to write.",
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "write-failed": {
+        "gave": {
+          "code": 1
+        },
+        "last_said": [
+          -1,
+          "[tails] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] writing image.img (1537 bytes) to DRIVE..."
+          ],
+          [
+            -1,
+            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+          ],
+          [
+            -1,
+            "[tails] write FAILED (exit 1)"
+          ]
+        ]
+      },
+      "write-refused": {
+        "gave": {
+          "message": "refusing to write to non-removable drive: DRIVE",
+          "raised": "ValueError"
+        },
+        "last_said": [
+          -1,
+          "[tails] SHA-256 MATCH"
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ]
+        ]
+      },
+      "written": {
+        "gave": {
+          "code": 0
+        },
+        "last_said": [
+          -1,
+          "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 1537 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (1537 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] reading 1537 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      }
+    },
+    "uf2": {
+      "cannot-stop": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "chosen-drive": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to SECOND. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to SECOND. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: SECOND"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> SECOND-COPY"
+          ],
+          [
+            100,
+            "Copied to SECOND. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "chosen-drive-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The selected UF2 drive is no longer an identified bootloader drive. Refresh the drive list and choose again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The selected UF2 drive is no longer an identified bootloader drive. Refresh the drive list and choose again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. The selected UF2 drive is no longer an identified bootloader drive. Refresh the drive list and choose again."
+          ]
+        ]
+      },
+      "copied": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "empty-file": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. board.uf2 is empty or cannot be read, so there is nothing in it to write.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. board.uf2 is empty or cannot be read, so there is nothing in it to write."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. board.uf2 is empty or cannot be read, so there is nothing in it to write."
+          ]
+        ]
+      },
+      "failed-after-open": {
+        "gave": {
+          "busy": false,
+          "message": "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copy to FIRST failed: [Errno 5] Copy failed"
+          ],
+          [
+            0,
+            "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed"
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "flush-fails": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "no-drive": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. No board in bootloader mode was found. Put the board in bootloader mode, so that it shows up as a drive, and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. No board in bootloader mode was found. Put the board in bootloader mode, so that it shows up as a drive, and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. No board in bootloader mode was found. Put the board in bootloader mode, so that it shows up as a drive, and flash again."
+          ]
+        ]
+      },
+      "not-opened": {
+        "gave": {
+          "busy": false,
+          "message": "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copy to FIRST failed: [Errno 5] Copy failed"
+          ],
+          [
+            0,
+            "Flash failed. The copy to FIRST did not end, so part of the file may be on the board. The system said: Copy failed"
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Copy interrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "Error: Copy interrupted"
+          ]
+        ]
+      },
+      "short-copy": {
+        "gave": {
+          "busy": false,
+          "message": "Copied to FIRST. The app cannot see whether the board took the file.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Copied to FIRST. The app cannot see whether the board took the file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "[uf2] copied SOURCE -> FIRST-COPY"
+          ],
+          [
+            100,
+            "Copied to FIRST. The app cannot see whether the board took the file."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] found UF2 bootloader volume: FIRST"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-download": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "tool-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Another copy to a UF2 drive is running. Wait for it to end and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Another copy to a UF2 drive is running. Wait for it to end and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Another copy to a UF2 drive is running. Wait for it to end and flash again."
+          ]
+        ]
+      },
+      "two-drives": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. More than one board is in bootloader mode: FIRST (Model: Pico), SECOND (Model: Pico). Leave one plugged in and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. More than one board is in bootloader mode: FIRST (Model: Pico), SECOND (Model: Pico). Leave one plugged in and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. More than one board is in bootloader mode: FIRST (Model: Pico), SECOND (Model: Pico). Leave one plugged in and flash again."
+          ]
+        ]
+      },
+      "two-info-files": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The UF2 information file has more than one spelling on FIRST. Keep one INFO_UF2.TXT file on that drive and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The UF2 information file has more than one spelling on FIRST. Keep one INFO_UF2.TXT file on that drive and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. The UF2 information file has more than one spelling on FIRST. Keep one INFO_UF2.TXT file on that drive and flash again."
+          ]
+        ]
+      },
+      "wrong-digest": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. board.uf2 does not match the SHA-256 this firmware pins, so it is not the file that was meant.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. board.uf2 does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[uf2] SHA-256 mismatch for board.uf2: expected d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa, got 470ac8d6fd893aba6a5d2419805899f2b63eab25f4e27656db7eb58ac88090d1 (pinned firmware integrity check failed \u2014 refusing to flash)"
+          ],
+          [
+            0,
+            "Nothing was written. board.uf2 does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+          ]
+        ]
+      },
+      "wrong-kind": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. A UF2 bootloader takes a UF2 file, and \"board.uf2\" is an Intel HEX file.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. A UF2 bootloader takes a UF2 file, and \"board.uf2\" is an Intel HEX file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] board.uf2 sha256 OK"
+          ],
+          [
+            0,
+            "[uf2] board.uf2 is intel hex: text in Intel HEX form, which carries the addresses its bytes go to"
+          ],
+          [
+            0,
+            "Nothing was written. A UF2 bootloader takes a UF2 file, and \"board.uf2\" is an Intel HEX file."
+          ]
+        ]
+      }
+    }
+  },
+  "made_from": "fakes",
+  "shape": 1
+}
