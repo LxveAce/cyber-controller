@@ -1,6 +1,111 @@
 {
   "jobs": {
     "os-image": {
+      "another-id": {
+        "gave": {
+          "message": "app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": [
+          -1,
+          "[sd] unmounting partitions on DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ]
+        ]
+      },
+      "empty-image": {
+        "gave": {
+          "code": 0,
+          "opened": false
+        },
+        "last_said": [
+          -1,
+          "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[os] WARNING: Test OS image is UNVERIFIED (no valid signature/checksum). Strongly verify against the official source before writing."
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 0 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[os] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (0 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          [
+            -1,
+            "[verify] reading 0 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[os] done \u2014 Test OS USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      },
+      "first-write-fails": {
+        "gave": {
+          "message": "[Errno 5] Write failed",
+          "opened": true,
+          "raised": "OSError"
+        },
+        "last_said": [
+          -1,
+          "[sd] unmounting partitions on DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ]
+        ]
+      },
       "image-changed": {
         "gave": {
           "message": "image changed after verification; prepare it again",
@@ -32,7 +137,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -44,19 +149,19 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] device SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
           ],
           [
             -1,
@@ -77,6 +182,28 @@
         "last_said": null,
         "run": null,
         "said": []
+      },
+      "not-opened": {
+        "gave": {
+          "message": "[Errno 5] Open failed",
+          "opened": false,
+          "raised": "OSError"
+        },
+        "last_said": [
+          -1,
+          "[sd] unmounting partitions on DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ]
+        ]
       },
       "other-drive": {
         "gave": {
@@ -131,7 +258,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -143,23 +270,23 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] device SHA-256: fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             -1,
-            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             -1,
@@ -175,7 +302,7 @@
         },
         "last_said": [
           -1,
-          "[verify] reading 1537 bytes back from DRIVE..."
+          "[verify] reading 4196352 bytes back from DRIVE..."
         ],
         "run": null,
         "said": [
@@ -189,7 +316,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -201,15 +328,66 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ]
+        ]
+      },
+      "windows-another-id": {
+        "gave": {
+          "message": "app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": [
+          -1,
+          "[sd] writing image.img (4196352 bytes) to DRIVE..."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ]
+        ]
+      },
+      "windows-first-write-fails": {
+        "gave": {
+          "code": 1,
+          "opened": true
+        },
+        "last_said": [
+          -1,
+          "[os] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            -1,
+            "[error] WriteFile failed at offset 0 (error 5)"
+          ],
+          [
+            -1,
+            "[os] write FAILED (exit 1)"
           ]
         ]
       },
@@ -230,11 +408,11 @@
           ],
           [
             -1,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             -1,
-            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+            "[error] short write at offset 0: wrote 2097152 of 4194304 bytes \u2014 aborting to avoid a corrupt card"
           ],
           [
             -1,
@@ -259,7 +437,7 @@
           ],
           [
             -1,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             -1,
@@ -306,7 +484,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -318,19 +496,19 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -375,12 +553,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -392,23 +574,39 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
@@ -516,6 +714,78 @@
           ]
         ]
       },
+      "empty-image": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          0,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] wrote 0 bytes to DRIVE"
+          ],
+          [
+            0,
+            "[sd] verifying write..."
+          ],
+          [
+            0,
+            "[verify] computing image hash..."
+          ],
+          [
+            0,
+            "[verify] hashing image.img (0 bytes)..."
+          ],
+          [
+            0,
+            "[verify] SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          [
+            0,
+            "[verify] reading 0 bytes back from DRIVE..."
+          ],
+          [
+            0,
+            "[verify] device SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          [
+            0,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            0,
+            "[sd] verification passed"
+          ],
+          [
+            0,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
       "file-changed": {
         "gave": {
           "ok": true
@@ -547,12 +817,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -564,23 +838,39 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] device SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
           ],
           [
             100,
@@ -692,12 +982,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -808,12 +1102,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -825,27 +1123,43 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] device SHA-256: fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             100,
-            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             100,
@@ -919,7 +1233,7 @@
         },
         "last_said": [
           0,
-          "[sd] flash failed: refusing to write: image is 1537 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
+          "[sd] flash failed: refusing to write: image is 4196352 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
         ],
         "run": null,
         "said": [
@@ -941,7 +1255,7 @@
           ],
           [
             0,
-            "[sd] flash failed: refusing to write: image is 1537 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
+            "[sd] flash failed: refusing to write: image is 4196352 bytes but target card Card is only 1024 bytes \u2014 it will not fit. Use a larger card or a smaller image."
           ]
         ]
       },
@@ -1025,7 +1339,7 @@
         },
         "last_said": [
           0,
-          "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 4096; nothing was written"
+          "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 8388608; nothing was written"
         ],
         "run": null,
         "said": [
@@ -1051,7 +1365,7 @@
           ],
           [
             0,
-            "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 4096; nothing was written"
+            "[sd] flash failed: DRIVE holds 8192 bytes as opened, but the chosen drive held 8388608; nothing was written"
           ]
         ]
       },
@@ -1158,12 +1472,56 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
             "[sd] flash failed: [Errno 5] Flush failed"
+          ]
+        ]
+      },
+      "later-write-short": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          99,
+          "[sd] flash failed: short raw write; drive is incomplete"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            99,
+            "[sd] flash failed: short raw write; drive is incomplete"
           ]
         ]
       },
@@ -1406,12 +1764,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -1423,15 +1785,15 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
@@ -1478,12 +1840,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -1495,15 +1861,15 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
@@ -1542,12 +1908,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -1559,15 +1929,15 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
@@ -1727,6 +2097,42 @@
           ]
         ]
       },
+      "unmount-timed-out": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: could not unmount PARTITION at MOUNT: Command '['umount', 'MOUNT']' timed out after 10 seconds; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: could not unmount PARTITION at MOUNT: Command '['umount', 'MOUNT']' timed out after 10 seconds; nothing was written"
+          ]
+        ]
+      },
       "written": {
         "gave": {
           "ok": true
@@ -1758,12 +2164,16 @@
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting partitions on DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -1775,23 +2185,39 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
@@ -1912,12 +2338,16 @@
             "[sd] unmounting DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to RAW-DRIVE"
+            "[sd] wrote 4196352 bytes to RAW-DRIVE"
           ],
           [
             100,
@@ -1929,19 +2359,115 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
             "[verify] permission denied reading device \u2014 run as root/Administrator"
+          ],
+          [
+            100,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "read-back-differs": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            99,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to RAW-DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (4196352 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
+          ],
+          [
+            100,
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             100,
@@ -2088,12 +2614,16 @@
             "[sd] unmounting DRIVE..."
           ],
           [
+            99,
+            "[sd] unmounting DRIVE..."
+          ],
+          [
             100,
             "[sd] unmounting DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 1537 bytes to RAW-DRIVE"
+            "[sd] wrote 4196352 bytes to RAW-DRIVE"
           ],
           [
             100,
@@ -2105,23 +2635,39 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
@@ -2167,7 +2713,7 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
@@ -2203,7 +2749,7 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
@@ -2243,15 +2789,19 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 2048 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -2263,23 +2813,27 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
@@ -2323,11 +2877,55 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
             "[sd] flash failed: could not read the medium signature through its write handle"
+          ]
+        ]
+      },
+      "later-write-fails": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          99,
+          "[sd] write FAILED (exit 1)"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[error] WriteFile failed at offset 4194304 (error 5)"
+          ],
+          [
+            99,
+            "[sd] write FAILED (exit 1)"
           ]
         ]
       },
@@ -2359,7 +2957,7 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
@@ -2403,7 +3001,7 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
@@ -2439,15 +3037,19 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 2048 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -2459,27 +3061,27 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             66,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             66,
-            "[verify] device SHA-256: 39693f8c1c36f5f5523393a4b38e0a18894bd27afe6468141d0932a85f4e4c0c"
+            "[verify] device SHA-256: a1197d358c811964cc301e2e4e8ff7125e83ae9d9f0135b13f88ab92aa3d656f"
           ],
           [
             66,
-            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 39693f8c1c36f5f5523393a4b38e0a18894bd27afe6468141d0932a85f4e4c0c"
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device a1197d358c811964cc301e2e4e8ff7125e83ae9d9f0135b13f88ab92aa3d656f"
           ],
           [
             66,
@@ -2515,15 +3117,19 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 2048 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -2535,15 +3141,15 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
@@ -2583,11 +3189,11 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             0,
-            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+            "[error] short write at offset 0: wrote 2097152 of 4194304 bytes \u2014 aborting to avoid a corrupt card"
           ],
           [
             0,
@@ -2695,15 +3301,19 @@
           ],
           [
             0,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             100,
-            "[sd] wrote 2048 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             100,
@@ -2715,23 +3325,27 @@
           ],
           [
             100,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             100,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             100,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             100,
@@ -2749,7 +3363,7 @@
       }
     },
     "tails-image": {
-      "image-changed-later": {
+      "empty-image": {
         "gave": {
           "code": 0
         },
@@ -2761,11 +3375,11 @@
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (0 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
           ],
           [
             -1,
@@ -2781,7 +3395,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 0 bytes to DRIVE"
           ],
           [
             -1,
@@ -2793,19 +3407,87 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (0 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 0 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: c19cd74899aa445c5caa1c75bd6c3cc8dd24eb202588200e25edf28ec480e21b"
+            "[verify] device SHA-256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          ],
+          [
+            -1,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            -1,
+            "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+          ]
+        ]
+      },
+      "image-changed-later": {
+        "gave": {
+          "code": 0
+        },
+        "last_said": [
+          -1,
+          "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
+        ],
+        "run": null,
+        "said": [
+          [
+            -1,
+            "[verify] hashing image.img (4196352 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
+          ],
+          [
+            -1,
+            "[tails] SHA-256 MATCH"
+          ],
+          [
+            -1,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            -1,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            -1,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            -1,
+            "[tails] verifying write (read-back)..."
+          ],
+          [
+            -1,
+            "[verify] computing image hash..."
+          ],
+          [
+            -1,
+            "[verify] hashing image.img (4196352 bytes)..."
+          ],
+          [
+            -1,
+            "[verify] SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
+          ],
+          [
+            -1,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            -1,
+            "[verify] device SHA-256: 02c362a844707bb326cdd110cc175ce8ac7f575346e5030a3b615a094f717b45"
           ],
           [
             -1,
@@ -2841,7 +3523,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -2853,19 +3535,19 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -2889,11 +3571,11 @@
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -2909,7 +3591,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -2921,23 +3603,23 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] device SHA-256: fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             -1,
-            "[verify] MISMATCH \u2014 image 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8 != device 57d46fc7c2c7d82b38bf87c168de332fc2e7141e7fce514c94dea6e76d845086"
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device fa91abc90b903ff4dfdde52c8c1f3539b2dc875968fe828943d5355524061d33"
           ],
           [
             -1,
@@ -2952,17 +3634,17 @@
         },
         "last_said": [
           -1,
-          "[verify] reading 1537 bytes back from DRIVE..."
+          "[verify] reading 4196352 bytes back from DRIVE..."
         ],
         "run": null,
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -2978,7 +3660,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -2990,15 +3672,15 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ]
         ]
       },
@@ -3023,11 +3705,11 @@
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -3039,11 +3721,11 @@
           ],
           [
             -1,
-            "[sd] writing image.img (1537 bytes) to DRIVE..."
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
           ],
           [
             -1,
-            "[error] short write at offset 0: wrote 1024 of 2048 bytes \u2014 aborting to avoid a corrupt card"
+            "[error] short write at offset 0: wrote 2097152 of 4194304 bytes \u2014 aborting to avoid a corrupt card"
           ],
           [
             -1,
@@ -3064,11 +3746,11 @@
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -3088,11 +3770,11 @@
         "said": [
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
@@ -3108,7 +3790,7 @@
           ],
           [
             -1,
-            "[sd] wrote 1537 bytes to DRIVE"
+            "[sd] wrote 4196352 bytes to DRIVE"
           ],
           [
             -1,
@@ -3120,19 +3802,19 @@
           ],
           [
             -1,
-            "[verify] hashing image.img (1537 bytes)..."
+            "[verify] hashing image.img (4196352 bytes)..."
           ],
           [
             -1,
-            "[verify] SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
-            "[verify] reading 1537 bytes back from DRIVE..."
+            "[verify] reading 4196352 bytes back from DRIVE..."
           ],
           [
             -1,
-            "[verify] device SHA-256: 01c4f73db5b49d3446ae409198f2713f7db79021b43684323b7af8a7097abcd8"
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
           ],
           [
             -1,
