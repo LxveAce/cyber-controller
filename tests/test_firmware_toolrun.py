@@ -155,6 +155,13 @@ def test_of_two_commands_the_one_with_more_words_holds(command, commit):
     assert commit_of(Ended(1, ("Block 1 sent",)), stages, command) is commit
 
 
+def test_two_commands_with_as_many_words_hold_nothing_for_a_line_of_both():
+    end = Ended(1, ("No port P1",))
+
+    assert commit_of(end, STAGES, ("demo", "send", "wipe")) is Commit.NOT_TOLD
+    assert observed_in(end, STAGES, ("demo", "send", "wipe")) == "nothing_told"
+
+
 def test_a_line_is_read_in_its_first_512_signs():
     stages = {"send": Stages(writing=("a{512}",))}
 
@@ -517,9 +524,10 @@ def test_a_command_the_system_cannot_take_is_an_error_of_the_app(start):
     assert page.heard[-1].startswith("[error] ") and type(page.heard[-1]) is RunnerNotice
 
 
-def test_an_interrupt_is_raised_on(start):
+@pytest.mark.parametrize("at, script", [("Connecting", SAYS + WAITS), ("[exit ", SAYS)])
+def test_an_interrupt_is_raised_on(start, at, script):
     with pytest.raises(KeyboardInterrupt):
-        start(child(SAYS + WAITS), Page("Connecting", KeyboardInterrupt()))
+        start(child(script), Page(at, KeyboardInterrupt()))
 
 
 @pytest.mark.parametrize("make", [
