@@ -305,11 +305,20 @@ class _OldFile:
         self.expect(isinstance(holds, dict), "resolver_params", _AN_OBJECT)
         self.expect("kind" not in holds, "resolver_params.kind", _OF_SHAPE_TWO)
         self.expect(not holds or source.holds["kind"] != "none", "resolver", _MISSING)
+        if source.holds["kind"] == "github_release":
+            self.rules(holds)
         source.holds |= holds
         family = source.holds.get("chip_uf2_boards")
         if isinstance(family, dict) and "emit" in family:
             self.emit(_Object("source.chip_uf2_boards", family))
         return source.holds
+
+    def rules(self, release: dict[str, Any]) -> None:
+        chip_map = release.get("chip_map")
+        # Left out it is "esp32", and shape 2 holds None for both.
+        self.expect(not isinstance(chip_map, dict) or chip_map.get("default", "") is not None,
+                    "resolver_params.chip_map.default", "is empty. Name the chip to use when no "
+                    "rule fits, or leave the key out for esp32.")
 
     def kind(self, resolver: Any, place: str) -> str:
         # A list cannot be looked up in a dict.

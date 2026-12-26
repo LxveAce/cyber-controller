@@ -806,6 +806,27 @@ def test_a_speed_that_is_no_number_is_not_told_as_none():
     assert refusal({"default_baud": False}).problem == "has to be a whole number"
 
 
+def a_release(**params: object) -> dict:
+    return {"resolver": "github_release", "resolver_params": {
+        "api_url": "https://example.invalid/releases/latest",
+        "asset_match": {"include_suffixes": [".bin"]}, **params}}
+
+
+def test_the_chip_of_a_build_that_no_rule_fits_is_named_or_left_out():
+    chip_map = {"strategy": "fragments", "rules": [["s3", "esp32s3"]]}
+    empty = {**chip_map, "default": None}
+    exc = refusal(a_release(chip_map=empty))
+
+    assert flash_core._chip_from_spec(chip_map, "other.bin", None) == "esp32"
+    assert flash_core._chip_from_spec(empty, "other.bin", None) is None
+    assert exc is not None, "it was read"
+    assert (exc.key, exc.problem) == (
+        "resolver_params.chip_map.default",
+        "is empty. Name the chip to use when no rule fits, or leave the key out for esp32.")
+    assert refusal(a_release(chip_map=chip_map)) is None
+    assert refusal(a_release(chip_map={**chip_map, "default": "esp32c3"})) is None
+
+
 OF_THE_FAMILY = sorted(
     row.rpartition(".")[2] for row in ROWS
     if re.fullmatch(r"resolver_params\(github_release\)\.chip_uf2_boards\.(?!emit)\w+", row))
