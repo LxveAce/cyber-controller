@@ -45,11 +45,10 @@ def test_generic_profile_forwards_extra_args():
 
 
 def test_esp32div_override_forwards_extra_args():
-    """The Esp32DivProfile override sets flash_freq itself but must still pass extra_args through."""
-    div = flash_core.Esp32DivProfile()
+    div = flash_core.get_profile("esp32-div")
     argv = _capture_argv(div, chip="esp32s3", mode="app", extra_args=["--flash_mode", "qio"])
-    assert "--flash_mode" in argv and "qio" in argv
-    assert "--flash_freq" in argv, "the override's own flash_freq must still be applied"
+    assert argv[argv.index("--flash_mode") + 1] == "qio"
+    assert argv[argv.index("--flash_freq") + 1] == "80m"
 
 
 def test_the_full_erase_is_an_option_of_the_write_itself():

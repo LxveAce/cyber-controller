@@ -14,7 +14,7 @@
   "firmware_urls": {
     "repo": "https://github.com/EmenstaNougat/BlueJammer-V2",
     "latest": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/latest",
-    "note": "Closed-source/precompiled — pinned v0.2 bins fetched from the GitHub Release at flash time, never vendored. Fetched + SHA-256-verified by flash_core.BlueJammerEsp32Profile."
+    "note": "Closed-source/precompiled — pinned v0.2 bins fetched from the GitHub Release at flash time, never vendored. The files are unsigned. Reject any file that fails its SHA-256 check."
   },
   "note": "esptool offsets bootloader@0x1000 / partitions@0x8000 / app@0x10000, with NO boot_app0 @0xE000 (the upstream RUN_THIS.bat omits it). Wire up to 4x nRF24L01+ on the fixed pins with a 10uF cap per module VCC/GND (brownout fix). CC flashes + reads telemetry; any arm/mode control is consent-gated and fail-safe (RF-shielded-enclosure attestation + per-press confirm; STOP/Idle ungated; nothing is sent until a user-captured, validated control map is loaded).",
   "repo": "EmenstaNougat/BlueJammer-V2",
