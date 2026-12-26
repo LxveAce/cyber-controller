@@ -35,10 +35,14 @@ def _text(value):
     if is_dataclass(value):
         return ", ".join(_shown(getattr(value, key), shown)
                          for key, _, shown, _ in columns_of(type(value)))
-    return str(value.value if isinstance(value, Enum) else value)
+    if isinstance(value, Enum):
+        return _text(value.value)
+    return str(value)
 
 
 def _shown(value, shown):
+    if isinstance(value, Enum):
+        value = value.value
     if value is None or value == "" or value == []:
         return shown.empty or ""
     text = _text(value)
@@ -71,10 +75,12 @@ def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
 
         def order(row):
             value = getattr(row, name)
+            if isinstance(value, Enum):
+                value = value.value
             if value is None or value == "" or value == []:
                 return not sift.down, 0
             if choices:
-                value = choices.index(value.value if isinstance(value, Enum) else value)
+                value = choices.index(value)
             elif not isinstance(value, (int, float)):
                 value = _natural(value if isinstance(value, str) else _shown(value, shown))
             return sift.down, value

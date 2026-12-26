@@ -9,6 +9,7 @@
     {"name":"on", "values":[true,false,true,null], "up":[1,0,2,3]},
     {"name":"rank", "values":["medium","high","low","none"], "up":[3,2,0,1], "down":[1,0,2,3]},
     {"name":"grade", "values":["medium","high","low","none"], "up":[3,2,0,1]},
+    {"name":"grade", "values":["","low","none",""], "up":[2,1,0,3], "down":[1,2,0,3]},
     {"name":"tags", "values":[["B"],[],["a10"],["A2","C"]], "up":[3,2,0,1], "down":[0,2,3,1]}
   ],
   "filters": [

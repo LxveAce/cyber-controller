@@ -9,7 +9,7 @@ const choices = ["none", "low", "medium", "high"];
 const columns = Object.entries({
   id: {}, name: {type: "string"}, size: {type: "number", shown: {unit: "ms", empty: "missing"}},
   on: {type: "boolean"}, tags: {type: "list"}, rank: {type: "string", choices},
-  grade: {type: "string", choices}, secret: {shown: {hidden: true}}, open: {type: "offer"}
+  grade: {type: "string", choices: ["", ...choices]}, secret: {shown: {hidden: true}}, open: {type: "offer"}
 }).map(([name, of]) => ({name, of}));
 
 for (const {name, values, up, down} of cases.cases) {

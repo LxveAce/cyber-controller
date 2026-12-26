@@ -15,6 +15,7 @@ CASES = json.loads(Path(__file__).with_name("list_cases.json").read_text("utf-8"
 
 
 class Grade(Enum):
+    EMPTY = ""
     NONE = "none"
     LOW = "low"
     MEDIUM = "medium"
