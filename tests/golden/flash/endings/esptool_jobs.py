@@ -25,6 +25,7 @@ FAILURE = "A fatal error occurred: No serial data received."
 def _runs(job: str) -> dict[str, Run | None]:
     runs = {
         "not-started": Run((), "not started"),
+        "port-busy": None,
         "stopped-before-start": Run((), "stopped before the start"),
         "another-board": Run((), "another board"),
         "raises": Run((), "raises"),
@@ -46,12 +47,13 @@ def _runs(job: str) -> dict[str, Run | None]:
         good = VERIFIED
         runs["ended-0-no-hash"] = Run(WROTE, 0)
         runs["ends-in-download-mode"] = Run((*VERIFIED, RESET), 1)
-        if job != "restore":
+        if job == "restore":
+            runs["no-digest"] = None
+        else:
             runs["needs-more-flash"] = Run((SIZE, *VERIFIED), 0)
         if job == "flash":
             runs["pre-backup-cancelled"] = Run((), "cancelled")
             runs["pre-backup-silent"] = Run((), "silent")
-            runs["port-busy"] = None
         else:
             runs["image-changed"] = None
 
@@ -97,7 +99,7 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
 
     busy = ending == "port-busy"
     runs = (board, run) if run else (board,)
-    if busy:
+    if busy or ending == "no-digest":
         runs = ()
     runner = FakeRunner(*runs, cancel=cancel)
     monkeypatch.setattr(tool_process, "run", runner)
@@ -131,32 +133,33 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
             said.append(last_said)
 
     options = dict(progress_callback=progress, same_board=runner.same_board)
-    if job == "flash":
-        with engine._port_guard(PORT) if busy else nullcontext():
+    with engine._port_guard(PORT) if busy else nullcontext():
+        if job == "flash":
             outcome = engine.flash_outcome(PORT, _release(monkeypatch, tmp_path, large),
                                            pre_backup=ending.startswith("pre-backup-"), **options)
-    elif job == "backup":
-        if ending == "record-not-written":
-            monkeypatch.setattr(backup, "write_meta", no_space)
-        outcome = engine.backup_outcome(PORT, **options)
-    elif job == "restore":
-        path = Path(backup.folder()) / "kept.bin"
-        path.write_bytes(bytes(MIB))
-        digest = backup.write_meta(str(path), chip="esp32s3", port=PORT,
-                                   flash_size=hex(MIB), size_detected=True)
-        outcome = engine.restore_outcome(PORT, path.name, sha256=digest, **options)
-    elif job == "erase":
-        outcome = engine.erase_outcome(PORT, **options)
-    else:
-        path = Path(firmware_files.folder()) / "mine.bin"
-        path.write_bytes(_image(large))
-        digest = flash_core._sha256_file(str(path))
-        outcome = engine.flash_file_outcome(PORT, path.name, sha256=digest, **options)
+        elif job == "backup":
+            if ending == "record-not-written":
+                monkeypatch.setattr(backup, "write_meta", no_space)
+            outcome = engine.backup_outcome(PORT, **options)
+        elif job == "restore":
+            path = Path(backup.folder()) / "kept.bin"
+            path.write_bytes(bytes(MIB))
+            if ending != "no-digest":
+                options["sha256"] = backup.write_meta(str(path), chip="esp32s3", port=PORT,
+                                                      flash_size=hex(MIB), size_detected=True)
+            outcome = engine.restore_outcome(PORT, path.name, **options)
+        elif job == "erase":
+            outcome = engine.erase_outcome(PORT, **options)
+        else:
+            path = Path(firmware_files.folder()) / "mine.bin"
+            path.write_bytes(_image(large))
+            digest = flash_core._sha256_file(str(path))
+            outcome = engine.flash_file_outcome(PORT, path.name, sha256=digest, **options)
 
     assert all(limit is None for limit in runner.limits), (
         f"{job}/{ending} now needs timed out rows for {runner.limits}")
     runner.check_played()
-    if not busy:
+    if runs:
         assert "flash_id" in runner.started[0], (job, ending, runner.started[0])
     fields = ("ok", "message", "stopped", "busy", "wrote", "verified", "started")
     gave = {k: getattr(outcome, k) for k in fields if hasattr(outcome, k)}

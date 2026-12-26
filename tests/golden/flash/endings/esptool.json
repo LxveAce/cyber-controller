@@ -285,6 +285,25 @@
           ]
         ]
       },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Port PORT-OF-A-TEST is busy with another flash/backup/erase. No backup was made.",
+          "ok": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase. No backup was made."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase. No backup was made."
+          ]
+        ]
+      },
       "raises": {
         "gave": {
           "busy": false,
@@ -987,6 +1006,26 @@
           [
             0,
             "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The erase was already with the board, so it may run to its end. Press the board's reset button before you use it again."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 erase aborted.",
+          "ok": false,
+          "started": false,
+          "stopped": ""
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 erase aborted."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 erase aborted."
           ]
         ]
       },
@@ -2746,6 +2785,27 @@
           ]
         ]
       },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written."
+          ]
+        ]
+      },
       "raises": {
         "gave": {
           "busy": false,
@@ -3412,6 +3472,27 @@
           ]
         ]
       },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. A valid SHA-256 is required for this image.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. A valid SHA-256 is required for this image."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. A valid SHA-256 is required for this image."
+          ]
+        ]
+      },
       "not-started": {
         "gave": {
           "busy": false,
@@ -3558,6 +3639,27 @@
           [
             0,
             "esptool finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port. The write had begun, so the board may not start until it is flashed again, and it can be flashed again. Press the board's reset button before you use it again."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase. Nothing was written."
           ]
         ]
       },
