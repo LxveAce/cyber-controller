@@ -151,7 +151,9 @@ def test_a_request_holds_what_was_asked(asks):
 
 
 def test_only_a_kept_copy_can_be_asked_for():
-    assert ASKS["a firmware on a port"].request(network=False).network is False
+    made = ASKS["a firmware on a port"].request(network=False)
+
+    assert made.network is False and made.reviewed == PLAN
 
 
 def test_ask_opens_nothing_and_logs_nothing(monkeypatch, caplog):
@@ -291,12 +293,14 @@ HELD_TO = [
     ("job.read_back", IMAGE, [True, False], NO_FLAG),
     ("job.local", SYSTEM, ["", "C:/images/a b.img", " ", "tails.img"], [*NO_TEXT, "a\x00.img"]),
     ("job.pinned", SYSTEM, [True, False], NO_FLAG),
+    ("job.read_back", SYSTEM, [True, False], NO_FLAG),
     ("job.sha256", SYSTEM, [None, DIGEST], NO_HASH),
     ("job.signature", SYSTEM, ["", "a.sig"], [*NO_TEXT, "a\x00.sig"]),
     ("job.of", TAILS, ["tails"], [*NO_NAME, "kali", "Tails", "tails.img"]),
     ("job.name", TAILS, [""], ["tails.img"]),
     ("job.local", TAILS, ["", "tails.img"], ["a\x00.img"]),
     ("job.pinned", TAILS, [False], [True]),
+    ("job.read_back", TAILS, [True, False], NO_FLAG),
     ("job.sha256", TAILS, [None, DIGEST], NO_HASH),
     ("job.signature", TAILS, ["", "a.sig"], ["a\x00.sig"]),
     ("work_id", FLASH, ["4f1c22aa", "a b"], [*NO_TEXT, "", "a\nb"]),
@@ -368,9 +372,13 @@ def value_of(made: Request, field: str) -> Any:
 @pytest.mark.parametrize(("field", "asks", "value"), [
     (field, asks, value) for field, asks, kept, _ in HELD_TO for value in kept])
 def test_a_value_of_its_form_is_kept_as_it_is(field, asks, value):
-    held = value_of(asked_with(field, asks, value), field)
+    made = asked_with(field, asks, value)
+    held = value_of(made, field)
 
     assert held == value and type(held) is type(value)
+    beside = {one.name for one in fields(Request)} - {field.split(".")[0]}
+    assert {name: getattr(made, name) for name in beside} == {
+        name: getattr(asks.request(), name) for name in beside}
 
 
 @pytest.mark.parametrize(("field", "asks", "value"), [
