@@ -544,7 +544,7 @@ def test_a_file_that_takes_no_ending_is_not_one_that_names_none():
         return profile_of(convert.to_shape_two(old, file=FILE)).source.asset_match.include_suffixes
 
     assert endings({"include_suffixes": []}) == ()
-    assert endings({"expand": ""}) == (".bin",)
+    assert endings({"exclude_substrings": ["sdk"]}) == (".bin",)
 
 
 @pytest.mark.parametrize("key", ["uf2_asset", "dfu_package"])
@@ -827,6 +827,89 @@ def test_the_chip_of_a_build_that_no_rule_fits_is_named_or_left_out():
     assert refusal(a_release(chip_map={**chip_map, "default": "esp32c3"})) is None
 
 
+def with_chips(*rules: object) -> dict:
+    return a_release(chip_map={"strategy": "fragments", "rules": [*rules]})
+
+
+FITS_ALL = "is empty, and every file name has that in it."
+NO_NAME = "names no part of a file name. Say which files of the release it takes, as"
+ARCHIVES = "^firmware-(esp32|esp32s3)-(.+)[.]zip$"
+
+
+@pytest.mark.parametrize("old, key, problem, mended", [
+    (a_release(asset_match={}), "resolver_params.asset_match",
+     'is empty. Say which files of the release it takes, as {"include_suffixes": [".bin"]}.',
+     {"include_suffixes": [".bin"]}),
+    *[(a_release(asset_match=match), "resolver_params.asset_match", "names no file. Say which",
+       {"include_suffixes": [".bin"]})
+      for match in ({"expand": ""}, {"regex_flags": ["IGNORECASE"]},
+                    {"exclude_substrings": [], "regex_flags": []})],
+    *[(a_release(asset_match={"include_regex": regex, "exclude_substrings": ["sdk"]}),
+       "resolver_params.asset_match.include_regex",
+       f'{NO_NAME} "^app-.+[.]bin$".', "^app-.+[.]bin$")
+      for regex in ("", ".*", ".+", "^", "^.*$", "(.*)", "^(.+?)(.*)$", "..*")],
+    *[(changed(OLD, ("resolver_params", "chip_uf2_boards", "zip_regex"), regex),
+       "resolver_params.chip_uf2_boards.zip_regex", f'{NO_NAME} "{ARCHIVES}".', ARCHIVES)
+      for regex in ("", "^(.*)(.*)$")],
+    (a_release(chip_zip_boards={"zip_regex": "", "boards_by_chip": {}, "asset_name_template": "",
+                                "label_template": "", "zip_name_template": "",
+                                "member_template": ""}),
+     "resolver_params.chip_zip_boards.zip_regex", f'{NO_NAME} "{ARCHIVES}".', ARCHIVES),
+    (a_release(asset_match={"include_suffixes": [".zip", ""]}),
+     "resolver_params.asset_match.include_suffixes[1]", FITS_ALL, ".bin"),
+    (a_release(asset_match={"include_suffixes": [".bin"], "exclude_substrings": [""]}),
+     "resolver_params.asset_match.exclude_substrings[0]", FITS_ALL, "sdk"),
+    (with_chips(), "resolver_params.chip_map.rules",
+     "is empty, and so every build is for one chip.", [["s3", "esp32s3"]]),
+    (changed(with_chips(), ("resolver_params", "chip_map", "rules"), without=True),
+     "resolver_params.chip_map.rules", "is missing", [["s3", "esp32s3"]]),
+    (with_chips(["s3", "esp32s3"], ["", "esp32"]), "resolver_params.chip_map.rules[1][0]",
+     FITS_ALL, "c3"),
+    ({"default_variant": {"strategy": "prefer_fragment", "prefer": ["main", ""]}},
+     "default_variant.prefer[1]", FITS_ALL, "lite")])
+def test_a_rule_that_names_nothing_is_not_one_that_takes_everything(old, key, problem, mended):
+    exc = refusal(old)
+
+    assert exc is not None, "it was read"
+    assert exc.key == key
+    assert exc.problem.startswith(problem)
+    assert refusal(changed(old, steps_to(key), mended)) is None
+
+
+@pytest.mark.parametrize("old", [
+    a_release(asset_match={"include_regex": r"^(.*)\.bin$"}),
+    a_release(asset_match={"include_regex": "app"}),
+    a_release(asset_match={"include_suffixes": []}),
+    a_release(asset_match={"expand": "dated_boards"}),
+    a_release(chip_map={"strategy": "fixed", "chip": "esp32", "rules": []}),
+    a_release(emit={"label_template": "{env}", "label_suffix_rules": [["", " (other)"]]}),
+    {"default_variant": {"strategy": "prefer_fragment", "prefer": []}}])
+def test_a_rule_that_names_a_file_or_takes_none_goes_over(old):
+    assert refusal(old) is None
+
+
+@pytest.mark.parametrize("old, key, problem", [
+    (a_release(asset_match=5), "asset_match", "has to be an object"),
+    (a_release(asset_match={"include_regex": 5}), "asset_match.include_regex", "has to be text"),
+    (a_release(asset_match={"include_suffixes": 5}), "asset_match.include_suffixes",
+     "has to be a list"),
+    (a_release(asset_match={"expand": 0}), "asset_match.expand", "has to be one of"),
+    (a_release(chip_map=5), "chip_map", "has to be an object"),
+    (a_release(chip_map={"strategy": "fragments", "rules": 5}), "chip_map.rules",
+     "has to be a list"),
+    (a_release(asset_match={"include_regex": []}), "asset_match.include_regex", "has to be text"),
+    (a_release(asset_match={"expand": []}), "asset_match.expand", "has to be one of"),
+    (with_chips([]), "chip_map.rules[0]", "has to be a list of 2"),
+    (with_chips(""), "chip_map.rules[0]", "has to be a list"),
+    ({**a_release(asset_match={}), "resolver": "pinned_release"}, "api_url",
+     "is not a known key")])
+def test_a_rule_of_a_wrong_type_or_of_another_source_is_told_as_such(old, key, problem):
+    exc = refusal(old)
+
+    assert exc.key == f"resolver_params.{key}"
+    assert exc.problem.startswith(problem)
+
+
 OF_THE_FAMILY = sorted(
     row.rpartition(".")[2] for row in ROWS
     if re.fullmatch(r"resolver_params\(github_release\)\.chip_uf2_boards\.(?!emit)\w+", row))
@@ -893,7 +976,8 @@ def test_a_key_that_is_not_there_is_told_as_the_old_file_would_have_it(place, to
     ({"resolver": "github_release"},
      ["resolver_params.api_url", "resolver_params.asset_match"]),
     ({"resolver_params": {}}, []),
-    ({"resolver_params": {"asset_match": {"expand": ""}}}, ["resolver", "resolver_params.api_url"]),
+    ({"resolver_params": {"asset_match": {"include_suffixes": [".bin"]}}},
+     ["resolver", "resolver_params.api_url"]),
     ({"app_offset": "0x10000"}, ["image_model"]),
     ({"resolver": "local", "support_files": {"by_board": {"sets": [{}]}}},
      ["support_files.source", "support_files.raw_base", "support_files.bootloader_path",
@@ -929,6 +1013,9 @@ def test_a_key_taken_out_of_a_shipped_file_is_missed_by_its_own_name(stem):
         # for esptool, and what it says of another is then a key that nobody knows.
         if exc is None or steps in (("resolver",), ("backend",)):
             return True
+        # What is left of a match without the one thing it named is told as a whole.
+        if exc.key == "resolver_params.asset_match" == place_of(steps[:-1]):
+            return "Say which files of the release it takes" in exc.problem
         return exc.problem == "is missing" and f"{exc.key}.".startswith(f"{told(steps)}.")
 
     assert [place_of(steps) for steps in of_each_key.values() if not is_told(steps)] == []

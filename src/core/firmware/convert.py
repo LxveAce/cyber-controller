@@ -37,6 +37,8 @@ from src.core.firmware.schema import (
 _MOST_BYTES = 1024 * 1024
 #: ``int`` raises for a number of thousands of digits, so the pattern takes a few.
 _SIZE = re.compile(r"([1-9][0-9]{0,4})MB")
+#: A regular expression with no part of a name in it, as "" and "^(.*)$".
+_NAMES_NOTHING = re.compile(r"[\^$()]*(?:\.[*+?]{0,2}[\^$()]*)*")
 _KIND_OF_RESOLVER = {"github_release": "github_release", "pinned_release": "pinned_release",
                      "local": "your_file"}
 _OF_SHAPE_TWO = 'is a key of shape 2, and a file that has it has to say "shape": 2'
@@ -84,6 +86,13 @@ def _with_whole_names(data: Any, key: str) -> str:
     below = key[len(step):]
     dot = "." if below.startswith(".") else ""
     return told(step) + dot + _with_whole_names(inside[step], below[len(dot):])
+
+
+def _inside(data: Any, *names: str) -> Any:
+    """What stands under *names* in *data*. None: one of them is not there."""
+    for name in names:
+        data = data.get(name) if isinstance(data, dict) else None
+    return data
 
 
 def to_shape_two(data: Mapping[str, Any], *, file: Path) -> Converted:
@@ -179,10 +188,16 @@ class _OldFile:
 
     def expect_named(self, holds: Any, name: str, place: str, what: str) -> None:
         """An empty text under a chip in the object *name* of *holds* is no name of a *what*."""
-        by_chip = holds.get(name) if isinstance(holds, dict) else None
+        by_chip = _inside(holds, name)
         for chip, its in by_chip.items() if isinstance(by_chip, dict) else ():
             self.expect(its != "", _under(f"{place}.{name}", _whole(chip)),
                         f"is empty. Name the {what}, or leave the chip out.")
+
+    def expect_looked_for(self, parts: Any, place: str) -> None:
+        """Each of *parts* is a part of a file's name, and stands at *place*, with its number."""
+        for index, part in enumerate(parts if isinstance(parts, list) else ()):
+            self.expect(part != "", place.format(index), "is empty, and every file name has that "
+                        "in it. Say what to look for, or leave the entry out.")
 
     def leave_out_null(self, old: _Object, *names: str) -> None:
         for name in names:
@@ -199,6 +214,8 @@ class _OldFile:
         self.expect(type(speed) is not int or speed != 0, "default_baud",
                     "is 0. Give the speed of the serial monitor, or leave the key out.")
         self.expect_named(holds.get("default_variant"), "by_chip", "default_variant", "build")
+        self.expect_looked_for(_inside(holds, "default_variant", "prefer"),
+                               "default_variant.prefer[{}]")
         self.leave_out_null(old, "protocol", "support_files", "app_offset", "repo", "nrf_dfu_tool")
 
         new: dict[str, Any] = {"shape": 2, "id": stem}
@@ -314,11 +331,42 @@ class _OldFile:
         return source.holds
 
     def rules(self, release: dict[str, Any]) -> None:
-        chip_map = release.get("chip_map")
+        """A rule that names nothing fits every file of a release, a text or a list of digests as
+        well as a build, and no rule at all gives every build one chip."""
+        archives = "^firmware-(esp32|esp32s3)-(.+)[.]zip$"
+        for holder, name, example in (("asset_match", "include_regex", "^app-.+[.]bin$"),
+                                      ("chip_zip_boards", "zip_regex", archives),
+                                      ("chip_uf2_boards", "zip_regex", archives)):
+            pattern = _inside(release, holder, name)
+            self.expect(not isinstance(pattern, str) or not _NAMES_NOTHING.fullmatch(pattern),
+                        f"resolver_params.{holder}.{name}", "names no part of a file name. Say "
+                        f'which files of the release it takes, as "{example}".')
+
+        match, place = release.get("asset_match"), "resolver_params.asset_match"
+        for name in ("include_suffixes", "exclude_substrings"):
+            self.expect_looked_for(_inside(match, name), f"{place}.{name}[{{}}]")
+        # A list of no endings takes no file, so that one may be empty.
+        nothing = {"expand": "", "exclude_substrings": []}
+        says_something = not isinstance(match, dict) or any(
+            name != "regex_flags" and (name not in nothing or said != nothing[name])
+            for name, said in match.items())
+        self.expect(says_something, place, ("names no file" if match else "is empty") + ". Say "
+                    'which files of the release it takes, as {"include_suffixes": [".bin"]}.')
+
+        chip_map, place = release.get("chip_map"), "resolver_params.chip_map"
         # Left out it is "esp32", and shape 2 holds None for both.
         self.expect(not isinstance(chip_map, dict) or chip_map.get("default", "") is not None,
-                    "resolver_params.chip_map.default", "is empty. Name the chip to use when no "
-                    "rule fits, or leave the key out for esp32.")
+                    f"{place}.default", "is empty. Name the chip to use when no rule fits, or "
+                    "leave the key out for esp32.")
+        if _inside(chip_map, "strategy") == "fragments":
+            self.expect("rules" in chip_map, f"{place}.rules", _MISSING)
+            self.expect(chip_map["rules"] != [], f"{place}.rules", "is empty, and so every build "
+                        'is for one chip. Give a rule, as ["s3", "esp32s3"], or make the '
+                        'chip_map {"strategy": "fixed", "chip": "esp32"}.')
+        rules = _inside(chip_map, "rules")
+        self.expect_looked_for([rule[0] if isinstance(rule, list) and rule else None
+                                for rule in (rules if isinstance(rules, list) else ())],
+                               f"{place}.rules[{{}}][0]")
 
     def kind(self, resolver: Any, place: str) -> str:
         # A list cannot be looked up in a dict.
