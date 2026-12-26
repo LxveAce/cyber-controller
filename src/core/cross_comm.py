@@ -338,6 +338,7 @@ class AutoRouter:
         send_command: Callable[[str, str], str | RouteUncertain | None],
         needs_confirm: Callable[[str, str], bool] | None = None,
         *,
+        is_dangerous: Callable[[str, str], bool] | None = None,
         defer: bool = False,
     ) -> None:
         """
@@ -350,11 +351,15 @@ class AutoRouter:
             needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
                 confirm it first? With it, a fire is checked the way a typed command is (see
                 :meth:`_refusal`). Without it, every match fires.
+            is_dangerous: Callable(port, text): is *text* a dangerous command for *port*, whatever
+                the person chose to be asked about? It judges the names that come from the air.
+                Without it, *needs_confirm* does.
             defer: Hear nothing until :meth:`subscribe`.
         """
         self._bus = bus
         self._send = send_command
         self._needs_confirm = needs_confirm
+        self._is_dangerous = is_dangerous or needs_confirm
         self._rules: list[RoutingRule] = []
         self._cooldowns: dict[tuple[str, str], float] = {}  # (rule.name, target_key) -> last_fire
         # Fires being tried now. Two radios can report one target at once, and only one of
@@ -546,17 +551,18 @@ class AutoRouter:
         """Why this fire must not go out, or ``""``.
 
         The name a device reports can be anything a stranger chose, so it is checked on its own,
-        as if it had been typed, before it counts as part of a command: no rule confirms it. The
-        finished command is then checked too, and a dangerous one goes out only from a rule the
-        operator armed for that.
+        as if it had been typed, before it counts as part of a command: no rule confirms it, and
+        neither does turning warnings off. Nor may it make a harmless command dangerous, as a
+        name that reads as a flag can. The finished command is then checked too, and a dangerous
+        one goes out only from a rule the operator armed for that, or with warnings off.
         """
-        ask = self._needs_confirm
-        if ask is None:
-            return ""
+        dangerous, ask = self._is_dangerous, self._needs_confirm
         port = rule.device_port
-        if "{ssid}" in rule.command_template and ask(port, _sanitize_value(ssid)):
+        if "{ssid}" in rule.command_template and dangerous and (
+                dangerous(port, _sanitize_value(ssid))
+                or dangerous(port, cmd) and not dangerous(port, rule.command_template)):
             return "the target's name reads as a dangerous command"
-        if not rule.confirmed and ask(port, cmd):
+        if ask and not rule.confirmed and ask(port, cmd):
             return "the command is dangerous and the rule was not armed for it"
         return ""
 

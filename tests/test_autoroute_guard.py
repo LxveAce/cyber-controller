@@ -97,13 +97,15 @@ class _Conn:
 
 @pytest.fixture
 def hub_with(monkeypatch):
-    state = {"confirm": True}
+    state = {"confirm": True, "suppress": False}
     monkeypatch.setattr(app_settings, "load_settings", lambda: {
-        "safety": {"confirm_dangerous": state["confirm"], "suppress_all_warnings": False}})
+        "_disclaimer_ack": True,
+        "safety": {"confirm_dangerous": state["confirm"],
+                   "suppress_all_warnings": state["suppress"]}})
 
-    def build(firmware):
+    def build(firmware, name=""):
         manager = DeviceManager()
-        manager.add_device(Device(port="COM7", firmware=firmware))
+        manager.add_device(Device(port="COM7", firmware=firmware, name=name))
         conn = _Conn()
         manager._connections["COM7"] = conn
         identified(manager, "COM7")  # these tests are about the command, not about the board
@@ -146,3 +148,68 @@ def test_with_confirmations_off_a_routed_command_is_treated_like_a_typed_one(hub
     hub.router.add_rule(_rule("attack -t deauth"))
     _discover(hub, "lab-ap")
     assert conn.written == ["attack -t deauth"]
+
+
+@pytest.mark.parametrize("choice", [{"confirm": False}, {"suppress": True}])
+def test_with_warnings_off_a_name_from_the_air_still_cannot_be_a_dangerous_command(
+        hub_with, choice):
+    hub, conn, state = hub_with("marauder")
+    state.update(choice)
+    refused = []
+    hub.bus.subscribe("route.refused", lambda _topic, payload: refused.append(payload["reason"]))
+    hub.router.add_rule(_rule("{ssid}"))
+
+    _discover(hub, "attack -t deauth")
+    assert conn.written == []
+    assert refused == ["the target's name reads as a dangerous command"]
+
+    _discover(hub, "info", mac="AA:BB:CC:DD:EE:01")
+    assert conn.written == ["info"]
+
+
+@pytest.mark.parametrize("board", [("bluestress", ""), ("", "bluestress")],
+                         ids=["by firmware", "by name"])
+def test_with_warnings_off_the_name_is_judged_for_the_board_it_would_reach(hub_with, board):
+    hub, conn, state = hub_with(*board)
+    state["suppress"] = True
+    hub.router.add_rule(_rule("{ssid}"))
+    _discover(hub, "START")
+    assert conn.written == []
+
+
+@pytest.mark.parametrize("name", ["attack -t deauth", "att\x01ack -t deauth",
+                                  "a" * 33 + " attack -t deauth"],
+                         ids=["plain", "broken by a control character", "behind a long start"])
+def test_with_warnings_off_an_armed_rule_still_judges_the_name_that_is_written(hub_with, name):
+    hub, conn, state = hub_with("marauder")
+    state["suppress"] = True
+    hub.router.add_rule(_rule("ssid -a -n {ssid}", confirmed=True))
+
+    _discover(hub, name)
+    assert conn.written == []
+
+    _discover(hub, "lab-ap", mac="AA:BB:CC:DD:EE:01")
+    assert conn.written == ["ssid -a -n lab-ap"]
+
+
+@pytest.mark.parametrize("choice", [{"confirm": False}, {"suppress": True}])
+@pytest.mark.parametrize("armed", [False, True], ids=["unarmed", "armed"])
+def test_a_harmless_name_cannot_turn_a_harmless_command_into_a_dangerous_one(
+        hub_with, choice, armed):
+    hub, conn, state = hub_with("marauder")
+    state.update(choice)
+    hub.router.add_rule(_rule("sniffpmkid {ssid}", confirmed=armed))
+
+    _discover(hub, "-d")
+    assert conn.written == []
+
+    _discover(hub, "lab-ap", mac="AA:BB:CC:DD:EE:01")
+    assert conn.written == ["sniffpmkid lab-ap"]
+
+
+def test_with_warnings_off_a_dangerous_command_may_carry_a_harmless_name(hub_with):
+    hub, conn, state = hub_with("marauder")
+    state["suppress"] = True
+    hub.router.add_rule(_rule("sniffdeauth {ssid}"))
+    _discover(hub, "lab-ap")
+    assert conn.written == ["sniffdeauth lab-ap"]

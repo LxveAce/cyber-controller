@@ -153,7 +153,7 @@ class CrossCommHub:
         )
 
         self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm,
-                                 defer=True)
+                                 is_dangerous=self._is_dangerous, defer=True)
         self.router.subscribe()
 
         from src.core.broadcast import BroadcastEngine
@@ -524,6 +524,12 @@ class CrossCommHub:
 
         danger = safety.device_danger(text, self.dm.get_device(port))
         return safety.confirmation_required(danger, load_settings())
+
+    def _is_dangerous(self, port: str, text: str) -> bool:
+        """Whether *text* is a dangerous command for the board on *port*."""
+        from src.core import safety
+
+        return bool(safety.device_danger(text, self.dm.get_device(port)))
 
     def _note_command_sent(self, port: str, command: str) -> None:
         # Clearing a board's list or rebooting invalidates its scan indices. Clearing the UI

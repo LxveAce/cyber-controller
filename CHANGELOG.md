@@ -27,6 +27,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- With safety warnings turned off, an automatic rule could send a dangerous command that a nearby device had put in its own name. The name is now checked whatever your warning settings are. A rule that uses the name skips a device whose name reads as a dangerous command, and that can be an ordinary name with such a word inside it. Your other rules fire as before.
 - The map shows each Drive alert once, at its latest recorded position.
 - Drive reports list unknown Wi-Fi security labels separately from open networks. Scores and grades stay the same.
 - After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside or the connection ends. A line printed before the stop went out is no longer taken as its answer.
