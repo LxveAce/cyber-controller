@@ -85,7 +85,7 @@ def test_a_line_of_the_write_shows_in_every_kind_of_end_that_it_began(ran, said)
     ("No port P1",),
     ("Connecting...", "Chip is demo2", "Wrong chip"),
     ("", "Connecting...", "  ", "No port P1"),
-    ("No port P1", "What is this?"),
+    ("Wrong chip", "No port P1", "", "Connecting..."),
 ])
 def test_only_a_tool_that_ended_by_itself_and_said_so_stopped_before_its_write(ran, said):
     commit = commit_of(RAN[ran](said), STAGES, SEND)
@@ -100,6 +100,9 @@ def test_only_a_tool_that_ended_by_itself_and_said_so_stopped_before_its_write(r
     ("What is this?",),
     ("What is this?", "No port P1"),
     ("Connecting...", "What is this?", "No port P1"),
+    ("No port P1", "What is this?"),
+    ("No port P1", "What is this?", "Wrong chip"),
+    ("Wrong chip", "Block 1 ", "sent"),
     ("A line with No port P1 in it",),
     ("Block 1 sent and more",),
 ])
@@ -173,7 +176,8 @@ def test_a_line_is_read_in_its_first_512_signs():
     ("Connecting" + "." * 600 + "Block 1 sent", "No port P1"),
     ("No port " + "P" * 600 + " Block 1 sent",),
     ("No port " + "P" * 505,),
-], ids=["a line ahead of the stop", "the stop itself", "a stop of 513"])
+    ("No port P1", "Connecting" + "." * 600 + "Block 1 sent"),
+], ids=["a line ahead of the stop", "the stop itself", "a stop of 513", "a line after the stop"])
 def test_a_line_too_long_to_be_read_whole_does_not_show_that_no_write_came(said):
     end = Ended(1, said)
 

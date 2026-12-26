@@ -376,7 +376,8 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
 
     A line that tells of a write counts in every kind of end. That no such line came proves
     nothing. Only a tool that ended by itself, was seen gone and said that it stopped before its
-    write shows that none had begun."""
+    write shows that none had begun, and only where the table knows every line it printed, those
+    after the stop too: a line it does not know may tell of a write."""
     if isinstance(end, NotStarted | StoppedBeforeStart):
         return Commit.NOT_BEGUN
     table = _table_of(stages, command)
@@ -385,14 +386,10 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
     lines = _lines(end)
     if any(_fits(line, table.writing) for line in lines):
         return Commit.BEGUN
-    if isinstance(end, Ended):
-        for line in lines:
-            if not _read_whole(line):
-                break
-            if _fits(line, table.stopped_before):
-                return Commit.NOT_BEGUN
-            if not _fits(line, table.before):
-                break
+    if (isinstance(end, Ended) and any(_fits(line, table.stopped_before) for line in lines)
+            and all(_read_whole(line) and _fits(line, table.before + table.stopped_before)
+                    for line in lines)):
+        return Commit.NOT_BEGUN
     return Commit.NOT_TOLD
 
 
