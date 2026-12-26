@@ -13,6 +13,7 @@ import signal
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
@@ -38,8 +39,68 @@ _LOG_FORMAT = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 _LOG_DATE = "%H:%M:%S"
 
 
+@dataclass(frozen=True)
+class _Command:
+    dest: str
+    writes: str = ""
 
-def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    @property
+    def flag(self) -> str:
+        return "--" + self.dest.replace("_", "-")
+
+
+_GATE = "changes the access gate"
+_DRIVE = "writes a drive"
+_COMMANDS: tuple[_Command, ...] = (
+    _Command("prepare_flash"),
+    _Command("deadman_setup"),
+    _Command("reset_after_wipe", _GATE),
+    _Command("recover_gate", _GATE),
+    _Command("gate_status"),
+    _Command("create_physical_key", _GATE),
+    _Command("set_admin_password", _GATE),
+    _Command("gate_policy", _GATE),
+    _Command("new_recovery_code", _GATE),
+    _Command("remove_recovery_code", _GATE),
+    _Command("clear_gate", _GATE),
+    _Command("flash_tails", _DRIVE),
+    _Command("list_os"),
+    _Command("flash_os", _DRIVE),
+    _Command("verify_backup"),
+    _Command("list_backups"),
+    _Command("wardrive_summary"),
+    _Command("wardrive_plan"),
+    _Command("wardrive_kml"),
+    _Command("wardrive_gpx"),
+    _Command("wardrive_geojson"),
+    _Command("antenna"),
+    _Command("check_firmware_updates"),
+    _Command("mission"),
+)
+
+
+def _typed(args: argparse.Namespace) -> list[_Command]:
+    typed = []
+    for command in _COMMANDS:
+        value = getattr(args, command.dest, None)
+        if value is not None and value is not False:
+            typed.append(command)
+    return typed
+
+
+def _refused_together(args: argparse.Namespace) -> str:
+    typed = _typed(args)
+    writers = [cmd for cmd in typed if cmd.writes]
+    if len(typed) < 2 or not writers:
+        return ""
+    first = writers[0]
+    others = writers[1:] + [cmd for cmd in typed if not cmd.writes]
+    names = ", ".join(cmd.flag for cmd in others)
+    return (f"{first.flag} runs on its own, because it {first.writes}. It was typed with "
+            f"{names}. Nothing was done. Type each command on its own line.")
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cyber-controller",
         description="Cyberdeck-oriented all-in-one security hardware controller.",
@@ -178,8 +239,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--antenna-vf", type=float, default=1.0, metavar="VF", help="Velocity factor for --antenna: 1.0 = free-space/theoretical; ~0.95 for a real bare wire; a coax's own VF (RG-58 ~0.66) for a stub.")
     parser.add_argument("--check-firmware-updates", action="store_true", help="Check GitHub for newer releases of your cached firmware (one call per cached profile), print any updates, then exit.")
     parser.add_argument("--mission", default=None, metavar="FILE", help="Dry-run a mission JSON: print the ordered schedule + any SAFE/ARMED refusals, then exit (no device I/O). Send with: python -m src.core.mission_runner FILE --execute.")
-    return parser.parse_args(argv)
+    return parser
 
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return _parser().parse_args(argv)
 
 
 def _default_log_file() -> Path:
@@ -851,6 +915,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_bundled_esptool(_argv[1:])
 
     args = _parse_args(argv)
+    refusal = _refused_together(args)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
     try:
         default_log_file = str(_default_log_file())
         chosen = paths.chosen_root()
@@ -915,22 +983,13 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     # flag could reset the gate and skip the brute-force and duress checks. Initial setup and
     # read-only status need no unlock. Keep every non-clear mutation here so the corrupt-file
     # check covers the same flags.
-    _other_gate_change = (args.create_physical_key or args.set_admin_password
-                          or args.gate_policy or args.clear_gate or args.new_recovery_code
-                          or args.remove_recovery_code)
     if args.reset_after_wipe:
         # It runs with no unlock: a wiped copy has nothing left to unlock with. It does
         # nothing to a copy that was not wiped.
-        if _other_gate_change or args.recover_gate:
-            print("--reset-after-wipe runs on its own.", file=sys.stderr)
-            return 1
         return _ag.reset_after_wipe_cli()
     if args.recover_gate:
         # It runs with no unlock, because it is for a gate file that cannot be read. What it
         # asks for instead is a factor that opens the vault, and it refuses any other state.
-        if _other_gate_change:
-            print("--recover-gate runs on its own.", file=sys.stderr)
-            return 1
         return _ag.recover_cli()
     _non_clear_gate_mutation = (
         args.create_physical_key or args.set_admin_password or args.gate_policy
