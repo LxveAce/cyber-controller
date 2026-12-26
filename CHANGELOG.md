@@ -124,6 +124,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A delayed Tune or Stop recording from the older Listen page leaves a newer recording alone. Stop receiver reports when it is still waiting and shows the final file once saving ends.
 - STOP ALL now cancels pending prompts and sends while a page checks what to do next. If a request has already gone out, the page still shows its result.
 - If Access setup creates a recovery code after you press STOP ALL, the page says the code is unconfirmed and explains how to replace it.
+- When Qt cannot display the workspace, automatic desktop startup opens your browser and explains how to stop the app. If the browser cannot open, the app shows the local address and how to sign in.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
