@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
+from typing import NamedTuple
 
 import pytest
 from conftest import PROFILES_DIR
@@ -23,6 +24,16 @@ def _all_tools(_backend):
     return True
 
 
+class Listings(NamedTuple):
+    without_tools: tuple[Row, ...]
+    with_tools: tuple[Row, ...]
+
+
+@pytest.fixture(scope="module")
+def shipped_rows():
+    return Listings(tuple(rows(_no_tools)), tuple(rows(_all_tools)))
+
+
 def _shipped():
     return {path.stem: json.loads(path.read_text(encoding="utf-8"))
             for path in sorted(PROFILES_DIR.glob("*.json"))}
@@ -32,8 +43,8 @@ def _by_id(listing):
     return {row.id: row for row in listing}
 
 
-def test_every_shipped_profile_is_one_row_once_with_its_id_name_and_boards():
-    listing = rows(_no_tools)
+def test_every_shipped_profile_is_one_row_once_with_its_id_name_and_boards(shipped_rows):
+    listing = shipped_rows.without_tools
     shipped = _shipped()
 
     assert sorted(row.id for row in listing) == sorted(data["id"] for data in shipped.values())
@@ -48,10 +59,10 @@ def test_every_shipped_profile_is_one_row_once_with_its_id_name_and_boards():
         assert row.backend == str(data.get("backend") or "esptool")
 
 
-def test_the_name_of_a_row_is_the_name_the_flash_route_takes():
+def test_the_name_of_a_row_is_the_name_the_flash_route_takes(shipped_rows):
     names = profiles()
 
-    assert [row.name for row in rows(_no_tools)] == sorted(
+    assert [row.name for row in shipped_rows.without_tools] == sorted(
         names, key=lambda name: (flash_badges.CATEGORIES.index(flash_badges._category(name)),
                                  name.lower()))
     assert set(names.values()) == set(PROFILES_DIR.glob("*.json"))
@@ -148,8 +159,8 @@ def test_the_list_is_made_of_the_profiles_it_is_handed(tmp_path, monkeypatch):
     assert [row.name for row in rows(_all_tools)] == ["ESP32 Marauder", "Meshtastic"]
 
 
-def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order():
-    listing = rows(_no_tools)
+def test_rows_are_sorted_by_category_then_name_and_categories_keep_their_order(shipped_rows):
+    listing = shipped_rows.without_tools
     cats = categories(listing)
 
     assert [row.cat for row in listing] == sorted((row.cat for row in listing), key=cats.index)
@@ -195,23 +206,23 @@ GROUPS = {
 }
 
 
-def test_each_shipped_firmware_is_in_its_group():
+def test_each_shipped_firmware_is_in_its_group(shipped_rows):
     found = {}
-    for row in rows(_no_tools):
+    for row in shipped_rows.without_tools:
         found.setdefault(row.cat, set()).add(row.id)
 
     assert found == GROUPS
 
 
-def test_the_groups_of_a_list_in_any_order_come_in_the_order_a_page_shows_them():
-    by_id = _by_id(rows(_no_tools))
+def test_the_groups_of_a_list_in_any_order_come_in_the_order_a_page_shows_them(shipped_rows):
+    by_id = _by_id(shipped_rows.without_tools)
 
     assert categories([by_id["custom"], by_id["meshtastic"], by_id["marauder"]]) == [
         "Wi-Fi / BLE multitools", "Mesh / LoRa", "Other"]
 
 
-def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found():
-    with_none, with_all = _by_id(rows(_no_tools)), _by_id(rows(_all_tools))
+def test_a_row_names_the_tool_of_its_backend_and_whether_it_was_found(shipped_rows):
+    with_none, with_all = map(_by_id, shipped_rows)
 
     assert (with_none["sniffle"].tool, with_none["sniffle"].tool_found) == ("cc2538-bsl", False)
     assert with_all["sniffle"].tool_found is True
@@ -258,8 +269,8 @@ def test_a_stand_in_for_the_tool_check_is_what_the_list_asks(monkeypatch):
     assert _by_id(rows())["sniffle"].tool_found is True
 
 
-def test_a_row_as_data_has_every_field_a_route_sends():
-    row = _by_id(rows(_no_tools))["marauder"]
+def test_a_row_as_data_has_every_field_a_route_sends(shipped_rows):
+    row = _by_id(shipped_rows.without_tools)["marauder"]
     data = row.as_dict()
 
     assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "why",
@@ -270,8 +281,8 @@ def test_a_row_as_data_has_every_field_a_route_sends():
                                                          "chip": row.boards[0]["chip"]}
 
 
-def test_a_row_cannot_be_changed():
-    row = rows(_no_tools)[0]
+def test_a_row_cannot_be_changed(shipped_rows):
+    row = shipped_rows.without_tools[0]
 
     with pytest.raises(AttributeError):
         row.reason = ""  # type: ignore[misc]
@@ -334,9 +345,9 @@ def _built(tmp_path, monkeypatch, **profiles_by_id):
     return _by_id(rows(_all_tools))
 
 
-def test_every_row_says_the_kind_of_its_reason_in_one_word():
-    for tools in (_no_tools, _all_tools):
-        for row in rows(tools):
+def test_every_row_says_the_kind_of_its_reason_in_one_word(shipped_rows):
+    for listing in shipped_rows:
+        for row in listing:
             assert row.why in WHY, row
             assert bool(row.why) == bool(row.reason), row
 
@@ -352,22 +363,22 @@ def test_every_row_says_the_kind_of_its_reason_in_one_word():
     ("custom", "your file"), ("esp_at", "your file"),
     ("flipper_momentum", "no tool"), ("rtl8720", "no tool"),
 ])
-def test_the_kind_of_reason_of_a_shipped_profile_with_no_tool(pid, why):
-    assert _by_id(rows(_no_tools))[pid].why == why
+def test_the_kind_of_reason_of_a_shipped_profile_with_no_tool(shipped_rows, pid, why):
+    assert _by_id(shipped_rows.without_tools)[pid].why == why
 
 
 @pytest.mark.parametrize("pid", ["airtag_scanner", "cyt_ng", "flock_you", "halehound",
                                  "minigotchi", "oui_spy", "sky_spy"])
-def test_each_shipped_project_that_publishes_source_only_says_so(pid):
-    for tools in (_no_tools, _all_tools):
-        row = _by_id(rows(tools))[pid]
+def test_each_shipped_project_that_publishes_source_only_says_so(shipped_rows, pid):
+    for listing in shipped_rows:
+        row = _by_id(listing)[pid]
 
         assert (row.why, row.reason, row.file) == ("source only", flash_badges.SOURCE_ONLY,
                                                    "none")
 
 
-def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool():
-    with_none, with_all = _by_id(rows(_no_tools)), _by_id(rows(_all_tools))
+def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool(shipped_rows):
+    with_none, with_all = map(_by_id, shipped_rows)
 
     for pid, row in with_none.items():
         expected = row.why
@@ -377,8 +388,8 @@ def test_a_tool_that_is_found_clears_only_the_reason_of_a_missing_tool():
         assert with_all[pid].why == expected, pid
 
 
-def test_the_nrf_sniffer_gives_the_key_of_the_profile_that_is_not_fixed():
-    row = _by_id(rows(_no_tools))["nrf802154_sniffer"]
+def test_the_nrf_sniffer_gives_the_key_of_the_profile_that_is_not_fixed(shipped_rows):
+    row = _by_id(shipped_rows.without_tools)["nrf802154_sniffer"]
     profile = json.loads((PROFILES_DIR / "nrf802154_sniffer.json").read_text(encoding="utf-8"))
 
     assert (row.why, row.key) == ("not published", profile_loader.why_no_file(profile).key)
@@ -412,8 +423,8 @@ def test_a_profile_that_finds_no_file_gives_the_key_the_check_gives(
     assert row.file == "none"
 
 
-def test_only_a_profile_that_finds_no_file_has_a_key():
-    for row in rows(_no_tools):
+def test_only_a_profile_that_finds_no_file_has_a_key(shipped_rows):
+    for row in shipped_rows.without_tools:
         assert bool(row.key) == (row.why in ("no file", "not published")), row
 
 
@@ -424,8 +435,8 @@ def test_only_a_profile_that_finds_no_file_has_a_key():
     ("nrf802154_sniffer", "none"), ("bluestress", "none"), ("flock_you", "none"),
     ("pwnagotchi", "none"), ("rayhunter", "none"), ("kali_arm", "none"),
 ])
-def test_a_row_says_where_its_file_comes_from(pid, file):
-    by_id = {row.id.replace("-", "_"): row for row in rows(_no_tools)}
+def test_a_row_says_where_its_file_comes_from(shipped_rows, pid, file):
+    by_id = {row.id.replace("-", "_"): row for row in shipped_rows.without_tools}
 
     assert by_id[pid].file == file
 
@@ -442,9 +453,9 @@ NO_IMAGE = "The app has no single image of this firmware to write, so there is n
 
 
 @pytest.mark.parametrize("pid", ["kali-arm", "raspyjack"])
-def test_a_firmware_with_no_image_says_so_before_its_backend(pid):
-    for tools in (_no_tools, _all_tools):
-        row = _by_id(rows(tools))[pid]
+def test_a_firmware_with_no_image_says_so_before_its_backend(shipped_rows, pid):
+    for listing in shipped_rows:
+        row = _by_id(listing)[pid]
 
         assert (row.why, row.reason, row.key, row.file) == ("no image", NO_IMAGE, "", "none")
         assert row.backend == "sd"
@@ -514,15 +525,16 @@ NOT_SHOWN_TOOLS = pytest.mark.parametrize("pid, tool", [
 
 
 @NOT_SHOWN_TOOLS
-def test_a_firmware_whose_tool_no_board_has_shown_says_so_with_its_tool(pid, tool):
-    row = _by_id(rows(_all_tools))[pid]
+def test_a_firmware_whose_tool_no_board_has_shown_says_so_with_its_tool(shipped_rows, pid, tool):
+    row = _by_id(shipped_rows.with_tools)[pid]
 
     assert (row.why, row.reason, row.tool) == ("not shown", _not_shown(tool), tool)
 
 
 @NOT_SHOWN_TOOLS
-def test_a_firmware_no_board_has_shown_says_first_that_its_tool_is_not_here(pid, tool):
-    row = _by_id(rows(_no_tools))[pid]
+def test_a_firmware_no_board_has_shown_says_first_that_its_tool_is_not_here(
+        shipped_rows, pid, tool):
+    row = _by_id(shipped_rows.without_tools)[pid]
 
     assert (row.why, row.tool, row.tool_found) == ("no tool", tool, False)
     assert row.reason == f"Needs {tool}, which was not found on this computer."
@@ -541,11 +553,11 @@ YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file 
              "not from this list.")
 
 
-def test_a_firmware_of_ones_own_says_where_it_is_flashed():
-    for tools in (_no_tools, _all_tools):
-        listing = _by_id(rows(tools))
+def test_a_firmware_of_ones_own_says_where_it_is_flashed(shipped_rows):
+    for listing in shipped_rows:
+        by_id = _by_id(listing)
         for pid in ("custom", "esp_at"):
-            assert (listing[pid].why, listing[pid].reason) == ("your file", YOUR_FILE)
+            assert (by_id[pid].why, by_id[pid].reason) == ("your file", YOUR_FILE)
 
 
 def _qflipper(monkeypatch, cli, gui):
@@ -587,12 +599,12 @@ def test_qflipper_with_both_found_can_be_flashed(monkeypatch):
     ("nrf802154_sniffer", "The firmware is not published as a fixed version yet, so there is "
                           "nothing to download."),
 ])
-def test_the_sentences_that_were_true_stay(pid, reason):
-    assert _by_id(rows(_no_tools))[pid].reason == reason
+def test_the_sentences_that_were_true_stay(shipped_rows, pid, reason):
+    assert _by_id(shipped_rows.without_tools)[pid].reason == reason
 
 
-def test_every_reason_is_a_plain_sentence_with_no_long_dash(monkeypatch):
-    listings = [rows(_no_tools), rows(_all_tools)]
+def test_every_reason_is_a_plain_sentence_with_no_long_dash(shipped_rows, monkeypatch):
+    listings = list(shipped_rows)
     listings.append([_qflipper(monkeypatch, None, "C:/qFlipper/qFlipper.exe")])
     for listing in listings:
         for row in listing:

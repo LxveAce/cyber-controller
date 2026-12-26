@@ -59,8 +59,18 @@ def _files(folder: Path) -> set[str]:
             if path.is_file() and ".git" not in path.relative_to(folder).parts}
 
 
+@pytest.fixture(scope="module")
+def checkout(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        yield _checkout(tmp_path_factory.mktemp("wheel"), patch)
+
+
 @pytest.fixture
-def checkout(tmp_path, monkeypatch):
+def editable_checkout(tmp_path, monkeypatch):
+    return _checkout(tmp_path, monkeypatch)
+
+
+def _checkout(tmp_path, monkeypatch):
     """Include tracked resources, excluded packs, untracked files, ignored build output,
     a deletion and a submodule.
     """
@@ -506,12 +516,12 @@ def test_a_wheel_that_lost_its_package_is_told_in_a_screenful(checkout, tmp_path
     assert lines[-1] == f"and {listed + under_src - check_wheel.SHOWN} more"
 
 
-def test_a_file_the_app_looks_up_has_to_be_in_the_wheel_wherever_it_is(checkout, tmp_path):
+def test_a_file_the_app_looks_up_has_to_be_in_the_wheel_wherever_it_is(editable_checkout, tmp_path):
     """A resource lookup can lack a matching pyproject.toml entry."""
-    _write(checkout, "docs/RECON.md")
-    _write(checkout, "src/app.py", APP + 'GUIDE = resource_path("docs", "RECON.md")\n')
+    _write(editable_checkout, "docs/RECON.md")
+    _write(editable_checkout, "src/app.py", APP + 'GUIDE = resource_path("docs", "RECON.md")\n')
 
-    report = run_check(checkout, tmp_path)[0]
+    report = run_check(editable_checkout, tmp_path)[0]
 
     assert report["failed_step"] == "holds" and report["problems"] == [
         "the wheel does not hold what the app needs:\n"
@@ -519,10 +529,10 @@ def test_a_file_the_app_looks_up_has_to_be_in_the_wheel_wherever_it_is(checkout,
         "[tool.setuptools.data-files] in pyproject.toml does not take it"]
 
 
-def test_a_lookup_that_cannot_be_read_from_the_source_fails_the_look(checkout, tmp_path):
-    _write(checkout, "src/app.py", APP + "ANY = resource_path(*NAMES)\n")
+def test_a_lookup_that_cannot_be_read_from_the_source_fails_the_look(editable_checkout, tmp_path):
+    _write(editable_checkout, "src/app.py", APP + "ANY = resource_path(*NAMES)\n")
 
-    report = run_check(checkout, tmp_path)[0]
+    report = run_check(editable_checkout, tmp_path)[0]
 
     assert report["failed_step"] == "holds" and report["problems"] == [
         "the wheel does not hold what the app needs:\n"
@@ -674,13 +684,13 @@ def test_without_git_the_report_says_what_is_needed(checkout, tmp_path):
     ('version = "1.2.3"\n', "src/version.py of the source declares no __version__"),
 ], ids=["absent", "empty", "another name"])
 def test_a_source_that_does_not_say_its_version_is_refused_before_anything_is_built(
-        checkout, tmp_path, version_file, says):
+        editable_checkout, tmp_path, version_file, says):
     if version_file is None:
-        (checkout / "src" / "version.py").unlink()
+        (editable_checkout / "src" / "version.py").unlink()
     else:
-        _write(checkout, "src/version.py", version_file)
+        _write(editable_checkout, "src/version.py", version_file)
 
-    report, stage, _, _ = run_check(checkout, tmp_path)
+    report, stage, _, _ = run_check(editable_checkout, tmp_path)
 
     assert report["failed_step"] == "copy" and says in report["problems"][0]
     assert stage.kinds() == ["git"], "a wheel was built of a source with no version to compare"

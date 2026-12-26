@@ -20,12 +20,14 @@ import platform
 import subprocess
 import sys
 import types
+from functools import cache
 from pathlib import Path
 
 import pytest
 
 from scripts import build_installer
 from src.ui.web.field_wiring import SERVICE_MODULES
+from src.ui.web.workspace.kit import bindings
 from tests.rows_loader import Rows
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +61,9 @@ def build_script():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bindings, "catalogue", cache(bindings.catalogue))
+        yield module
 
 
 @pytest.fixture(autouse=True)
