@@ -164,8 +164,10 @@ test("desktop table", async t => {
   await scroll(1300);
   const before = await top();
   assert.ok(before > 0);
+  await port.evaluate(el => { window.originalPort = el; });
   await page.evaluate(() => { for (let i = 0; i < 10; i++) window.reply(); });
   await page.evaluate(() => window.revise());
+  assert.ok(await page.evaluate(() => window.originalPort.isConnected), "the same panel kept its table");
   assert.equal(await top(), before);
   assert.deepEqual(await input.evaluate(el => [el.value, el.selectionStart, document.activeElement === el]),
     ["Track", 2, true]);
@@ -200,12 +202,21 @@ test("desktop table", async t => {
   assert.equal(await first(), "Track 120");
   await reply();
   await reply({size: 10});
+  await row(2).locator("td").first().click();
+  await outside();
+  assert.equal(await focused(), "second.tracks.rows.t-002");
   await row(1).evaluate(el => { window.one = el; });
   await reply({size: 10, reverse: true});
   assert.ok(await row(1).evaluate(el => el === window.one && el.rowIndex === 10));
+  assert.equal(await focused(), "second.tracks.rows.t-002");
+  await reply({size: 10, reverse: true, gone: true});
+  assert.equal(await focused(), "second.tracks.rows.t-001");
+  await input.focus();
   await reply();
   await scroll(1400);
+  const opened = view.invokes.length;
   await row(77).locator("button").first().click();
+  assert.deepEqual((await arrived(view, "second.open", opened)).request, {trackId: "t-077"});
   await panel.locator("[data-result='second.open']").getByText("t-077").waitFor();
   assert.equal(await top(), 1400);
   await outside();
