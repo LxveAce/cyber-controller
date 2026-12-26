@@ -20,7 +20,7 @@
     "repo": "https://github.com/colonelpanichacks/flock-you",
     "latest": "https://github.com/colonelpanichacks/flock-you/releases/latest"
   },
-  "note": "colonelpanichacks/flock-you (NOT lozaning). Passive ALPR detector, not a drone/RemoteID tool.",
+  "note": "colonelpanichacks/flock-you (NOT lozaning). Passive ALPR detector, not a drone/RemoteID tool. Most releases contain app-only builds that need separate boot files. Only a merged factory image belongs at zero.",
   "repo": "colonelpanichacks/flock-you",
   "supports_suicide": false,
   "image_model": "merged-single-bin",

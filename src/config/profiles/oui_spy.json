@@ -20,7 +20,7 @@
     "repo": "https://github.com/colonelpanichacks/oui-spy-unified-blue",
     "latest": "https://github.com/colonelpanichacks/oui-spy-unified-blue/releases/latest"
   },
-  "note": "Aligned with flash_core OuiSpyProfile (colonelpanichacks/oui-spy-unified-blue — the combined/flashable build). The meta repo colonelpanichacks/oui-spy has no formal releases. All release .bin assets map to esp32s3 (fixed); merged image flashed at 0x0.",
+  "note": "The combined build comes from colonelpanichacks/oui-spy-unified-blue. The meta repo colonelpanichacks/oui-spy has no formal releases. All release .bin assets map to esp32s3 (fixed); merged image flashed at 0x0.",
   "repo": "colonelpanichacks/oui-spy-unified-blue",
   "supports_suicide": false,
   "image_model": "merged-single-bin",
