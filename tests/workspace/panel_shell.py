@@ -38,7 +38,7 @@ def with_second(module):
     return found
 
 
-def serve(collect):
+def serve(collect, told=None):
     mount = routes.mount
     record = envelope.Outcomes(time.time)
 
@@ -58,7 +58,9 @@ def serve(collect):
             rig.board("COM7")
             rig.start()
             for line in sys.stdin:
-                print(json.dumps(respond(rig.client, json.loads(line))), flush=True)
+                request = json.loads(line)
+                answer = told(rig, request["tell"]) if "tell" in request else respond(rig.client, request)
+                print(json.dumps(answer), flush=True)
         finally:
             if rig.hub is not None:
                 rig.hub.close()

@@ -225,3 +225,11 @@ test("two described panels on one page keep to themselves", {timeout: 60000}, as
     "the open panel's next result was not drawn");
   assert.deepEqual(view.errors, []);
 });
+
+test("test messages and page requests receive their own answers", async t => {
+  const view = await open(t, {server: "tests.workspace.second_panel"});
+  const [one, result, two] = await Promise.all([view.tell(1),
+    view.page.evaluate(async () => (await workspace.attempt("second.levels", {})).state),
+    view.tell({nested: 2})]);
+  assert.deepEqual([one, result, two], [1, "done", {nested: 2}]);
+});

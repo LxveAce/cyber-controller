@@ -157,3 +157,9 @@ class Files:
                subjects=lambda call, request: (Subject("second-send", call.user),))
 def send(call, request: Files) -> Empty:
     return Empty()
+
+
+if __name__ == "__main__":
+    from tests.workspace.panel_shell import serve, with_second
+
+    serve(with_second, lambda rig, value: value)

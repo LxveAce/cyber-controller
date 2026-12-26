@@ -15,11 +15,12 @@ const {createInterface} = require("node:readline");
 
 const origin = "https://workspace.invalid";
 
-async function open(t, {path = "/work/operate/broadcast", init = null, second = false, describe = null} = {}) {
+async function open(t, {server = "tests.workspace.panel_shell",
+                        path = "/work/operate/broadcast", init = null, second = false, describe = null} = {}) {
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const child = spawn("py", ["-3.12", "-m", "tests.workspace.panel_shell",
+  const child = spawn("py", ["-3.12", "-m", server,
     ...(second ? ["--second"] : [])], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
@@ -37,7 +38,13 @@ async function open(t, {path = "/work/operate/broadcast", init = null, second = 
   const errors = [];
   const holds = [];
   const waiting = [];
-  const view = {origin, page, invokes, errors, hold, describe, described: 0,
+  async function exchange(message) {
+    child.stdin.write(JSON.stringify(message) + "\n");
+    const line = await lines.next();
+    assert.ok(!line.done, "Flask client closed");
+    return JSON.parse(line.value);
+  }
+  const view = {tell: value => exchange({tell: value}), origin, page, invokes, errors, hold, describe, described: 0,
     letDescribe() { for (const go of waiting.splice(0)) go(); }};
   page.on("pageerror", error => errors.push(error.message));
   const consoled = [];
@@ -52,11 +59,8 @@ async function open(t, {path = "/work/operate/broadcast", init = null, second = 
       return route.abort();
     }
     const body = request.postData();
-    child.stdin.write(JSON.stringify({path: url.pathname + url.search, method: request.method(),
-      headers: request.headers(), body}) + "\n");
-    const line = await lines.next();
-    assert.ok(!line.done, "Flask client closed");
-    const response = JSON.parse(line.value);
+    const response = await exchange({path: url.pathname + url.search, method: request.method(),
+      headers: request.headers(), body});
     if (url.pathname === "/api/work/describe") {
       view.described++;
       if (view.describe === "fail") return route.fulfill({status: 500, body: "{}"});
