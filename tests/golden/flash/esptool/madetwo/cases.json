@@ -85,7 +85,7 @@
     {"profile": "mclite", "listing": "lite", "board": {"chip": "esp32s3", "flash_mb": 16}, "request": {"build": "mclite-v0.4.1.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
     {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32c3", "flash_mb": 4}, "request": {"build": "esp32c3"}},
     {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Ebyte_EoRa-S3_companion_radio_ble-v1.17.1-merged.bin"}},
-    {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Station_G2_companion_radio_ble-v1.17.1-merged.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "meshcore", "listing": "companion", "board": {"chip": "esp32s3", "flash_mb": 4}, "request": {"build": "Station_G2_companion_radio_ble-v1.17.1-merged.bin"}, "computer": {"network": "kept from another release"}},
     {"profile": "nautilus", "listing": "nautilus", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "firmware.bin"}},
     {"profile": "nautilus", "listing": "nautilus", "board": {"chip": "esp32s3", "flash_mb": 16}, "computer": {"served": "an app for another chip"}},
     {"profile": "quartermaster_node", "listing": "node", "board": {"chip": "esp32c3", "flash_mb": 4}, "computer": {"served": "an app for another chip"}},

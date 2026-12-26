@@ -27,6 +27,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- You can now select the MeshCore companion build for Station G2 on its ESP32-S3. The app previously listed it for the older ESP32 and refused it on Station G2.
 - With safety warnings turned off, an automatic rule could send a dangerous command that a nearby device had put in its own name. The name is now checked whatever your warning settings are. A rule that uses the name skips a device whose name reads as a dangerous command, and that can be an ordinary name with such a word inside it. Your other rules fire as before.
 - Settings > Help opens the workspace guide automatically. You can now read all ten previously disabled topics offline.
 - The map shows each Drive alert once, at its latest recorded position.
