@@ -137,6 +137,8 @@ def test_a_request_holds_what_was_asked(asks):
     assert made.work_id == "4f1c22aa"
     assert type(made.consent) is frozenset
     assert made.consent == frozenset(asks.rest.get("consent", ()))
+    # The text of a word equals it.
+    assert all(type(word) is Confirm for word in made.consent)
     assert made.baud == asks.rest.get("baud")
     assert made.network is True
     assert made.reviewed == asks.rest.get("reviewed")
@@ -206,6 +208,10 @@ class Word(str):
     """A text that equals a plain one and is another type."""
 
 
+class MyWords(list):
+    pass
+
+
 @pytest.mark.parametrize("job", [MyErase(), Erase, {"job": "erase"}, "erase", None, COM7])
 def test_a_job_is_exactly_one_of_the_seven(job):
     assert refused(job, COM7).field == "job"
@@ -242,6 +248,9 @@ NO_HASH = [7, DIGEST.encode(), "", DIGEST.upper(), DIGEST[1:], DIGEST + "0", DIG
            " " + DIGEST[1:], "g" * 64, "\u0663" * 64]
 NO_FLAG = [None, 0, 1, "true", ""]
 NO_NUMBER = [True, False, 1.0, "4096", "0x1000"]
+#: It raises an error of its own when it is read.
+RELEASED = memoryview(b"")
+RELEASED.release()
 #: Each field by the request it is looked at in: what is kept, and what is refused.
 HELD_TO = [
     ("job.profile", FLASH, ["marauder", "flock-you", "a b"], NO_NAME),
@@ -282,7 +291,9 @@ HELD_TO = [
     ("reviewed", FLASH, [None, PLAN], NO_HASH),
     ("consent", FLASH, [frozenset(), frozenset(Confirm)],
      [None, 7, "erases-board", ["erases-board"], {Confirm.ERASES_BOARD, None}, [[]],
-      Confirm.ERASES_BOARD, Confirm, {Confirm.ERASES_BOARD: False}]),
+      Confirm.ERASES_BOARD, Confirm, {Confirm.ERASES_BOARD: False},
+      {Confirm.ERASES_BOARD: False}.keys(), {}.keys(), iter([Confirm.ERASES_BOARD]),
+      MyWords([Confirm.ERASES_BOARD]), "", b"", range(0), RELEASED]),
 ]
 
 

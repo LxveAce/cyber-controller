@@ -8,7 +8,7 @@ says which word it needs, and the person can then be asked for it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Any, Literal, NoReturn, get_args
@@ -27,6 +27,11 @@ class Confirm(StrEnum):
     REPLACES_FIRMWARE = "replaces-firmware"
     UNPROVEN_TOOL = "unproven-tool"
     UNVERIFIED_IMAGE = "unverified-image"
+
+
+#: What the words are handed over in. A dict of words and answers would say yes to a word that it
+#: has a no for, and the view of its keys has lost the no already.
+_Words = list[Confirm] | tuple[Confirm, ...] | set[Confirm] | frozenset[Confirm]
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,18 +346,18 @@ def _hold_together(job: Job, target: Target) -> None:
         _refuse("job.name", "Leave this out for this kind of image.")
 
 
-def _consent(given: Set[Confirm] | Sequence[Confirm]) -> frozenset[Confirm]:
-    # Not any collection: a dict of words and answers would say yes to a word it has a no for.
-    words = tuple(given) if isinstance(given, (Set, Sequence)) else (given,)
-    # Before they are a set: a text equals its member, and a set would keep one of the two.
-    if any(type(word) is not Confirm for word in words):
-        _refuse("consent", "Give a list of the confirmations that the app asks for.")
-    return frozenset(words)
+def _consent(given: _Words) -> frozenset[Confirm]:
+    if type(given) in (list, tuple, set, frozenset):
+        words = tuple(given)
+        # Before they are a set: a text equals its member, and a set would keep one of the two.
+        if all(type(word) is Confirm for word in words):
+            return frozenset(words)
+    _refuse("consent", "Give a list of the confirmations that the app asks for.")
 
 
 def ask(job: Job, target: Target, *, work_id: str,
-        consent: Set[Confirm] | Sequence[Confirm] = frozenset(), baud: int | None = None,
-        network: bool = True, reviewed: str | None = None) -> Request:
+        consent: _Words = frozenset(), baud: int | None = None, network: bool = True,
+        reviewed: str | None = None) -> Request:
     """The request for *job* on *target*, with every value as it was given.
 
     It opens, asks and logs nothing, and does not call ``same_board``.
