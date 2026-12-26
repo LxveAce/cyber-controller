@@ -4,8 +4,10 @@
 before the start and again after the end. On Windows it holds the files open from before the first
 digest until the tool was seen gone, and meanwhile no process can write, rename or delete them. On
 POSIX there is no hold: the files lie in a folder that only the app's user can enter, and a process
-of the same user is not kept out. The digests are looks before and after. A file that was changed
-and put back between them is not seen, and what the tool read is not proven.
+of the same user is not kept out. The hold keeps the files and not each folder above them: a
+junction further up can be pointed elsewhere, and the tool then reads another file. The digests are
+looks before and after. A file or a junction that was changed and put back between them is not seen,
+and what the tool read is not proven.
 """
 from __future__ import annotations
 
@@ -50,8 +52,8 @@ class Ended:
     code: int
     #: The lines the tool printed, without the codes for a terminal, and nothing the app said.
     said: tuple[str, ...]
-    #: The roles of the files that had another digest after the end, or could not be read then. The
-    #: tool may have ended with 0 all the same.
+    #: The roles of the files that had another digest after the end, could not be read then, or were
+    #: no longer what their path leads to. The tool may have ended with 0 all the same.
     changed: tuple[str, ...] = ()
 
 
@@ -224,11 +226,15 @@ def _compare(files: Mapping[str, admission.Staged], held: dict[str, FileIO]) -> 
 
 
 def _changed(files: Mapping[str, admission.Staged], held: Mapping[str, FileIO]) -> tuple[str, ...]:
-    """The roles of *files* that have another digest now, or cannot be read."""
+    """The roles of *files* that have another digest now, or cannot be read, or whose path leads to
+    another file than the one that is held."""
     changed = []
     for role, staged in files.items():
+        file = held.get(role)
         try:
-            same = _digest(staged.path, held.get(role)) == staged.sha256
+            same = _digest(staged.path, file) == staged.sha256 and (
+                file is None
+                or os.path.samestat(os.fstat(file.fileno()), os.stat(staged.path)))
         except OSError:
             log.warning("the %s file of a write could not be read after it", role, exc_info=True)
             same = False

@@ -714,9 +714,8 @@ def test_only_a_real_folder_of_the_user_with_no_way_in_for_others_is_closed(mode
     assert toolrun._closed_to_others(mode, owner, 1000) is closed
 
 
-def link_to_a_folder(place: Path) -> None:
-    behind = place.parent.parent / "behind"
-    behind.mkdir()
+def link_to_a_folder(place: Path, behind: Path) -> None:
+    behind.mkdir(exist_ok=True)
     if os.name == "nt":
         import _winapi
         _winapi.CreateJunction(str(behind), str(place))
@@ -727,7 +726,7 @@ def link_to_a_folder(place: Path) -> None:
 @pytest.mark.parametrize("add", [
     lambda folder: (folder / "other.bin").write_bytes(b""),
     lambda folder: ((folder / "below").mkdir(), (folder / "below/other.bin").write_bytes(b"")),
-    lambda folder: link_to_a_folder(folder / "elsewhere"),
+    lambda folder: link_to_a_folder(folder / "elsewhere", folder.parent / "behind"),
 ], ids=["beside", "in a folder below", "behind a link"])
 def test_a_file_that_was_not_checked_starts_no_tool(work, witness, add):
     add(work.folder)
@@ -947,6 +946,24 @@ def test_a_file_that_changed_during_the_run_is_named(work, monkeypatch, ended):
         "cancelled": CutShort("cancelled", said, True, ("app",)),
         "app error": CutShort("app error", said, False, ("app",)),
         "not seen gone": NotSeenGone(0, said, ("app",))}[ended]
+
+
+def test_a_path_that_leads_to_another_file_after_the_run_is_named(tmp_path):
+    way, elsewhere = tmp_path / "way", tmp_path / "elsewhere"
+    link_to_a_folder(way, tmp_path / "behind")
+    work = Work(way / "work")
+    (elsewhere / "work").mkdir(parents=True)
+    for file in work.folder.iterdir():
+        (elsewhere / "work" / file.name).write_text("Another image")
+
+    def on_line(line):
+        if type(line) is CommandEcho:
+            way.unlink()
+            link_to_a_folder(way, elsewhere)
+
+    end = work.write(child("import sys; print(open(sys.argv[1]).read())", work.app), on_line)
+
+    assert end == Ended(0, ("Another image",), changed=("app", "boot"))
 
 
 def test_a_file_that_cannot_be_read_after_the_run_is_named(work, monkeypatch, caplog):
