@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "core/install.py",
+    "function": "_make_mark",
+    "receiver": "file",
+    "writer": "write",
+    "why": "the text of the mark in a data folder a person chose, to a new file on disk"
+  }
+]
