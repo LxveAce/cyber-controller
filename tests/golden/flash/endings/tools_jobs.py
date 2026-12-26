@@ -22,7 +22,7 @@ from src.core import (
     tool_process,
 )
 from src.core.backends import rtl8720_backend as rtl
-from src.core.flash_engine import ASKED, CANNOT_STOP, FirmwareProfile, FlashEngine
+from src.core.flash_engine import ASKED, CANNOT_STOP, NOT_MEANT, FirmwareProfile, FlashEngine
 from tests import tool_file_vectors as files
 from tests.golden.flash.endings.esptool_jobs import CHIP, PORT, SIZE
 from tests.golden.flash.endings.harness import Case, Ended, FakeRunner, Run
@@ -56,7 +56,12 @@ def _runs(job: str) -> dict[str, Run | None]:
     if job == "no-handler":
         return {"unknown-backend": None}
     if job == "qflipper-esptool-way":
-        return {"ended-0": Run(GOOD["qflipper"], 0), "ended-2": Run((), 2)}
+        return {
+            "ended-0": Run(GOOD["qflipper"], 0),
+            "ended-2": Run((), 2),
+            "cancelled": Run((), "cancelled"),
+            "silent": Run((), "silent"),
+        }
 
     good = GOOD[job]
     package = job == "nrfutil-package"
@@ -76,9 +81,16 @@ def _runs(job: str) -> dict[str, Run | None]:
 
     if package:
         runs["ended-0-no-file"] = Run(good, 0)
+        runs["write-not-started"] = Run((), "not started")
+        runs["write-ended-2"] = Run((), 2)
+        runs["write-cancelled"] = Run((), "cancelled")
+        runs["write-silent"] = Run((), "silent")
+        runs["write-ended-0-not-gone"] = Run(GOOD["nrfutil"], 0, gone=False)
         return runs
 
     runs["ended-2-writing"] = Run(WRITING, 2)
+    runs["ended-2-good"] = Run(good, 2)
+    runs["silent-writing"] = Run((*WRITING, "Writing firmware 75%"), "silent")
     if not realtek:
         runs["cancelled-writing"] = Run(WRITING, "cancelled")
     if job in PORTLESS:
@@ -88,14 +100,17 @@ def _runs(job: str) -> dict[str, Run | None]:
         runs["another-board"] = Run((), "another board")
     runs["no-tool"] = runs["stopped-before-mark"] = None
     runs["no-digest"] = runs["file-changed"] = Run(good, 0)
+    runs["stopped-in-download"] = runs["wrong-digest"] = None
+    if job in ("qflipper", "cc2538-bsl", "nrfutil"):
+        runs["no-folder"] = None
     if job in ("cc2538-bsl", "realtek"):
         runs.update(dict.fromkeys((
-            "stopped-before-release", "no-release", "stopped-in-release", "stopped-in-download",
-            "download-refused", "not-downloaded", "wrong-digest",
+            "stopped-before-release", "no-release", "stopped-in-release",
+            "download-refused", "not-downloaded",
         )))
     if job == "cc2538-bsl":
         runs.update(dict.fromkeys((
-            "no-folder", "pre-backup", "no-file-in-profile", "no-source", "several-builds",
+            "pre-backup", "no-file-in-profile", "no-source", "several-builds",
             "empty-file", "wrong-kind", "named-bin",
         )))
     elif job == "qflipper":
@@ -106,12 +121,17 @@ def _runs(job: str) -> dict[str, Run | None]:
         runs["silent-not-gone-no-port"] = Run((), "silent", gone=False)
     elif job == "nrfutil":
         runs["transport"] = None
+        runs["ended-0-failed"] = Run(("Failed to upgrade target.",), 0)
     elif realtek:
         runs.update(dict.fromkeys((
             "no-downloads-folder", "another-board-at-mark", "bundle-not-whole",
             "loader-missing", "tool-gone", "configured-tool-gone", "loader-not-copied",
         )))
         runs["ended-0-unread"] = Run((), 0)
+        runs["ended-0-no-checksum"] = Run(good[1:], 0)
+        runs["ended-0-no-done"] = Run(good[:1], 0)
+        runs["wrong-digest-last"] = None
+        runs["loader-copied"] = Run(good, 0)
         runs["ended-0-failed"] = Run((*good, "failed."), 0)
         runs["ended-0-no-sync"] = Run((*good, "** sync timeout."), 0)
         runs["cannot-stop"] = runs["empty-bundle-file"] = runs["no-dll"] = Run(good, 0)
@@ -131,7 +151,7 @@ def _files(job, ending, folder):
         bundle = {name: b"Z" * 64 for name in (*rtl.AMBD_BUNDLE_FILES, rtl.FLASH_LOADER_NAME)}
         if ending == "bundle-not-whole":
             del bundle[IMAGE]
-        if ending in ("loader-missing", "loader-not-copied"):
+        if ending in ("loader-missing", "loader-not-copied", "loader-copied"):
             del bundle[rtl.FLASH_LOADER_NAME]
         if ending == "empty-bundle-file":
             bundle[IMAGE] = b""
@@ -163,7 +183,14 @@ def _release(job, ending, monkeypatch, folder, cancel, paths):
     for name, content in data.items():
         build = {"name": name, "url": f"https://example.invalid/{name}"}
         if ending != "no-digest":
-            build["sha256"] = "0" * 64 if ending == "wrong-digest" else sha256(content).hexdigest()
+            digest = sha256(content).hexdigest()
+            build["sha256"] = digest
+            if ending == "wrong-digest" or (
+                    ending == "wrong-digest-last" and name == rtl.FLASH_LOADER_NAME):
+                build["sha256"] = "0" * 64
+                # The archive headers contain the time the zip or tar was made.
+                if job in ("qflipper", "nrfutil"):
+                    paths[digest] = "<archive digest>"
         builds.append(build)
 
     def latest():
@@ -247,8 +274,9 @@ def _programs(job, ending, monkeypatch, folder, cancel, paths):
     tool = which("ImageTool.exe")
     if ending == "configured-tool-gone":
         monkeypatch.setenv("CYBERC_AMEBAD_TOOL", tool)
-    if ending == "loader-not-copied":
+    if ending in ("loader-copied", "loader-not-copied"):
         (folder / rtl.FLASH_LOADER_NAME).write_bytes(b"loader")
+    if ending == "loader-not-copied":
         monkeypatch.setattr(shutil, "copy2", cannot_copy)
     if ending != "no-dll":
         (folder / "cygwin1.dll").touch()
@@ -344,8 +372,11 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
     runs = [run] if run else []
     if job == "qflipper-esptool-way":
         runs.insert(0, Run((CHIP, SIZE), 0))
-    if job == "nrfutil-package" and ending in ("ended-0", "ended-0-no-file"):
-        runs.append(Run(GOOD["nrfutil"], 0))
+    if job == "nrfutil-package":
+        if ending.startswith("write-"):
+            runs.insert(0, Run(GOOD[job], 0, leaves=64))
+        elif ending in ("ended-0", "ended-0-no-file"):
+            runs.append(Run(GOOD["nrfutil"], 0))
     runner = FakeRunner(*runs, cancel=cancel)
     monkeypatch.setattr(tool_process, "run", runner)
     monkeypatch.setattr(flash_core, "esptool_version", lambda: "4.7.0")
@@ -380,6 +411,11 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
         if runner.started and message in runs[len(runner.started) - 1].lines:
             if ending == "cannot-stop" and not stops:
                 stops.append(engine.cancel(held, meant=True))
+            if ending == "silent-writing" and job != "realtek" and not stops:
+                stops.append(engine.cancel(held))
+            if ending == "loader-copied" and not observed:
+                loader = Path(runner.started[-1][1]) / rtl.FLASH_LOADER_NAME
+                observed.append(loader.read_bytes())
             if ending == "file-changed" and not observed:
                 observed.append(_input(job, runner.started[-1]).read_bytes())
             return
@@ -405,6 +441,10 @@ def _drive(job: str, ending: str, run: Run | None, monkeypatch: pytest.MonkeyPat
         assert "flash_id" in runner.started[0]
     if ending == "cannot-stop":
         assert stops == [CANNOT_STOP], f"Expected {[CANNOT_STOP]}, got {stops}"
+    if ending == "silent-writing" and job != "realtek":
+        assert stops == [NOT_MEANT], f"Expected {[NOT_MEANT]}, got {stops}"
+    if ending == "loader-copied":
+        assert observed == [b"loader"], "The bundle did not receive the loader beside the program"
     if ending == "file-changed":
         assert expected and observed == expected, f"{job} did not receive the changed bytes"
     fields = ("ok", "message", "stopped", "busy", "wrote", "verified")
