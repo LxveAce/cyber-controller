@@ -817,3 +817,49 @@ def test_hidden_request_fields(declare):
     (read,) = declare(source)
     size, age = commands.describe(read, read.id)["request"]
     assert size["hidden"] and age["unit"] == "s"
+
+
+SIFT = """
+@dataclass(frozen=True)
+class Ask:
+    sift: Sift | None
+
+@dataclass(frozen=True)
+class Results:
+    rows: Paged[Done]
+
+@panel.query("sample.sift", label="Rows", menu=("Tools",))
+def rows(call, request: Ask) -> Results: ...
+"""
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("Sift | None", "Sift"), ("Sift | None", "list[Sift]"),
+    ("Sift | None", "Sift | None; other: Sift | None"),
+    ("query(\"sample.sift\",", "action(\"sample.sift\", WRITES,"),
+    ("-> Results", "-> Done"), ("-> Results", "-> Paged[bool]"),
+    ("rows: Paged[Done]", "rows: Paged[Done]; more: Paged[Done]"),
+])
+def test_sift_placement(declare, old, new):
+    with pytest.raises(ValueError, match="broken_specimen: sample.sift: .*Sift"):
+        declare(SIFT.replace(old, new))
+
+
+def test_sift_wire(declare):
+    (command,) = declare(SIFT)
+    assert commands.item_of(command, command.id)["requestSchema"] == {"sift": "record?"}
+    assert not commands.free_text(command)
+    assert commands.describe(command, command.id)["request"][0]["type"] == "sift"
+    assert commands.parse(command, {"sift": None}, None).sift is None
+    raw = dict(sort="ok", down=True, find="😀" * 200)
+    assert commands.parse(command, {"sift": raw}, None).sift == commands.Sift(**raw)
+    for bad in [1, {}, raw | {"extra": 0}, raw | {"sort": "no"}, raw | {"sort": 1},
+                raw | {"down": 1}, raw | {"find": False}, raw | {"find": "😀" * 201}]:
+        with pytest.raises(commands.Refused) as caught:
+            commands.parse(command, {"sift": bad}, None)
+        assert caught.value.field == "sift"
+    for all_rows in (None, 50):
+        value = command.result(commands.Paged([], 0, all=all_rows))
+        page = commands.serialize(command, value)[0]["rows"]
+        assert ("all" in page) == (all_rows is not None)
+        assert page.get("all") == all_rows

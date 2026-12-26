@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {"name":"name", "values":["COM10","com09","Com9","com000","","COM12",null], "up":[3,1,2,0,5,4,6], "down":[5,0,1,2,3,4,6]},
+    {"name":"name", "values":["A10","A2","A010","a0"], "up":[3,1,0,2]},
+    {"name":"name", "values":["AB:12","AB:1a","AB-FF","ab-10"], "up":[3,2,0,1]},
+    {"name":"name", "values":["dead12ab","dead1aaa","dead0fab"], "up":[2,0,1]},
+    {"name":"name", "values":["\ue000","😀","A"], "up":[2,1,0]},
+    {"name":"size", "values":[1.0,-11,2,null,1], "up":[1,0,4,2,3], "down":[2,0,4,1,3]},
+    {"name":"on", "values":[true,false,true,null], "up":[1,0,2,3]},
+    {"name":"rank", "values":["medium","high","low","none"], "up":[3,2,0,1], "down":[1,0,2,3]},
+    {"name":"grade", "values":["medium","high","low","none"], "up":[3,2,0,1]},
+    {"name":"tags", "values":[["B"],[],["a10"],["A2","C"]], "up":[3,2,0,1], "down":[0,2,3,1]}
+  ],
+  "filters": [
+    [" YES  mS 1 ",[0]], ["1.0",[]], ["no missing",[1]], ["hidden",[]], ["offer",[]],
+    ["two, three",[0]], ["A2",[1]], ["",[0,1]]
+  ],
+  "rows": [
+    {"id":"hidden1","name":"A10","size":1.0,"on":true,"tags":["two","three"]},
+    {"id":"hidden2","name":"A2","size":null,"on":false,"tags":[]}
+  ],
+  "counts": [
+    [{"shown":40,"found":340},"Showing 40 of 340"],
+    [{"shown":500,"found":812,"all":3000},"Showing 500 of 812 found, 3,000 in all"],
+    [{"shown":12,"found":230,"reach":60},"Showing 12 of 230. Sort and filter reach the 60 rows held."]
+  ]
+}

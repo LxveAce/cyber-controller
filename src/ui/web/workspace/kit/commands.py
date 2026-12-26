@@ -183,10 +183,18 @@ class Reply(Generic[T]):
 
 
 @dataclass(frozen=True)
+class Sift:
+    sort: str | None
+    down: bool
+    find: str
+
+
+@dataclass(frozen=True)
 class Paged(Generic[T]):
     rows: list[T]
     total: int
     next: Offer | None = None
+    all: int | None = None
 
 
 @dataclass(frozen=True)
@@ -447,6 +455,9 @@ class Panel:
                 refuse("needs", f"{need.capability} needs the reason shown while it is unmet")
         _check_request(request, refuse, classify, top=True)
         wires = _check_result(result, refuse, self.drawn == "kit")
+        sifts = [wire for _, wire, hint in _fields_of(request) if _unwrap(hint)[0] is Sift]
+        if sifts and (kind != "query" or len(sifts) != 1 or not _sift_row(result)):
+            refuse(sifts[-1], "Use one Sift on a query with exactly one direct Paged list of rows.")
         for name in withheld:
             if name not in wires:
                 refuse("withheld", f"{name} is not a wire name in the result")
@@ -581,7 +592,12 @@ def parse(declared: Declared[R, T], data: dict, call: Any) -> R:
     """Build the request object. `call` carries the user and the document, which a Board and
     a FileRef need to be resolved. Each failure is Refused("invalid", ..., field=name)
     with the wire name, except a board that is not in this document, which is "missing"."""
-    return _parse_record(declared.request, data, call, "")
+    request = _parse_record(declared.request, data, call, "")
+    for name, wire, hint in _fields_of(declared.request):
+        if _unwrap(hint)[0] is Sift and (sift := getattr(request, name)) and sift.sort is not None:
+            if not any(key == sift.sort for _, key, _, _ in columns_of(_sift_row(declared.result))):
+                raise _invalid(wire, "Choose a sortable column.")
+    return request
 
 
 def serialize(declared: Declared[R, T], value: T | Reply[T]) -> tuple[dict, dict]:
@@ -845,6 +861,10 @@ def _check_request(cls, refuse, classify, *, top, where=""):
         shown = _meta(metas, Shown)
         if shown and shown.hidden and not nullable and base is not Key:
             refuse(field, "Only a Key or a nullable field can be hidden.")
+        if _holds(hint, (Sift,)):
+            if not top or base is not Sift or not nullable:
+                refuse(field, "Use Sift | None directly on the request.")
+            continue
         # The core scrubs a failure's trace of the request's top-level strings only.
         if base not in (Line, Secret) and _holds(hint, (Line, Secret)):
             refuse(field, "a Line or Secret is only a direct field of the request")
@@ -870,10 +890,29 @@ def _check_request(cls, refuse, classify, *, top, where=""):
             _check_request(element, refuse, classify, top=False, where=field + ".")
 
 
+def _sift_row(result):
+    if get_origin(result) is Paged:
+        rows = [_paged_row(result)]
+    elif _frozen(result):
+        rows = [_paged_row(_unwrap(hint)[0]) for _, _, hint in _fields_of(result)
+                if _paged_row(_unwrap(hint)[0])]
+    else:
+        return None
+    return rows[0] if len(rows) == 1 and _frozen(rows[0]) else None
+
+
+def columns_of(row):
+    for name, wire, hint in _fields_of(row):
+        base, metas, _ = _unwrap(hint)
+        shown = _meta(metas, Shown) or Shown()
+        if wire != "id" and not shown.hidden and base not in (Offer, Run):
+            yield name, wire, shown, _choices(base) if _enum(base) or get_origin(base) is Literal else None
+
+
 def _check_row(row, where, refuse):
     fields = _fields_of(row)
-    keyed = any(wire == "id" and _unwrap(hint)[::2] == (str, False)
-                for _, wire, hint in fields)
+    keyed = any(wire == "id" and base is str and not nullable
+                for _, wire, hint in fields for base, _, nullable in [_unwrap(hint)])
     for _, wire, hint in fields:
         base, metas, _ = _unwrap(hint)
         path = f"{where}.{wire}" if where else wire
@@ -903,7 +942,7 @@ def _check_result(result, refuse, kit) -> set[str]:
             return
         if base in (Line, Secret):
             refuse(where or "result", "a Line or Secret is never echoed in a result")
-        if base in (Offer, Run, str, int, float, bool) or get_origin(base) is Literal:
+        if base in (Offer, Run, str, int, float, bool) or get_origin(base) is Literal or _enum(base):
             return
         if not _frozen(base):
             refuse(where or "result", f"{base!r}: a result is made of frozen dataclasses, "
@@ -920,7 +959,7 @@ def _check_result(result, refuse, kit) -> set[str]:
             walk(hint, path)
 
     if get_origin(result) is Paged:
-        wires.update({"rows", "total", "next"})
+        wires.update({"rows", "total", "next", "all"})
     walk(result, "")
     return wires
 
@@ -948,6 +987,14 @@ def _parse_value(hint, value, call, path):
         if nullable:
             return None
         raise _invalid(path, "Give a value.")
+    if base is Sift:
+        if (not isinstance(value, dict) or value.keys() != {"sort", "down", "find"}
+                or not isinstance(value["sort"], (str, type(None))) or type(value["down"]) is not bool
+                or not isinstance(value["find"], str)):
+            raise _invalid(path, "Send a column, direction and filter.")
+        if len(value["find"]) > 200:
+            raise _invalid(path, "Use at most 200 characters.")
+        return Sift(**value)
     if base is Consent:
         if value is not True:
             raise _invalid(path, "Tick the box to confirm this send.")
@@ -1055,7 +1102,7 @@ def _out(value: Any, id: str) -> Any:
                 "follow": _out(value.follow, id), "how": value.how}
     if isinstance(value, Paged):
         return {"rows": [_out(row, id) for row in value.rows], "total": value.total,
-                "next": _out(value.next, id)}
+                "next": _out(value.next, id), **({"all": value.all} if value.all is not None else {})}
     if isinstance(value, (list, tuple)):
         return [_out(item, id) for item in value]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -1081,7 +1128,7 @@ def _shown(metas: tuple, label: str) -> dict:
     return desc
 
 
-FIELD_TYPES = {Board: "board", FileRef: "file", Line: "line", Text: "text", Key: "key",
+FIELD_TYPES = {Sift: "sift", Board: "board", FileRef: "file", Line: "line", Text: "text", Key: "key",
                Secret: "secret", Consent: "consent", bool: "boolean", int: "integer",
                float: "number"}
 MISSING = {"board": "Choose a board.", "file": "Choose a file.", "consent": "Tick to confirm.",
@@ -1138,8 +1185,8 @@ def _type_desc(tp: Any, metas: tuple | None, label: str) -> dict:
         return {"type": "run", "shown": shown}
     if base in SCALAR_TYPES:
         return {"type": SCALAR_TYPES[base], "shown": shown}
-    if get_origin(base) is Literal:
-        return {"type": "string", "shown": shown}
+    if get_origin(base) is Literal or _enum(base):
+        return {"type": "string", "choices": _choices(base), "shown": shown}
     return {"type": "record", "name": base.__name__,
             "fields": [{"name": wire, "of": _type_desc(hint, None, _words(name))}
                        for name, wire, hint in _fields_of(base)],

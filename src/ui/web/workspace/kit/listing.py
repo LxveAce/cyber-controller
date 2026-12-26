@@ -1,0 +1,77 @@
+"""Sort and filter a long result before sending its first rows."""
+
+import re
+from enum import Enum
+
+from .commands import Paged, Refused, Sift, columns_of
+
+_ADDRESS = re.compile(r"(?:[0-9a-f]{2}[:-])+[0-9a-f]{2}|(?=.*[a-f])[0-9a-f]{8,}")
+_DIGITS = re.compile("[0-9]+")
+
+
+def _natural(text):
+    def digits(match):
+        part = match[0].lstrip("0") or "0"
+        return chr(len(part)) + part
+
+    text = text.lower()
+    if not _ADDRESS.fullmatch(text):
+        text = _DIGITS.sub(digits, text)
+    return text.encode("utf-16-be", "surrogatepass")
+
+
+def _text(value):
+    if type(value) is str:
+        return value
+    if type(value) is bool:
+        return "Yes" if value else "No"
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, list):
+        return ", ".join(map(_text, value))
+    return str(value.value if isinstance(value, Enum) else value)
+
+
+def _shown(value, shown):
+    if value is None or value == "" or value == []:
+        return shown.empty or ""
+    text = _text(value)
+    return f"{text} {shown.unit}" if shown.unit else text
+
+
+def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
+    limit = min(limit, 500)
+    size = len(rows)
+    if not rows:
+        return Paged([], 0)
+    columns = {wire: (name, shown, choices)
+               for name, wire, shown, choices in columns_of(type(rows[0]))}
+    if sift and sift.sort is not None and sift.sort not in columns:
+        raise Refused("invalid", "Choose a sortable column.", field="sift")
+    if size <= limit:
+        return Paged(rows, size)
+    if sift and (words := sift.find.lower().split()):
+        fields = [(key, meta) for key, meta, _ in columns.values()]
+
+        def matches(row):
+            text = " ".join([_shown(getattr(row, key), meta) for key, meta in fields]).lower()
+            return all(word in text for word in words)
+
+        rows = [row for row in rows if matches(row)]
+    if sift and sift.sort is not None:
+        name, shown, choices = columns[sift.sort]
+
+        def order(row):
+            value = getattr(row, name)
+            if value is None or value == "" or value == []:
+                return not sift.down, 0
+            if choices:
+                value = choices.index(value.value if isinstance(value, Enum) else value)
+            elif not isinstance(value, (int, float)):
+                value = _natural(_shown(value, shown) if isinstance(value, list) else value)
+            return sift.down, value
+
+        rows = sorted(rows, key=order, reverse=sift.down)
+    return Paged(rows[:limit], len(rows), all=size)
