@@ -144,7 +144,7 @@ test("Keyboard replay keeps both clocks, separates faults and filters only the d
   await select("Radio family").press("ArrowDown");
   await totals.filter({hasText: /^BLE.*1 shown.*2 total/}).waitFor();
   assert.match(await history.innerText(), /BLE.*unplaced/);
-  assert.match(await history.innerText(), /Estimated UTC 2026-01-01T00:00:25/);
+  assert.match(await history.innerText(), /Estimated UTC 2026-01-01T00:00:24\.750Z/);
   assert.doesNotMatch(await history.innerText(), /Wi-Fi/);
   await step("recover", /2 placed/);
   assert.ok(await storage.isHidden() && await position.isHidden());
